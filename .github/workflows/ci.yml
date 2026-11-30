@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs-gate:
+    name: Docs Governance Gate
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Run mechanical docs check
+        run: python scripts/check_docs.py --root . --check-code-refs
+
+  typescript-and-electron:
+    name: TypeScript, Vitest, GLB Assets & Electron COI
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: TypeScript composite typecheck
+        run: pnpm typecheck
+      - name: Run Vitest unit suite (mock/in-memory only)
+        env:
+          NODE_ENV: test
+          PLC_SIM_MODE: mock
+        run: pnpm test:unit
+      - name: Validate .glb asset budgets and semantic anchors
+        run: pnpm validate:assets
+      - name: Build Electron desktop shell & verify app:// crossOriginIsolated
+        run: pnpm verify:coi
+
+  dotnet-sidecar:
+    name: .NET 10 PLC Sidecar Build & Tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build & test PlcSidecar.sln (x64, mx86, Protocol)
+        run: dotnet test services/plc-sidecar-dotnet/PlcSidecar.sln --configuration Release

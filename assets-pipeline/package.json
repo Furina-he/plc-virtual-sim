@@ -1,0 +1,14 @@
+{
+  "name": "@plc-sim/assets-pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "validate": "node scripts/validate-assets.ts"
+  },
+  "dependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@plc-sim/core": "workspace:*"
+  }
+}

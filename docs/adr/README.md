@@ -1,0 +1,20 @@
+# 架构、调研与产品决策记录（ADR）
+
+本目录专门承接**「前期竞品与开源调研结论、为什么这么选型、哪天改了主意、放弃了什么备选方案」**，从而保证根目录 `PRODUCT.md`、`DESIGN.md` 与 `docs/specs/*.md` 永远只写干净的**当前终态**，不堆叠历史修订背景。
+
+## 状态流转规则
+
+每篇 ADR 顶部必须标明当前状态：
+
+- `Draft`：讨论或评审中，尚未获批实施。
+- `Accepted`：当前生效的决策，其结论已同步进对应的活规格（`docs/specs/*`）。
+- `Superseded by ADR-XXX`：已被后续决策推翻，仅作历史溯源只读保留，**Agent 严禁按已废止 ADR 编写代码**。
+
+## 目录索引
+
+| 编号 | 标题 | 状态 | 日期 |
+| :--- | :--- | :---: | :--- |
+| [ADR-000](./000-spec-review.md) | 开工前对抗式规格评审报告（12 项缺陷闭环与外部生态核验） | `Accepted` | 2026-11-30 |
+| [ADR-001](./001-tech-stack-and-oss-reuse.md) | 商业竞品对标、Web 3D + Electron 技术栈选型与开源底座复用红线 | `Accepted` | 2026-11-30 |
+| [ADR-002](./002-plc-bridge-and-dual-track-teaching.md) | 双进程 `.NET Sidecar` 虚实 PLC 桥接与院校教学「外联+内置」双轨策略 | `Accepted` | 2026-11-30 |
+| [ADR-003](./003-phasor-dc-mna-circuit-solver.md) | 采用工频复数相量 + DC 叠加 MNA 混合电路求解器替代硬编码回路脚本 | `Accepted` | 2026-11-30 |

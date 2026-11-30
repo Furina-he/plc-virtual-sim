@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "emitDeclarationOnly": true,
+    "lib": ["ES2022", "WebWorker"],
+    "types": []
+  },
+  "references": [
+    { "path": "../core" },
+    { "path": "../circuit-solver" },
+    { "path": "../plc-runtime" }
+  ],
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.test.ts"]
+}

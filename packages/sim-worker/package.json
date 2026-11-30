@@ -1,0 +1,19 @@
+{
+  "name": "@plc-sim/sim-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@plc-sim/circuit-solver": "workspace:*",
+    "@plc-sim/core": "workspace:*",
+    "@plc-sim/plc-runtime": "workspace:*",
+    "jolt-physics": "^1.1.2"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "docsDir": "docs",
+  "checkCodeRefs": true,
+  "bannedTerms": [
+    "FILE_ATTRIBUTE_REPARSE_POINT",
+    "PLCSIM_HOME",
+    "plcproj.meta.json",
+    "os error 1455",
+    "contract.check.ts",
+    "target_reparse_forbidden",
+    "domain-and-ipc.md",
+    "docs/prototype"
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "name": "plc-virtual-sim",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "3D Low-Voltage Electrical Control & PLC Virtual Simulation Teaching Software",
+  "license": "MIT",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=22.12.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev:mock": "pnpm --filter @plc-sim/desktop dev:mock",
+    "build:desktop": "pnpm --filter @plc-sim/desktop build",
+    "typecheck": "tsc -b",
+    "test:unit": "vitest run",
+    "validate:assets": "pnpm --filter @plc-sim/assets-pipeline validate",
+    "test:sidecar": "dotnet test services/plc-sidecar-dotnet/PlcSidecar.sln",
+    "verify:coi": "pnpm --filter @plc-sim/desktop verify:coi"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild"
+    ]
+  }
+}

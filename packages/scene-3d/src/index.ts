@@ -1,0 +1,22 @@
+export const SEMANTIC_ANCHOR_PREFIXES = {
+  terminal: 'TERM__',
+  dinRailMount: 'MOUNT__DIN35',
+  pivot: 'PIVOT__',
+  explodePart: 'PART__',
+  emissive: 'EMIT__',
+} as const
+
+export const ASSET_BUDGETS = {
+  cabinetComponentMaxTriangles: 3_500,
+  devicePediaMaxTriangles: 15_000,
+  sceneMaxTriangles: 200_000,
+  sceneMaxVramMiB: 350,
+} as const
+
+export type BehaviorTraitKind =
+  | 'ConveyorBelt'
+  | 'LinearActuator'
+  | 'ProximitySensor'
+  | 'FluidThermalTank'
+  | 'VisualEmitter'
+  | 'SafetyRuleMonitor'

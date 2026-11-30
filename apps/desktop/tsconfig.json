@@ -1,0 +1,22 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist-types",
+    "emitDeclarationOnly": true,
+    "jsx": "react-jsx",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"]
+  },
+  "references": [
+    { "path": "../../packages/core" },
+    { "path": "../../packages/circuit-solver" },
+    { "path": "../../packages/plc-runtime" },
+    { "path": "../../packages/sim-worker" },
+    { "path": "../../packages/scene-3d" },
+    { "path": "../../packages/hmi-studio" },
+    { "path": "../../packages/training-packs" }
+  ],
+  "include": ["electron/**/*.ts", "src/**/*.ts", "src/**/*.tsx", "electron.vite.config.ts"],
+  "exclude": ["**/*.test.ts", "out", "dist", "dist-types"]
+}

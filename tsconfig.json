@@ -1,0 +1,14 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/core" },
+    { "path": "./packages/circuit-solver" },
+    { "path": "./packages/plc-runtime" },
+    { "path": "./packages/sim-worker" },
+    { "path": "./packages/scene-3d" },
+    { "path": "./packages/hmi-studio" },
+    { "path": "./packages/training-packs" },
+    { "path": "./assets-pipeline" },
+    { "path": "./apps/desktop" }
+  ]
+}

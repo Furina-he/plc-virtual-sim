@@ -1,0 +1,73 @@
+# 核心领域概念、契约索引与系统不变量
+
+<!-- 单一事实源原则：本文件定义核心概念、权威契约位置、跨进程二进制布局与必须守住的系统不变量；具体枚举定义以权威源码 / Schema 为准。 -->
+
+## 1. 核心术语表（Ubiquitous Language）
+
+| 标准术语（代码命名） | 精确定义 | 常见混淆辨析（它不是什么） |
+| :--- | :--- | :--- |
+| **端子锚点 (`TerminalAnchor`)** | 元器件 `.glb` 模型上标识物理螺丝接线位点的语义空节点（`TERM__<id>`）及其额定载流上限 | 不等同于 PLC 内部的软元件逻辑地址 |
+| **导线实例 (`WireInstance`)** | 连接两个 `TerminalAnchor` 的三维实体导线，携带国标相色、截面积（`mm²`）、端头类型、紧固状态与线槽路径点 | 不等同于 2D 原理图上的零阻抗理想连线 |
+| **故障修饰器 (`FaultDecorator`)** | 在不改动三维外观与原网表拓扑的前提下，于 MNA 矩阵组装阶段覆写目标支路导纳或锁定触点状态的非侵入算子 | 不等同于学员接线失误产生的显式错线 |
+| **场景信号端口 (`SceneSignalPort`)** | 实训场景暴露给控制系统的传感器输出端或执行器驱动端（如 `conveyor_s1`、`motor_m1_fwd`） | 不等同于写死的 `I0.0` / `X000`；必须经映射表或柜内导线网表绑定 |
+| **统一过程映像区 (`UnifiedProcessImage` / `UPI`)** | 驻留于 `SharedArrayBuffer` 的 `1024 Bytes` 标准内存交换区（受 `SeqLock` 保护），统一承载 `DI/DO/AI/AO/Force/HMI` 实时数据 | 不绑定单一品牌 PLC 的私有内存格式 |
+| **机电行为单元 (`BehaviorTrait`)** | 挂载在三维场景实体上的标准化动力学算子（传送带、线性气缸、接近传感器、流体热工罐、声光发射器、安全监视器） | 不允许写成与单一题目强耦合的私有硬编码脚本 |
+| **通讯桥会话 (`PlcBridgeSession`)** | `SimWorker` 与本地 `.NET Sidecar`（或内置软 PLC）建立的带代次号（`sessionEpoch`）的周期性映像同步会话 | 不等同于下拉框静态选中的驱动配置项 |
+
+---
+
+## 2. 实体关系与权威契约索引
+
+```text
+[Electron Main] ──(spawn + stdin注入32B Token / stdout读回动态Port)──► [plc-bridge-x64.exe / plc-bridge-mx86.exe]
+      │                                                                             ▲
+ (下发 port+token / 流式录屏修头 / .plcproj 读写)                       (S7 / MC / PLCSIM / MX STA COM)
+      ▼                                                                             ▼
+[Renderer: React 工作台 + HMI + Three.js] ◄═(SharedArrayBuffer UPI)═► [SimWorker] ◄═(ws://127.0.0.1:<port>)═► [博途 / GX Works2 / 真机PLC]
+```
+
+| 契约领域 | 权威源码 / Schema 路径 | 职责说明 |
+| :--- | :--- | :--- |
+| **场景、配电网表与工程存档 Schema** | `packages/core/src/model/index.ts` | `.plcproj`（含 `schemaVersion`）结构、元器件实例、导线网表、故障与 I/O 映射模型 |
+| **UPI `1024B` 内存布局与 `SeqLock` 读写器** | `packages/core/src/upi/layout.ts` | 固定字节偏移、奇偶代次原子整帧读写与模拟量工程量换算 |
+| **TS ↔ .NET Sidecar 协议定义** | `packages/core/src/contracts/sidecar.ts` ↔ `services/plc-sidecar-dotnet/PlcSidecar.Protocol/` | 握手配置、连接三态事件、I/O 与 HMI 寄存器双向二进制帧结构 |
+| **三维模型资产校验契约** | `assets-pipeline/scripts/validate-assets.ts` | 机械化校验 `.glb` 语义锚点完整性与三角面预算 |
+
+---
+
+## 3. 统一过程映像区（`UPI 1024B`）与 Sidecar 通讯契约
+
+### 3.1 `SharedArrayBuffer` 内存布局（Little-Endian + `SeqLock` 防撕裂）
+
+为消除正反转互锁切换或多通道模拟量写入时的跨字节撕裂读（Torn Read），并遵守 ECMAScript `Atomics` 仅支持整型视图的规范，`UPI` 全区按整型对齐并通过头部奇偶序列号同步：
+
+| 字节偏移区间 | 区域标识 | 数据规格 | 写入方 → 读取方 | 语义约定 |
+| :--- | :--- | :--- | :---: | :--- |
+| `0x000 .. 0x01F` | `DI_Image` | `256 Bits` (`8 × Int32`) | `SimWorker` → `PLC` | 场景传感器/按钮送往 PLC 输入端的有效电平 |
+| `0x020 .. 0x03F` | `DO_Image` | `256 Bits` (`8 × Int32`) | `PLC` → `SimWorker` | PLC 解算输出驱动接触器/电磁阀/数码管的电平 |
+| `0x040 .. 0x07F` | `Force_Masks_Vals` | `128 Bits × 4` (`16 × Int32`) | `UI` → `SimWorker` | `DI_Mask`、`DI_Val`、`DO_Mask`、`DO_Val` 在线强制覆盖表（覆盖前 128 路 DI/DO） |
+| `0x080 .. 0x0FF` | `AI_Image` | `64 × Int16` (`128 B`) | `SimWorker` → `PLC` | 模拟量输入（西门子映射 `0..27648`，三菱映射 `0..4000`） |
+| `0x100 .. 0x17F` | `AO_Image` | `64 × Int16` (`128 B`) | `PLC` → `SimWorker` | 模拟量输出（如变频器 `0..10V` 频率给定、加热功率比例） |
+| `0x180 .. 0x3BF` | `HMI_Registers` | `288 × Int16` (`576 B`) | `HMI` ↔ `PLC/Sim` | 内置触摸屏绑定的保持寄存器与控制字（双向映射外部 `MW/DB/D`） |
+| `0x3C0 .. 0x3FF` | `Telemetry_Header` | `16 × Int32` (`64 B`) | `SimWorker` → `UI` | **全定点 `Int32`**：`[0] seqGeneration`（奇=写入中，偶=整帧就绪）、`[1] tick`、`[2] solverTimeUs`、`[3] sidecarRttUs`、`[4] simSpeedPermille`（`1000=1.0x`）、`[5] statusAndFaultFlags` |
+
+- **`SeqLock` 整帧读写规约：** 写方更新前先 `Atomics.add(header, 0, 1)` 置为奇数，完成整帧拷贝后再 `+1` 恢复偶数；读方读取前后复核序列号为同一偶数，否则立即重试，确保电路求解器绝不读到半截脏帧。
+
+### 3.2 `SimWorker` ↔ `.NET Sidecar` 二进制帧契约
+
+- **本机鉴权握手：** Sidecar 仅绑定 `127.0.0.1:0`，从 `stdin` 读取主进程注入的 `32-byte sessionToken`，将动态端口回传主进程并转交 `SimWorker` 建立 WebSocket（无匹配 Token 立即 `403` 断开）。
+- **周期同步二进制帧（默认 `20ms`）：**
+  1. `0x01 IO_CYCLE_FRAME`：`[1B Type=0x01][4B Epoch][4B Tick][32B BitPayload][128B AnalogPayload]`（周期双向同步 `DI/AI` 与 `DO/AO`）；
+  2. `0x02 HMI_REG_DELTA_FRAME`：`[1B Type=0x02][4B Epoch][2B EntryCount][N × (2B RegIndex + 2B Int16Value)]`（双向增量同步内置触摸屏与外部 PLC `MW/DB/D` 寄存器）。
+
+---
+
+## 4. 核心不变量与三维资产契约
+
+1. **三态连接诚实表达与断线急停：** 严格区分 `Configured`（已配置未连）、`BridgeReady`（桥接就绪但外部 CPU 处于 `STOP` 态，显示琥珀色等待提示）与 `PlcRunSynced`（`RUN` 态周期同步中）。一旦连续 `3` 个周期（`60ms`）超时或断开，立即转入 `DisconnectedFrozen` 并将全部受控 `DO/AO` 清零安全停机。
+2. **`wiringMode` 单一事实源不变量：** `SOFT_IO_MAPPING` 模式（20 项自动化场景默认）以 2D I/O 映射表为唯一事实源；`FULL_CABINET_WIRING` 模式（全配电装调）以三维柜内接入虚拟 PLC 端子的导线网表为唯一事实源，此时 2D 映射表锁定为只读派生视图，严禁双源并写。
+3. **外联实时倍速锁与会话代次（`sessionEpoch`）：** 仅 `BUILTIN_IEC` 或纯电工模式允许 `1x / 2x / 5x` 倍速；外部仿真器或真机会话激活期间强制锁定 `1.0x`。切换场景或重连时 `sessionEpoch + 1`，过期异步回包直接丢弃。
+4. **电工带电安全互锁与存档演进：** 主断路器 `QF` 合闸得电期间禁止拆改导线或电机连片（返回 `live_wiring_forbidden`）。`.plcproj` 顶层必含整数 `schemaVersion` 并经纯函数迁移链向前兼容；考核题包采用教师设题口令派生的 `PBKDF2-SHA256 + AES-256-GCM` 加密 `FaultDecorator[]`（防学生直接查看存档明文透题）。
+5. **`.glb` 三维语义锚点与面数预算：**
+   - 必选锚点前缀：`TERM__<TerminalId>`（接线螺丝位点，`+Z` 朝引出方向）、`MOUNT__DIN35`（导轨卡槽）、`PIVOT__<PartId>`（旋转/平移机构原点）、`PART__L<Depth>_<Name>`（百科爆炸拆解层级）、`EMIT__<ChannelId>`（独立自发光材质）。
+   - 面数与显存上限：柜内运行态单个元器件 `<= 3,500 Triangles`（设备学习百科独立高模 `<= 15,000 Triangles`）；单实训场景同屏总面数 `<= 200,000 Triangles`，总显存占用 `<= 350 MiB`。

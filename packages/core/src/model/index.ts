@@ -1,0 +1,152 @@
+import { z } from 'zod'
+
+/**
+ * Core domain models & `.plcproj` archive schema (single source of truth).
+ * Enforces schemaVersion migration chain, mutually exclusive wiringMode,
+ * and password-derived AES-256-GCM encrypted exam fault envelopes.
+ */
+
+export const CURRENT_PLCPROJ_SCHEMA_VERSION = 1 as const
+
+export const WiringModeSchema = z.enum(['SOFT_IO_MAPPING', 'FULL_CABINET_WIRING'])
+export type WiringMode = z.infer<typeof WiringModeSchema>
+
+export const MotorBridgeModeSchema = z.enum(['Y', 'DELTA', 'NONE'])
+export type MotorBridgeMode = z.infer<typeof MotorBridgeModeSchema>
+
+export const PlcDriverSchema = z.enum([
+  'SIEMENS_PLCSIM',
+  'SIEMENS_S7_TCP',
+  'MITSUBISHI_GX_SIM2',
+  'MITSUBISHI_MC_TCP',
+  'BUILTIN_IEC',
+])
+
+export const WireColorSchema = z.enum([
+  'L1_YELLOW',
+  'L2_GREEN',
+  'L3_RED',
+  'N_LIGHT_BLUE',
+  'PE_YELLOW_GREEN',
+  'CTRL_BLACK',
+  'DC24_BROWN',
+  'DC0_BLUE',
+])
+
+export const WireFerruleSchema = z.enum(['PIN', 'FORK_U', 'BARE'])
+
+export const Vec3Schema = z.tuple([z.number(), z.number(), z.number()])
+export type Vec3 = z.infer<typeof Vec3Schema>
+
+export const TerminalAnchorSchema = z.object({
+  anchorName: z.string().regex(/^TERM__[A-Za-z0-9_]+$/),
+  componentId: z.string().min(1),
+  terminalId: z.string().min(1),
+  ratedCurrentAmps: z.number().positive(),
+})
+export type TerminalAnchor = z.infer<typeof TerminalAnchorSchema>
+
+export const WireInstanceSchema = z.object({
+  id: z.string().min(1),
+  fromComponentId: z.string().min(1),
+  fromTerminalId: z.string().min(1),
+  toComponentId: z.string().min(1),
+  toTerminalId: z.string().min(1),
+  color: WireColorSchema,
+  crossSectionMm2: z.number().positive(),
+  ferrule: WireFerruleSchema,
+  screwTightened: z.boolean(),
+  labelTube: z.string().max(16).optional(),
+  waypoints: z.array(Vec3Schema),
+})
+export type WireInstance = z.infer<typeof WireInstanceSchema>
+
+export const FaultDecoratorKindSchema = z.enum([
+  'OPEN_CIRCUIT',
+  'HIGH_RESISTANCE_CONTACT',
+  'CONTACT_WELDED_CLOSED',
+  'COIL_BURNOUT',
+  'SHORT_CIRCUIT_FAULT',
+])
+
+export const FaultDecoratorSchema = z.object({
+  id: z.string().min(1),
+  targetId: z.string().min(1),
+  kind: FaultDecoratorKindSchema,
+  overrideResistanceOhm: z.number().nonnegative().optional(),
+  description: z.string().optional(),
+})
+export type FaultDecorator = z.infer<typeof FaultDecoratorSchema>
+
+/**
+ * Exam package encrypted fault container (PBKDF2-SHA256 + AES-256-GCM).
+ * Honest boundary: prevents accidental plaintext peeking in `.plcproj` archives.
+ */
+export const EncryptedFaultBundleSchema = z.object({
+  kdf: z.literal('PBKDF2-SHA256'),
+  iterations: z.number().int().min(100_000),
+  cipher: z.literal('AES-256-GCM'),
+  saltBase64: z.string().min(1),
+  ivBase64: z.string().min(1),
+  ciphertextBase64: z.string().min(1),
+})
+export type EncryptedFaultBundle = z.infer<typeof EncryptedFaultBundleSchema>
+
+export const SceneSignalPortSchema = z.object({
+  portId: z.string().min(1),
+  direction: z.enum(['DI', 'DO', 'AI', 'AO']),
+  upiChannel: z.number().int().min(0).max(255),
+  label: z.string().min(1),
+})
+export type SceneSignalPort = z.infer<typeof SceneSignalPortSchema>
+
+export const IoMappingEntrySchema = z.object({
+  portId: z.string().min(1),
+  plcAddress: z.string().min(1),
+})
+export type IoMappingEntry = z.infer<typeof IoMappingEntrySchema>
+
+export const MountedComponentSchema = z.object({
+  id: z.string().min(1),
+  catalogId: z.string().min(1),
+  designator: z.string().min(1),
+  position: Vec3Schema,
+  rotationY: z.number().default(0),
+  motorBridge: MotorBridgeModeSchema.optional(),
+  parameters: z.record(z.string(), z.union([z.number(), z.string(), z.boolean()])).default({}),
+})
+export type MountedComponent = z.infer<typeof MountedComponentSchema>
+
+export const PlcProjectSchema = z.object({
+  schemaVersion: z.literal(CURRENT_PLCPROJ_SCHEMA_VERSION),
+  projectId: z.string().min(1),
+  name: z.string().min(1),
+  sceneId: z.string().min(1),
+  wiringMode: WiringModeSchema,
+  driver: PlcDriverSchema,
+  components: z.array(MountedComponentSchema),
+  wires: z.array(WireInstanceSchema),
+  ioMappings: z.array(IoMappingEntrySchema),
+  faults: z.array(FaultDecoratorSchema).default([]),
+  encryptedFaults: EncryptedFaultBundleSchema.optional(),
+})
+export type PlcProject = z.infer<typeof PlcProjectSchema>
+
+/**
+ * Pure forward-migration entry point for `.plcproj` files.
+ * Future schema versions (v2, v3, ...) append pure migration transforms here.
+ */
+export function migratePlcProject(raw: unknown): PlcProject {
+  if (typeof raw !== 'object' || raw === null) {
+    throw new Error('plcproj_invalid_root_object')
+  }
+  const candidate = raw as Record<string, unknown>
+  const version = candidate.schemaVersion
+  if (typeof version !== 'number' || !Number.isInteger(version)) {
+    throw new Error('plcproj_missing_integer_schema_version')
+  }
+  if (version > CURRENT_PLCPROJ_SCHEMA_VERSION) {
+    throw new Error(`plcproj_unsupported_future_schema_version:${version}`)
+  }
+  return PlcProjectSchema.parse(candidate)
+}

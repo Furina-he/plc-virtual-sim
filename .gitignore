@@ -1,0 +1,44 @@
+# Dependencies & package manager artifacts
+node_modules/
+.pnpm-store/
+
+# Build outputs (Node / Vite / Electron)
+dist/
+dist-types/
+out/
+build/
+release/
+.vite/
+*.tsbuildinfo
+
+# Test & coverage outputs
+coverage/
+test-results/
+playwright-report/
+blob-report/
+
+# .NET build artifacts
+services/**/bin/
+services/**/obj/
+services/**/*.user
+.vs/
+*.nupkg
+
+# Logs & temporary files
+*.log
+npm-debug.log*
+pnpm-debug.log*
+*.tmp
+.cache/
+
+# Local environment secrets (never commit)
+.env
+.env.local
+.env.*.local
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
