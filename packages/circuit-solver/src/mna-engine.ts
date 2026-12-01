@@ -866,10 +866,12 @@ export class CircuitSimulationEngine {
 
         case 'MCB_3P': {
           const b = this.breakers.get(dev.id)!
-          const g = b.closed ? CONTACT_CLOSED_CONDUCTANCE_S : CONTACT_OPEN_CONDUCTANCE_S
-          stampResistorBoth(this.getNode(dev.id, 'L1'), this.getNode(dev.id, 'T1'), g)
-          stampResistorBoth(this.getNode(dev.id, 'L2'), this.getNode(dev.id, 'T2'), g)
-          stampResistorBoth(this.getNode(dev.id, 'L3'), this.getNode(dev.id, 'T3'), g)
+          // Open breaker provides true air-gap isolation (0 S); global G_min keeps downstream nonsingular at 0V
+          if (b.closed) {
+            stampResistorBoth(this.getNode(dev.id, 'L1'), this.getNode(dev.id, 'T1'), CONTACT_CLOSED_CONDUCTANCE_S)
+            stampResistorBoth(this.getNode(dev.id, 'L2'), this.getNode(dev.id, 'T2'), CONTACT_CLOSED_CONDUCTANCE_S)
+            stampResistorBoth(this.getNode(dev.id, 'L3'), this.getNode(dev.id, 'T3'), CONTACT_CLOSED_CONDUCTANCE_S)
+          }
           break
         }
 
@@ -1217,7 +1219,7 @@ export class CircuitSimulationEngine {
     for (const dev of this.devices) {
       if (dev.kind !== 'MCB_3P') continue
       const b = this.breakers.get(dev.id)!
-      const g = b.closed ? CONTACT_CLOSED_CONDUCTANCE_S : CONTACT_OPEN_CONDUCTANCE_S
+      const g = b.closed ? CONTACT_CLOSED_CONDUCTANCE_S : 0
       const poles: readonly [string, string][] = [
         ['L1', 'T1'],
         ['L2', 'T2'],
@@ -1264,6 +1266,7 @@ export class CircuitSimulationEngine {
 
       const uRated = dev.ratedVoltageV ?? (dev.coilVoltageType === 'DC' ? 24 : 220)
       const coilBurned = Boolean(this.findFault(dev.id, 'COIL_BURNED'))
+      const prevTarget = st.targetEnergized
       if (coilBurned) {
         st.targetEnergized = false
       } else if (vCoil >= 0.85 * uRated) {
@@ -1272,16 +1275,7 @@ export class CircuitSimulationEngine {
         st.targetEnergized = false
       }
 
-      const travelS = Math.max(0.015, (dev.armatureTravelMs ?? 18) / 1000)
-      const deltaPos = dtSeconds / travelS
-      if (st.targetEnergized) {
-        st.armaturePos = Math.min(1, st.armaturePos + deltaPos)
-      } else {
-        st.armaturePos = Math.max(0, st.armaturePos - deltaPos)
-      }
-
-      const nextEnergized = st.armaturePos >= 0.85
-      if (nextEnergized !== st.energized) {
+      if (st.targetEnergized !== prevTarget) {
         if (this.tick - st.lastEnergizedToggleTick <= 6) {
           st.chatterEvents += 1
           if (st.chatterEvents === 3) {
@@ -1295,8 +1289,17 @@ export class CircuitSimulationEngine {
           }
         }
         st.lastEnergizedToggleTick = this.tick
-        st.energized = nextEnergized
       }
+
+      const travelS = Math.max(0.015, (dev.armatureTravelMs ?? 18) / 1000)
+      const deltaPos = dtSeconds / travelS
+      if (st.targetEnergized) {
+        st.armaturePos = Math.min(1, st.armaturePos + deltaPos)
+      } else {
+        st.armaturePos = Math.max(0, st.armaturePos - deltaPos)
+      }
+
+      st.energized = st.armaturePos >= 0.85
     }
 
     // 4. Advance Timer Relay (KT) state machines
