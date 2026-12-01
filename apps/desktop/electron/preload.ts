@@ -42,6 +42,7 @@ export interface DesktopBridgeApi {
     origin: string
     sidecarState: { running: boolean; port: number | null; arch: 'x64' | 'mx86' | 'mock' }
   }>
+  setTitleBarTheme(theme: 'light' | 'dark'): Promise<{ ok: boolean }>
   recorder: {
     start(projectName: string): Promise<{ sessionId: string }>
     appendChunk(sessionId: string, chunk: Uint8Array): Promise<RecorderAppendResult>
@@ -60,6 +61,7 @@ export interface DesktopBridgeApi {
 
 const bridge: DesktopBridgeApi = {
   getRuntimeInfo: () => ipcRenderer.invoke('sim:getRuntimeInfo'),
+  setTitleBarTheme: (theme) => ipcRenderer.invoke('window:setTitleBarTheme', theme),
   recorder: {
     start: (projectName) => ipcRenderer.invoke('recorder:start', { projectName }),
     appendChunk: (sessionId, chunk) =>

@@ -15,6 +15,8 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
+    document.documentElement.dataset.desktopShell = window.plcDesktop ? 'electron' : 'browser'
+    void window.plcDesktop?.setTitleBarTheme?.(theme)
     try {
       window.localStorage.setItem('plc-sim-theme', theme)
     } catch {

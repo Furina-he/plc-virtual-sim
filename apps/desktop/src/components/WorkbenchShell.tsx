@@ -39,7 +39,6 @@ import {
   IconPlay,
   IconPointer,
   IconProbe,
-  IconRecord,
   IconSave,
   IconScrewdriver,
   IconStop,
@@ -76,15 +75,15 @@ const WIRE_PHASES: readonly { code: WirePhaseCode; label: string; className: str
 ]
 
 const METER_RANGES: readonly { id: MultimeterRange; label: string; unit: string; title: string }[] = [
-  { id: 'VAC', label: 'V~', unit: 'V~', title: '交流电压有效值' },
+  { id: 'VAC', label: 'V~', unit: 'V~', title: '交流电压' },
   { id: 'VDC', label: 'V⎓', unit: 'V⎓', title: '直流电压' },
-  { id: 'OHM', label: 'Ω', unit: 'Ω', title: '电阻断电检测' },
-  { id: 'CONT', label: '通断', unit: 'Ω', title: '蜂鸣通断挡' },
+  { id: 'OHM', label: 'Ω', unit: 'Ω', title: '电阻断电' },
+  { id: 'CONT', label: '通断', unit: 'Ω', title: '蜂鸣通断' },
 ]
 
 const TOOL_ITEMS: readonly { id: ActiveWorkbenchTool; label: string }[] = [
   { id: 'select', label: '选择' },
-  { id: 'wire', label: '布线 1.5mm²' },
+  { id: 'wire', label: '布线' },
   { id: 'screwdriver', label: '螺丝刀' },
   { id: 'cutter', label: '剪线钳' },
   { id: 'probe', label: '验电笔' },
@@ -188,14 +187,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     [activeProject.sceneId],
   )
 
-  const ratingPlateSpec = matchedLab
-    ? matchedLab.electricalSpec
-    : matchedScene
-      ? matchedScene.ioScale
-      : activeProject.wiringMode === 'FULL_CABINET_WIRING'
-        ? '380V~ 50Hz · DIN 导轨盘'
-        : '2D 自由 I/O 表'
-
   useEffect(() => {
     const ctrl = new StreamingRecordingController({
       onStatusChange: setRecordingStatus,
@@ -230,7 +221,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           setNotice({
             severity: 'ok',
             code: 'keyboard_wire_selected',
-            message: `已选定导线起止端子：${res.from.label} → ${res.to.label}（三维走槽布线模块接入后自动成线）`,
+            message: `已选定端子对：${res.from.label} → ${res.to.label}`,
           })
         }
       },
@@ -250,12 +241,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
   }, [setCameraState, setKeyboardFocus, setNotice, setTerminals])
 
-  // Sync dynamic Light/Dark room lighting into Three.js viewport
   useEffect(() => {
     viewportRef.current?.setTheme(theme)
   }, [theme])
 
-  // Auto-recede right drawer on entering Workstation Focus; restore when returning to FPS roaming
   useEffect(() => {
     const prev = prevCameraModeRef.current
     if (prev === 'fps' && cameraState.mode === 'focus') {
@@ -279,18 +268,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       vp.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
     } else {
       vp.exitWorkstationFocus()
-    }
-  }
-
-  const handleSelectTool = (tool: ActiveWorkbenchTool): void => {
-    setActiveTool(tool)
-    if (tool !== 'select') {
-      const label = TOOL_ITEMS.find((t) => t.id === tool)?.label ?? tool
-      setNotice({
-        severity: 'partial',
-        code: 'tool_slot_selected',
-        message: `当前工具已切至「${label}」（三维物理拆装与带电检测动作待电路求解模块接入）`,
-      })
     }
   }
 
@@ -329,28 +306,31 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   return (
     <div className="workbench-root">
-      <header className="workbench-topbar">
-        <div className="topbar-group">
+      <header className="titlebar">
+        <div className="tb-group">
           <button
             type="button"
-            className="btn btn-chrome"
+            className="tb-btn"
             onClick={returnToLauncher}
             disabled={isRecordingActive || isFinalizing}
-            title="返回启动大厅"
+            title="返回实训大厅"
           >
             <IconBack />
             大厅
           </button>
 
-          <div className="rating-plate" title={`${activeProject.sceneId} · ${activeProject.name}`}>
-            <span className="rating-plate-code mono">{activeProject.sceneId}</span>
-            <span className="rating-plate-title">{activeProject.name}</span>
-            <span className="rating-plate-spec tabular">{ratingPlateSpec}</span>
+          <span className="tb-divider" />
+
+          <div className="tb-project" title={`${activeProject.sceneId} · ${activeProject.name}`}>
+            <span className="tb-code mono">{activeProject.sceneId}</span>
+            <span className="tb-project-name">{activeProject.name}</span>
           </div>
+
+          <span className="tb-divider" />
 
           <button
             type="button"
-            className="btn btn-chrome"
+            className="tb-btn"
             onClick={() => void onOpenProjectFile()}
             title="打开本地实训工程"
           >
@@ -359,7 +339,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           </button>
           <button
             type="button"
-            className="btn btn-chrome"
+            className="tb-btn"
             onClick={() => void onSaveProjectFile()}
             title="保存当前实训工程"
           >
@@ -367,11 +347,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             保存
           </button>
 
-          <span className="topbar-divider" />
+          <span className="tb-divider" />
 
           <button
             type="button"
-            className={`btn ${cameraState.mode === 'focus' ? 'btn-chrome-active' : 'btn-chrome'}`}
+            className={`tb-btn ${cameraState.mode === 'focus' ? 'tb-btn-warn' : ''}`}
             onClick={handleToggleCameraMode}
           >
             <IconCamera />
@@ -379,24 +359,24 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           </button>
         </div>
 
-        <div className="topbar-group">
+        <div className="tb-group">
           <button
             type="button"
-            className="plc-pill"
+            className="tb-btn"
             onClick={() => openDrawerTab('plc')}
-            title="当前未建立外部 PLC 会话；点击查看通讯与自由 I/O 状态"
+            title="外部 PLC 通讯与自由 I/O 状态"
           >
             <span className="status-dot" style={{ background: 'var(--chrome-bar-muted)' }} />
-            <span>PLC · 未连接</span>
+            <span>PLC 未连接</span>
           </button>
 
-          <span className="topbar-divider" />
+          <span className="tb-divider" />
 
           {!isRecordingActive && !isFinalizing ? (
             <>
               <select
                 aria-label="录屏分辨率档位"
-                className="chrome-select mono"
+                className="tb-select mono"
                 value={recordingPreset}
                 onChange={(e) => setRecordingPreset(e.target.value as RecordingPreset)}
               >
@@ -405,47 +385,49 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               </select>
               <button
                 type="button"
-                className={`btn ${micEnabled ? 'btn-chrome-active' : 'btn-chrome'}`}
+                className={`tb-btn tb-btn-icon ${micEnabled ? 'tb-btn-warn' : ''}`}
                 onClick={toggleMic}
-                title="录屏麦克风语音混流开关"
+                title={micEnabled ? '麦克风已开启，点击静音' : '麦克风静音，点击开启语音混流'}
+                aria-label="切换录屏麦克风"
               >
                 <IconMic />
-                {micEnabled ? '语音' : '静音'}
               </button>
               <button
                 type="button"
-                className="btn btn-rec-start"
+                className="tb-btn"
                 onClick={() => void handleStartRecording()}
+                title="开始流式本地录屏"
               >
-                <IconRecord />
+                <span className="rec-dot-idle" />
                 录屏
               </button>
             </>
           ) : (
             <>
               <div
-                className={`rec-timer mono ${
-                  recordingStatus === 'paused' ? 'rec-timer-paused' : ''
+                className={`rec-live-pill mono ${
+                  recordingStatus === 'paused' ? 'rec-live-pill-paused' : ''
                 }`}
                 aria-live="polite"
               >
                 <span
                   className="status-dot"
                   style={{
-                    background:
-                      recordingStatus === 'paused' ? 'var(--signal-warn)' : '#ffffff',
+                    background: recordingStatus === 'paused' ? 'var(--signal-warn)' : '#ffffff',
                   }}
                 />
                 <span>
                   {isFinalizing
-                    ? '封尾修头中...'
+                    ? '修头中...'
                     : `REC ${formatDurationClock(recordingElapsedMs)}`}
                 </span>
               </div>
               <button
                 type="button"
-                className="btn btn-chrome"
+                className="tb-btn tb-btn-icon"
                 disabled={isFinalizing}
+                title={recordingStatus === 'paused' ? '继续录屏' : '暂停录屏'}
+                aria-label={recordingStatus === 'paused' ? '继续录屏' : '暂停录屏'}
                 onClick={() =>
                   recordingStatus === 'paused'
                     ? recorderRef.current?.resume()
@@ -453,11 +435,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                 }
               >
                 {recordingStatus === 'paused' ? <IconPlay /> : <IconPause />}
-                {recordingStatus === 'paused' ? '继续' : '暂停'}
               </button>
               <button
                 type="button"
-                className="btn btn-chrome-teal"
+                className="tb-btn tb-btn-accent"
                 disabled={isFinalizing}
                 onClick={() => void recorderRef.current?.stopAndSave('completed')}
               >
@@ -467,31 +448,29 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             </>
           )}
 
-          <span className="topbar-divider" />
+          <span className="tb-divider" />
 
           <button
             type="button"
-            className="btn btn-chrome"
+            className="tb-btn tb-btn-icon"
             onClick={toggleTheme}
-            title="切换浅色投影 / 暗色实训主题"
+            title={theme === 'light' ? '切换暗色实训主题' : '切换浅色投影主题'}
             aria-label="切换明暗主题"
           >
             {theme === 'light' ? <IconSun /> : <IconMoon />}
-            {theme === 'light' ? '浅色' : '暗色'}
           </button>
 
           <button
             type="button"
-            className={`btn ${drawerOpen ? 'btn-chrome-teal' : 'btn-chrome'}`}
+            className={`tb-btn tb-btn-icon ${drawerOpen ? 'tb-btn-active' : ''}`}
             onClick={() => {
               autoRecededRef.current = false
               toggleDrawer()
             }}
-            title="展开或收起右侧任务、仪表与 PLC 浮动抽屉"
-            aria-label="切换右侧工作抽屉"
+            title="展开或收起右侧检查面板"
+            aria-label="切换右侧检查面板"
           >
             <IconPanel />
-            抽屉
           </button>
         </div>
       </header>
@@ -520,9 +499,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           {!webglReady && (
             <div
               className="stage-banner stage-banner-partial"
-              style={{ top: notice ? '56px' : '12px' }}
+              style={{ top: notice ? '52px' : '10px' }}
             >
-              当前环境未启用 WebGL 硬件上下文（无头预览模式），双视角控制器与工作台交互正常运行。
+              当前未启用 WebGL 硬件上下文（无头预览模式）。
             </div>
           )}
 
@@ -537,7 +516,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           ))}
 
           {!drawerOpen && (
-            <nav className="edge-drawer-rail" aria-label="快捷工具抽屉栏">
+            <nav className="edge-drawer-rail" aria-label="右侧面板快捷栏">
               {DRAWER_TABS.map((t) => (
                 <button
                   key={t.id}
@@ -557,84 +536,83 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
           <aside
             className={`workbench-drawer ${drawerOpen ? '' : 'workbench-drawer-hidden'}`}
-            aria-label="实训工具与检查抽屉"
+            aria-label="实训工具与检查面板"
             aria-hidden={!drawerOpen}
           >
-            <div className="drawer-header">
-              <h2 className="drawer-header-title">
-                {drawerTab === 'task' && '任务铭牌与端子检查'}
-                {drawerTab === 'meter' && '数字万用表与测量仪表'}
-                {drawerTab === 'fault' && '故障排查工单'}
-                {drawerTab === 'pedia' && '3D 元器件拆解百科'}
-                {drawerTab === 'plc' && 'PLC 虚实网关与自由 I/O'}
-              </h2>
+            <div className="drawer-tabbar">
+              <div className="drawer-tabs" role="tablist" aria-label="检查面板页签">
+                {DRAWER_TABS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    className="dtab"
+                    aria-selected={drawerTab === t.id}
+                    onClick={() => openDrawerTab(t.id)}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
-                className="btn btn-sm"
+                className="drawer-close-btn"
                 onClick={() => {
                   autoRecededRef.current = false
                   setDrawerOpen(false)
                 }}
-                aria-label="收起抽屉"
-                title="收起抽屉让出全部 3D 视口"
+                aria-label="收起检查面板"
+                title="收起面板"
               >
                 <IconClose />
               </button>
-            </div>
-
-            <div className="drawer-tabs" role="tablist" aria-label="抽屉功能切换">
-              {DRAWER_TABS.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  className="dtab"
-                  aria-selected={drawerTab === t.id}
-                  onClick={() => openDrawerTab(t.id)}
-                >
-                  {t.label}
-                </button>
-              ))}
             </div>
 
             <div className="drawer-body">
               {drawerTab === 'task' && (
                 <>
                   <div className="drawer-section">
-                    <h3 className="panel-heading">当前实训配电铭牌</h3>
+                    <h3 className="panel-heading">工程与配电规格</h3>
                     <dl className="kv-list">
-                      <dt>项目编号</dt>
+                      <dt>编号</dt>
                       <dd className="mono">{activeProject.sceneId}</dd>
-                      <dt>接线数据源</dt>
+                      <dt>数据源</dt>
                       <dd>
                         {activeProject.wiringMode === 'FULL_CABINET_WIRING'
                           ? '3D 柜内导线网表'
                           : '2D 自由 I/O 表'}
                       </dd>
-                      <dt>已装元器件</dt>
+                      {matchedLab && (
+                        <>
+                          <dt>电机连片</dt>
+                          <dd>
+                            {matchedLab.defaultMotorBridge === 'NONE'
+                              ? '无连片（六线引出）'
+                              : '星形短接（Y）'}
+                          </dd>
+                        </>
+                      )}
+                      {matchedScene && (
+                        <>
+                          <dt>点位规模</dt>
+                          <dd className="mono">{matchedScene.ioScale}</dd>
+                        </>
+                      )}
+                      <dt>元件 / 导线</dt>
                       <dd className="tabular">
-                        <span className="mono">{activeProject.components.length}</span> 件
-                      </dd>
-                      <dt>已布导线</dt>
-                      <dd className="tabular">
+                        <span className="mono">{activeProject.components.length}</span> 件 /{' '}
                         <span className="mono">{activeProject.wires.length}</span> 根
                       </dd>
-                      <dt>存档路径</dt>
+                      <dt>存档</dt>
                       <dd title={activeFilePath ?? '未保存草稿'}>
                         {activeFilePath ?? '未保存草稿'}
                       </dd>
                     </dl>
-                    {matchedLab && (
-                      <div className="slot-note">
-                        <strong style={{ color: 'var(--text-primary)' }}>必备元器件：</strong>
-                        <span className="tabular">{matchedLab.bomSummary}</span>
-                      </div>
-                    )}
                   </div>
 
                   <div className="drawer-section">
                     <h3 className="panel-heading">
-                      三维端子定位联动（
+                      三维端子定位（
                       <span className="mono">
                         {assetStatus.loaded ? `${assetStatus.terminalCount}` : '0'}
                       </span>
@@ -653,36 +631,32 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                             >
                               <span className="mono">{item.label}</span>
                               <span style={{ fontSize: '11px' }}>
-                                {isFocused ? '当前焦点' : '点击定位'}
+                                {isFocused ? '焦点' : '定位'}
                               </span>
                             </button>
                           )
                         })}
                       </div>
                     ) : (
-                      <div className="slot-note">
-                        {assetStatus.error
-                          ? `样例资产加载异常：${assetStatus.error}`
-                          : '35mm DIN 导轨盘已就绪。加载柜内元器件模型后可在此与三维端子实时交叉定位。'}
+                      <div className="standby-row">
+                        <span>{assetStatus.error ? `加载异常` : '未检测到端子节点'}</span>
                       </div>
                     )}
                   </div>
 
                   <div className="drawer-section">
-                    <h3 className="panel-heading">流式本地录屏</h3>
+                    <h3 className="panel-heading">录屏设置</h3>
                     <dl className="kv-list">
-                      <dt>分片写入</dt>
-                      <dd className="tabular">
-                        <span className="mono">2000 ms</span> 流式直写
-                      </dd>
-                      <dt>本次已写</dt>
+                      <dt>写入周期</dt>
+                      <dd className="mono">2000 ms</dd>
+                      <dt>已写体积</dt>
                       <dd className="mono">
                         {(recordingBytes / (1024 * 1024)).toFixed(2)} MiB
                       </dd>
                       <dt>点击波纹</dt>
                       <dd>
                         <button type="button" className="btn btn-sm" onClick={toggleClickRipple}>
-                          {clickRippleEnabled ? '已开启' : '已关闭'}
+                          {clickRippleEnabled ? '开启' : '关闭'}
                         </button>
                       </dd>
                     </dl>
@@ -698,12 +672,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                       <span className="meter-lcd-val mono">---.- {activeMeterMeta.unit}</span>
                     </div>
 
-                    <div className="segmented-row" role="group" aria-label="万用表量程档位">
+                    <div className="segmented-row" role="group" aria-label="万用表量程">
                       {METER_RANGES.map((r) => (
                         <button
                           key={r.id}
                           type="button"
-                          className={`btn btn-sm ${meterRange === r.id ? 'btn-primary' : ''}`}
+                          className="seg-btn"
+                          aria-pressed={meterRange === r.id}
                           onClick={() => setMeterRange(r.id)}
                         >
                           {r.label}
@@ -711,22 +686,23 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                       ))}
                     </div>
 
-                    <dl className="kv-list" style={{ marginTop: '4px' }}>
-                      <dt>红表笔测点</dt>
+                    <dl className="kv-list" style={{ marginTop: '2px' }}>
+                      <dt>红表笔</dt>
                       <dd className={focusedAnchor ? 'mono' : ''}>
                         {focusedAnchor?.label ?? '未搭接'}
                       </dd>
-                      <dt>黑表笔测点</dt>
+                      <dt>黑表笔</dt>
                       <dd className={pendingWireStart ? 'mono' : ''}>
                         {pendingWireStart?.label ?? '未搭接'}
                       </dd>
-                      <dt>带电保护</dt>
-                      <dd>电阻档带电自动拦截</dd>
+                      <dt>保护机制</dt>
+                      <dd>电阻档带电拦截</dd>
                     </dl>
                   </div>
 
-                  <div className="slot-note">
-                    数字万用表、钳形表与光电转速表待命就绪。工频电路求解器接入后，搭接柜内任意两组端子即可读取实时电压有效值、电流与电机转速。
+                  <div className="standby-row">
+                    <span>测量引擎</span>
+                    <span>待机（未上电求解）</span>
                   </div>
                 </>
               )}
@@ -734,21 +710,21 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               {drawerTab === 'fault' && (
                 <>
                   <div className="drawer-section">
-                    <h3 className="panel-heading">故障排查工单状态</h3>
+                    <h3 className="panel-heading">排故工单</h3>
                     <dl className="kv-list">
                       <dt>已注入故障</dt>
                       <dd className="tabular">
                         <span className="mono">{activeProject.faults.length}</span> 项
                       </dd>
-                      <dt>施工安全档</dt>
+                      <dt>作业规范</dt>
                       <dd>{constructionMode === 'strict' ? '规范施工档' : '高效联调档'}</dd>
-                      <dt>题包加密</dt>
+                      <dt>考核题包</dt>
                       <dd className="mono">AES-256-GCM</dd>
                     </dl>
                   </div>
-
-                  <div className="slot-note">
-                    排故工单已就绪，支持隐蔽故障（断芯、虚接、触点熔焊、线圈开路、参数误设）定位提交与安全合规评分。
+                  <div className="standby-row">
+                    <span>排故状态</span>
+                    <span>待机（无活动故障）</span>
                   </div>
                 </>
               )}
@@ -756,23 +732,23 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               {drawerTab === 'pedia' && (
                 <>
                   <div className="drawer-section">
-                    <h3 className="panel-heading">当前样例模型信息</h3>
+                    <h3 className="panel-heading">当前元器件模型</h3>
                     <dl className="kv-list">
-                      <dt>预览元件</dt>
+                      <dt>样例型号</dt>
                       <dd className="mono">QF1 · 3P 断路器</dd>
-                      <dt>解析状态</dt>
+                      <dt>语义锚点</dt>
                       <dd className="tabular">
                         {assetStatus.loaded ? (
                           <>
-                            已就绪 · <span className="mono">{assetStatus.terminalCount}</span> 端子
+                            <span className="mono">{assetStatus.terminalCount}</span> 端子
                           </>
                         ) : (
-                          '待加载'
+                          '未加载'
                         )}
                       </dd>
-                      <dt>标准百科库</dt>
+                      <dt>标准库规模</dt>
                       <dd className="tabular">
-                        <span className="mono">{DEVICE_PEDIA_FAMILIES.length}</span> 大类 ·{' '}
+                        <span className="mono">{DEVICE_PEDIA_FAMILIES.length}</span> 类 ·{' '}
                         <span className="mono">
                           {DEVICE_PEDIA_FAMILIES.reduce((acc, f) => acc + f.count, 0)}
                         </span>{' '}
@@ -780,13 +756,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                       </dd>
                     </dl>
                   </div>
-
-                  <div className="slot-note">
-                    元器件爆炸拆解滑块、外壳半透明透视与通电动作微动画将在完整元器件模型包导入后启用。
-                  </div>
-
-                  <button type="button" className="btn" onClick={returnToLauncher}>
-                    返回大厅查看 36 种元器件目录
+                  <button type="button" className="btn btn-sm" onClick={returnToLauncher}>
+                    打开元器件目录
                   </button>
                 </>
               )}
@@ -794,27 +765,25 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               {drawerTab === 'plc' && (
                 <>
                   <div className="drawer-section">
-                    <h3 className="panel-heading">PLC 通信会话状态</h3>
+                    <h3 className="panel-heading">PLC 通信与映射</h3>
                     <dl className="kv-list">
-                      <dt>当前连接态</dt>
-                      <dd>未连接（空闲待命）</dd>
-                      <dt>活动驱动</dt>
+                      <dt>连接状态</dt>
+                      <dd>未连接</dd>
+                      <dt>默认驱动</dt>
                       <dd className="mono">{activeProject.driver}</dd>
-                      <dt>过程映像区</dt>
+                      <dt>过程映像</dt>
                       <dd className="mono">{UPI_BYTE_LENGTH} B · SeqLock</dd>
-                      <dt>已配 I/O</dt>
+                      <dt>I/O 映射</dt>
                       <dd className="tabular">
                         <span className="mono">{activeProject.ioMappings.length}</span> 条
                       </dd>
                       <dt>外联倍速</dt>
-                      <dd className="tabular">
-                        锁定 <span className="mono">1.0x</span>
-                      </dd>
+                      <dd className="mono">1.0x</dd>
                     </dl>
                   </div>
-
-                  <div className="slot-note">
-                    外部 PLC 虚实桥接服务（西门子 S7/PLCSIM、三菱 GX Simulator2 / SLMP）与自由 I/O 改绑工作台待联调模块接入后启用。
+                  <div className="standby-row">
+                    <span>桥接网关</span>
+                    <span>空闲待命</span>
                   </div>
                 </>
               )}
@@ -822,14 +791,14 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           </aside>
 
           <div className="stage-bottom-bar">
-            <div className="stage-tool-dock" role="toolbar" aria-label="电工实训工具与线色栏">
+            <div className="stage-tool-dock" role="toolbar" aria-label="电工实训工具栏">
               {TOOL_ITEMS.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   className="dock-tool-btn"
                   aria-pressed={activeTool === item.id}
-                  onClick={() => handleSelectTool(item.id)}
+                  onClick={() => setActiveTool(item.id)}
                 >
                   {renderToolIcon(item.id)}
                   <span>{item.label}</span>
@@ -838,7 +807,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
               <span className="surface-divider" />
 
-              <div className="wire-swatch-group" role="group" aria-label="国标相线色标选择">
+              <div className="wire-swatch-group" role="group" aria-label="国标相线色标">
                 {WIRE_PHASES.map((ph) => (
                   <button
                     key={ph.code}
@@ -866,20 +835,20 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                 onClick={() =>
                   setConstructionMode(constructionMode === 'strict' ? 'fast' : 'strict')
                 }
-                title="切换规范施工档（需剥线/冷压端头/拧紧）或高效联调档"
+                title="切换规范施工档或高效联调档"
               >
-                {constructionMode === 'strict' ? '规范施工档' : '高效联调档'}
+                {constructionMode === 'strict' ? '规范施工' : '高效联调'}
               </button>
             </div>
 
             <div className="stage-cam-hud" aria-live="polite">
               <span className="hud-mode-strong">
-                {cameraState.mode === 'fps' ? '第一视角漫游' : '工位正视聚焦'}
+                {cameraState.mode === 'fps' ? '漫游' : '工位聚焦'}
               </span>
               <span className="surface-divider" />
               <span className="mono">
-                X {cameraState.position[0].toFixed(2)}m · Y {cameraState.position[1].toFixed(2)}m ·
-                Z {cameraState.position[2].toFixed(2)}m
+                X {cameraState.position[0].toFixed(2)} · Y {cameraState.position[1].toFixed(2)} ·
+                Z {cameraState.position[2].toFixed(2)}
               </span>
               {cameraState.mode === 'focus' && focusedAnchor ? (
                 <>
@@ -891,8 +860,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                 </>
               ) : (
                 <span className="hud-coords-extra">
-                  <span className="surface-divider" style={{ marginRight: '10px' }} />
-                  {cameraState.mode === 'fps' ? 'WASD 漫游 · 点击配电盘聚焦' : 'Tab 切端子 · Enter 选线'}
+                  <span className="surface-divider" style={{ marginRight: '8px' }} />
+                  {cameraState.mode === 'fps' ? 'WASD 移动 · 点击聚焦' : 'Tab 切端子 · Enter 选线'}
                 </span>
               )}
             </div>

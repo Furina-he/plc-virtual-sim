@@ -1,7 +1,7 @@
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { extname, normalize, resolve } from 'node:path'
 import { Readable } from 'node:stream'
-import { app, BrowserWindow, dialog, ipcMain, protocol, session } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, session } from 'electron'
 import type { PlcProject } from '@plc-sim/core'
 import { loadPlcProjectFile, savePlcProjectFile } from './project-storage'
 import {
@@ -153,6 +153,19 @@ function registerIpcHandlers(): void {
     sidecarState: sidecarSupervisor.getStatus(),
   }))
 
+  ipcMain.handle('window:setTitleBarTheme', (_evt, theme: 'light' | 'dark') => {
+    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false }
+    if (typeof mainWindow.setTitleBarOverlay === 'function') {
+      mainWindow.setTitleBarOverlay(
+        theme === 'dark'
+          ? { color: '#0a2530', symbolColor: '#eaf3f7', height: 40 }
+          : { color: '#0f3d4c', symbolColor: '#f3f7fa', height: 40 },
+      )
+    }
+    mainWindow.setBackgroundColor(theme === 'dark' ? '#0d151d' : '#edf2f6')
+    return { ok: true }
+  })
+
   // ★(1) Streaming local WebM recorder IPC
   ipcMain.handle('recorder:start', (_evt, header: RecorderChunkHeader) => {
     const cacheDir = header.cacheDir ?? resolve(app.getPath('temp'), 'plc-virtual-sim-recordings')
@@ -293,8 +306,23 @@ function registerIpcHandlers(): void {
   })
 }
 
+function resolveAppIcon(): Electron.NativeImage | undefined {
+  const candidates = [
+    resolve(__dirname, '../../electron/app-icon.png'),
+    resolve(__dirname, '../electron/app-icon.png'),
+  ]
+  for (const p of candidates) {
+    if (existsSync(p)) {
+      const img = nativeImage.createFromPath(p)
+      if (!img.isEmpty()) return img
+    }
+  }
+  return undefined
+}
+
 function createMainWindow(verifyCoi: boolean): BrowserWindow {
   const preloadPath = resolve(__dirname, '../preload/preload.cjs')
+  const icon = resolveAppIcon()
   const win = new BrowserWindow({
     width: verifyCoi ? 1280 : 1440,
     height: verifyCoi ? 720 : 900,
@@ -302,6 +330,14 @@ function createMainWindow(verifyCoi: boolean): BrowserWindow {
     minHeight: 720,
     useContentSize: verifyCoi,
     show: !verifyCoi,
+    autoHideMenuBar: true,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: '#0f3d4c',
+      symbolColor: '#f3f7fa',
+      height: 40,
+    },
+    ...(icon ? { icon } : {}),
     backgroundColor: '#edf2f6',
     title: '电气控制与PLC应用技术虚拟仿真教学软件',
     webPreferences: {
@@ -312,6 +348,7 @@ function createMainWindow(verifyCoi: boolean): BrowserWindow {
       webSecurity: true,
     },
   })
+  win.setMenuBarVisibility(false)
 
   if (!verifyCoi && process.env.ELECTRON_RENDERER_URL) {
     void win.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -326,6 +363,7 @@ function createMainWindow(verifyCoi: boolean): BrowserWindow {
 const isVerifyCoi = process.argv.includes('--verify-coi')
 
 app.whenReady().then(async () => {
+  Menu.setApplicationMenu(null)
   const rendererDir = resolve(__dirname, '../renderer')
   registerAppProtocol(rendererDir)
   registerDevIsolationHeaders()

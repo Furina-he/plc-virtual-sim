@@ -1,16 +1,16 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-01T06:49:57Z",
+  "generatedAt": "2026-12-01T07:36:48Z",
   "title": "Design System: 电气控制与 PLC 应用技术虚拟仿真教学平台 (plc-virtual-sim)",
   "extensions": {
     "colorMeta": {
       "chrome-bar-bg": {
         "role": "primary",
-        "displayName": "Petroleum Chrome（深石油青顶栏底）",
+        "displayName": "Petroleum Chrome（深石油青标题栏底）",
         "canonical": "oklch(33.7% 0.0547 224.0)",
         "tonalRamp": [
           "oklch(16.0% 0.0250 224.0)",
-          "oklch(27.0% 0.0422 224.0)",
+          "oklch(27.0% 0.0421 224.0)",
           "oklch(39.0% 0.0547 224.0)",
           "oklch(51.0% 0.0547 224.0)",
           "oklch(63.0% 0.0547 224.0)",
@@ -21,47 +21,77 @@
       },
       "chrome-bar-border": {
         "role": "primary",
-        "displayName": "Petroleum Edge（深青顶栏底边）",
-        "canonical": "oklch(26.3% 0.0408 222.5)",
+        "displayName": "Petroleum Edge（深青标题栏底边）",
+        "canonical": "oklch(27.1% 0.0424 224.0)",
         "tonalRamp": [
-          "oklch(16.0% 0.0187 222.5)",
-          "oklch(27.0% 0.0315 222.5)",
-          "oklch(39.0% 0.0408 222.5)",
-          "oklch(51.0% 0.0408 222.5)",
-          "oklch(63.0% 0.0408 222.5)",
-          "oklch(75.0% 0.0408 222.5)",
-          "oklch(86.0% 0.0229 222.5)",
-          "oklch(95.0% 0.0082 222.5)"
+          "oklch(16.0% 0.0194 224.0)",
+          "oklch(27.0% 0.0327 224.0)",
+          "oklch(39.0% 0.0424 224.0)",
+          "oklch(51.0% 0.0424 224.0)",
+          "oklch(63.0% 0.0424 224.0)",
+          "oklch(75.0% 0.0424 224.0)",
+          "oklch(86.0% 0.0238 224.0)",
+          "oklch(95.0% 0.0085 224.0)"
         ]
       },
       "chrome-bar-text": {
         "role": "primary",
-        "displayName": "Chrome Porcelain（顶栏亮瓷白字）",
-        "canonical": "oklch(97.7% 0.0050 228.8)",
+        "displayName": "Chrome Porcelain（标题栏亮瓷白字）",
+        "canonical": "oklch(97.4% 0.0059 239.8)",
         "tonalRamp": [
-          "oklch(16.0% 0.0023 228.8)",
-          "oklch(27.0% 0.0039 228.8)",
-          "oklch(39.0% 0.0050 228.8)",
-          "oklch(51.0% 0.0050 228.8)",
-          "oklch(63.0% 0.0050 228.8)",
-          "oklch(75.0% 0.0050 228.8)",
-          "oklch(86.0% 0.0028 228.8)",
-          "oklch(95.0% 0.0010 228.8)"
+          "oklch(16.0% 0.0027 239.8)",
+          "oklch(27.0% 0.0045 239.8)",
+          "oklch(39.0% 0.0059 239.8)",
+          "oklch(51.0% 0.0059 239.8)",
+          "oklch(63.0% 0.0059 239.8)",
+          "oklch(75.0% 0.0059 239.8)",
+          "oklch(86.0% 0.0033 239.8)",
+          "oklch(95.0% 0.0012 239.8)"
         ]
       },
       "chrome-bar-muted": {
         "role": "primary",
-        "displayName": "Chrome Mist（顶栏次级说明字与灰点）",
-        "canonical": "oklch(85.5% 0.0271 220.7)",
+        "displayName": "Chrome Mist（标题栏次级说明字与灰点）",
+        "canonical": "oklch(83.6% 0.0304 223.8)",
         "tonalRamp": [
-          "oklch(16.0% 0.0124 220.7)",
-          "oklch(27.0% 0.0209 220.7)",
-          "oklch(39.0% 0.0271 220.7)",
-          "oklch(51.0% 0.0271 220.7)",
-          "oklch(63.0% 0.0271 220.7)",
-          "oklch(75.0% 0.0271 220.7)",
-          "oklch(86.0% 0.0152 220.7)",
-          "oklch(95.0% 0.0054 220.7)"
+          "oklch(16.0% 0.0139 223.8)",
+          "oklch(27.0% 0.0234 223.8)",
+          "oklch(39.0% 0.0304 223.8)",
+          "oklch(51.0% 0.0304 223.8)",
+          "oklch(63.0% 0.0304 223.8)",
+          "oklch(75.0% 0.0304 223.8)",
+          "oklch(86.0% 0.0170 223.8)",
+          "oklch(95.0% 0.0061 223.8)"
+        ]
+      },
+      "chrome-code-text": {
+        "role": "primary",
+        "displayName": "Chrome Code Ink（标题栏工程编号前景色）",
+        "canonical": "oklch(96.4% 0.0184 209.4)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0084 209.4)",
+          "oklch(27.0% 0.0142 209.4)",
+          "oklch(39.0% 0.0184 209.4)",
+          "oklch(51.0% 0.0184 209.4)",
+          "oklch(63.0% 0.0184 209.4)",
+          "oklch(75.0% 0.0184 209.4)",
+          "oklch(86.0% 0.0103 209.4)",
+          "oklch(95.0% 0.0037 209.4)"
+        ]
+      },
+      "brand-mark-fg": {
+        "role": "primary",
+        "displayName": "Brand Cyan Mark（标题栏品牌图标亮青）",
+        "canonical": "oklch(86.0% 0.0967 208.0)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0442 208.0)",
+          "oklch(27.0% 0.0746 208.0)",
+          "oklch(39.0% 0.0967 208.0)",
+          "oklch(51.0% 0.0967 208.0)",
+          "oklch(63.0% 0.0967 208.0)",
+          "oklch(75.0% 0.0967 208.0)",
+          "oklch(86.0% 0.0542 208.0)",
+          "oklch(95.0% 0.0193 208.0)"
         ]
       },
       "accent": {
@@ -70,7 +100,7 @@
         "canonical": "oklch(53.0% 0.0929 213.6)",
         "tonalRamp": [
           "oklch(16.0% 0.0425 213.6)",
-          "oklch(27.0% 0.0717 213.6)",
+          "oklch(27.0% 0.0716 213.6)",
           "oklch(39.0% 0.0929 213.6)",
           "oklch(51.0% 0.0929 213.6)",
           "oklch(63.0% 0.0929 213.6)",
@@ -81,11 +111,11 @@
       },
       "accent-hover": {
         "role": "primary",
-        "displayName": "Deep Teal（深技术青悬停与浅底前景）",
+        "displayName": "Deep Teal（深技术青悬停色）",
         "canonical": "oklch(45.2% 0.0791 212.9)",
         "tonalRamp": [
           "oklch(16.0% 0.0362 212.9)",
-          "oklch(27.0% 0.0611 212.9)",
+          "oklch(27.0% 0.0610 212.9)",
           "oklch(39.0% 0.0791 212.9)",
           "oklch(51.0% 0.0791 212.9)",
           "oklch(63.0% 0.0791 212.9)",
@@ -97,25 +127,40 @@
       "accent-soft": {
         "role": "primary",
         "displayName": "Mist Teal（技术青柔选底）",
-        "canonical": "oklch(95.5% 0.0181 205.3)",
+        "canonical": "oklch(95.3% 0.0174 210.2)",
         "tonalRamp": [
-          "oklch(16.0% 0.0083 205.3)",
-          "oklch(27.0% 0.0140 205.3)",
-          "oklch(39.0% 0.0181 205.3)",
-          "oklch(51.0% 0.0181 205.3)",
-          "oklch(63.0% 0.0181 205.3)",
-          "oklch(75.0% 0.0181 205.3)",
-          "oklch(86.0% 0.0102 205.3)",
-          "oklch(95.0% 0.0036 205.3)"
+          "oklch(16.0% 0.0080 210.2)",
+          "oklch(27.0% 0.0134 210.2)",
+          "oklch(39.0% 0.0174 210.2)",
+          "oklch(51.0% 0.0174 210.2)",
+          "oklch(63.0% 0.0174 210.2)",
+          "oklch(75.0% 0.0174 210.2)",
+          "oklch(86.0% 0.0097 210.2)",
+          "oklch(95.0% 0.0035 210.2)"
+        ]
+      },
+      "accent-fg": {
+        "role": "primary",
+        "displayName": "Ink Teal（浅底高对比技术青前景色）",
+        "canonical": "oklch(44.6% 0.0781 213.2)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0357 213.2)",
+          "oklch(27.0% 0.0602 213.2)",
+          "oklch(39.0% 0.0781 213.2)",
+          "oklch(51.0% 0.0781 213.2)",
+          "oklch(63.0% 0.0781 213.2)",
+          "oklch(75.0% 0.0781 213.2)",
+          "oklch(86.0% 0.0438 213.2)",
+          "oklch(95.0% 0.0156 213.2)"
         ]
       },
       "signal-ok": {
         "role": "secondary",
-        "displayName": "Synced Emerald（运行同步翠绿）",
+        "displayName": "Synced Emerald（同步与通过翠绿）",
         "canonical": "oklch(52.7% 0.1371 150.1)",
         "tonalRamp": [
           "oklch(16.0% 0.0627 150.1)",
-          "oklch(27.0% 0.1058 150.1)",
+          "oklch(27.0% 0.1057 150.1)",
           "oklch(39.0% 0.1371 150.1)",
           "oklch(51.0% 0.1371 150.1)",
           "oklch(63.0% 0.1371 150.1)",
@@ -130,7 +175,7 @@
         "canonical": "oklch(96.2% 0.0434 156.7)",
         "tonalRamp": [
           "oklch(16.0% 0.0198 156.7)",
-          "oklch(27.0% 0.0335 156.7)",
+          "oklch(27.0% 0.0334 156.7)",
           "oklch(39.0% 0.0434 156.7)",
           "oklch(51.0% 0.0434 156.7)",
           "oklch(63.0% 0.0434 156.7)",
@@ -171,10 +216,10 @@
       },
       "signal-warn": {
         "role": "secondary",
-        "displayName": "Focus & Bridge Amber（聚焦/桥接琥珀）",
+        "displayName": "Focus & Warning Amber（聚焦与告警琥珀）",
         "canonical": "oklch(66.6% 0.1574 58.3)",
         "tonalRamp": [
-          "oklch(16.0% 0.0720 58.3)",
+          "oklch(16.0% 0.0719 58.3)",
           "oklch(27.0% 0.1214 58.3)",
           "oklch(39.0% 0.1574 58.3)",
           "oklch(51.0% 0.1574 58.3)",
@@ -190,7 +235,7 @@
         "canonical": "oklch(96.2% 0.0580 95.6)",
         "tonalRamp": [
           "oklch(16.0% 0.0265 95.6)",
-          "oklch(27.0% 0.0448 95.6)",
+          "oklch(27.0% 0.0447 95.6)",
           "oklch(39.0% 0.0580 95.6)",
           "oklch(51.0% 0.0580 95.6)",
           "oklch(63.0% 0.0580 95.6)",
@@ -205,7 +250,7 @@
         "canonical": "oklch(47.3% 0.1247 46.2)",
         "tonalRamp": [
           "oklch(16.0% 0.0570 46.2)",
-          "oklch(27.0% 0.0962 46.2)",
+          "oklch(27.0% 0.0961 46.2)",
           "oklch(39.0% 0.1247 46.2)",
           "oklch(51.0% 0.1247 46.2)",
           "oklch(63.0% 0.1247 46.2)",
@@ -219,7 +264,7 @@
         "displayName": "Amber Rule（聚焦/待命琥珀框）",
         "canonical": "oklch(76.9% 0.1647 70.1)",
         "tonalRamp": [
-          "oklch(16.0% 0.0753 70.1)",
+          "oklch(16.0% 0.0752 70.1)",
           "oklch(27.0% 0.1270 70.1)",
           "oklch(39.0% 0.1647 70.1)",
           "oklch(51.0% 0.1647 70.1)",
@@ -234,8 +279,8 @@
         "displayName": "Recording & Fault Crimson（录屏/故障朱红）",
         "canonical": "oklch(57.7% 0.2152 27.3)",
         "tonalRamp": [
-          "oklch(16.0% 0.0984 27.3)",
-          "oklch(27.0% 0.1660 27.3)",
+          "oklch(16.0% 0.0983 27.3)",
+          "oklch(27.0% 0.1659 27.3)",
           "oklch(39.0% 0.2152 27.3)",
           "oklch(51.0% 0.2152 27.3)",
           "oklch(63.0% 0.2152 27.3)",
@@ -279,8 +324,8 @@
         "displayName": "Crimson Rule（错误/故障红框）",
         "canonical": "oklch(71.1% 0.1661 22.2)",
         "tonalRamp": [
-          "oklch(16.0% 0.0760 22.2)",
-          "oklch(27.0% 0.1282 22.2)",
+          "oklch(16.0% 0.0759 22.2)",
+          "oklch(27.0% 0.1281 22.2)",
           "oklch(39.0% 0.1661 22.2)",
           "oklch(51.0% 0.1661 22.2)",
           "oklch(63.0% 0.1661 22.2)",
@@ -289,19 +334,49 @@
           "oklch(95.0% 0.0332 22.2)"
         ]
       },
+      "rec-dot": {
+        "role": "secondary",
+        "displayName": "Idle Record Indicator（空闲录屏红点）",
+        "canonical": "oklch(63.7% 0.2078 25.3)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0950 25.3)",
+          "oklch(27.0% 0.1603 25.3)",
+          "oklch(39.0% 0.2078 25.3)",
+          "oklch(51.0% 0.2078 25.3)",
+          "oklch(63.0% 0.2078 25.3)",
+          "oklch(75.0% 0.2078 25.3)",
+          "oklch(86.0% 0.1164 25.3)",
+          "oklch(95.0% 0.0416 25.3)"
+        ]
+      },
       "meter-lcd-bg": {
         "role": "secondary",
         "displayName": "Instrument LCD Slate（万用表液晶底）",
         "canonical": "oklch(26.6% 0.0368 225.9)",
         "tonalRamp": [
           "oklch(16.0% 0.0168 225.9)",
-          "oklch(27.0% 0.0284 225.9)",
+          "oklch(27.0% 0.0283 225.9)",
           "oklch(39.0% 0.0368 225.9)",
           "oklch(51.0% 0.0368 225.9)",
           "oklch(63.0% 0.0368 225.9)",
           "oklch(75.0% 0.0368 225.9)",
           "oklch(86.0% 0.0206 225.9)",
           "oklch(95.0% 0.0074 225.9)"
+        ]
+      },
+      "meter-lcd-border": {
+        "role": "secondary",
+        "displayName": "Instrument LCD Bezel（万用表液晶内框）",
+        "canonical": "oklch(35.9% 0.0478 225.9)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0219 225.9)",
+          "oklch(27.0% 0.0369 225.9)",
+          "oklch(39.0% 0.0478 225.9)",
+          "oklch(51.0% 0.0478 225.9)",
+          "oklch(63.0% 0.0478 225.9)",
+          "oklch(75.0% 0.0478 225.9)",
+          "oklch(86.0% 0.0268 225.9)",
+          "oklch(95.0% 0.0096 225.9)"
         ]
       },
       "meter-lcd-fg": {
@@ -321,10 +396,10 @@
       },
       "meter-lcd-muted": {
         "role": "secondary",
-        "displayName": "Instrument LCD Sub（万用表量程说明）",
+        "displayName": "Instrument LCD Sub（万用表量程副标）",
         "canonical": "oklch(81.8% 0.0848 178.5)",
         "tonalRamp": [
-          "oklch(16.0% 0.0388 178.5)",
+          "oklch(16.0% 0.0387 178.5)",
           "oklch(27.0% 0.0654 178.5)",
           "oklch(39.0% 0.0848 178.5)",
           "oklch(51.0% 0.0848 178.5)",
@@ -334,13 +409,133 @@
           "oklch(95.0% 0.0170 178.5)"
         ]
       },
+      "bp-bg": {
+        "role": "secondary",
+        "displayName": "Blueprint Canvas（浅色原理蓝图底）",
+        "canonical": "oklch(100.0% 0.0000 0.0)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0000 0.0)",
+          "oklch(27.0% 0.0000 0.0)",
+          "oklch(39.0% 0.0000 0.0)",
+          "oklch(51.0% 0.0000 0.0)",
+          "oklch(63.0% 0.0000 0.0)",
+          "oklch(75.0% 0.0000 0.0)",
+          "oklch(86.0% 0.0000 0.0)",
+          "oklch(95.0% 0.0000 0.0)"
+        ]
+      },
+      "bp-grid": {
+        "role": "secondary",
+        "displayName": "Blueprint Grid（浅色 18px 制图网格）",
+        "canonical": "oklch(94.2% 0.0118 239.9)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0054 239.9)",
+          "oklch(27.0% 0.0091 239.9)",
+          "oklch(39.0% 0.0118 239.9)",
+          "oklch(51.0% 0.0118 239.9)",
+          "oklch(63.0% 0.0118 239.9)",
+          "oklch(75.0% 0.0118 239.9)",
+          "oklch(86.0% 0.0066 239.9)",
+          "oklch(95.0% 0.0024 239.9)"
+        ]
+      },
+      "bp-ink": {
+        "role": "secondary",
+        "displayName": "Blueprint Ink（浅色原理图主回路墨线）",
+        "canonical": "oklch(32.7% 0.0363 243.0)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0166 243.0)",
+          "oklch(27.0% 0.0280 243.0)",
+          "oklch(39.0% 0.0363 243.0)",
+          "oklch(51.0% 0.0363 243.0)",
+          "oklch(63.0% 0.0363 243.0)",
+          "oklch(75.0% 0.0363 243.0)",
+          "oklch(86.0% 0.0203 243.0)",
+          "oklch(95.0% 0.0073 243.0)"
+        ]
+      },
+      "bp-node": {
+        "role": "secondary",
+        "displayName": "Blueprint Node（浅色原理图器件块底）",
+        "canonical": "oklch(98.4% 0.0034 247.9)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0016 247.9)",
+          "oklch(27.0% 0.0026 247.9)",
+          "oklch(39.0% 0.0034 247.9)",
+          "oklch(51.0% 0.0034 247.9)",
+          "oklch(63.0% 0.0034 247.9)",
+          "oklch(75.0% 0.0034 247.9)",
+          "oklch(86.0% 0.0019 247.9)",
+          "oklch(95.0% 0.0007 247.9)"
+        ]
+      },
+      "bp-coil": {
+        "role": "secondary",
+        "displayName": "Blueprint Coil Fill（浅色线圈/PLC核高亮底）",
+        "canonical": "oklch(95.3% 0.0174 210.2)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0080 210.2)",
+          "oklch(27.0% 0.0134 210.2)",
+          "oklch(39.0% 0.0174 210.2)",
+          "oklch(51.0% 0.0174 210.2)",
+          "oklch(63.0% 0.0174 210.2)",
+          "oklch(75.0% 0.0174 210.2)",
+          "oklch(86.0% 0.0097 210.2)",
+          "oklch(95.0% 0.0035 210.2)"
+        ]
+      },
+      "bp-accent": {
+        "role": "secondary",
+        "displayName": "Blueprint Accent（浅色控制回路技术青）",
+        "canonical": "oklch(53.0% 0.0929 213.6)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0425 213.6)",
+          "oklch(27.0% 0.0716 213.6)",
+          "oklch(39.0% 0.0929 213.6)",
+          "oklch(51.0% 0.0929 213.6)",
+          "oklch(63.0% 0.0929 213.6)",
+          "oklch(75.0% 0.0929 213.6)",
+          "oklch(86.0% 0.0520 213.6)",
+          "oklch(95.0% 0.0186 213.6)"
+        ]
+      },
+      "bp-warn": {
+        "role": "secondary",
+        "displayName": "Blueprint Warn（浅色制动/端子基座琥珀框）",
+        "canonical": "oklch(66.6% 0.1574 58.3)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0719 58.3)",
+          "oklch(27.0% 0.1214 58.3)",
+          "oklch(39.0% 0.1574 58.3)",
+          "oklch(51.0% 0.1574 58.3)",
+          "oklch(63.0% 0.1574 58.3)",
+          "oklch(75.0% 0.1574 58.3)",
+          "oklch(86.0% 0.0882 58.3)",
+          "oklch(95.0% 0.0315 58.3)"
+        ]
+      },
+      "bp-divider": {
+        "role": "secondary",
+        "displayName": "Blueprint Divider（浅色主控分割虚线）",
+        "canonical": "oklch(81.6% 0.0236 242.0)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0108 242.0)",
+          "oklch(27.0% 0.0182 242.0)",
+          "oklch(39.0% 0.0236 242.0)",
+          "oklch(51.0% 0.0236 242.0)",
+          "oklch(63.0% 0.0236 242.0)",
+          "oklch(75.0% 0.0236 242.0)",
+          "oklch(86.0% 0.0132 242.0)",
+          "oklch(95.0% 0.0047 242.0)"
+        ]
+      },
       "phase-l1": {
         "role": "tertiary",
         "displayName": "GB/T Phase L1 Yellow（国标 L1 黄相）",
         "canonical": "oklch(79.5% 0.1617 86.0)",
         "tonalRamp": [
           "oklch(16.0% 0.0739 86.0)",
-          "oklch(27.0% 0.1247 86.0)",
+          "oklch(27.0% 0.1246 86.0)",
           "oklch(39.0% 0.1617 86.0)",
           "oklch(51.0% 0.1617 86.0)",
           "oklch(63.0% 0.1617 86.0)",
@@ -354,8 +549,8 @@
         "displayName": "GB/T Phase L2 Green（国标 L2 绿相）",
         "canonical": "oklch(62.7% 0.1699 149.2)",
         "tonalRamp": [
-          "oklch(16.0% 0.0777 149.2)",
-          "oklch(27.0% 0.1311 149.2)",
+          "oklch(16.0% 0.0776 149.2)",
+          "oklch(27.0% 0.1310 149.2)",
           "oklch(39.0% 0.1699 149.2)",
           "oklch(51.0% 0.1699 149.2)",
           "oklch(63.0% 0.1699 149.2)",
@@ -369,8 +564,8 @@
         "displayName": "GB/T Phase L3 Red（国标 L3 红相）",
         "canonical": "oklch(57.7% 0.2152 27.3)",
         "tonalRamp": [
-          "oklch(16.0% 0.0984 27.3)",
-          "oklch(27.0% 0.1660 27.3)",
+          "oklch(16.0% 0.0983 27.3)",
+          "oklch(27.0% 0.1659 27.3)",
           "oklch(39.0% 0.2152 27.3)",
           "oklch(51.0% 0.2152 27.3)",
           "oklch(63.0% 0.2152 27.3)",
@@ -396,11 +591,11 @@
       },
       "bg-canvas": {
         "role": "neutral",
-        "displayName": "Daylight Workshop Ground（日光冷灰底）",
+        "displayName": "Daylight Workshop Ground（日光冷灰画布底）",
         "canonical": "oklch(95.9% 0.0076 241.7)",
         "tonalRamp": [
           "oklch(16.0% 0.0035 241.7)",
-          "oklch(27.0% 0.0059 241.7)",
+          "oklch(27.0% 0.0058 241.7)",
           "oklch(39.0% 0.0076 241.7)",
           "oklch(51.0% 0.0076 241.7)",
           "oklch(63.0% 0.0076 241.7)",
@@ -409,9 +604,39 @@
           "oklch(95.0% 0.0015 241.7)"
         ]
       },
+      "bg-rail": {
+        "role": "neutral",
+        "displayName": "Activity Rail Mist（左活动轨与底栏冷灰）",
+        "canonical": "oklch(96.9% 0.0051 247.9)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0023 247.9)",
+          "oklch(27.0% 0.0040 247.9)",
+          "oklch(39.0% 0.0051 247.9)",
+          "oklch(51.0% 0.0051 247.9)",
+          "oklch(63.0% 0.0051 247.9)",
+          "oklch(75.0% 0.0051 247.9)",
+          "oklch(86.0% 0.0029 247.9)",
+          "oklch(95.0% 0.0010 247.9)"
+        ]
+      },
+      "bg-inspector": {
+        "role": "neutral",
+        "displayName": "Inspector Frost（右规格检视栏浅雾底）",
+        "canonical": "oklch(98.1% 0.0034 247.9)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0016 247.9)",
+          "oklch(27.0% 0.0026 247.9)",
+          "oklch(39.0% 0.0034 247.9)",
+          "oklch(51.0% 0.0034 247.9)",
+          "oklch(63.0% 0.0034 247.9)",
+          "oklch(75.0% 0.0034 247.9)",
+          "oklch(86.0% 0.0019 247.9)",
+          "oklch(95.0% 0.0007 247.9)"
+        ]
+      },
       "bg-surface": {
         "role": "neutral",
-        "displayName": "Porcelain Surface（瓷白面板与铭牌底）",
+        "displayName": "Porcelain Surface（瓷白主体与浮层底）",
         "canonical": "oklch(100.0% 0.0000 0.0)",
         "tonalRamp": [
           "oklch(16.0% 0.0000 0.0)",
@@ -426,8 +651,8 @@
       },
       "bg-subtle": {
         "role": "neutral",
-        "displayName": "Subtle Mist（雾灰次级底）",
-        "canonical": "oklch(97.5% 0.0051 247.9)",
+        "displayName": "Toolbar Subtle（工具栏与列头次级底）",
+        "canonical": "oklch(97.2% 0.0051 247.9)",
         "tonalRamp": [
           "oklch(16.0% 0.0023 247.9)",
           "oklch(27.0% 0.0040 247.9)",
@@ -442,61 +667,61 @@
       "bg-hover": {
         "role": "neutral",
         "displayName": "Cool Hover（悬停微冷灰）",
-        "canonical": "oklch(94.8% 0.0109 234.8)",
+        "canonical": "oklch(95.1% 0.0092 232.4)",
         "tonalRamp": [
-          "oklch(16.0% 0.0050 234.8)",
-          "oklch(27.0% 0.0084 234.8)",
-          "oklch(39.0% 0.0109 234.8)",
-          "oklch(51.0% 0.0109 234.8)",
-          "oklch(63.0% 0.0109 234.8)",
-          "oklch(75.0% 0.0109 234.8)",
-          "oklch(86.0% 0.0061 234.8)",
-          "oklch(95.0% 0.0022 234.8)"
+          "oklch(16.0% 0.0042 232.4)",
+          "oklch(27.0% 0.0071 232.4)",
+          "oklch(39.0% 0.0092 232.4)",
+          "oklch(51.0% 0.0092 232.4)",
+          "oklch(63.0% 0.0092 232.4)",
+          "oklch(75.0% 0.0092 232.4)",
+          "oklch(86.0% 0.0052 232.4)",
+          "oklch(95.0% 0.0018 232.4)"
+        ]
+      },
+      "bg-selected": {
+        "role": "neutral",
+        "displayName": "Selected Surface（选中行与导航柔青底）",
+        "canonical": "oklch(95.3% 0.0174 210.2)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0080 210.2)",
+          "oklch(27.0% 0.0134 210.2)",
+          "oklch(39.0% 0.0174 210.2)",
+          "oklch(51.0% 0.0174 210.2)",
+          "oklch(63.0% 0.0174 210.2)",
+          "oklch(75.0% 0.0174 210.2)",
+          "oklch(86.0% 0.0097 210.2)",
+          "oklch(95.0% 0.0035 210.2)"
         ]
       },
       "border": {
         "role": "neutral",
         "displayName": "Technical Hairline（1px 常规分割线）",
-        "canonical": "oklch(89.2% 0.0172 242.4)",
+        "canonical": "oklch(89.8% 0.0154 241.8)",
         "tonalRamp": [
-          "oklch(16.0% 0.0078 242.4)",
-          "oklch(27.0% 0.0132 242.4)",
-          "oklch(39.0% 0.0172 242.4)",
-          "oklch(51.0% 0.0172 242.4)",
-          "oklch(63.0% 0.0172 242.4)",
-          "oklch(75.0% 0.0172 242.4)",
-          "oklch(86.0% 0.0096 242.4)",
-          "oklch(95.0% 0.0034 242.4)"
+          "oklch(16.0% 0.0070 241.8)",
+          "oklch(27.0% 0.0119 241.8)",
+          "oklch(39.0% 0.0154 241.8)",
+          "oklch(51.0% 0.0154 241.8)",
+          "oklch(63.0% 0.0154 241.8)",
+          "oklch(75.0% 0.0154 241.8)",
+          "oklch(86.0% 0.0086 241.8)",
+          "oklch(95.0% 0.0031 241.8)"
         ]
       },
       "border-strong": {
         "role": "neutral",
         "displayName": "Structural Rule（1px 加强边界线）",
-        "canonical": "oklch(75.4% 0.0302 241.7)",
+        "canonical": "oklch(80.9% 0.0237 242.0)",
         "tonalRamp": [
-          "oklch(16.0% 0.0138 241.7)",
-          "oklch(27.0% 0.0233 241.7)",
-          "oklch(39.0% 0.0302 241.7)",
-          "oklch(51.0% 0.0302 241.7)",
-          "oklch(63.0% 0.0302 241.7)",
-          "oklch(75.0% 0.0302 241.7)",
-          "oklch(86.0% 0.0169 241.7)",
-          "oklch(95.0% 0.0060 241.7)"
-        ]
-      },
-      "plate-border": {
-        "role": "neutral",
-        "displayName": "Nameplate Rule（铭牌描边线）",
-        "canonical": "oklch(82.4% 0.0243 240.2)",
-        "tonalRamp": [
-          "oklch(16.0% 0.0111 240.2)",
-          "oklch(27.0% 0.0188 240.2)",
-          "oklch(39.0% 0.0243 240.2)",
-          "oklch(51.0% 0.0243 240.2)",
-          "oklch(63.0% 0.0243 240.2)",
-          "oklch(75.0% 0.0243 240.2)",
-          "oklch(86.0% 0.0136 240.2)",
-          "oklch(95.0% 0.0049 240.2)"
+          "oklch(16.0% 0.0108 242.0)",
+          "oklch(27.0% 0.0182 242.0)",
+          "oklch(39.0% 0.0237 242.0)",
+          "oklch(51.0% 0.0237 242.0)",
+          "oklch(63.0% 0.0237 242.0)",
+          "oklch(75.0% 0.0237 242.0)",
+          "oklch(86.0% 0.0132 242.0)",
+          "oklch(95.0% 0.0047 242.0)"
         ]
       },
       "text-primary": {
@@ -517,24 +742,39 @@
       "text-secondary": {
         "role": "neutral",
         "displayName": "Slate Spec Ink（次级说明石板灰）",
-        "canonical": "oklch(44.5% 0.0379 247.3)",
+        "canonical": "oklch(46.3% 0.0376 247.2)",
         "tonalRamp": [
-          "oklch(16.0% 0.0173 247.3)",
-          "oklch(27.0% 0.0292 247.3)",
-          "oklch(39.0% 0.0379 247.3)",
-          "oklch(51.0% 0.0379 247.3)",
-          "oklch(63.0% 0.0379 247.3)",
-          "oklch(75.0% 0.0379 247.3)",
-          "oklch(86.0% 0.0212 247.3)",
-          "oklch(95.0% 0.0076 247.3)"
+          "oklch(16.0% 0.0172 247.2)",
+          "oklch(27.0% 0.0290 247.2)",
+          "oklch(39.0% 0.0376 247.2)",
+          "oklch(51.0% 0.0376 247.2)",
+          "oklch(63.0% 0.0376 247.2)",
+          "oklch(75.0% 0.0376 247.2)",
+          "oklch(86.0% 0.0210 247.2)",
+          "oklch(95.0% 0.0075 247.2)"
+        ]
+      },
+      "text-muted": {
+        "role": "neutral",
+        "displayName": "Muted Technical Ink（弱化标注与表头灰）",
+        "canonical": "oklch(54.9% 0.0368 245.7)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0168 245.7)",
+          "oklch(27.0% 0.0284 245.7)",
+          "oklch(39.0% 0.0368 245.7)",
+          "oklch(51.0% 0.0368 245.7)",
+          "oklch(63.0% 0.0368 245.7)",
+          "oklch(75.0% 0.0368 245.7)",
+          "oklch(86.0% 0.0206 245.7)",
+          "oklch(95.0% 0.0074 245.7)"
         ]
       },
       "dark-chrome-bar-bg": {
         "role": "primary",
-        "displayName": "Dark Petroleum Chrome（暗色石油青顶栏）",
+        "displayName": "Dark Petroleum Chrome（暗色石油青标题栏）",
         "canonical": "oklch(25.0% 0.0384 228.2)",
         "tonalRamp": [
-          "oklch(16.0% 0.0176 228.2)",
+          "oklch(16.0% 0.0175 228.2)",
           "oklch(27.0% 0.0296 228.2)",
           "oklch(39.0% 0.0384 228.2)",
           "oklch(51.0% 0.0384 228.2)",
@@ -546,22 +786,22 @@
       },
       "dark-chrome-bar-border": {
         "role": "primary",
-        "displayName": "Dark Petroleum Edge（暗色顶栏底边）",
-        "canonical": "oklch(34.7% 0.0523 227.6)",
+        "displayName": "Dark Petroleum Edge（暗色标题栏底边）",
+        "canonical": "oklch(32.9% 0.0471 227.1)",
         "tonalRamp": [
-          "oklch(16.0% 0.0239 227.6)",
-          "oklch(27.0% 0.0404 227.6)",
-          "oklch(39.0% 0.0523 227.6)",
-          "oklch(51.0% 0.0523 227.6)",
-          "oklch(63.0% 0.0523 227.6)",
-          "oklch(75.0% 0.0523 227.6)",
-          "oklch(86.0% 0.0293 227.6)",
-          "oklch(95.0% 0.0105 227.6)"
+          "oklch(16.0% 0.0215 227.1)",
+          "oklch(27.0% 0.0363 227.1)",
+          "oklch(39.0% 0.0471 227.1)",
+          "oklch(51.0% 0.0471 227.1)",
+          "oklch(63.0% 0.0471 227.1)",
+          "oklch(75.0% 0.0471 227.1)",
+          "oklch(86.0% 0.0264 227.1)",
+          "oklch(95.0% 0.0094 227.1)"
         ]
       },
       "dark-chrome-bar-text": {
         "role": "primary",
-        "displayName": "Dark Chrome Text（暗色顶栏前景）",
+        "displayName": "Dark Chrome Text（暗色标题栏前景）",
         "canonical": "oklch(95.9% 0.0110 226.0)",
         "tonalRamp": [
           "oklch(16.0% 0.0050 226.0)",
@@ -576,97 +816,52 @@
       },
       "dark-chrome-bar-muted": {
         "role": "primary",
-        "displayName": "Dark Chrome Mist（暗色顶栏次级字）",
-        "canonical": "oklch(78.5% 0.0437 221.2)",
+        "displayName": "Dark Chrome Mist（暗色标题栏次级字）",
+        "canonical": "oklch(77.3% 0.0429 221.8)",
         "tonalRamp": [
-          "oklch(16.0% 0.0200 221.2)",
-          "oklch(27.0% 0.0337 221.2)",
-          "oklch(39.0% 0.0437 221.2)",
-          "oklch(51.0% 0.0437 221.2)",
-          "oklch(63.0% 0.0437 221.2)",
-          "oklch(75.0% 0.0437 221.2)",
-          "oklch(86.0% 0.0245 221.2)",
-          "oklch(95.0% 0.0087 221.2)"
+          "oklch(16.0% 0.0196 221.8)",
+          "oklch(27.0% 0.0331 221.8)",
+          "oklch(39.0% 0.0429 221.8)",
+          "oklch(51.0% 0.0429 221.8)",
+          "oklch(63.0% 0.0429 221.8)",
+          "oklch(75.0% 0.0429 221.8)",
+          "oklch(86.0% 0.0240 221.8)",
+          "oklch(95.0% 0.0086 221.8)"
         ]
       },
-      "dark-plate-bg": {
-        "role": "neutral",
-        "displayName": "Anodized Slate Plate（暗色阳极氧化铭牌底）",
-        "canonical": "oklch(32.5% 0.0434 239.7)",
-        "tonalRamp": [
-          "oklch(16.0% 0.0198 239.7)",
-          "oklch(27.0% 0.0335 239.7)",
-          "oklch(39.0% 0.0434 239.7)",
-          "oklch(51.0% 0.0434 239.7)",
-          "oklch(63.0% 0.0434 239.7)",
-          "oklch(75.0% 0.0434 239.7)",
-          "oklch(86.0% 0.0243 239.7)",
-          "oklch(95.0% 0.0087 239.7)"
-        ]
-      },
-      "dark-plate-border": {
-        "role": "neutral",
-        "displayName": "Anodized Plate Rule（暗色铭牌描边）",
-        "canonical": "oklch(58.2% 0.0638 236.3)",
-        "tonalRamp": [
-          "oklch(16.0% 0.0292 236.3)",
-          "oklch(27.0% 0.0492 236.3)",
-          "oklch(39.0% 0.0638 236.3)",
-          "oklch(51.0% 0.0638 236.3)",
-          "oklch(63.0% 0.0638 236.3)",
-          "oklch(75.0% 0.0638 236.3)",
-          "oklch(86.0% 0.0357 236.3)",
-          "oklch(95.0% 0.0128 236.3)"
-        ]
-      },
-      "dark-plate-text": {
-        "role": "neutral",
-        "displayName": "Anodized Plate Ink（暗色铭牌主字）",
-        "canonical": "oklch(97.8% 0.0075 228.9)",
-        "tonalRamp": [
-          "oklch(16.0% 0.0034 228.9)",
-          "oklch(27.0% 0.0058 228.9)",
-          "oklch(39.0% 0.0075 228.9)",
-          "oklch(51.0% 0.0075 228.9)",
-          "oklch(63.0% 0.0075 228.9)",
-          "oklch(75.0% 0.0075 228.9)",
-          "oklch(86.0% 0.0042 228.9)",
-          "oklch(95.0% 0.0015 228.9)"
-        ]
-      },
-      "dark-plate-spec": {
-        "role": "neutral",
-        "displayName": "Anodized Plate Spec（暗色铭牌规格字）",
-        "canonical": "oklch(85.2% 0.0365 233.9)",
-        "tonalRamp": [
-          "oklch(16.0% 0.0167 233.9)",
-          "oklch(27.0% 0.0282 233.9)",
-          "oklch(39.0% 0.0365 233.9)",
-          "oklch(51.0% 0.0365 233.9)",
-          "oklch(63.0% 0.0365 233.9)",
-          "oklch(75.0% 0.0365 233.9)",
-          "oklch(86.0% 0.0205 233.9)",
-          "oklch(95.0% 0.0073 233.9)"
-        ]
-      },
-      "dark-plate-code": {
+      "dark-chrome-code-bg": {
         "role": "primary",
-        "displayName": "Anodized Plate Code（暗色铭牌亮青编号）",
-        "canonical": "oklch(86.0% 0.0967 208.0)",
+        "displayName": "Dark Chrome Code Fill（暗色标题栏编号底）",
+        "canonical": "oklch(34.2% 0.0474 229.2)",
         "tonalRamp": [
-          "oklch(16.0% 0.0442 208.0)",
-          "oklch(27.0% 0.0746 208.0)",
-          "oklch(39.0% 0.0967 208.0)",
-          "oklch(51.0% 0.0967 208.0)",
-          "oklch(63.0% 0.0967 208.0)",
-          "oklch(75.0% 0.0967 208.0)",
-          "oklch(86.0% 0.0542 208.0)",
-          "oklch(95.0% 0.0193 208.0)"
+          "oklch(16.0% 0.0217 229.2)",
+          "oklch(27.0% 0.0365 229.2)",
+          "oklch(39.0% 0.0474 229.2)",
+          "oklch(51.0% 0.0474 229.2)",
+          "oklch(63.0% 0.0474 229.2)",
+          "oklch(75.0% 0.0474 229.2)",
+          "oklch(86.0% 0.0265 229.2)",
+          "oklch(95.0% 0.0095 229.2)"
+        ]
+      },
+      "dark-chrome-code-text": {
+        "role": "primary",
+        "displayName": "Dark Chrome Code Ink（暗色标题栏编号亮青）",
+        "canonical": "oklch(86.8% 0.0868 208.6)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0397 208.6)",
+          "oklch(27.0% 0.0669 208.6)",
+          "oklch(39.0% 0.0868 208.6)",
+          "oklch(51.0% 0.0868 208.6)",
+          "oklch(63.0% 0.0868 208.6)",
+          "oklch(75.0% 0.0868 208.6)",
+          "oklch(86.0% 0.0486 208.6)",
+          "oklch(95.0% 0.0174 208.6)"
         ]
       },
       "dark-bg-canvas": {
         "role": "neutral",
-        "displayName": "Dark Lab Ground（暗色实训底板）",
+        "displayName": "Dark Lab Ground（暗色实训画布底）",
         "canonical": "oklch(19.2% 0.0203 248.9)",
         "tonalRamp": [
           "oklch(16.0% 0.0093 248.9)",
@@ -679,9 +874,39 @@
           "oklch(95.0% 0.0041 248.9)"
         ]
       },
+      "dark-bg-rail": {
+        "role": "neutral",
+        "displayName": "Dark Activity Rail（暗色左轨与底栏底）",
+        "canonical": "oklch(20.9% 0.0224 248.9)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0102 248.9)",
+          "oklch(27.0% 0.0172 248.9)",
+          "oklch(39.0% 0.0224 248.9)",
+          "oklch(51.0% 0.0224 248.9)",
+          "oklch(63.0% 0.0224 248.9)",
+          "oklch(75.0% 0.0224 248.9)",
+          "oklch(86.0% 0.0125 248.9)",
+          "oklch(95.0% 0.0045 248.9)"
+        ]
+      },
+      "dark-bg-inspector": {
+        "role": "neutral",
+        "displayName": "Dark Inspector Pane（暗色右检视栏底）",
+        "canonical": "oklch(20.9% 0.0224 248.9)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0102 248.9)",
+          "oklch(27.0% 0.0172 248.9)",
+          "oklch(39.0% 0.0224 248.9)",
+          "oklch(51.0% 0.0224 248.9)",
+          "oklch(63.0% 0.0224 248.9)",
+          "oklch(75.0% 0.0224 248.9)",
+          "oklch(86.0% 0.0125 248.9)",
+          "oklch(95.0% 0.0045 248.9)"
+        ]
+      },
       "dark-bg-surface": {
         "role": "neutral",
-        "displayName": "Dark Lab Surface（暗色面板底）",
+        "displayName": "Dark Lab Surface（暗色主体与浮层底）",
         "canonical": "oklch(23.0% 0.0251 246.6)",
         "tonalRamp": [
           "oklch(16.0% 0.0115 246.6)",
@@ -696,32 +921,47 @@
       },
       "dark-bg-subtle": {
         "role": "neutral",
-        "displayName": "Dark Lab Subtle（暗色次级底）",
-        "canonical": "oklch(26.3% 0.0304 249.0)",
+        "displayName": "Dark Lab Subtle（暗色工具栏与次级底）",
+        "canonical": "oklch(25.8% 0.0290 247.0)",
         "tonalRamp": [
-          "oklch(16.0% 0.0139 249.0)",
-          "oklch(27.0% 0.0235 249.0)",
-          "oklch(39.0% 0.0304 249.0)",
-          "oklch(51.0% 0.0304 249.0)",
-          "oklch(63.0% 0.0304 249.0)",
-          "oklch(75.0% 0.0304 249.0)",
-          "oklch(86.0% 0.0170 249.0)",
-          "oklch(95.0% 0.0061 249.0)"
+          "oklch(16.0% 0.0133 247.0)",
+          "oklch(27.0% 0.0224 247.0)",
+          "oklch(39.0% 0.0290 247.0)",
+          "oklch(51.0% 0.0290 247.0)",
+          "oklch(63.0% 0.0290 247.0)",
+          "oklch(75.0% 0.0290 247.0)",
+          "oklch(86.0% 0.0162 247.0)",
+          "oklch(95.0% 0.0058 247.0)"
         ]
       },
       "dark-bg-hover": {
         "role": "neutral",
         "displayName": "Dark Lab Hover（暗色悬停底）",
-        "canonical": "oklch(31.0% 0.0366 247.6)",
+        "canonical": "oklch(29.4% 0.0348 247.5)",
         "tonalRamp": [
-          "oklch(16.0% 0.0167 247.6)",
-          "oklch(27.0% 0.0283 247.6)",
-          "oklch(39.0% 0.0366 247.6)",
-          "oklch(51.0% 0.0366 247.6)",
-          "oklch(63.0% 0.0366 247.6)",
-          "oklch(75.0% 0.0366 247.6)",
-          "oklch(86.0% 0.0205 247.6)",
-          "oklch(95.0% 0.0073 247.6)"
+          "oklch(16.0% 0.0159 247.5)",
+          "oklch(27.0% 0.0269 247.5)",
+          "oklch(39.0% 0.0348 247.5)",
+          "oklch(51.0% 0.0348 247.5)",
+          "oklch(63.0% 0.0348 247.5)",
+          "oklch(75.0% 0.0348 247.5)",
+          "oklch(86.0% 0.0195 247.5)",
+          "oklch(95.0% 0.0070 247.5)"
+        ]
+      },
+      "dark-bg-selected": {
+        "role": "neutral",
+        "displayName": "Dark Selected Surface（暗色选中行青底）",
+        "canonical": "oklch(31.0% 0.0454 226.3)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0208 226.3)",
+          "oklch(27.0% 0.0350 226.3)",
+          "oklch(39.0% 0.0454 226.3)",
+          "oklch(51.0% 0.0454 226.3)",
+          "oklch(63.0% 0.0454 226.3)",
+          "oklch(75.0% 0.0454 226.3)",
+          "oklch(86.0% 0.0254 226.3)",
+          "oklch(95.0% 0.0091 226.3)"
         ]
       },
       "dark-stage-bg": {
@@ -742,31 +982,31 @@
       "dark-border": {
         "role": "neutral",
         "displayName": "Dark Hairline（暗色 1px 常规线）",
-        "canonical": "oklch(33.3% 0.0404 247.8)",
+        "canonical": "oklch(32.1% 0.0385 247.7)",
         "tonalRamp": [
-          "oklch(16.0% 0.0184 247.8)",
-          "oklch(27.0% 0.0311 247.8)",
-          "oklch(39.0% 0.0404 247.8)",
-          "oklch(51.0% 0.0404 247.8)",
-          "oklch(63.0% 0.0404 247.8)",
-          "oklch(75.0% 0.0404 247.8)",
-          "oklch(86.0% 0.0226 247.8)",
-          "oklch(95.0% 0.0081 247.8)"
+          "oklch(16.0% 0.0176 247.7)",
+          "oklch(27.0% 0.0297 247.7)",
+          "oklch(39.0% 0.0385 247.7)",
+          "oklch(51.0% 0.0385 247.7)",
+          "oklch(63.0% 0.0385 247.7)",
+          "oklch(75.0% 0.0385 247.7)",
+          "oklch(86.0% 0.0216 247.7)",
+          "oklch(95.0% 0.0077 247.7)"
         ]
       },
       "dark-border-strong": {
         "role": "neutral",
         "displayName": "Dark Structural Rule（暗色 1px 加强线）",
-        "canonical": "oklch(44.3% 0.0507 247.0)",
+        "canonical": "oklch(41.8% 0.0486 248.0)",
         "tonalRamp": [
-          "oklch(16.0% 0.0232 247.0)",
-          "oklch(27.0% 0.0391 247.0)",
-          "oklch(39.0% 0.0507 247.0)",
-          "oklch(51.0% 0.0507 247.0)",
-          "oklch(63.0% 0.0507 247.0)",
-          "oklch(75.0% 0.0507 247.0)",
-          "oklch(86.0% 0.0284 247.0)",
-          "oklch(95.0% 0.0101 247.0)"
+          "oklch(16.0% 0.0222 248.0)",
+          "oklch(27.0% 0.0375 248.0)",
+          "oklch(39.0% 0.0486 248.0)",
+          "oklch(51.0% 0.0486 248.0)",
+          "oklch(63.0% 0.0486 248.0)",
+          "oklch(75.0% 0.0486 248.0)",
+          "oklch(86.0% 0.0272 248.0)",
+          "oklch(95.0% 0.0097 248.0)"
         ]
       },
       "dark-text-primary": {
@@ -799,12 +1039,27 @@
           "oklch(95.0% 0.0073 244.3)"
         ]
       },
+      "dark-text-muted": {
+        "role": "neutral",
+        "displayName": "Dark Lab Muted Ink（暗色弱化标注）",
+        "canonical": "oklch(65.8% 0.0423 243.8)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0193 243.8)",
+          "oklch(27.0% 0.0326 243.8)",
+          "oklch(39.0% 0.0423 243.8)",
+          "oklch(51.0% 0.0423 243.8)",
+          "oklch(63.0% 0.0423 243.8)",
+          "oklch(75.0% 0.0423 243.8)",
+          "oklch(86.0% 0.0237 243.8)",
+          "oklch(95.0% 0.0085 243.8)"
+        ]
+      },
       "dark-accent": {
         "role": "primary",
         "displayName": "Dark Technical Teal（暗色技术青强调）",
         "canonical": "oklch(54.6% 0.0935 213.4)",
         "tonalRamp": [
-          "oklch(16.0% 0.0428 213.4)",
+          "oklch(16.0% 0.0427 213.4)",
           "oklch(27.0% 0.0721 213.4)",
           "oklch(39.0% 0.0935 213.4)",
           "oklch(51.0% 0.0935 213.4)",
@@ -832,31 +1087,31 @@
       "dark-accent-soft": {
         "role": "primary",
         "displayName": "Dark Teal Soft（暗色柔选底）",
-        "canonical": "oklch(30.9% 0.0473 224.8)",
+        "canonical": "oklch(30.9% 0.0467 225.3)",
         "tonalRamp": [
-          "oklch(16.0% 0.0216 224.8)",
-          "oklch(27.0% 0.0365 224.8)",
-          "oklch(39.0% 0.0473 224.8)",
-          "oklch(51.0% 0.0473 224.8)",
-          "oklch(63.0% 0.0473 224.8)",
-          "oklch(75.0% 0.0473 224.8)",
-          "oklch(86.0% 0.0265 224.8)",
-          "oklch(95.0% 0.0095 224.8)"
+          "oklch(16.0% 0.0213 225.3)",
+          "oklch(27.0% 0.0360 225.3)",
+          "oklch(39.0% 0.0467 225.3)",
+          "oklch(51.0% 0.0467 225.3)",
+          "oklch(63.0% 0.0467 225.3)",
+          "oklch(75.0% 0.0467 225.3)",
+          "oklch(86.0% 0.0262 225.3)",
+          "oklch(95.0% 0.0093 225.3)"
         ]
       },
       "dark-accent-fg": {
         "role": "primary",
         "displayName": "Dark Teal Foreground（暗色亮青前景色）",
-        "canonical": "oklch(80.3% 0.1083 208.1)",
+        "canonical": "oklch(81.4% 0.1037 208.7)",
         "tonalRamp": [
-          "oklch(16.0% 0.0495 208.1)",
-          "oklch(27.0% 0.0836 208.1)",
-          "oklch(39.0% 0.1083 208.1)",
-          "oklch(51.0% 0.1083 208.1)",
-          "oklch(63.0% 0.1083 208.1)",
-          "oklch(75.0% 0.1083 208.1)",
-          "oklch(86.0% 0.0607 208.1)",
-          "oklch(95.0% 0.0217 208.1)"
+          "oklch(16.0% 0.0474 208.7)",
+          "oklch(27.0% 0.0800 208.7)",
+          "oklch(39.0% 0.1037 208.7)",
+          "oklch(51.0% 0.1037 208.7)",
+          "oklch(63.0% 0.1037 208.7)",
+          "oklch(75.0% 0.1037 208.7)",
+          "oklch(86.0% 0.0581 208.7)",
+          "oklch(95.0% 0.0207 208.7)"
         ]
       },
       "dark-signal-ok": {
@@ -864,8 +1119,8 @@
         "displayName": "Dark Synced Emerald（暗色同步绿）",
         "canonical": "oklch(72.3% 0.1920 149.6)",
         "tonalRamp": [
-          "oklch(16.0% 0.0878 149.6)",
-          "oklch(27.0% 0.1481 149.6)",
+          "oklch(16.0% 0.0877 149.6)",
+          "oklch(27.0% 0.1480 149.6)",
           "oklch(39.0% 0.1920 149.6)",
           "oklch(51.0% 0.1920 149.6)",
           "oklch(63.0% 0.1920 149.6)",
@@ -910,7 +1165,7 @@
         "canonical": "oklch(44.8% 0.1083 151.3)",
         "tonalRamp": [
           "oklch(16.0% 0.0495 151.3)",
-          "oklch(27.0% 0.0836 151.3)",
+          "oklch(27.0% 0.0835 151.3)",
           "oklch(39.0% 0.1083 151.3)",
           "oklch(51.0% 0.1083 151.3)",
           "oklch(63.0% 0.1083 151.3)",
@@ -924,7 +1179,7 @@
         "displayName": "Dark Focus Amber（暗色聚焦琥珀）",
         "canonical": "oklch(76.9% 0.1647 70.1)",
         "tonalRamp": [
-          "oklch(16.0% 0.0753 70.1)",
+          "oklch(16.0% 0.0752 70.1)",
           "oklch(27.0% 0.1270 70.1)",
           "oklch(39.0% 0.1647 70.1)",
           "oklch(51.0% 0.1647 70.1)",
@@ -1030,13 +1285,133 @@
         "canonical": "oklch(50.5% 0.1905 27.5)",
         "tonalRamp": [
           "oklch(16.0% 0.0871 27.5)",
-          "oklch(27.0% 0.1470 27.5)",
+          "oklch(27.0% 0.1469 27.5)",
           "oklch(39.0% 0.1905 27.5)",
           "oklch(51.0% 0.1905 27.5)",
           "oklch(63.0% 0.1905 27.5)",
           "oklch(75.0% 0.1905 27.5)",
           "oklch(86.0% 0.1067 27.5)",
           "oklch(95.0% 0.0381 27.5)"
+        ]
+      },
+      "dark-bp-bg": {
+        "role": "secondary",
+        "displayName": "Dark Blueprint Canvas（暗色原理蓝图底）",
+        "canonical": "oklch(19.6% 0.0227 249.0)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0104 249.0)",
+          "oklch(27.0% 0.0175 249.0)",
+          "oklch(39.0% 0.0227 249.0)",
+          "oklch(51.0% 0.0227 249.0)",
+          "oklch(63.0% 0.0227 249.0)",
+          "oklch(75.0% 0.0227 249.0)",
+          "oklch(86.0% 0.0127 249.0)",
+          "oklch(95.0% 0.0045 249.0)"
+        ]
+      },
+      "dark-bp-grid": {
+        "role": "secondary",
+        "displayName": "Dark Blueprint Grid（暗色制图网格）",
+        "canonical": "oklch(27.4% 0.0339 245.9)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0155 245.9)",
+          "oklch(27.0% 0.0261 245.9)",
+          "oklch(39.0% 0.0339 245.9)",
+          "oklch(51.0% 0.0339 245.9)",
+          "oklch(63.0% 0.0339 245.9)",
+          "oklch(75.0% 0.0339 245.9)",
+          "oklch(86.0% 0.0190 245.9)",
+          "oklch(95.0% 0.0068 245.9)"
+        ]
+      },
+      "dark-bp-ink": {
+        "role": "secondary",
+        "displayName": "Dark Blueprint Ink（暗色原理图主墨线）",
+        "canonical": "oklch(89.8% 0.0255 240.7)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0117 240.7)",
+          "oklch(27.0% 0.0197 240.7)",
+          "oklch(39.0% 0.0255 240.7)",
+          "oklch(51.0% 0.0255 240.7)",
+          "oklch(63.0% 0.0255 240.7)",
+          "oklch(75.0% 0.0255 240.7)",
+          "oklch(86.0% 0.0143 240.7)",
+          "oklch(95.0% 0.0051 240.7)"
+        ]
+      },
+      "dark-bp-node": {
+        "role": "secondary",
+        "displayName": "Dark Blueprint Node（暗色原理图器件块底）",
+        "canonical": "oklch(25.0% 0.0315 247.4)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0144 247.4)",
+          "oklch(27.0% 0.0243 247.4)",
+          "oklch(39.0% 0.0315 247.4)",
+          "oklch(51.0% 0.0315 247.4)",
+          "oklch(63.0% 0.0315 247.4)",
+          "oklch(75.0% 0.0315 247.4)",
+          "oklch(86.0% 0.0176 247.4)",
+          "oklch(95.0% 0.0063 247.4)"
+        ]
+      },
+      "dark-bp-coil": {
+        "role": "secondary",
+        "displayName": "Dark Blueprint Coil（暗色线圈/PLC核底）",
+        "canonical": "oklch(30.7% 0.0470 227.7)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0215 227.7)",
+          "oklch(27.0% 0.0362 227.7)",
+          "oklch(39.0% 0.0470 227.7)",
+          "oklch(51.0% 0.0470 227.7)",
+          "oklch(63.0% 0.0470 227.7)",
+          "oklch(75.0% 0.0470 227.7)",
+          "oklch(86.0% 0.0263 227.7)",
+          "oklch(95.0% 0.0094 227.7)"
+        ]
+      },
+      "dark-bp-accent": {
+        "role": "secondary",
+        "displayName": "Dark Blueprint Accent（暗色控制回路亮青）",
+        "canonical": "oklch(76.1% 0.1071 209.2)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0489 209.2)",
+          "oklch(27.0% 0.0825 209.2)",
+          "oklch(39.0% 0.1071 209.2)",
+          "oklch(51.0% 0.1071 209.2)",
+          "oklch(63.0% 0.1071 209.2)",
+          "oklch(75.0% 0.1071 209.2)",
+          "oklch(86.0% 0.0599 209.2)",
+          "oklch(95.0% 0.0214 209.2)"
+        ]
+      },
+      "dark-bp-warn": {
+        "role": "secondary",
+        "displayName": "Dark Blueprint Warn（暗色制动/基座琥珀）",
+        "canonical": "oklch(76.9% 0.1647 70.1)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0752 70.1)",
+          "oklch(27.0% 0.1270 70.1)",
+          "oklch(39.0% 0.1647 70.1)",
+          "oklch(51.0% 0.1647 70.1)",
+          "oklch(63.0% 0.1647 70.1)",
+          "oklch(75.0% 0.1647 70.1)",
+          "oklch(86.0% 0.0922 70.1)",
+          "oklch(95.0% 0.0329 70.1)"
+        ]
+      },
+      "dark-bp-divider": {
+        "role": "secondary",
+        "displayName": "Dark Blueprint Divider（暗色主控虚线）",
+        "canonical": "oklch(40.7% 0.0455 246.7)",
+        "tonalRamp": [
+          "oklch(16.0% 0.0208 246.7)",
+          "oklch(27.0% 0.0351 246.7)",
+          "oklch(39.0% 0.0455 246.7)",
+          "oklch(51.0% 0.0455 246.7)",
+          "oklch(63.0% 0.0455 246.7)",
+          "oklch(75.0% 0.0455 246.7)",
+          "oklch(86.0% 0.0255 246.7)",
+          "oklch(95.0% 0.0091 246.7)"
         ]
       },
       "dark-meter-lcd-bg": {
@@ -1056,7 +1431,7 @@
       },
       "dark-meter-lcd-muted": {
         "role": "secondary",
-        "displayName": "Dark Instrument LCD Sub（暗色万用表量程说明）",
+        "displayName": "Dark Instrument LCD Sub（暗色万用表量程副标）",
         "canonical": "oklch(80.7% 0.0884 178.1)",
         "tonalRamp": [
           "oklch(16.0% 0.0404 178.1)",
@@ -1071,91 +1446,99 @@
       }
     },
     "typographyMeta": {
-      "display": {
-        "displayName": "Display（铭牌主标题）",
-        "purpose": "大厅顶栏螺栓铭牌平台主标题（Roboto Condensed 700, 17px）。"
-      },
-      "headline": {
-        "displayName": "Headline（目录区块标题）",
-        "purpose": "启动大厅实训目录数据表区标题（Roboto Condensed 700, 15px）。"
-      },
-      "title": {
-        "displayName": "Title（浮层抽屉标题）",
-        "purpose": "三维工作台右侧按需浮动抽屉头部标题（Roboto Condensed 700, 13px）。"
-      },
-      "body": {
-        "displayName": "Body（基准界面正文）",
-        "purpose": "全局正文、左侧课程导航与表格实训项目名称（Roboto / Microsoft YaHei UI 400, 13px）。"
-      },
-      "label": {
-        "displayName": "Label（工业控件与表头标签）",
-        "purpose": "按钮、输入框、表头、键值清单、工具坞按钮与状态横幅（12px）。"
-      },
-      "caption": {
-        "displayName": "Caption（微型规格徽标）",
-        "purpose": "导航计数牌、规格胶囊、铭牌规格尾标与国标相色图例文字（11px）。"
-      },
-      "mono": {
-        "displayName": "Mono（等宽技术代码与读数）",
-        "purpose": "专用于实训编号、端子代号、I/O 地址、三维坐标、录屏时钟与运行参数（Hack, tabular-nums）。"
-      },
       "meter-lcd": {
         "displayName": "Meter LCD（数字万用表主读数）",
-        "purpose": "数字万用表液晶显示屏主数值读数区（Hack 700, 23px, tabular-nums）。"
+        "purpose": "数字万用表液晶屏主数值读数区（Hack 700, 22px, tabular-nums）。"
+      },
+      "headline": {
+        "displayName": "Headline（门户中栏与右检标题）",
+        "purpose": "启动大厅中栏课程目录标题与右侧规格检查器项目主标题（Arimo 700, 16px）。"
+      },
+      "title": {
+        "displayName": "Title（原生标题栏平台名）",
+        "purpose": "40px 一体化桌面标题栏品牌主名称（Arimo 700, 14px）。"
+      },
+      "body": {
+        "displayName": "Body（基准界面正文与行标题）",
+        "purpose": "全局正文、标题栏工程名、目录主标题、右检项目编号与全宽主启动按钮（Arimo / Microsoft YaHei UI, 13px）。"
+      },
+      "label": {
+        "displayName": "Label（原生控件与表单标签）",
+        "purpose": "标题栏无边框按钮、左轨导航行、筛选页签、搜索框、抽屉页签、键值表、CAD 工具条与相机 HUD（Arimo 500/600, 12px）。"
+      },
+      "caption": {
+        "displayName": "Caption（分组标头与微型徽标）",
+        "purpose": "分组小标题、吸顶表头、编号芯片、目录副标、BOM 标签、24px 状态栏与焦点端子胶囊（Arimo 700/500, 11px）。"
+      },
+      "mono": {
+        "displayName": "Mono（等宽代码与遥测数值）",
+        "purpose": "专用于工程编号、端子代号、I/O 点位规模、三维坐标、录屏时钟与 COI/UPI 运行态参数（Hack, tabular-nums）。"
+      },
+      "blueprint-code": {
+        "displayName": "Blueprint Code（SVG 蓝图主器件代号）",
+        "purpose": "仅限 360×156 矢量 SVG 原理蓝图内部核心元件代号（QF1、KM1、PLC 扫描核；Hack 700, 10px）。"
+      },
+      "blueprint-label": {
+        "displayName": "Blueprint Label（SVG 蓝图标尺文字）",
+        "purpose": "仅限 SVG 原理蓝图三相母线、控制回路标注与 L0..L3 爆炸层级索引（Arimo 400, 9px）。"
+      },
+      "blueprint-micro": {
+        "displayName": "Blueprint Micro（SVG 蓝图紧凑触点微标）",
+        "purpose": "仅限 SVG 原理蓝图紧凑触点与寄存器说明（FR NC、SB1 停、UPI 1024B；Hack 400, 8.5px）。"
       }
     },
     "shadows": [
       {
         "name": "shadow-float",
-        "value": "0 12px 28px rgba(15, 61, 76, 0.14), 0 2px 6px rgba(15, 61, 76, 0.08)",
-        "purpose": "浅色投影模式下右侧 312px 浮动任务/仪表/PLC 抽屉与 3D 视口分离投影。"
+        "value": "0 10px 24px rgba(15, 61, 76, 0.13), 0 1px 4px rgba(15, 61, 76, 0.08)",
+        "purpose": "浅色投影模式下右侧 298px 单头部浮动检查面板与 3D 舞台分离投影。"
       },
       {
         "name": "shadow-dock",
-        "value": "0 8px 20px rgba(15, 61, 76, 0.12), 0 1px 4px rgba(15, 61, 76, 0.07)",
-        "purpose": "浅色投影模式下底部工具坞、相机 HUD、右侧快捷工具轨与左上状态横幅投影。"
+        "value": "0 6px 16px rgba(15, 61, 76, 0.11), 0 1px 3px rgba(15, 61, 76, 0.07)",
+        "purpose": "浅色投影模式下底部 36px CAD 工具条、32px 相机 HUD、收起态快捷轨与左上状态横幅投影。"
       },
       {
         "name": "dark-shadow-float",
-        "value": "0 14px 32px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.35)",
-        "purpose": "暗色实训模式下右侧浮动抽屉深色层级投影。"
+        "value": "0 12px 28px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.35)",
+        "purpose": "暗色实训模式下右侧 298px 浮动检查面板深色层级投影。"
       },
       {
         "name": "dark-shadow-dock",
-        "value": "0 10px 24px rgba(0, 0, 0, 0.4), 0 1px 5px rgba(0, 0, 0, 0.3)",
-        "purpose": "暗色实训模式下底部工具坞、相机 HUD、快捷工具轨与状态横幅投影。"
-      },
-      {
-        "name": "dark-plate-inset",
-        "value": "inset 0 1px 0 rgba(255, 255, 255, 0.14)",
-        "purpose": "暗色实训模式下阳极氧化铭牌顶缘 1px 金属高光（浅色模式为 none）。"
+        "value": "0 8px 20px rgba(0, 0, 0, 0.4), 0 1px 4px rgba(0, 0, 0, 0.3)",
+        "purpose": "暗色实训模式下底部 CAD 工具条、相机 HUD、快捷轨与状态横幅投影。"
       }
     ],
     "motion": [
       {
         "name": "ease-expo-out",
         "value": "cubic-bezier(0.16, 1, 0.3, 1)",
-        "purpose": "全局 UI 状态过渡与浮动抽屉进退默认指数缓出曲线（CSS --ease-expo-out）。"
+        "purpose": "全局 UI 控件状态切换与浮动检查面板进退默认指数缓出曲线（CSS --ease-expo-out）。"
       },
       {
-        "name": "duration-anchor",
-        "value": "120ms",
-        "purpose": "3D 端子列表交叉高亮行（.anchor-row-btn）背景与边框响应时长。"
+        "name": "duration-catalog-row",
+        "value": "100ms",
+        "purpose": "启动大厅中栏课程目录行（.catalog-row）悬停与选中底色响应时长。"
+      },
+      {
+        "name": "duration-rail-row",
+        "value": "110ms",
+        "purpose": "启动大厅左栏活动导航项（.rail-row）悬停与选中态过渡时长。"
       },
       {
         "name": "duration-control",
-        "value": "140ms",
-        "purpose": "按钮、导航项、抽屉标签、工具坞按钮、顶栏下拉与 PLC 状态牌过渡时长。"
+        "value": "120ms",
+        "purpose": "一体化标题栏扁平按钮（.tb-btn）与面板按钮（.btn）过渡时长。"
       },
       {
         "name": "duration-drawer-opacity",
-        "value": "200ms",
-        "purpose": "右侧浮动抽屉显隐透明度过渡时长。"
+        "value": "180ms",
+        "purpose": "右侧 298px 浮动检查面板显隐透明度过渡时长。"
       },
       {
         "name": "duration-drawer-slide",
-        "value": "240ms",
-        "purpose": "右侧浮动抽屉侧滑与工位聚焦自动退让位移时长（prefers-reduced-motion 下为 0ms）。"
+        "value": "220ms",
+        "purpose": "右侧 298px 浮动检查面板侧滑与工位聚焦自动退让位移时长（prefers-reduced-motion 下为 0ms）。"
       },
       {
         "name": "duration-camera-focus",
@@ -1174,11 +1557,15 @@
         "value": "1280px"
       },
       {
+        "name": "titlebar-sub-hide",
+        "value": "1320px"
+      },
+      {
         "name": "hud-compact",
         "value": "1340px"
       },
       {
-        "name": "header-compact",
+        "name": "pane-compact",
         "value": "1360px"
       },
       {
@@ -1189,155 +1576,170 @@
   },
   "components": [
     {
-      "name": "Primary Action Button",
+      "name": "Integrated 40px Native Titlebar",
+      "kind": "nav",
+      "refersTo": "titlebar-button",
+      "description": "40px 一体化原生桌面标题栏（含 Electron 右侧 146px Windows 系统三键安全区），采用无边框透明工具钮、项目编号芯片与平实录屏指示。",
+      "html": "<header class=\"ds-titlebar\"><div class=\"ds-tb-group\"><button type=\"button\" class=\"ds-tb-btn\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M10 3.5 5.5 8 10 12.5\"/></svg>大厅</button><span class=\"ds-tb-div\"></span><div class=\"ds-tb-proj\"><span class=\"ds-tb-code\">E-01</span><span class=\"ds-tb-pname\">三相异步电动机点动与自锁控制</span></div><span class=\"ds-tb-div\"></span><button type=\"button\" class=\"ds-tb-btn ds-tb-warn\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"2\" y=\"4.5\" width=\"9\" height=\"7\" rx=\"1\"/><path d=\"m11 7 3-1.8v5.6L11 9\"/></svg>退回漫游 (Esc)</button></div><div class=\"ds-tb-group\"><button type=\"button\" class=\"ds-tb-btn\"><span class=\"ds-dot-muted\"></span>PLC 未连接</button><span class=\"ds-tb-div\"></span><button type=\"button\" class=\"ds-tb-btn\"><span class=\"ds-rec-dot\"></span>录屏</button><span class=\"ds-rec-live\"><span class=\"ds-dot-white\"></span>REC 00:01:42</span><button type=\"button\" class=\"ds-tb-btn ds-tb-accent\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><rect x=\"4\" y=\"4\" width=\"8\" height=\"8\" rx=\"1\" fill=\"currentColor\"/></svg>停止保存</button></div></header>",
+      "css": ".ds-titlebar { height: 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; gap: 8px; background: var(--chrome-bar-bg, #0f3d4c); color: var(--chrome-bar-text, #f3f7fa); border-bottom: 1px solid var(--chrome-bar-border, #0a2b36); font-family: var(--font-sans, 'Arimo', 'Microsoft YaHei UI', sans-serif); } .ds-tb-group { display: flex; align-items: center; gap: 3px; min-width: 0; } .ds-tb-div { width: 1px; height: 16px; margin: 0 5px; background: var(--chrome-divider, rgba(255, 255, 255, 0.16)); flex-shrink: 0; } .ds-tb-proj { display: inline-flex; align-items: center; gap: 8px; padding: 0 4px; max-width: 260px; min-width: 0; } .ds-tb-code { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 2px; background: var(--chrome-code-bg, rgba(255, 255, 255, 0.16)); color: var(--chrome-code-text, #e6f7fa); font-family: var(--font-mono, 'Hack', 'Consolas', monospace); font-variant-numeric: tabular-nums; font-size: 11px; font-weight: 700; flex-shrink: 0; } .ds-tb-pname { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-tb-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 8px; border-radius: 3px; border: 1px solid transparent; background: transparent; color: var(--chrome-bar-text, #f3f7fa); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background 120ms cubic-bezier(0.16, 1, 0.3, 1), color 120ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-tb-btn:hover { background: var(--chrome-btn-hover, rgba(255, 255, 255, 0.12)); } .ds-tb-btn:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: -1px; } .ds-tb-warn { background: var(--signal-warn-bg, #fef3c7); border-color: var(--signal-warn-border, #f59e0b); color: var(--signal-warn-text, #92400e); font-weight: 600; } .ds-tb-accent { background: var(--accent, #00798c); color: #ffffff; font-weight: 600; padding: 0 10px; } .ds-tb-accent:hover { background: var(--accent-hover, #006170); } .ds-dot-muted { width: 7px; height: 7px; border-radius: 50%; background: var(--chrome-bar-muted, #b5ced8); } .ds-dot-white { width: 7px; height: 7px; border-radius: 50%; background: #ffffff; } .ds-rec-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--rec-dot, #ef4444); } .ds-rec-live { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: 3px; background: var(--signal-err, #dc2626); color: #ffffff; font-family: var(--font-mono, 'Hack', 'Consolas', monospace); font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 600; white-space: nowrap; }"
+    },
+    {
+      "name": "Primary, Launch & Surface Buttons",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "技术青主行动按钮（30px 高、3px 精密倒角），用于进入实训、新建自由装调与确认操作。",
-      "html": "<div class=\"ds-btn-row\"><button type=\"button\" class=\"ds-btn ds-btn-primary\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><path d=\"m5 3.5 7 4.5-7 4.5z\" fill=\"currentColor\" stroke=\"none\"/></svg>新建自由装调</button><button type=\"button\" class=\"ds-btn ds-btn-primary ds-btn-sm\">进入实训</button></div>",
-      "css": ".ds-btn-row { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-sans, 'Roboto', 'Microsoft YaHei UI', sans-serif); } .ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 3px; border: 1px solid var(--border-strong, #9fb2c1); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 140ms cubic-bezier(0.16, 1, 0.3, 1), color 140ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-btn-sm { height: 26px; padding: 0 8px; } .ds-btn-primary { background: var(--accent, #00798c); border-color: var(--accent, #00798c); color: var(--text-on-accent, #ffffff); font-weight: 600; } .ds-btn-primary:hover:not(:disabled) { background: var(--accent-hover, #006170); border-color: var(--accent-hover, #006170); } .ds-btn-primary:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: 2px; } .ds-btn-primary:active:not(:disabled) { background: var(--chrome-bar-bg, #0f3d4c); }"
+      "description": "工作区主按钮（30px）、右检全宽启动按钮（34px）、瓷白常规按钮与 26px 紧凑按钮，统一 3px 精密倒角。",
+      "html": "<div class=\"ds-btn-stack\"><div class=\"ds-btn-row\"><button type=\"button\" class=\"ds-btn ds-btn-primary\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><path d=\"m5 3.5 7 4.5-7 4.5z\" fill=\"currentColor\"/></svg>确认执行</button><button type=\"button\" class=\"ds-btn\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M2 4.5h4l1.5 1.5H14v6.5H2z\"/></svg>打开工程</button><button type=\"button\" class=\"ds-btn ds-btn-sm\">清空筛选</button></div><button type=\"button\" class=\"ds-btn ds-btn-primary ds-btn-launch\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><path d=\"m5 3.5 7 4.5-7 4.5z\" fill=\"currentColor\"/></svg>进入 E-01 实训工位</button></div>",
+      "css": ".ds-btn-stack { display: flex; flex-direction: column; gap: 8px; width: 320px; font-family: var(--font-sans, 'Arimo', 'Microsoft YaHei UI', sans-serif); } .ds-btn-row { display: inline-flex; align-items: center; gap: 6px; } .ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 3px; border: 1px solid var(--border-strong, #b4c3cf); background: var(--bg-surface, #ffffff); color: var(--text-primary, #14202b); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background 120ms cubic-bezier(0.16, 1, 0.3, 1), border-color 120ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-btn:hover:not(:disabled) { background: var(--bg-hover, #e9f0f4); border-color: var(--accent, #00798c); } .ds-btn:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: -1px; } .ds-btn-sm { height: 26px; padding: 0 8px; } .ds-btn-primary { background: var(--accent, #00798c); border-color: var(--accent, #00798c); color: var(--text-on-accent, #ffffff); font-weight: 600; } .ds-btn-primary:hover:not(:disabled) { background: var(--accent-hover, #006170); border-color: var(--accent-hover, #006170); } .ds-btn-primary:active:not(:disabled) { background: var(--chrome-bar-bg, #0f3d4c); } .ds-btn-launch { width: 100%; height: 34px; font-size: 13px; }"
     },
     {
-      "name": "Surface, Active & Record Buttons",
-      "kind": "button",
-      "refersTo": "button-surface",
-      "description": "瓷白常规按钮、柔青筛选激活钮与朱红常驻录屏启动按钮。",
-      "html": "<div class=\"ds-btn-set\"><button type=\"button\" class=\"ds-surf-btn\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M2 4.5h4l1.5 1.5H14v6.5H2z\"/></svg>打开工程</button><button type=\"button\" class=\"ds-surf-btn ds-surf-active\">含 HMI</button><button type=\"button\" class=\"ds-surf-btn ds-surf-rec\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"4.5\" fill=\"currentColor\"/></svg>录屏</button></div>",
-      "css": ".ds-btn-set { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-sans, 'Roboto', 'Microsoft YaHei UI', sans-serif); } .ds-surf-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 3px; border: 1px solid var(--border-strong, #9fb2c1); background: var(--bg-surface, #ffffff); color: var(--text-primary, #14202b); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 140ms cubic-bezier(0.16, 1, 0.3, 1), color 140ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-surf-btn:hover { background: var(--bg-hover, #e7eff4); border-color: var(--accent, #00798c); } .ds-surf-btn:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: 2px; } .ds-surf-active { background: var(--accent-soft, #e3f4f6); border-color: var(--accent, #00798c); color: var(--accent-fg, #006170); font-weight: 600; } .ds-surf-rec { background: var(--signal-err, #dc2626); border-color: #b91c1c; color: #ffffff; font-weight: 600; } .ds-surf-rec:hover { background: #b91c1c; border-color: #991b1b; }"
+      "name": "Portal Left Activity Rail",
+      "kind": "nav",
+      "refersTo": "rail-row",
+      "description": "启动大厅左侧 204px 活动导航轨（--bg-rail），32px 扁平导航行配线性图标、等宽计数与下方国标相色图例。",
+      "html": "<aside class=\"ds-rail\" aria-label=\"实训模块导航\"><div class=\"ds-rail-sec\"><p class=\"ds-rail-title\">实训课程库</p><button type=\"button\" class=\"ds-rail-row\" aria-selected=\"true\"><span class=\"ds-rail-lbl\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"10\" height=\"11\" rx=\"1\"/><path d=\"M6 2h4v2H6zM5.5 7.5h5M5.5 10.5h3.5\"/></svg>电工配电与排故</span><span class=\"ds-rail-cnt\">8</span></button><button type=\"button\" class=\"ds-rail-row\" aria-selected=\"false\"><span class=\"ds-rail-lbl\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"4.5\" y=\"4.5\" width=\"7\" height=\"7\" rx=\"1\"/><path d=\"M6.5 2v2.5M9.5 2v2.5M6.5 11.5V14M9.5 11.5V14M2 6.5h2.5M2 9.5h2.5M11.5 6.5H14M11.5 9.5H14\"/></svg>PLC 自动化场景</span><span class=\"ds-rail-cnt\">20</span></button><button type=\"button\" class=\"ds-rail-row\" aria-selected=\"false\"><span class=\"ds-rail-lbl\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M8 2 13.5 5v6L8 14 2.5 11V5L8 2Z\"/><path d=\"M8 8 13.5 5M8 8 2.5 5M8 8v6\"/></svg>3D 元器件百科</span><span class=\"ds-rail-cnt\">36</span></button></div></aside>",
+      "css": ".ds-rail { width: 204px; background: var(--bg-rail, #f2f5f8); border: 1px solid var(--border, #d5dfe7); font-family: var(--font-sans, 'Arimo', 'Microsoft YaHei UI', sans-serif); } .ds-rail-sec { padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; } .ds-rail-title { margin: 0 0 6px; padding: 0 8px; font-size: 11px; font-weight: 700; color: var(--text-muted, #607486); } .ds-rail-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 32px; padding: 0 8px; border-radius: 3px; border: none; background: transparent; color: var(--text-secondary, #485b6d); font-size: 12px; font-weight: 500; cursor: pointer; text-align: left; transition: background 110ms cubic-bezier(0.16, 1, 0.3, 1), color 110ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-rail-row:hover { background: var(--bg-hover, #e9f0f4); color: var(--text-primary, #14202b); } .ds-rail-row:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: -1px; } .ds-rail-row[aria-selected='true'] { background: var(--bg-selected, #e3f3f6); color: var(--accent-fg, #005f6e); font-weight: 600; } .ds-rail-lbl { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; } .ds-rail-cnt { font-family: var(--font-mono, 'Hack', 'Consolas', monospace); font-variant-numeric: tabular-nums; font-size: 11px; color: var(--text-muted, #607486); } .ds-rail-row[aria-selected='true'] .ds-rail-cnt { color: var(--accent-fg, #005f6e); font-weight: 700; }"
     },
     {
-      "name": "Bolted Industrial Rating Plate",
-      "kind": "custom",
-      "refersTo": "rating-plate",
-      "description": "置于深石油青顶栏内的螺栓式工业铭牌，依次展示等宽项目编号、加粗标题与竖线分隔电气规格。",
-      "html": "<div class=\"ds-plate-host\"><div class=\"ds-rating-plate\"><span class=\"ds-plate-code\">E-01</span><span class=\"ds-plate-title\">三相异步电动机点动与自锁控制</span><span class=\"ds-plate-spec\">380V~ 50Hz · DIN 导轨盘</span></div></div>",
-      "css": ".ds-plate-host { display: inline-flex; padding: 9px 12px; background: var(--chrome-bar-bg, #0f3d4c); border-radius: 4px; font-family: var(--font-sans, 'Roboto', 'Microsoft YaHei UI', sans-serif); } .ds-rating-plate { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 3px; background: var(--plate-bg, #ffffff); color: var(--plate-text, #14202b); border: 1px solid var(--plate-border, #b8c8d4); box-shadow: var(--plate-shadow, none); max-width: 480px; } .ds-plate-code { font-family: var(--font-mono, 'Hack', 'Consolas', monospace); font-variant-numeric: tabular-nums; font-weight: 700; font-size: 12px; color: var(--plate-code, #0f3d4c); letter-spacing: 0.02em; } .ds-plate-title { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-plate-spec { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--plate-spec, #435668); border-left: 1px solid var(--plate-border, #b8c8d4); padding-left: 8px; white-space: nowrap; }"
-    },
-    {
-      "name": "Catalog Search Input",
+      "name": "Catalog Search Input & Segmented Filter",
       "kind": "input",
       "refersTo": "search-input",
-      "description": "目录数据表检索框（224px 宽、30px 高、3px 倒角），内嵌线性搜索图标与一键清空按钮。",
-      "html": "<label class=\"ds-search-box\"><svg class=\"ds-search-icon\" width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"7\" cy=\"7\" r=\"4.2\"/><path d=\"m10.2 10.2 3.3 3.3\"/></svg><input type=\"text\" class=\"ds-search-input\" value=\"QF1\" placeholder=\"检索编号、名称或元器件...\" aria-label=\"检索实训项目\" /><button type=\"button\" class=\"ds-search-clear\" aria-label=\"清空检索词\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m4 4 8 8M12 4l-8 8\"/></svg></button></label>",
-      "css": ".ds-search-box { position: relative; display: inline-flex; align-items: center; font-family: var(--font-sans, 'Roboto', 'Microsoft YaHei UI', sans-serif); } .ds-search-icon { position: absolute; left: 9px; color: var(--text-secondary, #435668); pointer-events: none; } .ds-search-input { height: 30px; width: 224px; padding: 0 28px; border-radius: 3px; border: 1px solid var(--border-strong, #9fb2c1); background: var(--bg-surface, #ffffff); color: var(--text-primary, #14202b); font-size: 12px; } .ds-search-input::placeholder { color: var(--text-secondary, #435668); } .ds-search-input:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: 2px; border-color: var(--accent, #00798c); } .ds-search-clear { position: absolute; right: 4px; width: 22px; height: 22px; padding: 0; border: none; background: transparent; color: var(--text-secondary, #435668); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; border-radius: 2px; } .ds-search-clear:hover { background: var(--bg-hover, #e7eff4); color: var(--text-primary, #14202b); }"
+      "description": "中栏 44px 工具条内的 204px×28px 检索框与 26px 一体化分段工艺筛选器。",
+      "html": "<div class=\"ds-browser-tools\"><div class=\"ds-ftabs\" role=\"group\" aria-label=\"场景工艺分类筛选\"><button type=\"button\" class=\"ds-ftab\" aria-pressed=\"true\">全部</button><button type=\"button\" class=\"ds-ftab\" aria-pressed=\"false\">逻辑</button><button type=\"button\" class=\"ds-ftab\" aria-pressed=\"false\">运动</button><button type=\"button\" class=\"ds-ftab\" aria-pressed=\"false\">含 HMI</button></div><label class=\"ds-search-box\"><svg class=\"ds-search-icon\" width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"7\" cy=\"7\" r=\"4.2\"/><path d=\"m10.2 10.2 3.3 3.3\"/></svg><input type=\"text\" class=\"ds-search-input\" value=\"KM1\" placeholder=\"检索编号、名称或元件...\" aria-label=\"检索实训目录\" /><button type=\"button\" class=\"ds-search-clear\" aria-label=\"清空检索词\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m4 4 8 8M12 4l-8 8\"/></svg></button></label></div>",
+      "css": ".ds-browser-tools { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--bg-subtle, #f3f6f9); border: 1px solid var(--border, #d5dfe7); font-family: var(--font-sans, 'Arimo', 'Microsoft YaHei UI', sans-serif); } .ds-ftabs { display: inline-flex; align-items: center; border: 1px solid var(--border, #d5dfe7); border-radius: 3px; background: var(--bg-surface, #ffffff); overflow: hidden; } .ds-ftab { height: 26px; padding: 0 8px; border: none; border-right: 1px solid var(--border, #d5dfe7); background: transparent; color: var(--text-secondary, #485b6d); font-size: 12px; font-weight: 500; cursor: pointer; } .ds-ftab:last-child { border-right: none; } .ds-ftab:hover { background: var(--bg-hover, #e9f0f4); color: var(--text-primary, #14202b); } .ds-ftab[aria-pressed='true'] { background: var(--bg-selected, #e3f3f6); color: var(--accent-fg, #005f6e); font-weight: 600; } .ds-ftab:focus-visible, .ds-search-input:focus-visible, .ds-search-clear:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: -1px; } .ds-search-box { position: relative; display: inline-flex; align-items: center; } .ds-search-icon { position: absolute; left: 8px; color: var(--text-muted, #607486); pointer-events: none; } .ds-search-input { height: 28px; width: 204px; padding: 0 26px 0 27px; border-radius: 3px; border: 1px solid var(--border-strong, #b4c3cf); background: var(--bg-surface, #ffffff); color: var(--text-primary, #14202b); font-size: 12px; } .ds-search-input::placeholder { color: var(--text-muted, #607486); } .ds-search-clear { position: absolute; right: 3px; width: 20px; height: 20px; padding: 0; border: none; background: transparent; color: var(--text-secondary, #485b6d); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; border-radius: 2px; } .ds-search-clear:hover { background: var(--bg-hover, #e9f0f4); }"
     },
     {
-      "name": "Curriculum Rail Navigation",
-      "kind": "nav",
-      "refersTo": "nav-item",
-      "description": "启动大厅左侧 244px 模块导航项，配备线性图标与等宽计数徽标，选中态切为技术青柔底实框。",
-      "html": "<nav class=\"ds-rail-nav\" aria-label=\"实训模块导航\"><button type=\"button\" class=\"ds-nav-item\" aria-selected=\"true\"><span class=\"ds-nav-label\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"10\" height=\"11\" rx=\"1\"/><path d=\"M6 2h4v2H6zM5.5 7.5h5M5.5 10.5h3.5\"/></svg><span>电工配电与排故实训</span></span><span class=\"ds-nav-count\">8</span></button><button type=\"button\" class=\"ds-nav-item\" aria-selected=\"false\"><span class=\"ds-nav-label\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"4.5\" y=\"4.5\" width=\"7\" height=\"7\" rx=\"1\"/><path d=\"M6.5 2v2.5M9.5 2v2.5M6.5 11.5V14M9.5 11.5V14M2 6.5h2.5M2 9.5h2.5M11.5 6.5H14M11.5 9.5H14\"/></svg><span>PLC 自动化场景联调</span></span><span class=\"ds-nav-count\">20</span></button></nav>",
-      "css": ".ds-rail-nav { width: 220px; display: flex; flex-direction: column; gap: 4px; padding: 8px; background: var(--bg-surface, #ffffff); border: 1px solid var(--border, #d2dde6); border-radius: 4px; font-family: var(--font-sans, 'Roboto', 'Microsoft YaHei UI', sans-serif); font-size: 13px; } .ds-nav-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 9px 10px; border-radius: 3px; border: 1px solid transparent; background: transparent; text-align: left; cursor: pointer; color: var(--text-secondary, #435668); font-weight: 500; transition: background 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 140ms cubic-bezier(0.16, 1, 0.3, 1), color 140ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-nav-item:hover { background: var(--bg-subtle, #f4f7fa); color: var(--text-primary, #14202b); } .ds-nav-item:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: 2px; } .ds-nav-item[aria-selected='true'] { background: var(--accent-soft, #e3f4f6); border-color: var(--accent, #00798c); color: var(--accent-fg, #006170); font-weight: 600; } .ds-nav-label { display: inline-flex; align-items: center; gap: 8px; } .ds-nav-count { padding: 1px 6px; border-radius: 2px; background: var(--bg-subtle, #f4f7fa); border: 1px solid var(--border, #d2dde6); font-family: var(--font-mono, 'Hack', 'Consolas', monospace); font-variant-numeric: tabular-nums; font-size: 11px; color: var(--text-secondary, #435668); } .ds-nav-item[aria-selected='true'] .ds-nav-count { background: var(--bg-surface, #ffffff); border-color: var(--accent, #00798c); color: var(--accent-fg, #006170); }"
+      "name": "Catalog Explorer Row & Code Badge",
+      "kind": "card",
+      "refersTo": "catalog-row",
+      "description": "三列高密度主从目录行（68px / 1fr / 144px），选中态切至 --bg-selected 并将 50×22px 编号芯片反转为深石油青白字。",
+      "html": "<div class=\"ds-list\" role=\"listbox\" aria-label=\"实训项目列表\"><button type=\"button\" role=\"option\" class=\"ds-cat-row\" aria-selected=\"true\"><span class=\"ds-row-code\">E-07</span><span class=\"ds-row-blk\"><span class=\"ds-row-t\">三相异步电动机星-三角降压启动控制</span><span class=\"ds-row-s\">QF1 · KM · KMY · KM△ · KT · FR1 · M1(6线)</span></span><span class=\"ds-row-meta ds-meta-warn\">无连片（六线引出）</span></button><button type=\"button\" role=\"option\" class=\"ds-cat-row\" aria-selected=\"false\"><span class=\"ds-row-code\">E-01</span><span class=\"ds-row-blk\"><span class=\"ds-row-t\">三相异步电动机点动与自锁控制</span><span class=\"ds-row-s\">QF1 · KM1 · FR1 · SB1 · SB2 · M1</span></span><span class=\"ds-row-meta\">星形短接（Y）</span></button></div>",
+      "css": ".ds-list { width: 520px; background: var(--bg-surface, #ffffff); border: 1px solid var(--border, #d5dfe7); font-family: var(--font-sans, 'Arimo', 'Microsoft YaHei UI', sans-serif); } .ds-cat-row { width: 100%; display: grid; grid-template-columns: 68px minmax(0, 1fr) 128px; align-items: center; gap: 10px; padding: 10px 16px; border: none; border-bottom: 1px solid var(--border, #d5dfe7); background: transparent; color: var(--text-primary, #14202b); text-align: left; cursor: pointer; transition: background 100ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-cat-row:last-child { border-bottom: none; } .ds-cat-row:hover { background: var(--bg-subtle, #f3f6f9); } .ds-cat-row:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: -1px; } .ds-cat-row[aria-selected='true'] { background: var(--bg-selected, #e3f3f6); } .ds-row-code { display: inline-flex; align-items: center; justify-content: center; width: 50px; height: 22px; border-radius: 2px; background: var(--bg-subtle, #f3f6f9); border: 1px solid var(--border, #d5dfe7); color: var(--accent-fg, #005f6e); font-family: var(--font-mono, 'Hack', 'Consolas', monospace); font-variant-numeric: tabular-nums; font-size: 11px; font-weight: 700; } .ds-cat-row[aria-selected='true'] .ds-row-code { background: var(--chrome-bar-bg, #0f3d4c); border-color: var(--chrome-bar-bg, #0f3d4c); color: #ffffff; } .ds-row-blk { min-width: 0; display: flex; flex-direction: column; gap: 2px; } .ds-row-t { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-row-s { font-size: 11px; color: var(--text-muted, #607486); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-row-meta { text-align: right; font-size: 11px; color: var(--text-secondary, #485b6d); white-space: nowrap; } .ds-meta-warn { color: var(--signal-warn-text, #92400e); font-weight: 600; }"
     },
     {
-      "name": "Three-State Honest PLC Status Pill",
-      "kind": "chip",
-      "refersTo": "plc-pill",
-      "description": "顶栏扁平三态 PLC 状态指示牌（未连接 / 桥接就绪 / RUN 同步 / 通信异常），绝无霓虹发光或脉冲假态。",
-      "html": "<div class=\"ds-plc-bar\"><button type=\"button\" class=\"ds-plc-pill\"><span class=\"ds-dot ds-dot-idle\"></span>PLC · 未连接</button><button type=\"button\" class=\"ds-plc-pill ds-plc-bridge\"><span class=\"ds-dot ds-dot-warn\"></span>桥接就绪</button><button type=\"button\" class=\"ds-plc-pill ds-plc-run\"><span class=\"ds-dot ds-dot-ok\"></span>RUN 同步</button><button type=\"button\" class=\"ds-plc-pill ds-plc-err\"><span class=\"ds-dot ds-dot-err\"></span>断联冻结</button></div>",
-      "css": ".ds-plc-bar { display: inline-flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; background: var(--chrome-bar-bg, #0f3d4c); border-radius: 4px; font-family: var(--font-sans, 'Roboto', 'Microsoft YaHei UI', sans-serif); } .ds-plc-pill { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 9px; border-radius: 3px; border: 1px solid var(--chrome-btn-border, rgba(255, 255, 255, 0.25)); background: var(--chrome-btn-bg, rgba(255, 255, 255, 0.1)); color: var(--chrome-bar-text, #f4f8fa); font-size: 12px; cursor: pointer; white-space: nowrap; transition: background 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 140ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-plc-pill:hover { background: var(--chrome-btn-hover, rgba(255, 255, 255, 0.19)); border-color: rgba(255, 255, 255, 0.45); } .ds-plc-pill:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: 2px; } .ds-plc-bridge { background: var(--signal-warn-bg, #fef3c7); border-color: var(--signal-warn-border, #f59e0b); color: var(--signal-warn-text, #92400e); font-weight: 600; } .ds-plc-run { background: var(--signal-ok-bg, #dcfce7); border-color: var(--signal-ok-border, #86efac); color: var(--signal-ok-text, #14532d); font-weight: 600; } .ds-plc-err { background: var(--signal-err-bg, #fee2e2); border-color: var(--signal-err-border, #f87171); color: var(--signal-err-text, #991b1b); font-weight: 600; } .ds-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; } .ds-dot-idle { background: var(--chrome-bar-muted, #bdd4dc); } .ds-dot-warn { background: var(--signal-warn, #d97706); } .ds-dot-ok { background: var(--signal-ok, #15803d); } .ds-dot-err { background: var(--signal-err, #dc2626); }"
+      "name": "Live SVG Blueprint Schematic Preview",
+      "kind": "custom",
+      "refersTo": "blueprint-frame",
+      "description": "大厅右检栏实时矢量原理蓝图框（360×156，18px 制图网格 + --bp-* 双主题变量），按当前选中项渲染电气主控、PLC 扫描核或 L0..L3 爆炸图。",
+      "html": "<div class=\"ds-bp-frame\"><svg class=\"ds-bp-svg\" viewBox=\"0 0 360 156\" role=\"img\" aria-label=\"E-01 电气控制拓扑示意\"><defs><pattern id=\"ds-bp-grid\" width=\"18\" height=\"18\" patternUnits=\"userSpaceOnUse\"><path d=\"M 18 0 L 0 0 0 18\" fill=\"none\" stroke=\"var(--bp-grid, #e5edf3)\" stroke-width=\"0.6\"/></pattern></defs><rect width=\"360\" height=\"156\" fill=\"var(--bp-bg, #ffffff)\"/><rect width=\"360\" height=\"156\" fill=\"url(#ds-bp-grid)\"/><line x1=\"18\" y1=\"20\" x2=\"178\" y2=\"20\" stroke=\"var(--phase-l1, #eab308)\" stroke-width=\"1.6\"/><line x1=\"18\" y1=\"28\" x2=\"178\" y2=\"28\" stroke=\"var(--phase-l2, #16a34a)\" stroke-width=\"1.6\"/><line x1=\"18\" y1=\"36\" x2=\"178\" y2=\"36\" stroke=\"var(--phase-l3, #dc2626)\" stroke-width=\"1.6\"/><text x=\"20\" y=\"15\" class=\"ds-bp-lbl\">L1 / L2 / L3 · 380V~</text><line x1=\"56\" y1=\"20\" x2=\"56\" y2=\"112\" stroke=\"var(--bp-ink, #243746)\" stroke-width=\"1.2\"/><line x1=\"68\" y1=\"28\" x2=\"68\" y2=\"112\" stroke=\"var(--bp-ink, #243746)\" stroke-width=\"1.2\"/><line x1=\"80\" y1=\"36\" x2=\"80\" y2=\"112\" stroke=\"var(--bp-ink, #243746)\" stroke-width=\"1.2\"/><rect x=\"46\" y=\"44\" width=\"44\" height=\"16\" rx=\"1.5\" fill=\"var(--bp-node, #f8fafc)\" stroke=\"var(--bp-ink, #243746)\" stroke-width=\"1.2\"/><text x=\"68\" y=\"55\" text-anchor=\"middle\" class=\"ds-bp-code\">QF1</text><rect x=\"46\" y=\"70\" width=\"44\" height=\"16\" rx=\"1.5\" fill=\"var(--bp-node, #f8fafc)\" stroke=\"var(--bp-accent, #00798c)\" stroke-width=\"1.3\"/><text x=\"68\" y=\"81\" text-anchor=\"middle\" class=\"ds-bp-code\">KM1</text><rect x=\"52\" y=\"94\" width=\"32\" height=\"12\" rx=\"1.5\" fill=\"var(--bp-node, #f8fafc)\" stroke=\"var(--bp-ink, #243746)\" stroke-width=\"1.1\"/><text x=\"68\" y=\"103\" text-anchor=\"middle\" class=\"ds-bp-micro\">FR1</text><circle cx=\"68\" cy=\"128\" r=\"15\" fill=\"var(--bp-node, #f8fafc)\" stroke=\"var(--bp-ink, #243746)\" stroke-width=\"1.3\"/><text x=\"68\" y=\"132\" text-anchor=\"middle\" class=\"ds-bp-code\">M1 3~</text><line x1=\"194\" y1=\"14\" x2=\"194\" y2=\"144\" stroke=\"var(--bp-divider, #b6c5d1)\" stroke-width=\"1\" stroke-dasharray=\"3 3\"/><text x=\"206\" y=\"15\" class=\"ds-bp-lbl\">控制回路 · 220V~</text><line x1=\"210\" y1=\"24\" x2=\"342\" y2=\"24\" stroke=\"var(--bp-ink, #243746)\" stroke-width=\"1.2\"/><line x1=\"210\" y1=\"138\" x2=\"342\" y2=\"138\" stroke=\"var(--phase-n, #0284c7)\" stroke-width=\"1.4\"/><line x1=\"238\" y1=\"24\" x2=\"238\" y2=\"138\" stroke=\"var(--bp-ink, #243746)\" stroke-width=\"1.2\"/><rect x=\"220\" y=\"34\" width=\"36\" height=\"15\" rx=\"1.5\" fill=\"var(--bp-node, #f8fafc)\" stroke=\"var(--bp-ink, #243746)\" stroke-width=\"1.1\"/><text x=\"238\" y=\"45\" text-anchor=\"middle\" class=\"ds-bp-micro\">FR NC</text><rect x=\"220\" y=\"57\" width=\"36\" height=\"15\" rx=\"1.5\" fill=\"var(--bp-node, #f8fafc)\" stroke=\"var(--bp-ink, #243746)\" stroke-width=\"1.1\"/><text x=\"238\" y=\"68\" text-anchor=\"middle\" class=\"ds-bp-micro\">SB1 停</text><rect x=\"220\" y=\"80\" width=\"36\" height=\"15\" rx=\"1.5\" fill=\"var(--bp-node, #f8fafc)\" stroke=\"var(--bp-accent, #00798c)\" stroke-width=\"1.2\"/><text x=\"238\" y=\"91\" text-anchor=\"middle\" class=\"ds-bp-micro\">SB2 启</text><path d=\"M 238 76 H 294 V 100 H 238\" fill=\"none\" stroke=\"var(--bp-accent, #00798c)\" stroke-width=\"1.1\"/><rect x=\"274\" y=\"80\" width=\"40\" height=\"15\" rx=\"1.5\" fill=\"var(--bp-node, #f8fafc)\" stroke=\"var(--bp-accent, #00798c)\" stroke-width=\"1.2\"/><text x=\"294\" y=\"91\" text-anchor=\"middle\" class=\"ds-bp-micro\">KM 自锁</text><rect x=\"218\" y=\"109\" width=\"40\" height=\"18\" rx=\"1.5\" fill=\"var(--bp-coil, #e3f3f6)\" stroke=\"var(--bp-accent, #00798c)\" stroke-width=\"1.3\"/><text x=\"238\" y=\"121\" text-anchor=\"middle\" class=\"ds-bp-code\">KM1</text></svg></div>",
+      "css": ".ds-bp-frame { width: 384px; border: 1px solid var(--border, #d5dfe7); border-radius: 3px; background: var(--bp-bg, #ffffff); overflow: hidden; } .ds-bp-svg { display: block; width: 100%; height: auto; } .ds-bp-lbl { font-family: var(--font-sans, 'Arimo', 'Microsoft YaHei UI', sans-serif); font-size: 9px; fill: var(--text-muted, #607486); } .ds-bp-code { font-family: var(--font-mono, 'Hack', 'Consolas', monospace); font-size: 10px; font-weight: 700; fill: var(--bp-ink, #243746); } .ds-bp-micro { font-family: var(--font-mono, 'Hack', 'Consolas', monospace); font-size: 8.5px; fill: var(--bp-ink, #243746); }"
     },
     {
-      "name": "Digital Multimeter LCD Readout",
+      "name": "Digital Multimeter LCD & Segmented Range Bar",
       "kind": "custom",
       "refersTo": "meter-lcd",
-      "description": "签名数字万用表液晶屏（#0f2933 底 + 23px 薄荷绿 Hack 等宽数字）与 4 档量程分段选择器。",
-      "html": "<div class=\"ds-meter-card\"><div class=\"ds-meter-lcd\"><span class=\"ds-meter-mode\">交流电压有效值</span><span class=\"ds-meter-val\">---.- V~</span></div><div class=\"ds-meter-ranges\" role=\"group\" aria-label=\"万用表量程档位\"><button type=\"button\" class=\"ds-range-btn ds-range-active\">V~</button><button type=\"button\" class=\"ds-range-btn\">V⎓</button><button type=\"button\" class=\"ds-range-btn\">Ω</button><button type=\"button\" class=\"ds-range-btn\">通断</button></div></div>",
-      "css": ".ds-meter-card { width: 288px; display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--bg-surface, #ffffff); border: 1px solid var(--border-strong, #9fb2c1); border-radius: 4px; font-family: var(--font-sans, 'Roboto', 'Microsoft YaHei UI', sans-serif); } .ds-meter-lcd { background: var(--meter-lcd-bg, #0f2933); color: var(--meter-lcd-fg, #a7f3d0); padding: 12px 14px; border-radius: 3px; border: 1px solid #1e4250; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; } .ds-meter-mode { font-size: 12px; color: var(--meter-lcd-muted, #84d6c4); } .ds-meter-val { font-family: var(--font-mono, 'Hack', 'Consolas', monospace); font-variant-numeric: tabular-nums; font-size: 23px; font-weight: 700; letter-spacing: 0.02em; } .ds-meter-ranges { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; } .ds-range-btn { height: 26px; padding: 0 8px; border-radius: 3px; border: 1px solid var(--border-strong, #9fb2c1); background: var(--bg-surface, #ffffff); color: var(--text-primary, #14202b); font-size: 12px; font-weight: 500; cursor: pointer; transition: background 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 140ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-range-btn:hover { background: var(--bg-hover, #e7eff4); border-color: var(--accent, #00798c); } .ds-range-btn:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: 2px; } .ds-range-active { background: var(--accent, #00798c); border-color: var(--accent, #00798c); color: #ffffff; font-weight: 600; }"
+      "description": "签名数字万用表液晶屏（#0f2933 底 + #1e4250 内框 + 22px 薄荷绿 Hack 读数）与 4 列一体连排 26px 量程分段器。",
+      "html": "<div class=\"ds-meter-card\"><div class=\"ds-meter-lcd\"><span class=\"ds-meter-mode\">交流电压</span><span class=\"ds-meter-val\">---.- V~</span></div><div class=\"ds-seg-row\" role=\"group\" aria-label=\"万用表量程\"><button type=\"button\" class=\"ds-seg-btn\" aria-pressed=\"true\">V~</button><button type=\"button\" class=\"ds-seg-btn\" aria-pressed=\"false\">V⎓</button><button type=\"button\" class=\"ds-seg-btn\" aria-pressed=\"false\">Ω</button><button type=\"button\" class=\"ds-seg-btn\" aria-pressed=\"false\">通断</button></div></div>",
+      "css": ".ds-meter-card { width: 274px; display: flex; flex-direction: column; gap: 7px; padding: 12px; background: var(--bg-surface, #ffffff); border: 1px solid var(--border-strong, #b4c3cf); border-radius: 3px; font-family: var(--font-sans, 'Arimo', 'Microsoft YaHei UI', sans-serif); } .ds-meter-lcd { background: var(--meter-lcd-bg, #0f2933); color: var(--meter-lcd-fg, #a7f3d0); padding: 10px 12px; border-radius: 2px; border: 1px solid var(--meter-lcd-border, #1e4250); display: flex; justify-content: space-between; align-items: baseline; gap: 8px; } .ds-meter-mode { font-size: 11px; color: var(--meter-lcd-muted, #84d6c4); } .ds-meter-val { font-family: var(--font-mono, 'Hack', 'Consolas', monospace); font-variant-numeric: tabular-nums; font-size: 22px; font-weight: 700; letter-spacing: 0.02em; } .ds-seg-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--border-strong, #b4c3cf); border-radius: 2px; overflow: hidden; } .ds-seg-btn { height: 26px; border: none; border-right: 1px solid var(--border, #d5dfe7); background: var(--bg-surface, #ffffff); color: var(--text-primary, #14202b); font-size: 12px; font-weight: 500; cursor: pointer; } .ds-seg-btn:last-child { border-right: none; } .ds-seg-btn:hover { background: var(--bg-hover, #e9f0f4); } .ds-seg-btn:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: -1px; } .ds-seg-btn[aria-pressed='true'] { background: var(--accent, #00798c); color: #ffffff; font-weight: 600; }"
     },
     {
-      "name": "Floating Tool & GB/T Wire Dock",
+      "name": "Flat 36px CAD Tool Strip & 32px Camera HUD",
       "kind": "custom",
       "refersTo": "tool-dock-button",
-      "description": "视口左下角悬浮电工工具坞，集成工具单选钮、国标 GB/T 五色相线块与施工安全档切换。",
-      "html": "<div class=\"ds-dock\" role=\"toolbar\" aria-label=\"电工实训工具与线色栏\"><button type=\"button\" class=\"ds-dock-btn\" aria-pressed=\"false\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3.5 2.5 6.5 13l2-3.8 4.2-1.2-9.2-5.5Z\"/></svg>选择</button><button type=\"button\" class=\"ds-dock-btn\" aria-pressed=\"true\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"3.5\" cy=\"12\" r=\"1.5\"/><circle cx=\"12.5\" cy=\"4\" r=\"1.5\"/><path d=\"M5 12h3V4h3\"/></svg>布线 1.5mm²</button><span class=\"ds-dock-div\"></span><div class=\"ds-swatch-row\"><button type=\"button\" class=\"ds-swatch-btn\" aria-pressed=\"true\" title=\"L1 黄相\"><span class=\"ds-sw ds-sw-l1\"></span></button><button type=\"button\" class=\"ds-swatch-btn\" aria-pressed=\"false\" title=\"L2 绿相\"><span class=\"ds-sw ds-sw-l2\"></span></button><button type=\"button\" class=\"ds-swatch-btn\" aria-pressed=\"false\" title=\"L3 红相\"><span class=\"ds-sw ds-sw-l3\"></span></button><button type=\"button\" class=\"ds-swatch-btn\" aria-pressed=\"false\" title=\"N 淡蓝零线\"><span class=\"ds-sw ds-sw-n\"></span></button><button type=\"button\" class=\"ds-swatch-btn\" aria-pressed=\"false\" title=\"PE 黄绿保护地\"><span class=\"ds-sw ds-sw-pe\"></span></button></div><span class=\"ds-dock-div\"></span><button type=\"button\" class=\"ds-mode-btn\" aria-pressed=\"true\">规范施工档</button></div>",
-      "css": ".ds-dock { display: inline-flex; align-items: center; gap: 5px; padding: 5px 8px; border-radius: 4px; border: 1px solid var(--border-strong, #9fb2c1); background: var(--bg-surface, #ffffff); box-shadow: var(--shadow-dock, 0 8px 20px rgba(15, 61, 76, 0.12), 0 1px 4px rgba(15, 61, 76, 0.07)); font-family: var(--font-sans, 'Roboto', 'Microsoft YaHei UI', sans-serif); } .ds-dock-btn { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 9px; border-radius: 3px; border: 1px solid var(--border, #d2dde6); background: var(--bg-subtle, #f4f7fa); color: var(--text-primary, #14202b); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 140ms cubic-bezier(0.16, 1, 0.3, 1), color 140ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-dock-btn:hover { background: var(--bg-hover, #e7eff4); border-color: var(--accent, #00798c); } .ds-dock-btn:focus-visible, .ds-swatch-btn:focus-visible, .ds-mode-btn:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: 2px; } .ds-dock-btn[aria-pressed='true'] { background: var(--accent, #00798c); border-color: var(--accent, #00798c); color: #ffffff; font-weight: 600; } .ds-dock-div { width: 1px; height: 18px; background: var(--border, #d2dde6); flex-shrink: 0; } .ds-swatch-row { display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; } .ds-swatch-btn { width: 22px; height: 22px; padding: 0; border-radius: 3px; border: 1px solid var(--border-strong, #9fb2c1); background: var(--bg-surface, #ffffff); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; } .ds-swatch-btn[aria-pressed='true'] { border-color: var(--accent, #00798c); box-shadow: 0 0 0 1px var(--accent, #00798c); } .ds-sw { display: inline-block; width: 14px; height: 8px; border-radius: 1px; border: 1px solid rgba(20, 32, 43, 0.28); } .ds-sw-l1 { background: var(--phase-l1, #eab308); } .ds-sw-l2 { background: var(--phase-l2, #16a34a); } .ds-sw-l3 { background: var(--phase-l3, #dc2626); } .ds-sw-n { background: var(--phase-n, #0284c7); } .ds-sw-pe { background: linear-gradient(135deg, var(--phase-pe-a, #eab308) 50%, var(--phase-pe-b, #16a34a) 50%); } .ds-mode-btn { display: inline-flex; align-items: center; height: 30px; padding: 0 9px; border-radius: 3px; border: 1px solid var(--border-strong, #9fb2c1); background: var(--bg-subtle, #f4f7fa); color: var(--text-secondary, #435668); font-size: 12px; font-weight: 600; cursor: pointer; transition: background 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 140ms cubic-bezier(0.16, 1, 0.3, 1), color 140ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-mode-btn[aria-pressed='true'] { background: var(--accent-soft, #e3f4f6); border-color: var(--accent, #00798c); color: var(--accent-fg, #006170); }"
+      "description": "视口底部 36px 扁平 CAD 工具与国标线色条，配右侧 32px 相机模式、三维坐标与琥珀端子焦点 HUD。",
+      "html": "<div class=\"ds-bottom-strip\"><div class=\"ds-dock\" role=\"toolbar\" aria-label=\"电工实训工具栏\"><button type=\"button\" class=\"ds-dock-btn\" aria-pressed=\"false\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3.5 2.5 6.5 13l2-3.8 4.2-1.2-9.2-5.5Z\"/></svg>选择</button><button type=\"button\" class=\"ds-dock-btn\" aria-pressed=\"true\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"3.5\" cy=\"12\" r=\"1.5\"/><circle cx=\"12.5\" cy=\"4\" r=\"1.5\"/><path d=\"M5 12h3V4h3\"/></svg>布线</button><span class=\"ds-sdiv\"></span><div class=\"ds-sw-grp\"><button type=\"button\" class=\"ds-sw-btn\" aria-pressed=\"true\" title=\"L1 黄相\"><span class=\"ds-sw ds-sw-l1\"></span></button><button type=\"button\" class=\"ds-sw-btn\" aria-pressed=\"false\" title=\"L2 绿相\"><span class=\"ds-sw ds-sw-l2\"></span></button><button type=\"button\" class=\"ds-sw-btn\" aria-pressed=\"false\" title=\"L3 红相\"><span class=\"ds-sw ds-sw-l3\"></span></button><button type=\"button\" class=\"ds-sw-btn\" aria-pressed=\"false\" title=\"N 淡蓝零线\"><span class=\"ds-sw ds-sw-n\"></span></button><button type=\"button\" class=\"ds-sw-btn\" aria-pressed=\"false\" title=\"PE 黄绿保护地\"><span class=\"ds-sw ds-sw-pe\"></span></button></div><span class=\"ds-sdiv\"></span><button type=\"button\" class=\"ds-mode-btn\" aria-pressed=\"true\">规范施工</button></div><div class=\"ds-cam-hud\"><span class=\"ds-hud-strong\">工位聚焦</span><span class=\"ds-sdiv\"></span><span class=\"ds-mono\">X 0.00 · Y 1.42 · Z -0.78</span><span class=\"ds-sdiv\"></span><span class=\"ds-hud-pill\">QF1 · L1_IN</span></div></div>",
+      "css": ".ds-bottom-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-family: var(--font-sans, 'Arimo', 'Microsoft YaHei UI', sans-serif); } .ds-dock { display: inline-flex; align-items: center; gap: 2px; height: 36px; padding: 0 5px; border-radius: 3px; border: 1px solid var(--border-strong, #b4c3cf); background: var(--bg-surface, #ffffff); box-shadow: var(--shadow-dock, 0 6px 16px rgba(15, 61, 76, 0.11), 0 1px 3px rgba(15, 61, 76, 0.07)); } .ds-dock-btn { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border-radius: 2px; border: none; background: transparent; color: var(--text-primary, #14202b); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; } .ds-dock-btn:hover { background: var(--bg-hover, #e9f0f4); } .ds-dock-btn[aria-pressed='true'] { background: var(--accent, #00798c); color: #ffffff; font-weight: 600; } .ds-dock-btn:focus-visible, .ds-sw-btn:focus-visible, .ds-mode-btn:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: -1px; } .ds-sdiv { width: 1px; height: 16px; background: var(--border, #d5dfe7); flex-shrink: 0; } .ds-sw-grp { display: inline-flex; align-items: center; gap: 2px; padding: 0 3px; } .ds-sw-btn { width: 22px; height: 22px; padding: 0; border-radius: 2px; border: 1px solid transparent; background: transparent; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; } .ds-sw-btn:hover { background: var(--bg-hover, #e9f0f4); } .ds-sw-btn[aria-pressed='true'] { border-color: var(--accent, #00798c); background: var(--bg-selected, #e3f3f6); } .ds-sw { display: inline-block; width: 13px; height: 8px; border-radius: 1px; border: 1px solid rgba(20, 32, 43, 0.25); } .ds-sw-l1 { background: var(--phase-l1, #eab308); } .ds-sw-l2 { background: var(--phase-l2, #16a34a); } .ds-sw-l3 { background: var(--phase-l3, #dc2626); } .ds-sw-n { background: var(--phase-n, #0284c7); } .ds-sw-pe { background: linear-gradient(135deg, var(--phase-pe-a, #eab308) 50%, var(--phase-pe-b, #16a34a) 50%); } .ds-mode-btn { display: inline-flex; align-items: center; height: 26px; padding: 0 8px; border-radius: 2px; border: none; background: transparent; color: var(--text-secondary, #485b6d); font-size: 12px; font-weight: 600; cursor: pointer; } .ds-mode-btn:hover { background: var(--bg-hover, #e9f0f4); color: var(--text-primary, #14202b); } .ds-mode-btn[aria-pressed='true'] { background: var(--bg-selected, #e3f3f6); color: var(--accent-fg, #005f6e); } .ds-cam-hud { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 3px; border: 1px solid var(--border-strong, #b4c3cf); background: var(--bg-surface, #ffffff); box-shadow: var(--shadow-dock, 0 6px 16px rgba(15, 61, 76, 0.11), 0 1px 3px rgba(15, 61, 76, 0.07)); font-size: 12px; color: var(--text-secondary, #485b6d); white-space: nowrap; } .ds-hud-strong { color: var(--text-primary, #14202b); font-weight: 600; } .ds-mono { font-family: var(--font-mono, 'Hack', 'Consolas', monospace); font-variant-numeric: tabular-nums; } .ds-hud-pill { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 2px; background: var(--signal-warn-bg, #fef3c7); border: 1px solid var(--signal-warn-border, #f59e0b); color: var(--signal-warn-text, #92400e); font-family: var(--font-mono, 'Hack', 'Consolas', monospace); font-size: 11px; font-weight: 600; }"
     },
     {
-      "name": "Floating Workbench Inspector Drawer",
+      "name": "Single-Header 298px Floating Workbench Inspector",
       "kind": "card",
       "refersTo": "workbench-drawer",
-      "description": "工作台右侧 312px 按需瓷白浮动抽屉，集成 5 列功能标签、键值铭牌表与 3D 端子双向琥珀高亮行。",
-      "html": "<aside class=\"ds-drawer\"><div class=\"ds-drawer-head\"><h3 class=\"ds-drawer-title\">任务铭牌与端子检查</h3></div><div class=\"ds-drawer-tabs\" role=\"tablist\"><button type=\"button\" class=\"ds-dtab\" role=\"tab\" aria-selected=\"true\">任务</button><button type=\"button\" class=\"ds-dtab\" role=\"tab\" aria-selected=\"false\">仪表</button><button type=\"button\" class=\"ds-dtab\" role=\"tab\" aria-selected=\"false\">排故</button><button type=\"button\" class=\"ds-dtab\" role=\"tab\" aria-selected=\"false\">百科</button><button type=\"button\" class=\"ds-dtab\" role=\"tab\" aria-selected=\"false\">PLC</button></div><div class=\"ds-drawer-body\"><button type=\"button\" class=\"ds-anchor-row ds-anchor-active\"><span class=\"ds-mono\">QF1 · L1_IN</span><span class=\"ds-anchor-state\">当前焦点</span></button><button type=\"button\" class=\"ds-anchor-row\"><span class=\"ds-mono\">QF1 · L2_IN</span><span class=\"ds-anchor-state\">点击定位</span></button></div></aside>",
-      "css": ".ds-drawer { width: 312px; display: flex; flex-direction: column; background: var(--bg-surface, #ffffff); border: 1px solid var(--border-strong, #9fb2c1); border-radius: 4px; box-shadow: var(--shadow-float, 0 12px 28px rgba(15, 61, 76, 0.14), 0 2px 6px rgba(15, 61, 76, 0.08)); overflow: hidden; font-family: var(--font-sans, 'Roboto', 'Microsoft YaHei UI', sans-serif); } .ds-drawer-head { padding: 8px 12px; border-bottom: 1px solid var(--border, #d2dde6); background: var(--bg-subtle, #f4f7fa); } .ds-drawer-title { margin: 0; font-family: var(--font-display, 'Roboto Condensed', 'Microsoft YaHei UI', sans-serif); font-size: 13px; font-weight: 700; color: var(--text-primary, #14202b); } .ds-drawer-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-bottom: 1px solid var(--border, #d2dde6); background: var(--bg-subtle, #f4f7fa); } .ds-dtab { height: 34px; border: none; border-bottom: 2px solid transparent; background: transparent; color: var(--text-secondary, #435668); font-size: 12px; font-weight: 600; cursor: pointer; transition: color 140ms cubic-bezier(0.16, 1, 0.3, 1), background 140ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-dtab:hover { color: var(--text-primary, #14202b); background: var(--bg-hover, #e7eff4); } .ds-dtab[aria-selected='true'] { color: var(--accent-fg, #006170); background: var(--bg-surface, #ffffff); border-bottom-color: var(--accent, #00798c); } .ds-drawer-body { padding: 12px; display: flex; flex-direction: column; gap: 6px; } .ds-anchor-row { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border: 1px solid var(--border, #d2dde6); border-radius: 3px; background: var(--bg-surface, #ffffff); color: var(--text-primary, #14202b); font-size: 12px; cursor: pointer; transition: background 120ms cubic-bezier(0.16, 1, 0.3, 1), border-color 120ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-anchor-row:hover { background: var(--bg-subtle, #f4f7fa); border-color: var(--accent, #00798c); } .ds-anchor-row:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: 2px; } .ds-anchor-active { background: var(--signal-warn-bg, #fef3c7); border-color: var(--signal-warn-border, #f59e0b); color: var(--signal-warn-text, #92400e); font-weight: 600; } .ds-mono { font-family: var(--font-mono, 'Hack', 'Consolas', monospace); font-variant-numeric: tabular-nums; } .ds-anchor-state { font-size: 11px; }"
+      "description": "工作台右侧 298px 单头部瓷白浮动检查面板（34px 5列页签+30px 收起按钮合一）及 28px 3D 端子双向琥珀高亮行。",
+      "html": "<aside class=\"ds-drawer\" aria-label=\"实训工具与检查面板\"><div class=\"ds-drawer-tabbar\"><div class=\"ds-drawer-tabs\" role=\"tablist\"><button type=\"button\" class=\"ds-dtab\" role=\"tab\" aria-selected=\"true\">任务</button><button type=\"button\" class=\"ds-dtab\" role=\"tab\" aria-selected=\"false\">仪表</button><button type=\"button\" class=\"ds-dtab\" role=\"tab\" aria-selected=\"false\">排故</button><button type=\"button\" class=\"ds-dtab\" role=\"tab\" aria-selected=\"false\">百科</button><button type=\"button\" class=\"ds-dtab\" role=\"tab\" aria-selected=\"false\">PLC</button></div><button type=\"button\" class=\"ds-drawer-close\" aria-label=\"收起检查面板\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m4 4 8 8M12 4l-8 8\"/></svg></button></div><div class=\"ds-drawer-body\"><h3 class=\"ds-panel-h\">三维端子定位（6）</h3><div class=\"ds-anchor-list\"><button type=\"button\" class=\"ds-anchor-row ds-anchor-active\"><span class=\"ds-amono\">QF1 · L1_IN</span><span class=\"ds-ahint\">焦点</span></button><button type=\"button\" class=\"ds-anchor-row\"><span class=\"ds-amono\">QF1 · L2_IN</span><span class=\"ds-ahint\">定位</span></button></div></div></aside>",
+      "css": ".ds-drawer { width: 298px; display: flex; flex-direction: column; background: var(--bg-surface, #ffffff); border: 1px solid var(--border-strong, #b4c3cf); border-radius: 3px; box-shadow: var(--shadow-float, 0 10px 24px rgba(15, 61, 76, 0.13), 0 1px 4px rgba(15, 61, 76, 0.08)); overflow: hidden; font-family: var(--font-sans, 'Arimo', 'Microsoft YaHei UI', sans-serif); } .ds-drawer-tabbar { display: flex; align-items: stretch; height: 34px; border-bottom: 1px solid var(--border, #d5dfe7); background: var(--bg-subtle, #f3f6f9); } .ds-drawer-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); flex: 1 1 0%; } .ds-dtab { padding: 0 2px; border: none; border-bottom: 2px solid transparent; background: transparent; color: var(--text-secondary, #485b6d); font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; } .ds-dtab:hover { color: var(--text-primary, #14202b); background: var(--bg-hover, #e9f0f4); } .ds-dtab[aria-selected='true'] { color: var(--accent-fg, #005f6e); background: var(--bg-surface, #ffffff); border-bottom-color: var(--accent, #00798c); } .ds-drawer-close { width: 30px; flex-shrink: 0; border: none; border-left: 1px solid var(--border, #d5dfe7); background: transparent; color: var(--text-secondary, #485b6d); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; } .ds-drawer-close:hover { background: var(--bg-hover, #e9f0f4); color: var(--text-primary, #14202b); } .ds-drawer-body { padding: 12px; display: flex; flex-direction: column; gap: 7px; } .ds-panel-h { margin: 0; font-size: 11px; font-weight: 700; color: var(--text-muted, #607486); padding-bottom: 4px; border-bottom: 1px solid var(--border, #d5dfe7); } .ds-anchor-list { display: flex; flex-direction: column; gap: 3px; } .ds-anchor-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 28px; padding: 0 8px; border: 1px solid var(--border, #d5dfe7); border-radius: 2px; background: var(--bg-surface, #ffffff); color: var(--text-primary, #14202b); font-size: 12px; cursor: pointer; text-align: left; } .ds-anchor-row:hover { background: var(--bg-subtle, #f3f6f9); border-color: var(--accent, #00798c); } .ds-anchor-row:focus-visible, .ds-dtab:focus-visible, .ds-drawer-close:focus-visible { outline: 2px solid var(--signal-focus, #d97706); outline-offset: -1px; } .ds-anchor-active { background: var(--signal-warn-bg, #fef3c7); border-color: var(--signal-warn-border, #f59e0b); color: var(--signal-warn-text, #92400e); font-weight: 600; } .ds-amono { font-family: var(--font-mono, 'Hack', 'Consolas', monospace); font-variant-numeric: tabular-nums; } .ds-ahint { font-size: 11px; }"
     }
   ],
   "narrative": {
-    "northStar": "The Industrial Rating Plate & Daylight Bench（工业铭牌与日光实训台）",
-    "overview": "本设计系统服务于纯离线 Windows 桌面端三维电气控制与 PLC 实训平台（`plc-virtual-sim`），根植于西门子 / 施耐德开关柜铭牌与工业元器件数据手册的视觉谱系。系统默认采用面向明亮顶灯教室与高亮投影仪的**浅色投影主题（Light Classroom）**：深石油青铭牌顶栏（`#0f3d4c`）稳固承载工程身份与全局安全状态，瓷白（`#ffffff`）浮层抽屉与目录数据表依托 `1px` 精密技术分割线落在日光浅冷灰工坊底色（`#edf2f6`）之上，将 `88%+` 视口留给无遮挡的三维配电柜舞台；同时提供一键切换的**暗色实训主题（Dark Lab）**，并将主题无缝同步至 Three.js 三维实训室灯光、地面网格与 DIN35 导轨材质，满足暗室实训室长时间接线排故需求。\n\n界面拒绝泛化深灰蓝 CAD 外壳、霓虹发光仪表、双侧常驻挤压视口的工具栏以及虚假连通动效。所有控件遵循高密度紧凑型工业面板秩序：标题采用离线内置窄体工业无衬线字族，正文与表格采用高辨识度无衬线字族，严格将等宽数字留给电气量值、端子编号、三维坐标、I/O 地址与录屏计时。状态表达完全平实诚实——PLC 通讯严格区分未连接、桥接就绪、RUN 同步与通信异常，录屏状态栏常驻可见并支持工位聚焦自动退让右侧抽屉，在 `1280×720` 院校机房底线分辨率下保持零横向溢出与清晰可读性。",
+    "northStar": "The Native Engineering Bench & Live Schematic（原生工程桌面与实况原理台）",
+    "overview": "本设计系统服务于纯离线 Windows 桌面端三维电气控制与 PLC 实训平台（`plc-virtual-sim`），脱胎于现代原生工业工程软件（西门子工程工具、精密 CAD 检查器与电气原理图纸）的视觉秩序。Electron 宿主完全隐藏默认系统菜单栏与原生白色标题条，通过 `titleBarStyle: 'hidden'` + `titleBarOverlay`（`40px` 高）将窗口拖拽区、工程身份、实训工具与 Windows 原生最小化/最大化/关闭按钮融为一体。默认以面向明亮顶灯教室与高亮投影仪的**浅色投影主题（Light Classroom）**启动：深石油青一体化标题栏（`#0f3d4c`）稳定承载全局操作，启动大厅以全铺边到边三栏主从工程门户（左活动轨 / 中实训目录 / 右实时矢量原理图检查器）配 `24px` 底部状态栏呈现高密度信息；进入三维工作台后，界面回归全幅三维实训室舞台，仅以单头部按需浮动检查面板（`298px`）、`36px` 扁平 CAD 工具条与 `32px` 相机坐标 HUD 贴边服务。一键切换的**暗色实训主题（Dark Lab）**同时驱动 2D 面板、Windows `titleBarOverlay`、SVG 蓝图原理预览以及 Three.js 三维实训室光照、地面网格与 DIN35 导轨材质。\n\n界面拒绝泛化 Web 卡片墙、冗余双层标题栏、霓虹发光仪表、双侧常驻挤压 3D 视口的边栏以及虚假连通动效。全量字体采用离线随包内置的 `Arimo`（`400/500/600/700`）搭配 Windows 机房标配 `'Microsoft YaHei UI'`，以及 `Hack`（`400/700`）等宽技术字体，严格将等宽数字与 `tabular-nums` 留给电气读数、实训编号、三维坐标、原理图符号、I/O 点位与录屏时钟。所有状态反馈平实诚实——未连接的 PLC 通讯、未搭接的万用表（`---.-`）、未上电待机引擎与无活动故障排故工单均如实呈现，工位聚焦时右侧检查面板自动侧滑退让，在 `1280×720` 机房底线分辨率下保持零横向溢出。",
     "keyCharacteristics": [
-      "**深石油青铭牌顶栏 + 日光瓷白浮层**：默认面向教室高亮投影环境校准对比度，支持浅色投影与暗色实训双主题 2D/3D 同步切换。",
-      "**3D 视口绝对主导**：启动大厅聚焦高密度课程数据表；进入三维工作台后，右侧浮动抽屉按需展开且在进入工位正视聚焦时自动退让，保障 `>= 640px` 视口净宽。",
-      "**物理真实色码与等宽锁齐**：内置国标 `GB/T 4025 / 50258` 五色导线色标（L1/L2/L3/N/PE），全部读数、坐标、地址与编号启用 `tabular-nums` 防抖动对齐。",
-      "**纯离线零外部依赖**：全部字体（`Roboto Condensed` / `Roboto` / `Hack` `.woff2`）与 `16×16` 线性 SVG 图标本地随包内置，拒绝 Emoji 或系统装饰字族。",
-      "**诚实平实的三态反馈**：通讯状态、录屏计时、施工安全档与待接入功能槽位均采用扁平实色语义标识，绝不使用呼吸灯、霓虹外发光或伪造实时数值。"
+      "**40px 原生无边框叠加标题栏**：通过 Electron `titleBarOverlay` 消除传统菜单栏，在桌面端右侧预留 `146px` Windows 系统窗口按钮安全区，明暗主题实时同步至系统标题栏覆盖层与窗口底色。",
+      "**全铺三栏主从门户 + 实况 SVG 原理蓝图**：启动大厅采用 `204px / 1fr / 416px` 边到边无外距三栏布局，单击目录行即在右侧同步渲染动态 SVG 电气控制拓扑、PLC 信号架构或 4 层轴向爆炸示意，双击直达三维工位。",
+      "**单头部轻量 CAD 工作台**：三维舞台保障 `>= 640px` 净宽，右侧 `298px` 浮动检查面板将 5 列页签与收起按钮合入单一 `34px` 顶条并在工位聚焦时自动退让，底边配 `36px` 扁平工具条与 `32px` 相机遥测 HUD。",
+      "**双主题 2D / SVG / 3D / 窗口壳四端同步**：浅色投影与暗色实训主题同步刷新 CSS 变量、SVG 蓝图色板、Electron `titleBarOverlay` 与 Three.js 场景光照/地面网格/DIN 导轨材质。",
+      "**纯离线零公网依赖与诚实语义**：本地内置 `Arimo` + `Hack` `.woff2` 字体、25 枚 `16×16` 线性内联 SVG 图标与国标 `GB/T 4025 / 50258` 五色相线，所有状态指示平实无呼吸发光或伪造数据。"
     ],
     "rules": [
       {
         "name": "The One-Voice Technical Teal Rule",
-        "body": "技术青（`--accent`）仅用于主行动按钮、当前选中导航/标签页、激活工具按钮与焦点边界，占屏面积严格受控；其余结构层级由深石油青顶栏与瓷白/浅冷灰中性面承担，防止色相喧宾夺主。",
+        "body": "技术青（`--accent`）仅用于主行动按钮、选中页签底线、激活工具与焦点交互强调；三栏门户的视觉层次由四档冷灰表面（`--bg-rail` / `--bg-surface` / `--bg-inspector` / `--bg-subtle`）与 `1px` 分割线承担，保持整体克制冷静。",
         "section": "colors"
       },
       {
         "name": "The Honest Flat-Signal Rule",
-        "body": "绿（`--signal-ok`）、琥珀（`--signal-warn` / `--signal-focus`）、红（`--signal-err`）仅用于真实系统状态（PLC 运行同步、工位聚焦/端子高亮/桥接告警、录屏中/短路故障），严禁用于装饰徽标，且一律采用扁平实底 + 1px 实线边框，严禁使用脉冲呼吸动效或发光阴影。",
+        "body": "绿（`--signal-ok`）、琥珀（`--signal-warn` / `--signal-focus`）、红（`--signal-err` / `--rec-dot`）仅映射真实运行状态与作业告警，统一采用扁平实底与 `1px` 实线边界，严禁用于装饰徽标，严禁脉冲呼吸动画或霓虹外发光。",
         "section": "colors"
       },
       {
         "name": "The GB/T Phase Fidelity Rule",
-        "body": "三相及零地色标必须严格对应国标色值（L1 黄、L2 绿、L3 红、N 淡蓝、PE 45° 黄绿双色斜切），并搭配 `1px` 深色细框确保黄相在瓷白底与教室投影仪下清晰可辨。",
+        "body": "三相及零地色标必须严格对应国标色值（L1 黄、L2 绿、L3 红、N 淡蓝、PE 45° 黄绿双色斜切），并统一加绘 `1px solid rgba(20, 32, 43, 0.25)` 细框以保障黄相在瓷白面与教室投影仪下清晰可辨。",
         "section": "colors"
       },
       {
         "name": "The Monospace Boundary Rule",
-        "body": "等宽字族（`--font-mono`，`Hack`）与等宽数字仅用于电气参数、端子编号、I/O 地址、坐标读数、录屏时长与字节统计；中文正文与按钮标签严禁套用等宽字体，表格混排数字仅使用 `tabular-nums`。",
+        "body": "等宽字族（`--font-mono`，`Hack`）与等宽数字仅用于编号芯片、端子代号、I/O 地址、坐标读数、录屏时长与蓝图器件代号；中文正文与按钮标签严禁套用等宽字体，混排计数使用 `.tabular`（`font-variant-numeric: tabular-nums`）。",
         "section": "typography"
       },
       {
         "name": "The Offline Typography Parity Rule",
-        "body": "所有英文与数字字形必须命中随包打包的本地 `.woff2` 文件（`Roboto Condensed` 400/700、`Roboto` 400/500/700、`Hack` 400/700），中文统一回退至 Windows 机房标配 `'Microsoft YaHei UI'`，严禁引入公网字体 CDN。",
+        "body": "所有英文与数字字形必须命中随包内置的 `apps/desktop/src/assets/fonts/` `.woff2` 文件（`Arimo` 400/500/600/700、`Hack` 400/700），中文统一回退 Windows 机房标配 `'Microsoft YaHei UI'`，严禁任何在线字体 CDN。",
         "section": "typography"
       },
       {
+        "name": "The Blueprint Micro-Scale Isolation Rule",
+        "body": "`10px / 9px / 8.5px` 三个微缩字阶仅允许用于 `SchematicPreview.tsx` 矢量 SVG 原理图纸内部标注；所有常规 UI 控件与列表文字不得低于 `11px`。",
+        "section": "typography"
+      },
+      {
+        "name": "The Native 40px Titlebar Overlay Rule",
+        "body": "Electron 桌面端必须关闭默认菜单栏并启用 `titleBarStyle: 'hidden'` + `40px` `titleBarOverlay`；在 `data-desktop-shell=\"electron\"` 态下，顶部 `.titlebar` 必须保留 `padding-right: 146px` 安全净空区，严禁任何按钮侵入原生窗口三键区域。",
+        "section": "layout"
+      },
+      {
         "name": "The Viewport Supremacy Rule",
-        "body": "三维工作台严禁左右双常驻侧栏夹击视口；`workbench-stage` 保持 `min-width: 640px` 全宽铺满，右侧 `312px` 浮动抽屉按需开关，进入工位正视聚焦时自动收起以让出 `88%+` 净视口。",
+        "body": "三维工作台严禁左右双常驻侧栏夹击视口；`workbench-stage` 保持 `min-width: 640px` 全幅铺满，右侧 `298px` 单头部检查面板按需开关并在进入工位正视聚焦时自动退让。",
         "section": "layout"
       },
       {
         "name": "The 1280×720 Lab Floor Rule",
-        "body": "所有界面在 `1280×720` 分辨率下必须零横向滚动溢出：顶栏铭牌在 `<= 1360px` 自动收窄并隐藏扩展规格尾标，底部相机 HUD 在 `<= 1340px` 自动隐藏辅助提示尾段，确保核心操作按钮与录屏栏始终完整可达。",
+        "body": "所有界面在 `1280×720` 分辨率下必须零横向滚动溢出：依托 `1360px / 1340px / 1320px` 三级渐进退让，确保主标题、录屏控制、三栏门户与三维工具条完整可达。",
         "section": "layout"
       },
       {
-        "name": "The Flat-Sheet, Lifted-Float Rule",
-        "body": "大厅内页表格、侧边导航轨、铭牌与顶栏在默认平面保持零阴影，依靠 `1px` 实线边界与底色阶梯区分层次；仅悬浮于三维画布之上的浮层（右侧抽屉、快捷工具轨、底部工具坞、相机 HUD 与状态横幅）使用石油青深色投影（`--shadow-float` / `--shadow-dock`）与 3D 场景分离。",
+        "name": "The Flat-Portal, Lifted-Overlay Rule",
+        "body": "启动大厅全部三栏、标题栏、状态栏与原理蓝图框保持零阴影纯平，以表面明度差与 `1px` 线界分层；仅悬浮在三维舞台之上的工作台浮层使用 `--shadow-float` / `--shadow-dock` 投影。",
         "section": "elevation"
       },
       {
-        "name": "The Precision 3px/4px Bevel Rule",
-        "body": "交互控件与铭牌统一采用 `3px` 精密工业倒角，浮层容器与数据表采用 `4px` 倒角，微型编号芯片采用 `2px`，仅状态圆点与录屏点击波纹使用 `50%` 正圆；严禁在工业面板中使用大圆角胶囊卡片（`>= 12px`）或斜切装饰异形。",
+        "name": "The Crisp 2px/3px Native Bevel Rule",
+        "body": "外部浮层与标准控件统一使用 `3px` 倒角，内部嵌合按键、编号芯片与液晶读数区采用 `2px` 倒角，相色块采用 `1px`，仅状态圆点与点击波纹使用 `50%` 正圆；严禁使用大圆角消费级胶囊卡片或装饰异形。",
         "section": "shapes"
       },
       {
+        "name": "The Single-Header Inspector Rule",
+        "body": "三维工作台右侧 `298px` 浮动检查面板统一以单行 `34px` 页签+收起条作为唯一顶栏，严禁在页签上方叠放重复标题栏占用三维视口高度。",
+        "section": "components"
+      },
+      {
         "name": "The Cross-Highlight Linkage Rule",
-        "body": "三维配电盘端子选择（`#d97706` 琥珀色 3D 定位环）与右侧抽屉端子列表行（`.anchor-row-active` 琥珀浅底 + 琥珀边框）必须双向实时同步，并同时通过键盘 `Tab / Enter / Esc` 可达。",
+        "body": "三维配电盘端子选择（`#d97706` 琥珀色 3D 定位环）与检查面板端子行（`.anchor-row-active` 琥珀浅底 + 琥珀边框）及右下角 HUD 焦点胶囊必须双向实时同步，并同时通过键盘 `Tab / Enter / Esc` 可达。",
         "section": "components"
       }
     ],
     "dos": [
-      "Do 默认以浅色投影主题（`--bg-canvas: #edf2f6`、`--bg-surface: #ffffff`、`--chrome-bar-bg: #0f3d4c`）启动，并确保所有新增 2D 面板与 3D 视口材质同时响应 `data-theme=\"light\" | \"dark\"` 切换。",
-      "Do 对所有电气读数、编号（`E-01`、`A-01`、`QF1`）、坐标（`X/Y/Z`）、I/O 地址（`I0.0 / X000`）与计时器（`00:00:00`）应用 `Hack` 等宽字族与 `font-variant-numeric: tabular-nums`。",
-      "Do 保持工作台右侧仅存在单一 `312px` 按需浮动抽屉（`height: auto`，`max-height: calc(100% - 76px)`），并在切换至工位聚焦模式时执行 `240ms` 指数缓出自动退让（`prefers-reduced-motion: reduce` 下为 `0ms`）。",
-      "Do 使用 `Icons.tsx` 规范的 `14×14`（品牌铭牌图标 `18×18`）、`viewBox=\"0 0 16 16\"`、`strokeWidth={1.5}` 线性内联 SVG 图标，所有图标随 `currentColor` 继承文字色彩。",
-      "Do 为待接入模块的界面槽位提供诚实清晰的能力说明与结构化键值表（如万用表未搭接显示 `---.-`，PLC 未连接显示灰点与空闲状态），绝不填充伪造的实时波形或假连接态。",
-      "Do 遵守键盘无障碍焦点环规范（`:focus-visible` 使用 `2px solid var(--signal-focus)`、`outline-offset: 2px`）与 `1280×720` 响应式降级断点（`1360px` / `1340px`）。"
+      "Do 默认以浅色投影主题（`--bg-canvas: #edf2f6`、`--bg-surface: #ffffff`、`--chrome-bar-bg: #0f3d4c`）启动，并保持 DOM、`Electron titleBarOverlay`、SVG 蓝图色板（`--bp-*`）与 Three.js 场景四端同步响应 `light` / `dark` 切换。",
+      "Do 在 `40px` 一体化标题栏中仅使用透明无边框 `.tb-btn` 与必要强调态，并在 Electron 运行时保留右侧 `146px` Windows 系统窗口按钮安全净空区。",
+      "Do 在启动大厅保持全铺边到边 `204px / 1fr / 416px` 三栏主从结构与 `24px` 底部状态栏，选中任意课程/场景/元器件家族时在右栏实时同步对应的 SVG 矢量原理预览。",
+      "Do 严格遵守 `Arimo`（`400/500/600/700`）+ `Hack`（`400/700`）离线字体体系与 `22px / 16px / 14px / 13px / 12px / 11px` UI 字阶（`10px / 9px / 8.5px` 仅限 SVG 原理图内部标注），对全部读数、编号、坐标、I/O 点位与录屏时钟应用 `Hack` 与 `tabular-nums`。",
+      "Do 保持工作台右侧仅存在单一 `298px` 单头部浮动检查面板（`height: auto`，`max-height: calc(100% - 66px)`）、底部 `36px` 扁平 CAD 工具条与 `32px` 相机 HUD，并在进入工位聚焦时执行 `220ms` 自动侧滑退让（`prefers-reduced-motion: reduce` 下为 `0ms`）。",
+      "Do 保持 `Icons.tsx` 规范的 `14×14`（品牌图标 `18×18`）、`viewBox=\"0 0 16 16\"`、`strokeWidth={1.5}` 线性内联 SVG 图标，并为未连接 PLC、未搭接万用表及待机引擎呈现诚实平实的待命态。"
     ],
     "donts": [
-      "Don't 将界面改回高对比暗黑科技风默认主题、添加玻璃拟态大面积高斯模糊、霓虹外发光或装饰性渐变背景，避免教室高亮投影下发灰失真与集显机房掉帧。",
-      "Don't 在三维工作台增加常驻左侧固定栏或双侧固定抽屉挤压 `workbench-stage`（任何状态下不得低于 `640px` 最小净宽）。",
-      "Don't 使用外部在线字体 CDN、Emoji 图标、Unicode 符号充当工具图标，或将大段中文正文设为等宽字体。",
-      "Don't 在按钮、卡片、状态铭牌上叠加硬偏移阴影、大写装饰性眉标（kicker/eyebrow）或无实际语义的动画徽标。",
-      "Don't 将尚未建立真实物理/通讯会话的 PLC 状态渲染为绿色 `RUN` 同步态，或隐藏顶栏常驻的 `★(1)` 录屏控制与计时指示器。",
-      "Don't 忽略 `prefers-reduced-motion: reduce` 偏好设置或修改 `training-room-viewport.ts` 的 `SRGBColorSpace` + `NoToneMapping` 校准策略导致 2D/3D 肤色割裂。"
+      "Don't 恢复 Electron 默认 Windows 菜单栏或双层原生标题栏，也不要在 `40px` 标题栏内塞入重边框白底铭牌盒或让按钮侵入右侧 `146px` 系统控制按钮区。",
+      "Don't 将默认主题改为暗黑科技风、添加毛玻璃大面积模糊、霓虹外发光、消费级大圆角卡片（`>= 8px`）或硬偏移投影。",
+      "Don't 在三维工作台增设左侧常驻侧栏、为右侧浮动检查面板叠回双层标题头，或将 `workbench-stage` 挤压至 `< 640px` 净宽。",
+      "Don't 引入公网字体 CDN、系统默认展示字体、Emoji 图标，或在常规 UI 文案中使用仅供 SVG 蓝图内部标注的 `10px / 9px / 8.5px` 微字号。",
+      "Don't 在按钮、状态栏或面板上使用装饰性大写眉标（kicker/eyebrow）、虚假脉冲动画，或将未建立真实通讯会话的 PLC 状态渲染为绿色 `RUN` 同步态。",
+      "Don't 忽略 `prefers-reduced-motion: reduce` 偏好、破坏 `1280×720` 三级响应式退让（`1360px / 1340px / 1320px`），或修改 `training-room-viewport.ts` 的 `SRGBColorSpace` + `NoToneMapping` 色彩校准策略。"
     ]
   }
 }
