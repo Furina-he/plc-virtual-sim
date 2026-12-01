@@ -1,31 +1,48 @@
-# 当前阶段工作单：P2a 工频 MNA 电路与排故核心引擎、38 种百科注册表与 8 项电工黄金验收
+# 当前阶段工作单：P2b 现成高精 3D 工业资产管线与拆解、布线、工具、仪表、排故工作台闭环
 
-> 本阶段验收确认后，重命名归档至 `docs/plan/archive/P2a-circuit-engine-faults-and-pedia-registry.md`，同步更新 `docs/plan/ROADMAP.md`，再将 `P2b`（现成高精 3D 工业资产入库管线、离线 `PMREM`+阴影实训台升级与 3D 拆解/布线/工具/万用表/排故前端工作台闭环）工作单写入本文件。
+> 状态：待开始。前置阶段 P2a 已完成，工作单见 [P2a 归档](archive/P2a-circuit-engine-faults-and-pedia-registry.md)。本阶段验收确认后，归档至 `docs/plan/archive/P2b-assets-and-interactive-workbench.md`，同步 `docs/plan/ROADMAP.md` 并准备下一阶段工作单。
 
-## 1. 阶段目标
+## 1. 阶段目标与边界
 
-完成电工实训与三维装备全部无头物理引擎、领域契约与结构化课程注册表：统一源码与活规格中的故障枚举与国标线色契约；严格按 `ADR-003` 实现双通道（50Hz 三相复数相量 + DC 直流叠加）`100Hz` MNA 求解器及 `E-01..E-08` 标准回路物理涌现；完整落地变频器/时间继电器/热继电器参数模型、虚拟万用表/钳形表/转速表（`▲5`）、5 类隐蔽故障修饰器、`PBKDF2-SHA256 + AES-256-GCM` 考核题包加解密与排故工单判分（`▲8`）；补齐导轨 `5mm` 吸附防撞、线槽 A* 走线与 `★(4)` 工具规范/高效双档状态引擎；并建立四大家族 `12 / 10 / 8 / 8` 首批共 `38` 种元器件完整百科结构化注册表（`3.2.1 ▲` AC-1），与引擎/标准实训端子契约精确对齐，全量接入 `SimWorker` 并通过 GitHub Actions 云端 CI 验收。
+将 P2a 已验收的电工物理内核、施工规则、仪表与可信排故判分接入真实三维资产和桌面交互，完成 `E-01..E-08` 电工工作台及设备认知模块的可操作闭环；建立现成工业模型获取、转换、压缩、语义锚点与许可登记管线，并升级纯离线 `PMREM` 环境光与阴影表现。
 
-## 2. 任务清单
+- 优先贯通 `E-01` 与交流接触器 / 三相电机典型拆解资产，再覆盖全部 `E-01..E-08` 所需运行态器件。首批 `38` 条百科元数据不等于 `38` 个已入库模型；其余模型量产按路线图 P4 推进，不以测试夹具或程序化方块冒充交付资产。
+- 不在本阶段开发外部 PLC 网关、自由 I/O 映射、完整 HMI 组态或 `A-01..A-20` 自动化场景，这些按 P3 / P4 推进；不连接实体 PLC 或激活原厂 COM。
+- 保持电路求解、PLC 周期与物理仿真在独立 `100Hz SimWorker`，渲染层只提交操作命令并消费快照，不复制 MNA、施工互锁或判分逻辑。
 
-1. **核心契约同步与施工/导轨/走槽规则引擎（关联 `docs/specs/domain-and-contracts.md`、`feature-workbench-and-tools.md` F-202 ~ F-203、`feature-circuit-and-faults.md` F-301）**
-   - 在 `packages/core/src/model/index.ts` 对齐 `FaultDecoratorKindSchema`（`OPEN_CIRCUIT`、`LOOSE_TERMINAL`、`CONTACT_WELDED`、`COIL_BURNED`、`PARAM_MISCONFIG` 及参数覆写字段）与国标 `WireColorSchema`（含 `CTRL_RED`、`DC_WHITE`）。
-   - 实现 `PBKDF2-SHA256 + AES-256-GCM` 考核故障包纯 WebCrypto 加解密（`packages/core/src/model/fault-crypto.ts`）。
-   - 实现单端子最多 `2` 根导线限制、带电改线安全拦截（`live_wiring_forbidden`）、已接线拆卸保护（`component_has_active_wires`）、国标线径载流表、`35mm DIN` 导轨 `5mm` 步进吸附防重叠检测与背板线槽 A* 寻路器。
-2. **双通道 50Hz 相量 + DC MNA 求解器与器件物理模型（关联 `docs/specs/feature-circuit-and-faults.md` F-302 ~ F-303、`docs/adr/003-phasor-dc-mna-circuit-solver.md`）**
-   - 在 `packages/circuit-solver` 实现稀疏高效 `50Hz` 复数相量 MNA 与 `DC` 直流叠加 MNA 求解器（断开元件/故障开路支路统一 `0 S`，仅保留全局 $G_{min} = 10^{-12}\ \text{S}$ 孤岛防奇异与诺顿电源内阻），严守 `ADR-003` 单步线性求解与接触器/继电器 `15..20ms` 机械行程迟滞状态机（禁止单步触点翻转死循环；纯代数非线性整流桥耦合采用 `<= 8` 次有界定点收敛）。
-   - 实现三相六柱异步电动机（支持 `Y / DELTA / NONE` 连片、对称分量正负序转矩、缺相堵转过热与 `E-08` 直流能耗制动）、`QF` 1 步短路脱扣（`short_circuit_trip`）、时间继电器 `KT`（通/断电延时）、热过载继电器 `FR`（反时限 + 手/自动复位 + `TEST/RESET`）与通用变频器 `VFD`（`P1/P2/P4/P5/P6/P7/P8/P79`）。
-   - 提供 `E-01..E-08` 标准配电网表模板与 `>= 150` 节点、`14` 个真实继电器 / `56` 个实接触点的防奇异、防振荡性能压测，计时与有限值检查口径遵循 AC-2。
-3. **虚拟仪表检测（`▲5`）、5 类隐蔽故障与排故工单判分（关联 `docs/specs/feature-circuit-and-faults.md` F-304 ~ F-305）**
-   - 实现数字万用表（`OFF / V~ / V⎓ / Ω / 通断` 真实戴维南等效电阻测量及有效压差 `> 30V` 触发 `live_resistance_measure` / `ERR: LIVE CIRCUIT` 烧表保护与保险丝复位）、数字钳形电流表与光电转速表。
-   - 实现 5 类非侵入式 `FaultDecorator` 注入与《排故工单》自动判分引擎（定位命中率 - 错误/重复诊断及误换正常件扣分 - 带电违规扣分）；安全违规由 `SimKernel` 记录，修复重测由内核电路状态派生，不接受 UI 自报健康标记或违规次数。
-4. **`SimWorker` 100Hz 集成与首批 38 种元器件百科结构化注册表（关联 `docs/specs/feature-device-pedia.md` F-101、`packages/sim-worker`）**
-   - 将电路求解、带电安全互锁、`★(4)` 规范施工档虚接判定（`loose_terminal_unfastened`）与在线仪表读取接入 `packages/sim-worker` `SimKernel`，向 `1024B SeqLock UPI` 同步实时 `solverTimeUs` 与运行异常标志位（不因注入故障或题包答案是否存在而置位）。
-   - 在 `packages/training-packs` 建立四大家族 `12 / 10 / 8 / 8` 共 `38` 种工业元器件结构化注册表（每项含 `structureDesc`、`>= 4` 项 `specsTable`、`applicationScope`、国标文字符号、`TERM__<id>` 定义与 `supportsExplosion: true` 元器件 `>= 3` 级 `PART__L*` 爆炸层描述符）；通过 `apps/desktop/src/pedia-engine-terminals.test.ts` 校验默认器件端子精确集合（熔断器取 `1P / 3P` 并集）及 `E-01..E-08` 对应百科端子覆盖。
+## 2. 开工读取顺序
 
-## 3. 客观验收门槛（Acceptance Gates）
+1. `AGENTS.md` → `docs/plan/ROADMAP.md` → 本工作单 → `DESIGN.md`。
+2. `docs/specs/stack-and-rules.md` → `docs/specs/domain-and-contracts.md` → `docs/specs/feature-device-pedia.md` → `docs/specs/feature-workbench-and-tools.md` → `docs/specs/feature-circuit-and-faults.md`。
+3. 涉及架构取舍时按 `docs/adr/README.md` 读取相关 `Accepted` ADR；先核对当前源码和资产状态，不重做 P2a 已完成的内核与注册表，不采纳历史替代方案。
 
-- [x] **8 项标准图纸黄金单测与可复验性能防线通过（`feature-circuit-and-faults.md` AC-1 ~ AC-4）：** `E-01..E-08` 节点电压误差 `<= 1.0V`、转向符号及能耗制动停转时间（`<= 1.5s` 且显著快于 `E-02`）达标；`>= 150` 节点、`14` 个真实继电器的 `56` 个全部实接触点（含隔离 `TC` 次级、真实 `XT` 悬空岛、短路环路与自断振荡拓扑），预热后连续 `10,000` 步每步全节点 AC/DC 电压零 `NaN` / `Infinity`，且 `solverTimeUs` 平均值换算后 `<= 1.0ms`，不以 Vitest 断言/共享运行器调度的整段测试墙钟耗时计量，也不声称硬实时最大延迟已验证；`E-05` 漏互锁 1 步短路跳闸、缺相堵转过载脱扣及变频器 `P79/P4/P5/P7` 调速斜率误差 `<= 2%`。
-- [x] **万用表分段排故、可信判分、工具安全互锁与加密题包闭环通过（`feature-circuit-and-faults.md` AC-5、`feature-workbench-and-tools.md` AC-2 & AC-4）：** `E-01` 注入 `OPEN_CIRCUIT` 后万用表 `V~` 档准确测出 `220V -> 0V` 阶跃，电阻档带电触碰触发 `ERR: LIVE CIRCUIT`（`live_resistance_measure`），修复提交判分 `100` 分且加密故障块不可明文读取；错误/重复诊断有扣分，运行期安全违规与修复重测结果由内核提供，UI 自报数据不能绕过判分；规范施工档未紧固在实际压降下触发 `loose_terminal_unfastened`，待机无告警仍不得判为已修复，螺丝刀紧固后吸合并重新测量才可通过；带电剪线、连片变更与元件拆卸返回 `live_wiring_forbidden` 且网表不变；单端子超 2 线拦截。
-- [x] **首批 38 种元器件百科结构化目录与端子契约通过（`feature-device-pedia.md` AC-1）：** 四大家族精确为 `12 / 10 / 8 / 8` 共 `38` 种元数据，全部具备非空 `structureDesc`、`>= 4` 项 `specsTable`、`applicationScope`、国标符号，所有 `supportsExplosion: true` 元器件声明 `>= 3` 个 `PART__L*` 拆解层级；默认引擎器件端子与百科精确集合一致（熔断器取 `1P / 3P` 并集），`E-01..E-08` 对应百科端子均有同名 `TERM__<id>` 定义。
-- [x] **文档门禁与 GitHub 云端 CI 全绿：** 本机 `python scripts/check_docs.py --root . --phase P2a --check-code-refs` 输出 `0 FAIL`；GitHub Actions 云端运行 `docs-gate`、`typecheck`、`vitest`、`validate:assets`、`verify:coi` 与 `dotnet test` 全部退出码 `0`。
+## 3. 任务清单
+
+1. **现成工业资产来源与入库管线**
+   - 从宽松许可开源资产、允许使用的公开模型库或原厂免费 CAD 获取现成模型，核实来源及许可并登记 `THIRD_PARTY_NOTICES.md`；禁止从零手建或拼凑基础几何体生成工业元器件。
+   - 建立可复验的 CAD / glTF 转换、减面压缩与运行态 / 百科学习态资产处理流程；所有实际交付资产纳入 `assets-pipeline/scripts/validate-assets.ts` 的扫描与校验，不能只验证现有样例夹具。
+   - 端子与锚点依据 `packages/circuit-solver/src/mna-engine.ts` 的 `listDeviceTerminalIds`、`packages/circuit-solver/src/standard-labs.ts` 及 `packages/training-packs/src/device-pedia-catalog.ts` 派生；锚点、面数和显存预算遵循 `domain-and-contracts.md`，不维护重复端子清单。
+2. **离线资产加载与实训台视觉升级**
+   - 扩展 `packages/scene-3d/src/loader/glb-loader.ts` 与 `packages/scene-3d/src/viewport/training-room-viewport.ts`，接入真实模型、离线环境资源、`PMREM` 和阴影；切换模型 / 场景时取消过期加载并释放无用 GPU 资源。
+   - 保持 `DESIGN.md` 的双主题、色彩校准与视口主导布局；工作台器件动作、灯光及电机轴运动由内核快照驱动，不用界面按钮直接伪造得电状态。
+3. **设备认知与拆解百科（`3.2.1 ▲`）**
+   - 复用既有 `38` 条注册表实现分类检索、轨道检视、透视、端子标签、线性爆炸拆解、隔离的动作预览及三页签知识面板，遵循 `feature-device-pedia.md` F-101 / F-102。
+   - `supportsExplosion: true` 的模型必须具备真实现成部件层级，不通过修改元数据逃避拆解验收；已定义为一体式的元件按既有规则降级，缺失模型明确展示不可用，不伪造拆解。覆盖检索空态、加载取消、资产异常与切换恢复。
+4. **三维导轨装配、端子拾取与走槽布线**
+   - 接入既有 DIN 吸附、防重叠、单端子双线限制、线槽寻路和电机连片规则，完成真实 `TERM__*` 拾取、三维导线、端子列表与焦点 HUD 的双向联动。
+   - 复用 `packages/scene-3d/src/camera/dual-camera.ts` 与 `packages/scene-3d/src/interaction/keyboard-focus.ts`，落实 FPS / 工位聚焦切换、键盘接线退路与 `Escape` 恢复；交互行为遵循 `feature-workbench-and-tools.md` F-201 / F-202 及 `feature-circuit-and-faults.md` F-301。
+5. **工具、仪表与电器参数前端闭环（`★4 / ▲5`）**
+   - 落实规范施工 / 高效联调两档，接入剪线、螺丝刀紧固、验电笔与辅材操作；新增规范档导线不得继承 UI 自报的紧固标记，带电拆改及关联导线拆卸保护均由内核裁决。
+   - 接入万用表表笔固定 / 移动、量程切换、钳形表、转速表及 VFD / KT / FR 参数面板，显示内核真实读数、烧表状态与结构化错误；详细规则遵循 F-203、F-303 / F-304。
+6. **故障题包、排故工单与工程往返（`▲8`）**
+   - 接入练习故障、教师加密题包与排故工单；学生只提交诊断列表，答案、违规审计及修复后重测证据留在内核，保持 F-305 的可信边界。
+   - 完成八项标准实训的加载、操作与故障恢复，以及装配、导线、紧固和连片状态的 `.plcproj` 往返；保持现有窗口源隔离、流式录屏及封尾行为不退化。
+
+## 4. 客观验收门槛（Acceptance Gates）
+
+- [ ] **实际资产与来源合规：** 本阶段接入的工业模型均有可核对来源与许可登记，全部交付资产进入校验扫描；运行态、百科态与场景总预算符合 `domain-and-contracts.md` §4，端子和动作锚点符合权威契约，现有测试夹具不计作生产资产。
+- [ ] **百科交互与资产异常隔离：** 四大家族 `38` 条元数据与引擎端子一致性回归保持通过；本阶段已接入模型满足 `feature-device-pedia.md` AC-2 ~ AC-4，包括真实拆解层级、纯离线切换 p95 `<= 300ms`、搜索恢复与单模型异常不导致白屏，未入库资产不伪装为可用。
+- [ ] **八项电工实训端到端：** `E-01..E-08` 在工作台可加载、接线、操作及读取实际仪表结果，三维动作与内核一致；保持 `feature-circuit-and-faults.md` AC-1 ~ AC-5 的电压、互锁、缺相、参数响应与能耗制动回归，不以硬编码演示替代物理求解。
+- [ ] **工具、施工互锁与可信排故：** 在规范档自锁控制回路中故意不紧固 `KM1:A1` 时分压不足无法吸合，任一已接导线未紧固不得健康验收；断电紧固并稳定运行重测后可通过；带电剪线、连片变更及元件拆卸均被内核拒绝且网表不变；烧表审计、错误 / 重复诊断扣分、题包加密及修复后测量证据不能被 UI 绕过。
+- [ ] **桌面交互与往返不退化：** 双主题及 `1280×720` 视口无横向溢出、接线区净宽 `>= 640px`，双相机与键盘恢复符合规格；工程装配 / 接线 / 连片往返一致，录屏保持窗口源隔离与流式封尾，Electron COI / SharedArrayBuffer 验证通过。
+- [ ] **文档与云端验证：** `python scripts/check_docs.py --root . --phase P2b --check-code-refs` 为 `0 FAIL`；GitHub Actions 执行类型检查、单测、全部实际资产校验、Electron 无头交互 / COI 冒烟与 `.NET` Mock 回归，全绿后方可确认归档。自动验证优先上云，本机仅执行纯文本门禁与按需交互预览。
