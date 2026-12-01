@@ -1,4 +1,5 @@
 import {
+  decryptFaultBundle,
   terminalKey,
   tightenWiresAtTerminal,
   UPI_AI_COUNT,
@@ -13,6 +14,7 @@ import {
   validateWireRemoval,
   type ConstructionMode,
   type ElectricalRuleResult,
+  type EncryptedFaultBundle,
   type FaultDecorator,
   type MotorBridgeMode,
   type PlcConnectionState,
@@ -61,6 +63,19 @@ export interface SimWatchdogState {
   readonly connectionState: PlcConnectionState
   readonly missedCycles: number
   readonly speedMultiplier: SimSpeedMultiplier
+}
+
+export interface TroubleshootingAuditSummary {
+  readonly hasActiveAssessment: boolean
+  readonly totalFaultCount: number
+  readonly liveSafetyViolationCount: number
+  readonly multimeterFuseBlown: boolean
+  readonly hasPostEditMeasurement: boolean
+}
+
+export interface RepairTargetResult {
+  readonly repairedCount: number
+  readonly misreplacedHealthy: boolean
 }
 
 function wireConnection(wire: WireInstance): string {
@@ -224,6 +239,13 @@ export class SimKernel {
     return this.auditElectricalRule(this.circuitEngine.setMotorBridge(motorId, bridge))
   }
 
+  addComponent(spec: CircuitDeviceSpec): ElectricalRuleResult<CircuitDeviceSpec> {
+    if (!this.circuitEngine) {
+      return { ok: false, code: 'component_not_found', message: '尚未加载电路。' }
+    }
+    return this.auditElectricalRule(this.circuitEngine.addDevice(spec))
+  }
+
   removeComponent(componentId: string): ElectricalRuleResult<CircuitDeviceSpec[]> {
     if (!this.circuitEngine) {
       return { ok: false, code: 'component_not_found', message: '尚未加载电路。' }
@@ -235,6 +257,152 @@ export class SimKernel {
       this.removedHealthyComponentIds.push(componentId)
     }
     return this.auditElectricalRule(result)
+  }
+
+  /**
+   * Repairs/replaces a suspected faulty wire, terminal, contact, or device in-place
+   * after power-off. Keeps `assessmentFaults` intact for ticket grading while clearing
+   * matching live fault decorators from the active engine; repairing a healthy target
+   * is audited in `removedHealthyComponentIds`.
+   */
+  repairFaultTarget(targetId: string): ElectricalRuleResult<RepairTargetResult> {
+    if (!this.circuitEngine) {
+      return { ok: false, code: 'component_not_found', message: '尚未加载电路。' }
+    }
+    if (this.circuitEngine.isMainPowerEnergized()) {
+      return this.auditElectricalRule({
+        ok: false,
+        code: 'live_wiring_forbidden',
+        message: '主断路器 QF 合闸带电期间禁止拆修更换元器件或导线，请先拉闸断电。',
+      })
+    }
+    const active = this.circuitEngine.getFaults()
+    const matchesTarget = (faultTarget: string): boolean => {
+      if (faultTarget === targetId) return true
+      if (!targetId.includes(':') && faultTarget.startsWith(`${targetId}:`)) return true
+      return false
+    }
+    const remaining = active.filter((f) => !matchesTarget(f.targetId))
+    const repairedCount = active.length - remaining.length
+    if (repairedCount > 0) {
+      this.circuitEngine.setFaults(remaining)
+      return { ok: true, value: { repairedCount, misreplacedHealthy: false } }
+    }
+
+    const wasAssessmentFault = this.assessmentFaults.some((f) => matchesTarget(f.targetId))
+    if (!wasAssessmentFault && !this.removedHealthyComponentIds.includes(targetId)) {
+      this.removedHealthyComponentIds.push(targetId)
+    }
+    return {
+      ok: true,
+      value: { repairedCount: 0, misreplacedHealthy: !wasAssessmentFault },
+    }
+  }
+
+  /**
+   * Decrypts a teacher-exported PBKDF2 + AES-256-GCM fault bundle strictly inside
+   * the simulation kernel so plaintext fault targets never enter renderer state.
+   */
+  async loadEncryptedExamBundle(
+    init: Omit<CircuitEngineInit, 'faults'>,
+    bundle: EncryptedFaultBundle,
+    passphrase: string,
+  ): Promise<{ readonly ok: true; readonly faultCount: number } | { readonly ok: false; readonly message: string }> {
+    try {
+      const decrypted = await decryptFaultBundle(bundle, passphrase)
+      this.loadElectricalCircuit({ ...init, faults: decrypted })
+      return { ok: true, faultCount: decrypted.length }
+    } catch {
+      return { ok: false, message: '考核口令错误或加密故障包已损坏，无法解锁。' }
+    }
+  }
+
+  injectPracticeFaults(faults: readonly FaultDecorator[]): { readonly faultCount: number } {
+    if (!this.circuitEngine) {
+      return { faultCount: 0 }
+    }
+    this.assessmentFaults = faults.map((f) => ({ ...f }))
+    this.assessmentDevices = this.circuitEngine.getDevices().map((d) => ({ ...d }))
+    this.assessmentConnections = this.circuitEngine.getWires().map(wireConnection).sort()
+    this.liveWiringViolationCount = 0
+    this.removedHealthyComponentIds = []
+    this.measuredCircuitRevision = null
+    this.circuitEngine.setFaults(this.assessmentFaults)
+    return { faultCount: this.assessmentFaults.length }
+  }
+
+  injectRandomPracticeFault(seed?: number): { readonly faultCount: number; readonly hint: string } {
+    if (!this.circuitEngine) {
+      return { faultCount: 0, hint: '尚未加载电路。' }
+    }
+    const candidates: FaultDecorator[] = []
+    const wires = this.circuitEngine.getWires()
+    const devices = this.circuitEngine.getDevices()
+
+    // Prefer realistic control-circuit wires and contactor coils/contacts
+    for (const w of wires) {
+      if (w.color === 'CTRL_RED' || w.color === 'CTRL_BLACK' || w.color === 'N_LIGHT_BLUE') {
+        candidates.push({
+          id: `practice_open_${w.id}`,
+          targetId: w.id,
+          kind: 'OPEN_CIRCUIT',
+        })
+      }
+    }
+    for (const d of devices) {
+      if (d.kind === 'CONTACTOR' || d.kind === 'RELAY') {
+        candidates.push({
+          id: `practice_loose_${d.id}_a1`,
+          targetId: `${d.id}:A1`,
+          kind: 'LOOSE_TERMINAL',
+          overrideResistanceOhm: 1800,
+        })
+        candidates.push({
+          id: `practice_coil_${d.id}`,
+          targetId: d.id,
+          kind: 'COIL_BURNED',
+        })
+      }
+      if (d.kind === 'THERMAL_RELAY') {
+        candidates.push({
+          id: `practice_fr_${d.id}`,
+          targetId: `${d.id}:95-96`,
+          kind: 'OPEN_CIRCUIT',
+        })
+      }
+    }
+
+    if (candidates.length === 0) {
+      return { faultCount: 0, hint: '当前电路暂无可注入的实训故障候选点。' }
+    }
+
+    const idx =
+      seed !== undefined
+        ? Math.abs(Math.floor(seed)) % candidates.length
+        : Math.floor(Math.random() * candidates.length)
+    const chosen = candidates[idx]!
+    this.injectPracticeFaults([chosen])
+    return {
+      faultCount: 1,
+      hint: '已随机注入 1 处隐藏故障（断线 / 虚接 / 线圈或触点异常），请合闸观察现象并使用万用表分段定位。',
+    }
+  }
+
+  resetMultimeterFuse(): void {
+    this.circuitEngine?.resetMultimeterFuse()
+  }
+
+  getTroubleshootingAuditSummary(): TroubleshootingAuditSummary {
+    const engine = this.circuitEngine
+    return {
+      hasActiveAssessment: this.assessmentFaults.length > 0,
+      totalFaultCount: this.assessmentFaults.length,
+      liveSafetyViolationCount:
+        this.liveWiringViolationCount + (engine?.getLiveResistanceViolationCount() ?? 0),
+      multimeterFuseBlown: engine?.isMultimeterFuseBlown() ?? false,
+      hasPostEditMeasurement:
+        engine !== null && this.measuredCircuitRevision === engine.getCircuitRevision(),
+    }
   }
 
   private auditElectricalRule<T>(result: ElectricalRuleResult<T>): ElectricalRuleResult<T> {

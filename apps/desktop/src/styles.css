@@ -1664,3 +1664,973 @@ input {
     transition-duration: 0ms;
   }
 }
+
+
+/* ============================================================================
+   P2b Extensions — Workbench Controls, Instruments, Troubleshooting & 3D Pedia
+   ============================================================================ */
+
+.phase-ctrl-r {
+  background: #b91c1c;
+}
+
+.phase-ctrl-k {
+  background: #25313c;
+}
+
+.dock-mini-select {
+  height: 24px;
+  padding: 0 4px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dock-label-input {
+  width: 56px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11px;
+}
+
+.wb-row-gap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wb-btn-pair {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wb-btn-pair > * {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.wb-select,
+.wb-text-input,
+.wb-num-input {
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 2px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11.5px;
+}
+
+.wb-op-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.wb-op-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.wb-sb-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.wb-sb-btn {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 2px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.wb-sb-btn:hover {
+  background: var(--bg-hover);
+}
+
+.wb-sb-pressed {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.wb-chip-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.wb-status-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+}
+
+.wb-chip-on {
+  background: var(--signal-ok-bg);
+  border-color: var(--signal-ok-border);
+  color: var(--signal-ok-text);
+}
+
+.wb-chip-err {
+  background: var(--signal-err-bg);
+  border-color: var(--signal-err-border);
+  color: var(--signal-err-text);
+}
+
+.wb-device-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.wb-inline-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.wb-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.wb-slider-row input[type='range'] {
+  flex: 1 1 0%;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.wb-mini-label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.wb-mini-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.wb-vfd-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.wb-probe-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.wb-compact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 140px;
+  overflow-y: auto;
+}
+
+.wb-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-size: 11px;
+}
+
+.wb-wire-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 0%;
+}
+
+.wb-wire-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.wb-badge-warn,
+.wb-badge-err,
+.wb-badge-ok {
+  padding: 1px 5px;
+  border-radius: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wb-badge-warn {
+  background: var(--signal-warn-bg);
+  border: 1px solid var(--signal-warn-border);
+  color: var(--signal-warn-text);
+}
+
+.wb-badge-err {
+  background: var(--signal-err-bg);
+  border: 1px solid var(--signal-err-border);
+  color: var(--signal-err-text);
+}
+
+.wb-badge-ok {
+  background: var(--signal-ok-bg);
+  border: 1px solid var(--signal-ok-border);
+  color: var(--signal-ok-text);
+}
+
+.wb-warn-text {
+  margin: 0;
+  font-size: 11px;
+  color: var(--signal-err-text);
+  background: var(--signal-err-bg);
+  border: 1px solid var(--signal-err-border);
+  border-radius: 2px;
+  padding: 3px 6px;
+}
+
+.wb-score-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 2px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+}
+
+.wb-teacher-box > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.btn-danger {
+  background: var(--signal-err);
+  border-color: var(--signal-err);
+  color: #ffffff;
+}
+
+.btn-danger:hover {
+  filter: brightness(0.92);
+}
+
+.meter-lcd-err {
+  background: #3a1216;
+  border-color: var(--signal-err);
+  color: #fecaca;
+}
+
+.meter-lcd-err .meter-lcd-mode,
+.meter-lcd-err .meter-lcd-val {
+  color: #fecaca;
+}
+
+/* ============================================================================
+   3D Device Pedia Surface (3.2.1 ▲ — 3-Pane Industrial Inspection)
+   ============================================================================ */
+
+.pedia-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+.chrome-bar {
+  height: 40px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  gap: 8px;
+  background: var(--chrome-bar-bg);
+  color: var(--chrome-bar-text);
+  border-bottom: 1px solid var(--chrome-bar-border);
+  -webkit-app-region: drag;
+  overflow: hidden;
+}
+
+:root[data-desktop-shell='electron'] .chrome-bar {
+  padding-right: 146px;
+}
+
+.chrome-bar button {
+  -webkit-app-region: no-drag;
+}
+
+.chrome-left,
+.chrome-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chrome-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.chrome-code {
+  padding: 2px 7px;
+  border-radius: 2px;
+  background: var(--chrome-code-bg);
+  color: var(--chrome-code-text);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.chrome-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--chrome-divider);
+}
+
+.chrome-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 2px;
+  border: none;
+  background: transparent;
+  color: var(--chrome-bar-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.chrome-btn:hover {
+  background: var(--chrome-btn-hover);
+}
+
+.chrome-icon-btn {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.pedia-body {
+  display: flex;
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.pedia-catalog-rail {
+  width: 244px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--bg-rail);
+  min-height: 0;
+}
+
+.pedia-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px;
+  padding: 0 8px;
+  height: 30px;
+  border-radius: 2px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+}
+
+.pedia-search-input {
+  flex: 1 1 0%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+}
+
+.pedia-clear-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  padding: 2px;
+}
+
+.pedia-family-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 8px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pedia-pill {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.pedia-pill-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.pedia-catalog-list {
+  flex: 1 1 0%;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pedia-catalog-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pedia-catalog-item:hover {
+  background: var(--bg-hover);
+}
+
+.pedia-catalog-item-active {
+  background: var(--bg-selected);
+  border-color: var(--accent);
+}
+
+.pedia-item-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pedia-item-sym {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-fg);
+  min-width: 28px;
+}
+
+.pedia-item-name {
+  flex: 1 1 0%;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pedia-item-model {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  padding-left: 34px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pedia-badge {
+  padding: 0 5px;
+  border-radius: 2px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.pedia-badge-ready {
+  background: var(--signal-ok-bg);
+  color: var(--signal-ok-text);
+  border: 1px solid var(--signal-ok-border);
+}
+
+.pedia-badge-p4 {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
+.pedia-empty-box {
+  padding: 18px 10px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+}
+
+.pedia-empty-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pedia-empty-desc {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.pedia-stage {
+  position: relative;
+  flex: 1 1 0%;
+  min-width: 640px;
+  height: 100%;
+  overflow: hidden;
+  background: var(--stage-bg);
+}
+
+.pedia-overlay-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 12;
+  overflow: hidden;
+}
+
+.pedia-leader-svg {
+  width: 100%;
+  height: 100%;
+}
+
+.pedia-leader-line {
+  stroke: var(--accent);
+  stroke-width: 1.25;
+  stroke-dasharray: 3 2;
+}
+
+.pedia-leader-dot {
+  fill: var(--accent);
+}
+
+.pedia-part-tag {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 2px;
+  border: 1px solid var(--accent);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11px;
+  white-space: nowrap;
+  box-shadow: var(--shadow-dock);
+}
+
+.pedia-part-level {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent-fg);
+}
+
+.pedia-term-tag {
+  position: absolute;
+  transform: translate(-50%, -125%);
+  padding: 1px 5px;
+  border-radius: 2px;
+  border: 1px solid var(--signal-warn-border);
+  background: var(--signal-warn-bg);
+  color: var(--signal-warn-text);
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pedia-stage-hud {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 16;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pedia-hud-chip {
+  padding: 3px 8px;
+  border-radius: 2px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  box-shadow: var(--shadow-dock);
+}
+
+.pedia-hud-loading {
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+.pedia-hud-partial {
+  background: var(--signal-warn-bg);
+  border-color: var(--signal-warn-border);
+  color: var(--signal-warn-text);
+}
+
+.pedia-state-card {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 20;
+  width: min(440px, calc(100% - 36px));
+  padding: 18px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-float);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pedia-state-error {
+  border-color: var(--signal-err-border);
+  background: var(--signal-err-bg);
+}
+
+.pedia-state-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pedia-state-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.pedia-state-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pedia-control-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 18;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-dock);
+  max-width: calc(100% - 24px);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.pedia-explode-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.pedia-explode-control input[type='range'] {
+  width: 112px;
+  accent-color: var(--accent);
+}
+
+.pedia-explode-val {
+  min-width: 34px;
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--accent-fg);
+}
+
+.pedia-partial-pill {
+  padding: 2px 8px;
+  border-radius: 2px;
+  background: var(--signal-warn-bg);
+  border: 1px solid var(--signal-warn-border);
+  color: var(--signal-warn-text);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.dock-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+}
+
+.dock-chip {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.dock-chip:hover {
+  background: var(--bg-hover);
+}
+
+.dock-chip-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.pedia-knowledge-panel {
+  width: 298px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--bg-inspector);
+  min-height: 0;
+}
+
+.pedia-kp-header {
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.pedia-kp-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.pedia-kp-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pedia-kp-model {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.pedia-kp-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  height: 32px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.dtab-active {
+  color: var(--accent-fg);
+  border-bottom-color: var(--accent);
+  background: var(--bg-surface);
+}
+
+.pedia-kp-scroll {
+  flex: 1 1 0%;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pedia-symbol-svg {
+  display: block;
+  width: 100%;
+  height: 116px;
+}
+
+.pedia-kp-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.pedia-part-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pedia-part-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-size: 11.5px;
+}
+
+.pedia-part-depth {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--accent-fg);
+  min-width: 22px;
+}
+
+.pedia-kv-pair {
+  display: contents;
+}
+
+.pedia-term-table {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pedia-term-row {
+  display: grid;
+  grid-template-columns: 44px 1fr 34px;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-size: 11px;
+}
+
+.pedia-term-id {
+  font-weight: 700;
+  color: var(--accent-fg);
+}
+
+.pedia-term-desc {
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pedia-term-amp {
+  text-align: right;
+  color: var(--text-secondary);
+}
+
+.pedia-lab-links {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pedia-lab-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 2px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pedia-lab-btn:hover {
+  border-color: var(--accent);
+  background: var(--bg-selected);
+}
+
+.pedia-lab-code {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-fg);
+}
+
+.pedia-lab-title {
+  font-size: 11.5px;
+  color: var(--text-primary);
+}

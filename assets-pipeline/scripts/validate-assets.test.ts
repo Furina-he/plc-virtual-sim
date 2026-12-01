@@ -1,9 +1,12 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { Document } from '@gltf-transform/core'
 import { describe, expect, it } from 'vitest'
 import {
   countDocumentTriangles,
   inferAssetModeFromPath,
   validateGlbDocument,
+  validateGlbFile,
 } from './validate-assets'
 
 function buildSyntheticDoc(triangleCount: number, nodeNames: string[]): Document {
@@ -115,5 +118,44 @@ describe('.glb asset validator', () => {
     const missingReport = validateGlbDocument(emptyAnchorsDoc, 'no-anchors.glb', { mode: 'cabinet' })
     expect(missingReport.ok).toBe(false)
     expect(missingReport.issues.some((i) => i.code === 'missing_required_anchor')).toBe(true)
+  })
+
+  it('validates all 27 real P2b production .glb assets and provenance manifest', async () => {
+    const repoRoot = resolve(import.meta.dirname, '../..')
+    const manifestPath = resolve(repoRoot, 'assets-pipeline/asset-manifest.json')
+    expect(existsSync(manifestPath)).toBe(true)
+
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+      assets: Array<{ outputPath: string; mode: 'cabinet' | 'pedia'; license: string; sourceUrl: string }>
+    }
+    expect(manifest.assets.length).toBeGreaterThanOrEqual(27)
+
+    for (const item of manifest.assets) {
+      expect(item.license.length).toBeGreaterThan(0)
+      expect(item.sourceUrl.startsWith('https://')).toBe(true)
+      const absPath = resolve(repoRoot, item.outputPath)
+      expect(existsSync(absPath)).toBe(true)
+      const report = await validateGlbFile(absPath, {
+        mode: item.mode,
+        rootDir: resolve(repoRoot, 'assets'),
+      })
+      expect(report.ok, `${item.outputPath}: ${JSON.stringify(report.issues)}`).toBe(true)
+    }
+
+    // Verify motor pedia has real explosion parts + rotor & box cover pivots
+    const motorReport = await validateGlbFile(
+      resolve(repoRoot, 'assets/pedia/motor-3ph.pedia.glb'),
+      { mode: 'pedia', rootDir: resolve(repoRoot, 'assets') },
+    )
+    expect(motorReport.anchors.parts.length).toBe(4)
+    expect(motorReport.anchors.pivots).toContain('PIVOT__ROTOR')
+    expect(motorReport.anchors.pivots).toContain('PIVOT__BOX_COVER')
+
+    // Verify integrated non-explodable terminal block stays PART-empty
+    const xtReport = await validateGlbFile(
+      resolve(repoRoot, 'assets/pedia/terminal-block-xt.pedia.glb'),
+      { mode: 'pedia', rootDir: resolve(repoRoot, 'assets') },
+    )
+    expect(xtReport.anchors.parts.length).toBe(0)
   })
 })

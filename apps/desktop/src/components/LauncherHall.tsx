@@ -2,8 +2,10 @@ import { useMemo, useState } from 'react'
 import { UPI_BYTE_LENGTH } from '@plc-sim/core'
 import {
   AUTOMATION_SCENES,
+  DEVICE_PEDIA_CATALOG,
   DEVICE_PEDIA_FAMILIES,
   ELECTRICAL_LABS,
+  INSTALLED_PEDIA_ASSET_IDS,
   type AutomationSceneCategory,
 } from '@plc-sim/training-packs'
 import { useWorkbenchStore } from '../store/workbench-store'
@@ -65,6 +67,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
   const theme = useWorkbenchStore((s) => s.theme)
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme)
   const openScene = useWorkbenchStore((s) => s.openScene)
+  const openPedia = useWorkbenchStore((s) => s.openPedia)
 
   const coi = typeof window !== 'undefined' ? window.crossOriginIsolated : false
   const hasSab = typeof SharedArrayBuffer === 'function'
@@ -430,9 +433,13 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                       className="catalog-row"
                       aria-selected={activeFamily.id === fam.id}
                       onClick={() => setSelectedFamilyId(fam.id)}
-                      onDoubleClick={() =>
-                        openScene('PEDIA-PREVIEW', '元器件 3D 视口预览', 'FULL_CABINET_WIRING')
-                      }
+                      onDoubleClick={() => {
+                        const firstInFamily =
+                          DEVICE_PEDIA_CATALOG.find(
+                            (d) => d.family === fam.id && INSTALLED_PEDIA_ASSET_IDS.has(d.id),
+                          ) ?? DEVICE_PEDIA_CATALOG.find((d) => d.family === fam.id)
+                        openPedia(firstInFamily?.id ?? 'contactor-ac')
+                      }}
                     >
                       <span className="row-code mono">{fam.count}</span>
                       <span className="row-title-block">
@@ -595,8 +602,10 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                     <dd className="tabular">0% ~ 100% 轴向爆炸</dd>
                     <dt>外壳透视</dt>
                     <dd>半透明内部铁芯/触点</dd>
-                    <dt>当前样例</dt>
-                    <dd className="mono">QF1 · 6 端子锚点</dd>
+                    <dt>当前入库</dt>
+                    <dd className="mono tabular">
+                      {INSTALLED_PEDIA_ASSET_IDS.size} / {DEVICE_PEDIA_CATALOG.length} 高精 CAD 模型
+                    </dd>
                   </dl>
                 </div>
               </div>
@@ -605,14 +614,14 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                 <button
                   type="button"
                   className="btn btn-primary btn-launch"
-                  onClick={() =>
-                    openScene('PEDIA-PREVIEW', '元器件 3D 视口预览', 'FULL_CABINET_WIRING')
-                  }
+                  onClick={() => openPedia('contactor-ac')}
                 >
                   <IconCube />
-                  进入 3D 视口预览
+                  进入 3D 元器件拆解百科
                 </button>
-                <p className="inspector-hint">全量 36 种元器件高精模型包随下一阶段入库</p>
+                <p className="inspector-hint">
+                  全量 {DEVICE_PEDIA_CATALOG.length} 种目录已开放，首批 {INSTALLED_PEDIA_ASSET_IDS.size} 种核心 CAD 资产已入库
+                </p>
               </div>
             </>
           )}

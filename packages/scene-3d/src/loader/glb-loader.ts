@@ -1,5 +1,5 @@
-import type * as THREE from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import * as THREE from 'three'
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'meshoptimizer/decoder'
 
 export interface SemanticAnchorIndex {
@@ -11,8 +11,32 @@ export interface SemanticAnchorIndex {
 }
 
 export interface LoadedGlbAsset {
+  readonly url: string
   readonly root: THREE.Group
   readonly anchors: SemanticAnchorIndex
+  readonly triangleCount: number
+  readonly byteLength: number
+  readonly loadDurationMs: number
+  dispose(): void
+}
+
+export class AssetCorruptedError extends Error {
+  readonly code = 'asset_corrupted' as const
+  readonly assetPath: string
+  readonly detail: string
+
+  constructor(assetPath: string, detail: string) {
+    super(`asset_corrupted: ${assetPath} (${detail})`)
+    this.name = 'AssetCorruptedError'
+    this.assetPath = assetPath
+    this.detail = detail
+  }
+}
+
+export interface LoadGlbOptions {
+  readonly signal?: AbortSignal
+  readonly onProgress?: (loadedBytes: number, totalBytes: number) => void
+  readonly bypassCache?: boolean
 }
 
 export function extractSemanticAnchors(root: THREE.Object3D): SemanticAnchorIndex {
@@ -41,6 +65,75 @@ export function extractSemanticAnchors(root: THREE.Object3D): SemanticAnchorInde
   return { terminals, mounts, pivots, parts, emitters }
 }
 
+export function countObjectTriangles(root: THREE.Object3D): number {
+  let total = 0
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return
+    const geo = obj.geometry
+    if (!geo) return
+    const index = geo.getIndex()
+    const pos = geo.getAttribute('position')
+    const verts = index ? index.count : pos ? pos.count : 0
+    total += Math.floor(verts / 3)
+  })
+  return total
+}
+
+/**
+ * Clones a loaded Object3D subtree with independent materials (so X-ray opacity,
+ * emissive highlights and animations never leak across cached instances) while
+ * sharing immutable BufferGeometry instances until disposal.
+ */
+function cloneWithIndependentMaterials(source: THREE.Group): THREE.Group {
+  const clone = source.clone(true)
+  clone.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && obj.material) {
+      if (Array.isArray(obj.material)) {
+        obj.material = obj.material.map((m) => m.clone())
+      } else {
+        obj.material = obj.material.clone()
+      }
+    }
+  })
+  return clone
+}
+
+/**
+ * Releases GPU resources owned by a scene subtree.
+ * When `disposeGeometries` is false (default for cached template clones), only
+ * per-instance cloned materials are disposed while shared template geometries stay valid.
+ */
+export function disposeObject3DResources(
+  root: THREE.Object3D,
+  options: { readonly disposeGeometries?: boolean; readonly disposeTextures?: boolean } = {},
+): void {
+  const disposeGeos = options.disposeGeometries ?? false
+  const disposeTex = options.disposeTextures ?? false
+  const visitedGeos = new Set<THREE.BufferGeometry>()
+  const visitedMats = new Set<THREE.Material>()
+
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return
+    if (disposeGeos && obj.geometry && !visitedGeos.has(obj.geometry)) {
+      visitedGeos.add(obj.geometry)
+      obj.geometry.dispose()
+    }
+    const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : []
+    for (const mat of mats) {
+      if (visitedMats.has(mat)) continue
+      visitedMats.add(mat)
+      if (disposeTex) {
+        for (const value of Object.values(mat)) {
+          if (value instanceof THREE.Texture) {
+            value.dispose()
+          }
+        }
+      }
+      mat.dispose()
+    }
+  })
+}
+
 let sharedLoader: GLTFLoader | null = null
 
 async function getLoader(): Promise<GLTFLoader> {
@@ -52,16 +145,212 @@ async function getLoader(): Promise<GLTFLoader> {
   return sharedLoader
 }
 
-/**
- * Loads a compressed `.glb` asset with Meshopt decoding and indexes its semantic
- * `TERM__*` / `MOUNT__DIN35` / `PIVOT__*` / `PART__*` / `EMIT__*` nodes.
- */
-export async function loadGlbAssetWithAnchors(url: string): Promise<LoadedGlbAsset> {
-  const loader = await getLoader()
-  const gltf = await loader.loadAsync(url)
-  const anchors = extractSemanticAnchors(gltf.scene)
-  return {
-    root: gltf.scene,
-    anchors,
+interface CachedGlbTemplate {
+  readonly scene: THREE.Group
+  readonly triangleCount: number
+  readonly byteLength: number
+}
+
+const MAX_CACHED_TEMPLATES = 48
+const templateCache = new Map<string, CachedGlbTemplate>()
+const inflightLoads = new Map<string, Promise<CachedGlbTemplate>>()
+
+function touchCacheEntry(url: string, entry: CachedGlbTemplate): void {
+  templateCache.delete(url)
+  templateCache.set(url, entry)
+  if (templateCache.size > MAX_CACHED_TEMPLATES) {
+    const oldestKey = templateCache.keys().next().value
+    if (oldestKey !== undefined) {
+      const oldest = templateCache.get(oldestKey)
+      templateCache.delete(oldestKey)
+      if (oldest) {
+        disposeObject3DResources(oldest.scene, { disposeGeometries: true, disposeTextures: true })
+      }
+    }
   }
+}
+
+export function clearGlbAssetCache(): void {
+  for (const entry of templateCache.values()) {
+    disposeObject3DResources(entry.scene, { disposeGeometries: true, disposeTextures: true })
+  }
+  templateCache.clear()
+  inflightLoads.clear()
+}
+
+export function getGlbCacheStats(): { readonly cachedUrls: number } {
+  return { cachedUrls: templateCache.size }
+}
+
+async function fetchGlbBytes(
+  url: string,
+  options: LoadGlbOptions,
+): Promise<ArrayBuffer> {
+  let response: Response
+  try {
+    response = await fetch(url, {
+      signal: options.signal,
+      cache: options.bypassCache ? 'no-store' : 'force-cache',
+    })
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err
+    }
+    throw new AssetCorruptedError(url, err instanceof Error ? err.message : String(err))
+  }
+
+  if (!response.ok) {
+    throw new AssetCorruptedError(url, `HTTP ${response.status}`)
+  }
+
+  const totalBytes = Number(response.headers.get('content-length') ?? 0)
+  if (!response.body || !options.onProgress) {
+    const buf = await response.arrayBuffer()
+    options.onProgress?.(buf.byteLength, totalBytes || buf.byteLength)
+    return buf
+  }
+
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let loaded = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (options.signal?.aborted) {
+      await reader.cancel().catch(() => {})
+      throw new DOMException('Aborted', 'AbortError')
+    }
+    if (value) {
+      chunks.push(value)
+      loaded += value.byteLength
+      options.onProgress(loaded, totalBytes || loaded)
+    }
+  }
+
+  const merged = new Uint8Array(loaded)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return merged.buffer
+}
+
+async function parseGlbBuffer(url: string, buffer: ArrayBuffer): Promise<GLTF> {
+  // Validate GLB magic header ("glTF" = 0x46546C67)
+  if (buffer.byteLength < 12) {
+    throw new AssetCorruptedError(url, 'file truncated (< 12 bytes)')
+  }
+  const view = new DataView(buffer)
+  if (view.getUint32(0, true) !== 0x46546c67) {
+    throw new AssetCorruptedError(url, 'invalid GLB magic header')
+  }
+
+  const loader = await getLoader()
+  return new Promise<GLTF>((resolve, reject) => {
+    loader.parse(
+      buffer,
+      '',
+      (gltf) => resolve(gltf),
+      (err) => {
+        reject(new AssetCorruptedError(url, err instanceof Error ? err.message : String(err)))
+      },
+    )
+  })
+}
+
+/**
+ * Loads a compressed `.glb` asset with Meshopt decoding, request cancellation,
+ * LRU template caching (enabling p95 <= 300ms offline switching), progress telemetry,
+ * structured `asset_corrupted` error reporting, and semantic anchor indexing.
+ */
+export async function loadGlbAssetWithAnchors(
+  url: string,
+  options: LoadGlbOptions = {},
+): Promise<LoadedGlbAsset> {
+  const startMs = performance.now()
+  if (options.signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError')
+  }
+
+  if (!options.bypassCache) {
+    const cached = templateCache.get(url)
+    if (cached) {
+      touchCacheEntry(url, cached)
+      options.onProgress?.(cached.byteLength, cached.byteLength)
+      const root = cloneWithIndependentMaterials(cached.scene)
+      const anchors = extractSemanticAnchors(root)
+      return {
+        url,
+        root,
+        anchors,
+        triangleCount: cached.triangleCount,
+        byteLength: cached.byteLength,
+        loadDurationMs: performance.now() - startMs,
+        dispose: () => disposeObject3DResources(root, { disposeGeometries: false }),
+      }
+    }
+  }
+
+  let templatePromise = !options.bypassCache ? inflightLoads.get(url) : undefined
+  if (!templatePromise) {
+    templatePromise = (async () => {
+      const buffer = await fetchGlbBytes(url, options)
+      if (options.signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError')
+      }
+      const gltf = await parseGlbBuffer(url, buffer)
+      const triangleCount = countObjectTriangles(gltf.scene)
+      const template: CachedGlbTemplate = {
+        scene: gltf.scene,
+        triangleCount,
+        byteLength: buffer.byteLength,
+      }
+      if (!options.bypassCache) {
+        touchCacheEntry(url, template)
+      }
+      return template
+    })()
+
+    if (!options.bypassCache) {
+      inflightLoads.set(url, templatePromise)
+      void templatePromise.finally(() => {
+        if (inflightLoads.get(url) === templatePromise) {
+          inflightLoads.delete(url)
+        }
+      })
+    }
+  }
+
+  const template = await templatePromise
+  if (options.signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError')
+  }
+
+  const root = cloneWithIndependentMaterials(template.scene)
+  const anchors = extractSemanticAnchors(root)
+  return {
+    url,
+    root,
+    anchors,
+    triangleCount: template.triangleCount,
+    byteLength: template.byteLength,
+    loadDurationMs: performance.now() - startMs,
+    dispose: () =>
+      disposeObject3DResources(root, {
+        disposeGeometries: options.bypassCache === true,
+      }),
+  }
+}
+
+/**
+ * Pre-warms a list of local `.glb` URLs in background idle time for instant offline switching.
+ */
+export async function preloadGlbAssets(urls: readonly string[]): Promise<void> {
+  await Promise.allSettled(
+    urls.map(async (url) => {
+      const loaded = await loadGlbAssetWithAnchors(url)
+      loaded.dispose()
+    }),
+  )
 }

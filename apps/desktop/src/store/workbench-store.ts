@@ -1,9 +1,15 @@
 import { create } from 'zustand'
 import {
   CURRENT_PLCPROJ_SCHEMA_VERSION,
+  type ConstructionMode,
   type PlcProject,
+  type WireColor,
+  type WireCrossSectionMm2,
+  type WireFerrule,
   type WiringMode,
+  type WorkbenchElectricalTool,
 } from '@plc-sim/core'
+import type { MultimeterMode } from '@plc-sim/circuit-solver'
 import {
   DEFAULT_CABINET_FOCUS_TARGET,
   FPS_EYE_HEIGHT_M,
@@ -12,15 +18,25 @@ import {
   type ViewportTheme,
 } from '@plc-sim/scene-3d'
 import { ELECTRICAL_LABS } from '@plc-sim/training-packs'
+import { DEFAULT_PEDIA_DEVICE_ID } from '../pedia/pedia-helpers'
 
-export type AppSurface = 'launcher' | 'workbench'
+export type AppSurface = 'launcher' | 'workbench' | 'pedia'
 export type RecordingStatus = 'idle' | 'recording' | 'paused' | 'finalizing'
 export type RecordingPreset = '1080p30' | '720p24'
 export type WorkbenchDrawerTab = 'task' | 'meter' | 'fault' | 'pedia' | 'plc'
-export type ActiveWorkbenchTool = 'select' | 'wire' | 'screwdriver' | 'cutter' | 'probe'
-export type WirePhaseCode = 'L1' | 'L2' | 'L3' | 'N' | 'PE'
-export type ConstructionMode = 'strict' | 'fast'
-export type MultimeterRange = 'VAC' | 'VDC' | 'OHM' | 'CONT'
+export type ActiveWorkbenchTool = WorkbenchElectricalTool
+export type WirePhaseCode = 'L1' | 'L2' | 'L3' | 'N' | 'PE' | 'CTRL_R' | 'CTRL_K'
+export type MultimeterRange = MultimeterMode
+
+export const WIRE_PHASE_TO_COLOR: Readonly<Record<WirePhaseCode, WireColor>> = {
+  L1: 'L1_YELLOW',
+  L2: 'L2_GREEN',
+  L3: 'L3_RED',
+  N: 'N_LIGHT_BLUE',
+  PE: 'PE_YELLOW_GREEN',
+  CTRL_R: 'CTRL_RED',
+  CTRL_K: 'CTRL_BLACK',
+}
 
 export interface InlineBannerNotice {
   readonly severity: 'ok' | 'partial' | 'error'
@@ -31,6 +47,7 @@ export interface InlineBannerNotice {
 export interface WorkbenchStoreState {
   surface: AppSurface
   theme: ViewportTheme
+  selectedPediaId: string
   activeProject: PlcProject
   activeFilePath: string | null
   dirty: boolean
@@ -38,6 +55,9 @@ export interface WorkbenchStoreState {
   drawerTab: WorkbenchDrawerTab
   activeTool: ActiveWorkbenchTool
   wirePhase: WirePhaseCode
+  wireCrossSectionMm2: WireCrossSectionMm2
+  wireFerrule: WireFerrule
+  wireLabelTube: string
   constructionMode: ConstructionMode
   meterRange: MultimeterRange
   cameraState: CameraFrameState
@@ -54,8 +74,11 @@ export interface WorkbenchStoreState {
 
   setTheme(theme: ViewportTheme): void
   toggleTheme(): void
+  openPedia(deviceId?: string): void
+  setSelectedPediaId(deviceId: string): void
   openScene(sceneId: string, name: string, wiringMode: WiringMode): void
   loadProject(project: PlcProject, filePath: string | null): void
+  updateActiveProject(updater: (prev: PlcProject) => PlcProject, markDirty?: boolean): void
   markSaved(filePath: string, project: PlcProject): void
   returnToLauncher(): void
   setDrawerOpen(open: boolean): void
@@ -63,6 +86,9 @@ export interface WorkbenchStoreState {
   openDrawerTab(tab: WorkbenchDrawerTab): void
   setActiveTool(tool: ActiveWorkbenchTool): void
   setWirePhase(phase: WirePhaseCode): void
+  setWireCrossSectionMm2(size: WireCrossSectionMm2): void
+  setWireFerrule(ferrule: WireFerrule): void
+  setWireLabelTube(label: string): void
   setConstructionMode(mode: ConstructionMode): void
   setMeterRange(range: MultimeterRange): void
   setCameraState(state: CameraFrameState): void
@@ -102,12 +128,23 @@ function resolveInitialParams(): {
   theme: ViewportTheme
   drawerOpen: boolean
   drawerTab: WorkbenchDrawerTab
+  selectedPediaId: string
+  sceneId: string
 } {
   if (typeof window === 'undefined') {
-    return { surface: 'launcher', theme: 'light', drawerOpen: true, drawerTab: 'task' }
+    return {
+      surface: 'launcher',
+      theme: 'light',
+      drawerOpen: true,
+      drawerTab: 'task',
+      selectedPediaId: DEFAULT_PEDIA_DEVICE_ID,
+      sceneId: DEFAULT_LAB.id,
+    }
   }
   const params = new URLSearchParams(window.location.search)
-  const surface: AppSurface = params.get('view') === 'workbench' ? 'workbench' : 'launcher'
+  const rawView = params.get('view')
+  const surface: AppSurface =
+    rawView === 'workbench' ? 'workbench' : rawView === 'pedia' ? 'pedia' : 'launcher'
 
   let theme: ViewportTheme = 'light'
   const queryTheme = params.get('theme')
@@ -132,21 +169,29 @@ function resolveInitialParams(): {
       ? (queryDrawer as WorkbenchDrawerTab)
       : 'task'
 
-  return { surface, theme, drawerOpen, drawerTab }
+  const selectedPediaId = params.get('device') || DEFAULT_PEDIA_DEVICE_ID
+  const sceneId = params.get('scene') || DEFAULT_LAB.id
+
+  return { surface, theme, drawerOpen, drawerTab, selectedPediaId, sceneId }
 }
 
 const boot = resolveInitialParams()
+const bootLab = ELECTRICAL_LABS.find((l) => l.id === boot.sceneId) ?? DEFAULT_LAB
 
 export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   surface: boot.surface,
   theme: boot.theme,
-  activeProject: makeDefaultProject(),
+  selectedPediaId: boot.selectedPediaId,
+  activeProject: makeDefaultProject(bootLab.id, bootLab.title, 'FULL_CABINET_WIRING'),
   activeFilePath: null,
   dirty: false,
   drawerOpen: boot.drawerOpen,
   drawerTab: boot.drawerTab,
   activeTool: 'select',
-  wirePhase: 'L1',
+  wirePhase: 'CTRL_R',
+  wireCrossSectionMm2: 1.0,
+  wireFerrule: 'PIN',
+  wireLabelTube: '',
   constructionMode: 'strict',
   meterRange: 'VAC',
   cameraState: {
@@ -177,14 +222,23 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   setTheme: (theme) => set({ theme }),
   toggleTheme: () => set((s) => ({ theme: s.theme === 'light' ? 'dark' : 'light' })),
 
+  openPedia: (deviceId) =>
+    set((s) => ({
+      surface: 'pedia',
+      selectedPediaId: deviceId ?? s.selectedPediaId,
+      notice: null,
+    })),
+
+  setSelectedPediaId: (selectedPediaId) => set({ selectedPediaId }),
+
   openScene: (sceneId, name, wiringMode) =>
     set({
-      surface: 'workbench',
+      surface: sceneId === 'PEDIA-PREVIEW' ? 'pedia' : 'workbench',
       activeProject: makeDefaultProject(sceneId, name, wiringMode),
       activeFilePath: null,
       dirty: false,
       drawerOpen: true,
-      drawerTab: sceneId === 'PEDIA-PREVIEW' ? 'pedia' : wiringMode === 'SOFT_IO_MAPPING' ? 'plc' : 'task',
+      drawerTab: wiringMode === 'SOFT_IO_MAPPING' ? 'plc' : 'task',
       notice: null,
     }),
 
@@ -195,13 +249,21 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
       activeFilePath: filePath,
       dirty: false,
       drawerOpen: true,
-      drawerTab: 'task',
+      drawerTab: project.encryptedFaults ? 'fault' : 'task',
       notice: {
         severity: 'ok',
         code: 'project_loaded',
-        message: `已加载工程「${project.name}」（schema v${project.schemaVersion}）`,
+        message: project.encryptedFaults
+          ? `已加载加密考核工程「${project.name}」，请前往「排故」抽屉输入口令解锁考题`
+          : `已加载工程「${project.name}」（schema v${project.schemaVersion}）`,
       },
     }),
+
+  updateActiveProject: (updater, markDirty = true) =>
+    set((s) => ({
+      activeProject: updater(s.activeProject),
+      dirty: markDirty ? true : s.dirty,
+    })),
 
   markSaved: (filePath, project) =>
     set({
@@ -221,6 +283,9 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   openDrawerTab: (drawerTab) => set({ drawerTab, drawerOpen: true }),
   setActiveTool: (activeTool) => set({ activeTool }),
   setWirePhase: (wirePhase) => set({ wirePhase }),
+  setWireCrossSectionMm2: (wireCrossSectionMm2) => set({ wireCrossSectionMm2 }),
+  setWireFerrule: (wireFerrule) => set({ wireFerrule }),
+  setWireLabelTube: (wireLabelTube) => set({ wireLabelTube }),
   setConstructionMode: (constructionMode) => set({ constructionMode }),
   setMeterRange: (meterRange) => set({ meterRange }),
   setCameraState: (cameraState) => set({ cameraState }),

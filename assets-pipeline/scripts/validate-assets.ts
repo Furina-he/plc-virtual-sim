@@ -1,7 +1,17 @@
-import { readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, extname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type Document, type Mesh, type Node as GltfNode, NodeIO } from '@gltf-transform/core'
+import { EXTMeshoptCompression, KHRMeshQuantization } from '@gltf-transform/extensions'
+import { MeshoptDecoder } from 'meshoptimizer/decoder'
+import {
+  buildStandardElectricalLabNetlist,
+  listDeviceTerminalIds,
+  type CircuitComponentKind,
+  type CircuitDeviceSpec,
+  type StandardElectricalLabId,
+} from '@plc-sim/circuit-solver'
+import { DEVICE_PEDIA_CATALOG, getDevicePediaById } from '@plc-sim/training-packs'
 
 export type AssetValidationMode = 'cabinet' | 'pedia' | 'scene'
 
@@ -11,10 +21,15 @@ export const TRIANGLE_BUDGETS: Record<AssetValidationMode, number> = {
   scene: 200_000,
 }
 
+export const SCENE_MAX_VRAM_MIB = 350
+
 export interface AssetValidationOptions {
   readonly mode?: AssetValidationMode
   readonly requireSemanticAnchor?: boolean
   readonly baseDir?: string
+  readonly expectedTerminals?: readonly string[]
+  readonly expectedExplosionParts?: readonly string[]
+  readonly requireActionAnchor?: boolean
 }
 
 export interface AssetValidationIssue {
@@ -24,14 +39,22 @@ export interface AssetValidationIssue {
     | 'malformed_semantic_anchor'
     | 'duplicate_semantic_anchor'
     | 'missing_required_anchor'
+    | 'missing_contract_terminal'
+    | 'missing_explosion_part'
+    | 'empty_explosion_part'
+    | 'missing_action_anchor'
+    | 'missing_provenance_entry'
+    | 'scene_budget_exceeded'
   readonly message: string
 }
 
 export interface AssetValidationReport {
   readonly filePath: string
   readonly mode: AssetValidationMode
+  readonly isFixture: boolean
   readonly triangleCount: number
   readonly maxTriangles: number
+  readonly estimatedVramBytes: number
   readonly anchors: {
     readonly terminals: readonly string[]
     readonly mounts: readonly string[]
@@ -43,6 +66,34 @@ export interface AssetValidationReport {
   readonly ok: boolean
 }
 
+export interface AssetProvenanceRecord {
+  readonly outputPath: string
+  readonly mode: AssetValidationMode
+  readonly catalogId?: string
+  readonly engineKind?: CircuitComponentKind
+  readonly sourceVendor: string
+  readonly sourceModel: string
+  readonly sourceUrl: string
+  readonly license: string
+  readonly sourceSha256: string
+  readonly outputSha256: string
+  readonly triangleCount: number
+}
+
+export interface AssetManifest {
+  readonly schemaVersion: 1
+  readonly generatedAt: string
+  readonly environment?: {
+    readonly outputPath: string
+    readonly sourceVendor: string
+    readonly sourceModel: string
+    readonly sourceUrl: string
+    readonly license: string
+    readonly sha256: string
+  }
+  readonly assets: readonly AssetProvenanceRecord[]
+}
+
 const VALID_TERM_RE = /^TERM__[A-Za-z0-9_]+$/
 const VALID_MOUNT_RE = /^MOUNT__DIN35(?:_[A-Za-z0-9_]+)?$/
 const VALID_PIVOT_RE = /^PIVOT__[A-Za-z0-9_]+$/
@@ -50,6 +101,35 @@ const VALID_PART_RE = /^PART__L\d+_[A-Za-z0-9_]+$/
 const VALID_EMIT_RE = /^EMIT__[A-Za-z0-9_]+$/
 
 const SUSPICIOUS_PREFIX_RE = /^(TERM|MOUNT|PIVOT|PART|EMIT)_/
+
+const RUNTIME_HELPER_SPECS: Readonly<Record<string, CircuitDeviceSpec>> = {
+  'source-pwr': { id: 'src', designator: 'PWR', kind: 'THREE_PHASE_SOURCE' },
+  'indicator-lamp': { id: 'hl1', designator: 'HL1', kind: 'INDICATOR_LAMP' },
+  'rectifier-vc': { id: 'vc', designator: 'VC', kind: 'BRIDGE_RECTIFIER' },
+  'resistor-r': { id: 'r1', designator: 'R1', kind: 'RESISTOR' },
+  'fuse-rt18-1p': { id: 'fu2', designator: 'FU2', kind: 'FUSE', fusePoles: 1 },
+}
+
+const CABINET_ASSET_KEY_BY_ENGINE_KIND: Readonly<Record<CircuitComponentKind, string>> = {
+  THREE_PHASE_SOURCE: 'source-pwr',
+  DC_POWER_SUPPLY: 'psu-24v',
+  MCB_3P: 'mcb-3p',
+  FUSE: 'fuse-rt18',
+  CONTACTOR: 'contactor-ac',
+  RELAY: 'relay-ka',
+  TIMER_RELAY: 'timer-kt',
+  THERMAL_RELAY: 'thermal-relay-fr',
+  PUSH_BUTTON: 'push-button-sb',
+  SELECTOR_SWITCH: 'selector-switch-sa',
+  LIMIT_SWITCH: 'limit-switch-sq',
+  INDICATOR_LAMP: 'indicator-lamp',
+  TRANSFORMER: 'transformer-tc',
+  BRIDGE_RECTIFIER: 'rectifier-vc',
+  RESISTOR: 'resistor-r',
+  TERMINAL_BLOCK: 'terminal-block-xt',
+  MOTOR_3P: 'motor-3ph',
+  VFD: 'vfd-general',
+}
 
 function countPrimitiveTriangles(mode: number, vertexCount: number): number {
   if (vertexCount <= 0) return 0
@@ -80,6 +160,23 @@ function getGpuInstanceMultiplier(node: GltfNode): number {
   return attr ? Math.max(1, attr.getCount()) : 1
 }
 
+function countSubtreeTriangles(node: GltfNode, meshCache: Map<Mesh, number>): number {
+  let total = 0
+  const mesh = node.getMesh()
+  if (mesh) {
+    let cached = meshCache.get(mesh)
+    if (cached === undefined) {
+      cached = countMeshTriangles(mesh)
+      meshCache.set(mesh, cached)
+    }
+    total += cached * getGpuInstanceMultiplier(node)
+  }
+  for (const child of node.listChildren()) {
+    total += countSubtreeTriangles(child, meshCache)
+  }
+  return total
+}
+
 /**
  * Counts rendered triangles by traversing scene node instances rather than raw
  * mesh definitions. Shared meshes (e.g. CAD screws/terminals instanced across
@@ -87,31 +184,33 @@ function getGpuInstanceMultiplier(node: GltfNode): number {
  */
 export function countDocumentTriangles(doc: Document): number {
   const meshCache = new Map<Mesh, number>()
-  const meshTriCount = (mesh: Mesh): number => {
-    const cached = meshCache.get(mesh)
-    if (cached !== undefined) return cached
-    const computed = countMeshTriangles(mesh)
-    meshCache.set(mesh, computed)
-    return computed
-  }
-
   let total = 0
-  const visitNode = (node: GltfNode): void => {
-    const mesh = node.getMesh()
-    if (mesh) {
-      total += meshTriCount(mesh) * getGpuInstanceMultiplier(node)
-    }
-    for (const child of node.listChildren()) {
-      visitNode(child)
-    }
-  }
-
   for (const scene of doc.getRoot().listScenes()) {
     for (const rootNode of scene.listChildren()) {
-      visitNode(rootNode)
+      total += countSubtreeTriangles(rootNode, meshCache)
     }
   }
   return total
+}
+
+/**
+ * Estimates uncompressed GPU vertex/index buffer + texture memory footprint in bytes.
+ */
+export function estimateDocumentVramBytes(doc: Document): number {
+  let bytes = 0
+  for (const acc of doc.getRoot().listAccessors()) {
+    bytes += acc.getByteLength()
+  }
+  for (const tex of doc.getRoot().listTextures()) {
+    const size = tex.getSize()
+    if (size) {
+      // Uncompressed RGBA8 + mipmap chain (~1.33x)
+      bytes += Math.ceil(size[0] * size[1] * 4 * 1.33)
+    } else {
+      bytes += tex.getImage()?.byteLength ?? 0
+    }
+  }
+  return bytes
 }
 
 /**
@@ -140,6 +239,40 @@ export function inferAssetModeFromPath(filePath: string, baseDir?: string): Asse
   return 'cabinet'
 }
 
+export function deriveContractExpectationsForAsset(
+  filePath: string,
+  mode: AssetValidationMode,
+): Pick<
+  AssetValidationOptions,
+  'expectedTerminals' | 'expectedExplosionParts' | 'requireActionAnchor'
+> {
+  const stem = basename(filePath)
+    .replace(/\.pedia\.glb$/i, '')
+    .replace(/\.scene\.glb$/i, '')
+    .replace(/\.glb$/i, '')
+
+  const pediaEntry = getDevicePediaById(stem)
+  if (pediaEntry) {
+    return {
+      expectedTerminals: pediaEntry.terminals.map((t) => t.anchorName),
+      expectedExplosionParts:
+        mode === 'pedia' && pediaEntry.supportsExplosion
+          ? pediaEntry.explosionParts.map((p) => p.nodeName)
+          : undefined,
+      requireActionAnchor: mode === 'pedia' && pediaEntry.supportsActionPreview,
+    }
+  }
+
+  const helperSpec = RUNTIME_HELPER_SPECS[stem]
+  if (helperSpec) {
+    return {
+      expectedTerminals: listDeviceTerminalIds(helperSpec).map((id) => `TERM__${id}`),
+    }
+  }
+
+  return {}
+}
+
 export function validateGlbDocument(
   doc: Document,
   filePath: string,
@@ -149,12 +282,14 @@ export function validateGlbDocument(
   const requireSemanticAnchor = options.requireSemanticAnchor ?? mode === 'cabinet'
   const maxTriangles = TRIANGLE_BUDGETS[mode]
   const triangleCount = countDocumentTriangles(doc)
+  const estimatedVramBytes = estimateDocumentVramBytes(doc)
 
   const terminals: string[] = []
   const mounts: string[] = []
   const pivots: string[] = []
   const parts: string[] = []
   const emitters: string[] = []
+  const partNodes = new Map<string, GltfNode>()
   const seenAnchors = new Set<string>()
   const issues: AssetValidationIssue[] = []
 
@@ -182,6 +317,7 @@ export function validateGlbDocument(
       matched = true
     } else if (VALID_PART_RE.test(name)) {
       parts.push(name)
+      partNodes.set(name, node)
       matched = true
     } else if (VALID_EMIT_RE.test(name)) {
       emitters.push(name)
@@ -214,36 +350,104 @@ export function validateGlbDocument(
     })
   }
 
+  if (options.expectedTerminals) {
+    const termSet = new Set(terminals)
+    for (const reqTerm of options.expectedTerminals) {
+      if (!termSet.has(reqTerm)) {
+        issues.push({
+          severity: 'error',
+          code: 'missing_contract_terminal',
+          message: `Missing required contract terminal anchor "${reqTerm}"`,
+        })
+      }
+    }
+  }
+
+  if (options.expectedExplosionParts && options.expectedExplosionParts.length > 0) {
+    const meshCache = new Map<Mesh, number>()
+    for (const reqPart of options.expectedExplosionParts) {
+      const node = partNodes.get(reqPart)
+      if (!node) {
+        issues.push({
+          severity: 'error',
+          code: 'missing_explosion_part',
+          message: `Missing required explosion part node "${reqPart}"`,
+        })
+      } else {
+        const partTris = countSubtreeTriangles(node, meshCache)
+        if (partTris <= 0) {
+          issues.push({
+            severity: 'error',
+            code: 'empty_explosion_part',
+            message: `Explosion part "${reqPart}" contains 0 triangles (must wrap real mesh geometry)`,
+          })
+        }
+      }
+    }
+  }
+
+  if (options.requireActionAnchor && pivots.length === 0 && emitters.length === 0) {
+    issues.push({
+      severity: 'error',
+      code: 'missing_action_anchor',
+      message: `Action-preview pedia asset "${filePath}" must declare at least one PIVOT__* or EMIT__* anchor`,
+    })
+  }
+
+  const normalizedPath = filePath.replace(/\\/g, '/').toLowerCase()
+  const isFixture = normalizedPath.includes('/fixtures/')
+
   return {
     filePath,
     mode,
+    isFixture,
     triangleCount,
     maxTriangles,
+    estimatedVramBytes,
     anchors: { terminals, mounts, pivots, parts, emitters },
     issues,
     ok: issues.every((i) => i.severity !== 'error'),
   }
 }
 
+let sharedNodeIo: NodeIO | null = null
+
+async function getNodeIo(): Promise<NodeIO> {
+  if (!sharedNodeIo) {
+    await MeshoptDecoder.ready
+    sharedNodeIo = new NodeIO()
+      .registerExtensions([EXTMeshoptCompression, KHRMeshQuantization])
+      .registerDependencies({ 'meshopt.decoder': MeshoptDecoder })
+  }
+  return sharedNodeIo
+}
+
 export async function validateGlbFile(
   filePath: string,
   options: AssetValidationOptions = {},
 ): Promise<AssetValidationReport> {
-  const io = new NodeIO()
+  const io = await getNodeIo()
   const doc = await io.read(filePath)
   const inferredMode: AssetValidationMode =
     options.mode ?? inferAssetModeFromPath(filePath, options.baseDir)
-  return validateGlbDocument(doc, filePath, { ...options, mode: inferredMode })
+  const isFixture = filePath.replace(/\\/g, '/').toLowerCase().includes('/fixtures/')
+  const derived = isFixture ? {} : deriveContractExpectationsForAsset(filePath, inferredMode)
+  return validateGlbDocument(doc, filePath, {
+    ...derived,
+    ...options,
+    mode: inferredMode,
+  })
 }
 
 interface DiscoveredGlb {
   readonly filePath: string
   readonly baseDir: string
+  readonly isFixture: boolean
 }
 
-function collectGlbFiles(roots: readonly string[]): DiscoveredGlb[] {
+function collectGlbFiles(roots: readonly { readonly dir: string; readonly isFixture: boolean }[]): DiscoveredGlb[] {
   const found: DiscoveredGlb[] = []
-  const visit = (target: string, baseDir: string): void => {
+  const visit = (target: string, baseDir: string, isFixture: boolean): void => {
     let st
     try {
       st = statSync(target)
@@ -251,42 +455,167 @@ function collectGlbFiles(roots: readonly string[]): DiscoveredGlb[] {
       return
     }
     if (st.isFile()) {
-      if (extname(target).toLowerCase() === '.glb') found.push({ filePath: target, baseDir })
+      if (extname(target).toLowerCase() === '.glb') {
+        found.push({ filePath: target, baseDir, isFixture })
+      }
       return
     }
     if (st.isDirectory()) {
       for (const entry of readdirSync(target)) {
-        visit(resolve(target, entry), baseDir)
+        visit(resolve(target, entry), baseDir, isFixture)
       }
     }
   }
-  for (const r of roots) visit(r, r)
+  for (const r of roots) visit(r.dir, r.dir, r.isFixture)
   return found.sort((a, b) => a.filePath.localeCompare(b.filePath))
+}
+
+function loadManifest(repoRoot: string): AssetManifest | null {
+  const manifestPath = resolve(repoRoot, 'assets-pipeline/asset-manifest.json')
+  if (!existsSync(manifestPath)) return null
+  return JSON.parse(readFileSync(manifestPath, 'utf-8')) as AssetManifest
 }
 
 async function runCli(): Promise<void> {
   const args = process.argv.slice(2)
   const scriptDir = resolve(fileURLToPath(import.meta.url), '..')
-  const defaultRoots = [resolve(scriptDir, '../fixtures'), resolve(scriptDir, '../../assets')]
-  const targets = args.length > 0 ? args.map((p) => resolve(p)) : defaultRoots
-  const files = collectGlbFiles(targets)
+  const repoRoot = resolve(scriptDir, '../..')
 
+  const roots =
+    args.length > 0
+      ? args.map((p) => {
+          const abs = resolve(p)
+          return {
+            dir: abs,
+            isFixture: abs.replace(/\\/g, '/').toLowerCase().includes('/fixtures'),
+          }
+        })
+      : [
+          { dir: resolve(repoRoot, 'assets'), isFixture: false },
+          { dir: resolve(scriptDir, '../fixtures'), isFixture: true },
+        ]
+
+  const files = collectGlbFiles(roots)
   if (files.length === 0) {
-    console.log('[validate-assets] No .glb files found in target directories.')
+    console.error('[validate-assets] FAIL: No .glb files found in target directories.')
+    process.exitCode = 1
     return
   }
 
+  const manifest = loadManifest(repoRoot)
+  const manifestByOutput = new Map<string, AssetProvenanceRecord>(
+    (manifest?.assets ?? []).map((rec) => [rec.outputPath.replace(/\\/g, '/'), rec]),
+  )
+
   let failed = 0
-  for (const { filePath, baseDir } of files) {
+  let productionCount = 0
+  let fixtureCount = 0
+  const cabinetReportsByStem = new Map<string, AssetValidationReport>()
+  let totalProductionVramBytes = 0
+
+  for (const { filePath, baseDir, isFixture } of files) {
     const report = await validateGlbFile(filePath, { baseDir })
-    const status = report.ok ? 'PASS' : 'FAIL'
+    const relFromRepo = relative(repoRoot, filePath).replace(/\\/g, '/')
+    const extraIssues: AssetValidationIssue[] = []
+
+    if (isFixture) {
+      fixtureCount += 1
+    } else {
+      productionCount += 1
+      totalProductionVramBytes += report.estimatedVramBytes
+      if (report.mode === 'cabinet') {
+        const stem = basename(filePath).replace(/\.glb$/i, '')
+        cabinetReportsByStem.set(stem, report)
+      }
+      if (args.length === 0) {
+        const prov = manifestByOutput.get(relFromRepo)
+        if (!prov || !prov.sourceVendor || !prov.sourceUrl || !prov.license) {
+          extraIssues.push({
+            severity: 'error',
+            code: 'missing_provenance_entry',
+            message: `Production asset "${relFromRepo}" is missing verified provenance in assets-pipeline/asset-manifest.json`,
+          })
+        }
+      }
+    }
+
+    const allIssues = [...report.issues, ...extraIssues]
+    const ok = allIssues.every((i) => i.severity !== 'error')
+    const status = ok ? 'PASS' : 'FAIL'
+    const tag = isFixture ? 'fixture' : 'prod'
     console.log(
-      `[${status}] ${report.filePath} (${report.mode}, ${report.triangleCount}/${report.maxTriangles} tris, TERM=${report.anchors.terminals.length}, MOUNT=${report.anchors.mounts.length}, PIVOT=${report.anchors.pivots.length}, PART=${report.anchors.parts.length}, EMIT=${report.anchors.emitters.length})`,
+      `[${status}] [${tag}] ${relFromRepo} (${report.mode}, ${report.triangleCount}/${report.maxTriangles} tris, TERM=${report.anchors.terminals.length}, MOUNT=${report.anchors.mounts.length}, PIVOT=${report.anchors.pivots.length}, PART=${report.anchors.parts.length}, EMIT=${report.anchors.emitters.length})`,
     )
-    for (const issue of report.issues) {
+    for (const issue of allIssues) {
       console.error(`  - [${issue.severity}] ${issue.code}: ${issue.message}`)
     }
-    if (!report.ok) failed += 1
+    if (!ok) failed += 1
+  }
+
+  if (args.length === 0) {
+    if (productionCount === 0) {
+      console.error('[FAIL] Zero production .glb assets found under assets/ (fixtures do not count).')
+      failed += 1
+    }
+
+    // Verify all E-01..E-08 labs fit within <= 200,000 tris & <= 350 MiB VRAM budget
+    const labs: readonly StandardElectricalLabId[] = [
+      'E-01',
+      'E-02',
+      'E-03',
+      'E-04',
+      'E-05',
+      'E-06',
+      'E-07',
+      'E-08',
+    ]
+    let worstLabId = ''
+    let worstLabTris = 0
+    for (const labId of labs) {
+      const tpl = buildStandardElectricalLabNetlist(labId)
+      let labTris = 0
+      for (const dev of tpl.devices) {
+        const key =
+          dev.kind === 'FUSE' && (dev.fusePoles ?? 1) === 1
+            ? 'fuse-rt18-1p'
+            : CABINET_ASSET_KEY_BY_ENGINE_KIND[dev.kind]
+        const rep = cabinetReportsByStem.get(key)
+        if (!rep) {
+          console.error(
+            `[FAIL] Lab ${labId} requires cabinet asset "assets/cabinet/${key}.glb" for device ${dev.designator} (${dev.kind}), which is missing.`,
+          )
+          failed += 1
+        } else {
+          labTris += rep.triangleCount
+        }
+      }
+      if (labTris > worstLabTris) {
+        worstLabTris = labTris
+        worstLabId = labId
+      }
+      if (labTris > TRIANGLE_BUDGETS.scene) {
+        console.error(
+          `[FAIL] Lab ${labId} combined cabinet triangles ${labTris} exceeds scene budget ${TRIANGLE_BUDGETS.scene}`,
+        )
+        failed += 1
+      }
+    }
+
+    const totalVramMiB = totalProductionVramBytes / (1024 * 1024)
+    if (totalVramMiB > SCENE_MAX_VRAM_MIB) {
+      console.error(
+        `[FAIL] Total production asset estimated VRAM ${totalVramMiB.toFixed(2)} MiB exceeds ${SCENE_MAX_VRAM_MIB} MiB`,
+      )
+      failed += 1
+    }
+
+    // Report pedia catalog coverage transparently (never inflate fixture count)
+    const installedPediaCount = DEVICE_PEDIA_CATALOG.filter((entry) =>
+      existsSync(resolve(repoRoot, entry.pediaGlbPath)),
+    ).length
+    console.log(
+      `[SUMMARY] production=${productionCount} (pedia=${installedPediaCount}/${DEVICE_PEDIA_CATALOG.length}), fixtures=${fixtureCount} (excluded from production), worstLab=${worstLabId}(${worstLabTris}/${TRIANGLE_BUDGETS.scene} tris), estVram=${totalVramMiB.toFixed(2)}/${SCENE_MAX_VRAM_MIB} MiB`,
+    )
   }
 
   if (failed > 0) {

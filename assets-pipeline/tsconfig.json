@@ -7,7 +7,11 @@
     "lib": ["ES2022"],
     "types": ["node"]
   },
-  "references": [{ "path": "../packages/core" }],
+  "references": [
+    { "path": "../packages/core" },
+    { "path": "../packages/circuit-solver" },
+    { "path": "../packages/training-packs" }
+  ],
   "include": ["scripts/**/*.ts"],
   "exclude": ["scripts/**/*.test.ts"]
 }

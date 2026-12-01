@@ -33,6 +33,7 @@ const MIME_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.wasm': 'application/wasm',
   '.glb': 'model/gltf-binary',
+  '.hdr': 'application/octet-stream',
   '.ktx2': 'image/ktx2',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
@@ -71,6 +72,23 @@ function buildSecurityHeaders(contentType: string): Headers {
 
 function resolveStaticAssetFile(rendererRoot: string, rawPath: string): string | null {
   const cleanRel = normalize(rawPath).replace(/^[/\\]+/, '')
+
+  // Map `/assets/<rel>` to production offline `.glb` / `.hdr` assets safely
+  if (cleanRel.startsWith('assets/') || cleanRel.startsWith('assets\\')) {
+    const assetRel = cleanRel.slice('assets/'.length)
+    const candidateRoots = [
+      resolve(rendererRoot, 'assets'),
+      resolve(rendererRoot, '../../assets'),
+      resolve(rendererRoot, '../../../../assets'),
+    ]
+    for (const root of candidateRoots) {
+      const resolved = resolve(root, assetRel)
+      if (resolved.startsWith(root) && existsSync(resolved) && !statSync(resolved).isDirectory()) {
+        return resolved
+      }
+    }
+    return null
+  }
 
   // Map `/assets-fixtures/<name>` to bundled sample/converted .glb assets safely
   if (cleanRel.startsWith('assets-fixtures/') || cleanRel.startsWith('assets-fixtures\\')) {
@@ -375,41 +393,101 @@ app.whenReady().then(async () => {
   if (isVerifyCoi) {
     mainWindow.webContents.once('did-finish-load', async () => {
       try {
-        // Give React one animation frame to mount workbench layout before measuring
+        // 1. Measure Workbench COI, SAB, WASM, layout, and offline production .glb / .hdr serving
         const probe = await mainWindow!.webContents.executeJavaScript(`
+          (async () => {
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+            let wasmCompileAllowed = false
+            try {
+              const minimalWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])
+              wasmCompileAllowed = new WebAssembly.Module(minimalWasm) instanceof WebAssembly.Module
+            } catch {
+              wasmCompileAllowed = false
+            }
+            const stage = document.querySelector('[data-testid="workbench-stage"]')
+            const stageRect = stage ? stage.getBoundingClientRect() : null
+
+            const checkGlb = async (path) => {
+              const t0 = performance.now()
+              const resp = await fetch(path)
+              if (!resp.ok) return { ok: false, status: resp.status, ms: performance.now() - t0 }
+              const buf = await resp.arrayBuffer()
+              const magic = buf.byteLength >= 4 ? new DataView(buf).getUint32(0, true) : 0
+              return { ok: magic === 0x46546c67, status: resp.status, bytes: buf.byteLength, ms: performance.now() - t0 }
+            }
+
+            const cabinetMcb = await checkGlb('/assets/cabinet/mcb-3p.glb')
+            const pediaKm = await checkGlb('/assets/pedia/contactor-ac.pedia.glb')
+            const pediaMotor = await checkGlb('/assets/pedia/motor-3ph.pedia.glb')
+            const pediaXt = await checkGlb('/assets/pedia/terminal-block-xt.pedia.glb')
+            const missing404 = await checkGlb('/assets/pedia/does-not-exist-corrupt-test.glb')
+            const hdrResp = await fetch('/assets/env/studio_small_09_1k.hdr')
+            const hdrBytes = hdrResp.ok ? (await hdrResp.arrayBuffer()).byteLength : 0
+
+            const switchSamples = []
+            const urls = [
+              '/assets/pedia/contactor-ac.pedia.glb',
+              '/assets/pedia/motor-3ph.pedia.glb',
+              '/assets/pedia/mcb-3p.pedia.glb',
+              '/assets/pedia/terminal-block-xt.pedia.glb',
+            ]
+            for (let i = 0; i < 8; i++) {
+              const r = await checkGlb(urls[i % urls.length])
+              switchSamples.push(r.ms)
+            }
+            switchSamples.sort((a, b) => a - b)
+            const p95OfflineFetchMs = switchSamples[Math.min(switchSamples.length - 1, Math.floor(switchSamples.length * 0.95))]
+
+            return {
+              origin: window.location.origin,
+              crossOriginIsolated: window.crossOriginIsolated,
+              sharedArrayBufferAvailable: typeof SharedArrayBuffer === 'function',
+              sabByteLength: typeof SharedArrayBuffer === 'function' ? new SharedArrayBuffer(1024).byteLength : 0,
+              wasmCompileAllowed,
+              innerWidth: window.innerWidth,
+              scrollWidth: document.documentElement.scrollWidth,
+              workbenchStageWidth: stageRect ? Math.round(stageRect.width) : 0,
+              assetsOk: cabinetMcb.ok && pediaKm.ok && pediaMotor.ok && pediaXt.ok && hdrBytes > 100000,
+              missingGlbHandled404: !missing404.ok && missing404.status === 404,
+              p95OfflineFetchMs: Math.round(p95OfflineFetchMs * 10) / 10
+            }
+          })()
+        `)
+
+        // 2. Verify 3D Device Pedia 1280x720 zero-overflow & >= 640px stage gate
+        await mainWindow!.loadURL(`${APP_ORIGIN}/index.html?view=pedia`)
+        const pediaProbe = await mainWindow!.webContents.executeJavaScript(`
           new Promise((resolve) => {
             requestAnimationFrame(() => requestAnimationFrame(() => {
-              let wasmCompileAllowed = false
-              try {
-                const minimalWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])
-                wasmCompileAllowed = new WebAssembly.Module(minimalWasm) instanceof WebAssembly.Module
-              } catch {
-                wasmCompileAllowed = false
-              }
-              const stage = document.querySelector('[data-testid="workbench-stage"]')
-              const stageRect = stage ? stage.getBoundingClientRect() : null
+              const root = document.querySelector('[data-surface="pedia"]')
+              const stage = document.querySelector('.pedia-stage')
+              const rect = stage ? stage.getBoundingClientRect() : null
               resolve({
-                origin: window.location.origin,
-                crossOriginIsolated: window.crossOriginIsolated,
-                sharedArrayBufferAvailable: typeof SharedArrayBuffer === 'function',
-                sabByteLength: typeof SharedArrayBuffer === 'function' ? new SharedArrayBuffer(1024).byteLength : 0,
-                wasmCompileAllowed,
-                innerWidth: window.innerWidth,
-                scrollWidth: document.documentElement.scrollWidth,
-                workbenchStageWidth: stageRect ? Math.round(stageRect.width) : 0
+                pediaMounted: Boolean(root),
+                pediaStageWidth: rect ? Math.round(rect.width) : 0,
+                pediaInnerWidth: window.innerWidth,
+                pediaScrollWidth: document.documentElement.scrollWidth
               })
             }))
           })
         `)
-        process.stdout.write(`VERIFY_COI_RESULT=${JSON.stringify(probe)}\n`)
+
+        const combined = { ...probe, ...pediaProbe }
+        process.stdout.write(`VERIFY_COI_RESULT=${JSON.stringify(combined)}\n`)
         const ok =
-          probe.origin === APP_ORIGIN &&
-          probe.crossOriginIsolated === true &&
-          probe.sharedArrayBufferAvailable === true &&
-          probe.sabByteLength === 1024 &&
-          probe.wasmCompileAllowed === true &&
-          probe.workbenchStageWidth >= 640 &&
-          probe.scrollWidth <= probe.innerWidth
+          combined.origin === APP_ORIGIN &&
+          combined.crossOriginIsolated === true &&
+          combined.sharedArrayBufferAvailable === true &&
+          combined.sabByteLength === 1024 &&
+          combined.wasmCompileAllowed === true &&
+          combined.workbenchStageWidth >= 640 &&
+          combined.scrollWidth <= combined.innerWidth &&
+          combined.assetsOk === true &&
+          combined.missingGlbHandled404 === true &&
+          combined.p95OfflineFetchMs <= 300 &&
+          combined.pediaMounted === true &&
+          combined.pediaStageWidth >= 640 &&
+          combined.pediaScrollWidth <= combined.pediaInnerWidth
         app.exit(ok ? 0 : 1)
       } catch (err) {
         process.stderr.write(`VERIFY_COI_ERROR=${String(err)}\n`)

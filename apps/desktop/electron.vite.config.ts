@@ -1,6 +1,49 @@
-import { resolve } from 'node:path'
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { extname, normalize, resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
+import type { Plugin } from 'vite'
+
+const ASSET_MIME_MAP: Record<string, string> = {
+  '.glb': 'model/gltf-binary',
+  '.hdr': 'application/octet-stream',
+  '.ktx2': 'image/ktx2',
+  '.json': 'application/json; charset=utf-8',
+}
+
+function serveOfflineAssetsPlugin(): Plugin {
+  const repoAssetsRoot = resolve(__dirname, '../../assets')
+  const fixtureRoot = resolve(__dirname, '../../assets-pipeline/fixtures')
+  return {
+    name: 'plc-sim-offline-assets',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const rawUrl = (req.url ?? '').split('?')[0] ?? ''
+        let rootDir: string | null = null
+        let relPath = ''
+        if (rawUrl.startsWith('/assets/')) {
+          rootDir = repoAssetsRoot
+          relPath = decodeURIComponent(rawUrl.slice('/assets/'.length))
+        } else if (rawUrl.startsWith('/assets-fixtures/')) {
+          rootDir = fixtureRoot
+          relPath = decodeURIComponent(rawUrl.slice('/assets-fixtures/'.length))
+        }
+        if (!rootDir) return next()
+        const clean = normalize(relPath).replace(/^[/\\]+/, '')
+        const candidate = resolve(rootDir, clean)
+        if (!candidate.startsWith(rootDir) || !existsSync(candidate) || statSync(candidate).isDirectory()) {
+          return next()
+        }
+        res.setHeader(
+          'Content-Type',
+          ASSET_MIME_MAP[extname(candidate).toLowerCase()] ?? 'application/octet-stream',
+        )
+        res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+        createReadStream(candidate).pipe(res)
+      })
+    },
+  }
+}
 
 export default defineConfig({
   main: {
@@ -40,6 +83,9 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(__dirname, 'src'),
+    worker: {
+      format: 'es',
+    },
     build: {
       outDir: resolve(__dirname, 'out/renderer'),
       rollupOptions: {
@@ -52,6 +98,6 @@ export default defineConfig({
         'Cross-Origin-Embedder-Policy': 'require-corp',
       },
     },
-    plugins: [react()],
+    plugins: [react(), serveOfflineAssetsPlugin()],
   },
 })

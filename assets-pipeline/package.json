@@ -5,10 +5,19 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "validate": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/validate-assets.ts"
+    "validate": "tsx scripts/validate-assets.ts",
+    "process": "tsx scripts/process-assets.ts"
   },
   "dependencies": {
     "@gltf-transform/core": "^4.5.1",
-    "@plc-sim/core": "workspace:*"
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@plc-sim/circuit-solver": "workspace:*",
+    "@plc-sim/core": "workspace:*",
+    "@plc-sim/training-packs": "workspace:*",
+    "meshoptimizer": "^1.3.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0"
   }
 }

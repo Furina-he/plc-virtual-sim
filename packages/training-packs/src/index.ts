@@ -2,6 +2,7 @@ import type { MotorBridgeMode, WiringMode } from '@plc-sim/core'
 import { DEVICE_PEDIA_CATALOG } from './device-pedia-catalog'
 
 export * from './device-pedia-catalog'
+export * from './asset-registry'
 
 export interface ElectricalLabDescriptor {
   readonly id: `E-0${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}`

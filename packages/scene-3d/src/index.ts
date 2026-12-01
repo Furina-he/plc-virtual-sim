@@ -23,5 +23,7 @@ export type BehaviorTraitKind =
 
 export * from './camera/dual-camera'
 export * from './interaction/keyboard-focus'
+export * from './lighting/offline-pmrem'
 export * from './loader/glb-loader'
+export * from './viewport/device-pedia-viewport'
 export * from './viewport/training-room-viewport'

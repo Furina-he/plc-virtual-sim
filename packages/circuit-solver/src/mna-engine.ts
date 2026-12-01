@@ -571,6 +571,30 @@ export class CircuitSimulationEngine {
     return this.devices
   }
 
+  addDevice(spec: CircuitDeviceSpec): ElectricalRuleResult<CircuitDeviceSpec> {
+    if (this.isMainPowerEnergized()) {
+      return {
+        ok: false,
+        code: 'live_wiring_forbidden',
+        message: '主断路器 QF 合闸带电期间禁止安装元器件，请先断电。',
+      }
+    }
+    if (this.deviceMap.has(spec.id)) {
+      return {
+        ok: false,
+        code: 'din_rail_collision',
+        message: `元器件 ${spec.id} 已存在于当前柜体中。`,
+      }
+    }
+    this.devices = [...this.devices, spec]
+    this.deviceMap.set(spec.id, spec)
+    this.deviceContacts.set(spec.id, defaultContactsForDevice(spec))
+    this.initDeviceState(spec)
+    this.rebuildTopology()
+    this.invalidateSnapshot()
+    return { ok: true, value: spec }
+  }
+
   removeDevice(deviceId: string): ElectricalRuleResult<CircuitDeviceSpec[]> {
     const result = validateComponentRemoval({
       componentId: deviceId,
@@ -628,6 +652,18 @@ export class CircuitSimulationEngine {
       this.switchesPressed.set(switchId, pressed)
       this.invalidateSnapshot()
     }
+  }
+
+  isSwitchPressed(switchId: string): boolean {
+    return this.switchesPressed.get(switchId) ?? false
+  }
+
+  getSwitchesPressedSnapshot(): Readonly<Record<string, boolean>> {
+    const out: Record<string, boolean> = {}
+    for (const [k, v] of this.switchesPressed.entries()) {
+      out[k] = v
+    }
+    return out
   }
 
   setMotorBridge(motorId: string, bridge: MotorBridgeMode): ElectricalRuleResult<MotorBridgeMode> {
@@ -737,6 +773,10 @@ export class CircuitSimulationEngine {
 
   resetMultimeterFuse(): void {
     this.multimeterFuseBlown = false
+  }
+
+  isMultimeterFuseBlown(): boolean {
+    return this.multimeterFuseBlown
   }
 
   /* ------------------------------------------------------------------------ */

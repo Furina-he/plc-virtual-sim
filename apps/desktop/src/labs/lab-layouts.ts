@@ -1,0 +1,514 @@
+import {
+  CURRENT_PLCPROJ_SCHEMA_VERSION,
+  DEFAULT_CABINET_DIN35_RAILS,
+  snapXToDin35Grid,
+  type MountedComponent,
+  type MotorBridgeMode,
+  type PlcProject,
+  type Vec3,
+  type WireInstance,
+} from '@plc-sim/core'
+import {
+  buildStandardElectricalLabNetlist,
+  buildVfdBenchNetlist,
+  type CircuitComponentKind,
+  type CircuitDeviceSpec,
+  type CircuitEngineInit,
+  type StandardElectricalLabId,
+  type VfdParameters,
+} from '@plc-sim/circuit-solver'
+import type { WorkbenchMountedVisual } from '@plc-sim/scene-3d'
+import {
+  ELECTRICAL_LABS,
+  resolveCabinetGlbPathForEngineKind,
+} from '@plc-sim/training-packs'
+
+export const STANDARD_LAB_IDS: readonly StandardElectricalLabId[] = [
+  'E-01',
+  'E-02',
+  'E-03',
+  'E-04',
+  'E-05',
+  'E-06',
+  'E-07',
+  'E-08',
+]
+
+export function isStandardElectricalLabId(id: string): id is StandardElectricalLabId {
+  return (STANDARD_LAB_IDS as readonly string[]).includes(id)
+}
+
+export interface MountableCatalogDevice {
+  readonly catalogId: string
+  readonly name: string
+  readonly designatorPrefix: string
+  readonly engineKind: CircuitComponentKind
+  readonly widthM: number
+  readonly fusePoles?: 1 | 3
+}
+
+export const MOUNTABLE_CABINET_CATALOG: readonly MountableCatalogDevice[] = [
+  { catalogId: 'mcb-3p', name: '3P 断路器 QF', designatorPrefix: 'QF', engineKind: 'MCB_3P', widthM: 0.06 },
+  { catalogId: 'fuse-rt18', name: '3P 熔断器 FU', designatorPrefix: 'FU', engineKind: 'FUSE', widthM: 0.06, fusePoles: 3 },
+  { catalogId: 'fuse-rt18-1p', name: '1P 熔断器 FU', designatorPrefix: 'FU', engineKind: 'FUSE', widthM: 0.025, fusePoles: 1 },
+  { catalogId: 'contactor-ac', name: '交流接触器 KM', designatorPrefix: 'KM', engineKind: 'CONTACTOR', widthM: 0.055 },
+  { catalogId: 'relay-ka', name: '中间继电器 KA', designatorPrefix: 'KA', engineKind: 'RELAY', widthM: 0.035 },
+  { catalogId: 'timer-kt', name: '时间继电器 KT', designatorPrefix: 'KT', engineKind: 'TIMER_RELAY', widthM: 0.055 },
+  { catalogId: 'thermal-relay-fr', name: '热继电器 FR', designatorPrefix: 'FR', engineKind: 'THERMAL_RELAY', widthM: 0.055 },
+  { catalogId: 'push-button-sb', name: '控制按钮 SB', designatorPrefix: 'SB', engineKind: 'PUSH_BUTTON', widthM: 0.04 },
+  { catalogId: 'indicator-lamp', name: '信号指示灯 HL', designatorPrefix: 'HL', engineKind: 'INDICATOR_LAMP', widthM: 0.035 },
+  { catalogId: 'terminal-block-xt', name: '接线端子排 XT', designatorPrefix: 'XT', engineKind: 'TERMINAL_BLOCK', widthM: 0.03 },
+  { catalogId: 'resistor-r', name: '限流电阻 R', designatorPrefix: 'R', engineKind: 'RESISTOR', widthM: 0.05 },
+  { catalogId: 'vfd-general', name: '通用变频器 VFD', designatorPrefix: 'VFD', engineKind: 'VFD', widthM: 0.11 },
+]
+
+export function resolveCatalogIdForDevice(spec: CircuitDeviceSpec): string {
+  switch (spec.kind) {
+    case 'THREE_PHASE_SOURCE':
+      return 'source-pwr'
+    case 'MCB_3P':
+      return 'mcb-3p'
+    case 'FUSE':
+      return (spec.fusePoles ?? 1) === 1 ? 'fuse-rt18-1p' : 'fuse-rt18'
+    case 'CONTACTOR':
+      return 'contactor-ac'
+    case 'RELAY':
+      return 'relay-ka'
+    case 'TIMER_RELAY':
+      return 'timer-kt'
+    case 'THERMAL_RELAY':
+      return 'thermal-relay-fr'
+    case 'PUSH_BUTTON':
+    case 'SELECTOR_SWITCH':
+    case 'LIMIT_SWITCH':
+      return 'push-button-sb'
+    case 'INDICATOR_LAMP':
+      return 'indicator-lamp'
+    case 'TRANSFORMER':
+      return 'transformer-tc'
+    case 'BRIDGE_RECTIFIER':
+    case 'DC_POWER_SUPPLY':
+      return 'rectifier-vc'
+    case 'RESISTOR':
+      return 'resistor-r'
+    case 'TERMINAL_BLOCK':
+      return 'terminal-block-xt'
+    case 'VFD':
+      return 'vfd-general'
+    case 'MOTOR_3P':
+      return 'motor-3ph'
+  }
+}
+
+export function resolvePediaIdForCatalogId(catalogId: string): string {
+  if (catalogId === 'fuse-rt18-1p') return 'fuse-rt18'
+  if (catalogId === 'source-pwr') return 'mcb-3p'
+  if (catalogId === 'rectifier-vc') return 'power-24v'
+  if (catalogId === 'resistor-r') return 'terminal-block-xt'
+  return catalogId
+}
+
+export function estimateDeviceWidthM(kind: CircuitComponentKind, fusePoles?: 1 | 3): number {
+  switch (kind) {
+    case 'THREE_PHASE_SOURCE':
+      return 0.095
+    case 'MCB_3P':
+      return 0.06
+    case 'FUSE':
+      return (fusePoles ?? 1) === 1 ? 0.028 : 0.06
+    case 'CONTACTOR':
+      return 0.055
+    case 'RELAY':
+      return 0.036
+    case 'TIMER_RELAY':
+      return 0.055
+    case 'THERMAL_RELAY':
+      return 0.055
+    case 'PUSH_BUTTON':
+    case 'SELECTOR_SWITCH':
+    case 'LIMIT_SWITCH':
+      return 0.042
+    case 'INDICATOR_LAMP':
+      return 0.036
+    case 'TRANSFORMER':
+      return 0.095
+    case 'BRIDGE_RECTIFIER':
+    case 'DC_POWER_SUPPLY':
+      return 0.07
+    case 'RESISTOR':
+      return 0.055
+    case 'TERMINAL_BLOCK':
+      return 0.032
+    case 'VFD':
+      return 0.12
+    case 'MOTOR_3P':
+      return 0.28
+  }
+}
+
+function encodeDeviceParams(spec: CircuitDeviceSpec): Record<string, number | string | boolean> {
+  const params: Record<string, number | string | boolean> = {
+    engineKind: spec.kind,
+  }
+  if (spec.ratedVoltageV !== undefined) params.ratedVoltageV = spec.ratedVoltageV
+  if (spec.ratedCurrentAmps !== undefined) params.ratedCurrentAmps = spec.ratedCurrentAmps
+  if (spec.coilVoltageType !== undefined) params.coilVoltageType = spec.coilVoltageType
+  if (spec.armatureTravelMs !== undefined) params.armatureTravelMs = spec.armatureTravelMs
+  if (spec.timerMode !== undefined) params.timerMode = spec.timerMode
+  if (spec.timerDelaySeconds !== undefined) params.timerDelaySeconds = spec.timerDelaySeconds
+  if (spec.thermalResetMode !== undefined) params.thermalResetMode = spec.thermalResetMode
+  if (spec.thermalTimeConstantS !== undefined) params.thermalTimeConstantS = spec.thermalTimeConstantS
+  if (spec.transformerRatio !== undefined) params.transformerRatio = spec.transformerRatio
+  if (spec.resistanceOhm !== undefined) params.resistanceOhm = spec.resistanceOhm
+  if (spec.fusePoles !== undefined) params.fusePoles = spec.fusePoles
+  if (spec.initialClosed !== undefined) params.initialClosed = spec.initialClosed
+  if (spec.motorRatedPowerKw !== undefined) params.motorRatedPowerKw = spec.motorRatedPowerKw
+  if (spec.motorInertiaKgM2 !== undefined) params.motorInertiaKgM2 = spec.motorInertiaKgM2
+  if (spec.motorRatedRpm !== undefined) params.motorRatedRpm = spec.motorRatedRpm
+  if (spec.vfdParams) {
+    for (const [k, v] of Object.entries(spec.vfdParams)) {
+      if (typeof v === 'number') {
+        params[`vfd_${k}`] = v
+      }
+    }
+  }
+  return params
+}
+
+/**
+ * Assigns clean, collision-free physical 3D cabinet/bench coordinates to any circuit netlist.
+ */
+export function buildMountedComponentsForDevices(
+  devices: readonly CircuitDeviceSpec[],
+): MountedComponent[] {
+  const upperRail = DEFAULT_CABINET_DIN35_RAILS[0]!
+  const lowerRail = DEFAULT_CABINET_DIN35_RAILS[1]!
+
+  const upperKinds = new Set<CircuitComponentKind>([
+    'THREE_PHASE_SOURCE',
+    'MCB_3P',
+    'FUSE',
+    'CONTACTOR',
+    'TIMER_RELAY',
+    'RELAY',
+    'VFD',
+    'TRANSFORMER',
+    'BRIDGE_RECTIFIER',
+    'DC_POWER_SUPPLY',
+  ])
+
+  const upperDevs: CircuitDeviceSpec[] = []
+  const lowerDevs: CircuitDeviceSpec[] = []
+  const motorDevs: CircuitDeviceSpec[] = []
+
+  for (const dev of devices) {
+    if (dev.kind === 'MOTOR_3P') {
+      motorDevs.push(dev)
+    } else if (upperKinds.has(dev.kind)) {
+      upperDevs.push(dev)
+    } else {
+      lowerDevs.push(dev)
+    }
+  }
+
+  // If upper rail gets too wide (>1.1m), spill tail items to lower rail cleanly
+  const layoutRow = (
+    list: readonly CircuitDeviceSpec[],
+    railY: number,
+    railZ: number,
+  ): { mounted: MountedComponent[]; overflow: CircuitDeviceSpec[] } => {
+    const gap = 0.022
+    const kept: CircuitDeviceSpec[] = []
+    const overflow: CircuitDeviceSpec[] = []
+    let accW = 0
+    for (const d of list) {
+      const w = estimateDeviceWidthM(d.kind, d.fusePoles)
+      if (kept.length > 0 && accW + gap + w > 1.14) {
+        overflow.push(d)
+      } else {
+        kept.push(d)
+        accW += (kept.length > 1 ? gap : 0) + w
+      }
+    }
+
+    const totalW = kept.reduce(
+      (sum, d, i) => sum + estimateDeviceWidthM(d.kind, d.fusePoles) + (i > 0 ? gap : 0),
+      0,
+    )
+    let cursorX = -totalW / 2
+    const mounted: MountedComponent[] = []
+    for (const d of kept) {
+      const w = estimateDeviceWidthM(d.kind, d.fusePoles)
+      const cx = snapXToDin35Grid(cursorX + w / 2)
+      cursorX += w + gap
+      mounted.push({
+        id: d.id,
+        catalogId: resolveCatalogIdForDevice(d),
+        designator: d.designator,
+        position: [cx, railY, railZ],
+        rotationY: 0,
+        motorBridge: d.motorBridge,
+        parameters: encodeDeviceParams(d),
+      })
+    }
+    return { mounted, overflow }
+  }
+
+  const upperRes = layoutRow(upperDevs, upperRail.y, upperRail.z)
+  const lowerCombined = [...upperRes.overflow, ...lowerDevs]
+  const lowerRes = layoutRow(lowerCombined, lowerRail.y, lowerRail.z)
+
+  const motorMounted: MountedComponent[] = motorDevs.map((m, idx) => {
+    const x =
+      motorDevs.length === 1
+        ? 0
+        : -0.26 + (idx * 0.52) / Math.max(1, motorDevs.length - 1)
+    return {
+      id: m.id,
+      catalogId: 'motor-3ph',
+      designator: m.designator,
+      position: [x, 0.85, -1.78],
+      rotationY: Math.PI / 2,
+      motorBridge: m.motorBridge ?? 'Y',
+      parameters: encodeDeviceParams(m),
+    }
+  })
+
+  return [...upperRes.mounted, ...lowerRes.mounted, ...motorMounted]
+}
+
+function inferEngineKindFromCatalogId(catalogId: string): CircuitComponentKind {
+  switch (catalogId) {
+    case 'source-pwr':
+      return 'THREE_PHASE_SOURCE'
+    case 'mcb-3p':
+      return 'MCB_3P'
+    case 'fuse-rt18':
+    case 'fuse-rt18-1p':
+      return 'FUSE'
+    case 'contactor-ac':
+      return 'CONTACTOR'
+    case 'relay-ka':
+      return 'RELAY'
+    case 'timer-kt':
+      return 'TIMER_RELAY'
+    case 'thermal-relay-fr':
+      return 'THERMAL_RELAY'
+    case 'push-button-sb':
+      return 'PUSH_BUTTON'
+    case 'indicator-lamp':
+      return 'INDICATOR_LAMP'
+    case 'transformer-tc':
+      return 'TRANSFORMER'
+    case 'rectifier-vc':
+      return 'BRIDGE_RECTIFIER'
+    case 'resistor-r':
+      return 'RESISTOR'
+    case 'terminal-block-xt':
+      return 'TERMINAL_BLOCK'
+    case 'vfd-general':
+      return 'VFD'
+    case 'motor-3ph':
+      return 'MOTOR_3P'
+    default:
+      return 'TERMINAL_BLOCK'
+  }
+}
+
+/**
+ * Losslessly reconstructs `CircuitDeviceSpec[]` from `.plcproj` `MountedComponent[]`
+ * so saved assemblies, bridges, and device parameters roundtrip cleanly into `SimKernel`.
+ */
+export function mountedComponentsToDeviceSpecs(
+  components: readonly MountedComponent[],
+): CircuitDeviceSpec[] {
+  return components.map((comp) => {
+    const p = comp.parameters ?? {}
+    const kind =
+      typeof p.engineKind === 'string'
+        ? (p.engineKind as CircuitComponentKind)
+        : inferEngineKindFromCatalogId(comp.catalogId)
+
+    const vfdPatch: Partial<VfdParameters> = {}
+    if (typeof p.vfd_P1 === 'number') vfdPatch.P1 = p.vfd_P1
+    if (typeof p.vfd_P2 === 'number') vfdPatch.P2 = p.vfd_P2
+    if (typeof p.vfd_P4 === 'number') vfdPatch.P4 = p.vfd_P4
+    if (typeof p.vfd_P5 === 'number') vfdPatch.P5 = p.vfd_P5
+    if (typeof p.vfd_P6 === 'number') vfdPatch.P6 = p.vfd_P6
+    if (typeof p.vfd_P7 === 'number') vfdPatch.P7 = p.vfd_P7
+    if (typeof p.vfd_P8 === 'number') vfdPatch.P8 = p.vfd_P8
+    if (typeof p.vfd_P79 === 'number') vfdPatch.P79 = p.vfd_P79 as 0 | 1 | 2 | 3
+
+    return {
+      id: comp.id,
+      designator: comp.designator,
+      kind,
+      ratedVoltageV: typeof p.ratedVoltageV === 'number' ? p.ratedVoltageV : undefined,
+      ratedCurrentAmps: typeof p.ratedCurrentAmps === 'number' ? p.ratedCurrentAmps : undefined,
+      coilVoltageType:
+        p.coilVoltageType === 'AC' || p.coilVoltageType === 'DC' ? p.coilVoltageType : undefined,
+      armatureTravelMs: typeof p.armatureTravelMs === 'number' ? p.armatureTravelMs : undefined,
+      timerMode:
+        p.timerMode === 'ON_DELAY' || p.timerMode === 'OFF_DELAY' ? p.timerMode : undefined,
+      timerDelaySeconds: typeof p.timerDelaySeconds === 'number' ? p.timerDelaySeconds : undefined,
+      thermalResetMode:
+        p.thermalResetMode === 'H' || p.thermalResetMode === 'A' ? p.thermalResetMode : undefined,
+      thermalTimeConstantS:
+        typeof p.thermalTimeConstantS === 'number' ? p.thermalTimeConstantS : undefined,
+      transformerRatio: typeof p.transformerRatio === 'number' ? p.transformerRatio : undefined,
+      resistanceOhm: typeof p.resistanceOhm === 'number' ? p.resistanceOhm : undefined,
+      fusePoles:
+        p.fusePoles === 1 || p.fusePoles === 3
+          ? p.fusePoles
+          : comp.catalogId === 'fuse-rt18'
+            ? 3
+            : comp.catalogId === 'fuse-rt18-1p'
+              ? 1
+              : undefined,
+      initialClosed: typeof p.initialClosed === 'boolean' ? p.initialClosed : undefined,
+      motorBridge: comp.motorBridge,
+      motorRatedPowerKw: typeof p.motorRatedPowerKw === 'number' ? p.motorRatedPowerKw : undefined,
+      motorInertiaKgM2: typeof p.motorInertiaKgM2 === 'number' ? p.motorInertiaKgM2 : undefined,
+      motorRatedRpm: typeof p.motorRatedRpm === 'number' ? p.motorRatedRpm : undefined,
+      vfdParams: Object.keys(vfdPatch).length > 0 ? vfdPatch : undefined,
+    }
+  })
+}
+
+export function mountedComponentsToViewportVisuals(
+  components: readonly MountedComponent[],
+): WorkbenchMountedVisual[] {
+  const out: WorkbenchMountedVisual[] = []
+  for (const comp of components) {
+    const p = comp.parameters ?? {}
+    const kind =
+      typeof p.engineKind === 'string'
+        ? (p.engineKind as CircuitComponentKind)
+        : inferEngineKindFromCatalogId(comp.catalogId)
+    const fusePoles =
+      p.fusePoles === 1 || p.fusePoles === 3
+        ? p.fusePoles
+        : comp.catalogId === 'fuse-rt18'
+          ? 3
+          : 1
+    const relPath = resolveCabinetGlbPathForEngineKind(kind, fusePoles)
+    if (!relPath) continue
+    out.push({
+      id: comp.id,
+      designator: comp.designator,
+      catalogId: comp.catalogId,
+      engineKind: kind,
+      glbUrl: `/${relPath.replace(/^\/+/, '')}`,
+      position: comp.position,
+      rotationY: comp.rotationY ?? 0,
+      widthM: estimateDeviceWidthM(kind, fusePoles),
+      motorBridge: comp.motorBridge,
+    })
+  }
+  return out
+}
+
+export function buildProjectFromStandardLab(
+  sceneId: string,
+  options: { readonly includeReferenceWires?: boolean } = {},
+): { readonly project: PlcProject; readonly circuitInit: CircuitEngineInit } {
+  const includeWires = options.includeReferenceWires ?? true
+  const tpl =
+    sceneId === 'VFD-BENCH'
+      ? buildVfdBenchNetlist()
+      : isStandardElectricalLabId(sceneId)
+        ? buildStandardElectricalLabNetlist(sceneId)
+        : buildStandardElectricalLabNetlist('E-01')
+
+  const labMeta = ELECTRICAL_LABS.find((l) => l.id === sceneId)
+  const name =
+    sceneId === 'VFD-BENCH'
+      ? '通用变频器多段速与加减速调试台'
+      : (labMeta?.title ?? `电气实训 ${sceneId}`)
+
+  const components = buildMountedComponentsForDevices(tpl.devices)
+  const wires: WireInstance[] = includeWires ? tpl.wires.map((w) => ({ ...w })) : []
+
+  const project: PlcProject = {
+    schemaVersion: CURRENT_PLCPROJ_SCHEMA_VERSION,
+    projectId: `proj-${sceneId.toLowerCase()}`,
+    name,
+    sceneId,
+    wiringMode: 'FULL_CABINET_WIRING',
+    driver: 'BUILTIN_IEC',
+    components,
+    wires,
+    ioMappings: [],
+    faults: [],
+  }
+
+  return {
+    project,
+    circuitInit: {
+      devices: tpl.devices,
+      wires,
+      faults: [],
+    },
+  }
+}
+
+export function buildMountedComponentForCatalogPlacement(params: {
+  readonly item: MountableCatalogDevice
+  readonly existing: readonly MountedComponent[]
+  readonly position: Vec3
+}): { readonly mounted: MountedComponent; readonly spec: CircuitDeviceSpec } {
+  let num = 1
+  const existingIds = new Set(params.existing.map((c) => c.id))
+  const existingDes = new Set(params.existing.map((c) => c.designator.toUpperCase()))
+  while (
+    existingIds.has(`${params.item.designatorPrefix.toLowerCase()}${num}`) ||
+    existingDes.has(`${params.item.designatorPrefix}${num}`.toUpperCase())
+  ) {
+    num += 1
+  }
+  const id = `${params.item.designatorPrefix.toLowerCase()}${num}`
+  const designator = `${params.item.designatorPrefix}${num}`
+
+  const spec: CircuitDeviceSpec = {
+    id,
+    designator,
+    kind: params.item.engineKind,
+    ratedVoltageV: params.item.engineKind === 'CONTACTOR' || params.item.engineKind === 'RELAY' ? 220 : 380,
+    ratedCurrentAmps: params.item.engineKind === 'MCB_3P' ? 16 : params.item.engineKind === 'THERMAL_RELAY' ? 4.5 : undefined,
+    fusePoles: params.item.fusePoles,
+    initialClosed: params.item.engineKind === 'MCB_3P' ? false : undefined,
+    timerMode: params.item.engineKind === 'TIMER_RELAY' ? 'ON_DELAY' : undefined,
+    timerDelaySeconds: params.item.engineKind === 'TIMER_RELAY' ? 5 : undefined,
+    thermalResetMode: params.item.engineKind === 'THERMAL_RELAY' ? 'H' : undefined,
+    resistanceOhm: params.item.engineKind === 'RESISTOR' ? 100 : undefined,
+  }
+
+  const mounted: MountedComponent = {
+    id,
+    catalogId: params.item.catalogId,
+    designator,
+    position: params.position,
+    rotationY: 0,
+    parameters: encodeDeviceParams(spec),
+  }
+
+  return { mounted, spec }
+}
+
+export function syncComponentBridgeAndParams(
+  components: readonly MountedComponent[],
+  deviceId: string,
+  patch: {
+    readonly motorBridge?: MotorBridgeMode
+    readonly paramsPatch?: Record<string, number | string | boolean>
+  },
+): MountedComponent[] {
+  return components.map((c) => {
+    if (c.id !== deviceId) return c
+    return {
+      ...c,
+      motorBridge: patch.motorBridge !== undefined ? patch.motorBridge : c.motorBridge,
+      parameters: patch.paramsPatch ? { ...c.parameters, ...patch.paramsPatch } : c.parameters,
+    }
+  })
+}

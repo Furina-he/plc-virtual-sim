@@ -176,6 +176,24 @@ export function IconCutter(props: IconProps) {
   )
 }
 
+export function IconStripper(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3 13 7 8 3 3M13 13 9 8l4-5" />
+      <path d="M6.5 8h3" />
+    </Svg>
+  )
+}
+
+export function IconCrimper(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4 13.5 6.5 7.5 4.5 3h7l-2 4.5L12 13.5" />
+      <path d="M6 7.5h4" />
+    </Svg>
+  )
+}
+
 export function IconProbe(props: IconProps) {
   return (
     <Svg {...props}>

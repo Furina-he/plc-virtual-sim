@@ -1,33 +1,59 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { UPI_BYTE_LENGTH } from '@plc-sim/core'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  DEFAULT_CABINET_DIN35_RAILS,
+  terminalKey,
+  tryPlaceOnDin35Rail,
+  type Din35MountedSpan,
+  type MotorBridgeMode,
+  type PlcProject,
+  type WireCrossSectionMm2,
+  type WireFerrule,
+  type WireInstance,
+} from '@plc-sim/core'
+import type {
+  MultimeterReading,
+  TroubleshootingDiagnosisItem,
+  TroubleshootingScoreReport,
+  VfdParameters,
+} from '@plc-sim/circuit-solver'
 import {
   DEFAULT_CABINET_FOCUS_TARGET,
   mountTrainingRoomViewport,
+  type KeyboardFocusItem,
   type TrainingRoomViewportHandle,
+  type ViewportDeviceVisualState,
 } from '@plc-sim/scene-3d'
+import { OFFLINE_ENV_HDR_PATH } from '@plc-sim/training-packs'
 import {
-  AUTOMATION_SCENES,
-  DEVICE_PEDIA_FAMILIES,
-  ELECTRICAL_LABS,
-} from '@plc-sim/training-packs'
+  buildMountedComponentForCatalogPlacement,
+  buildProjectFromStandardLab,
+  estimateDeviceWidthM,
+  mountedComponentsToDeviceSpecs,
+  mountedComponentsToViewportVisuals,
+  syncComponentBridgeAndParams,
+  type MountableCatalogDevice,
+} from '../labs/lab-layouts'
 import {
   formatDurationClock,
   StreamingRecordingController,
 } from '../recorder/recording-controller'
 import {
   useWorkbenchStore,
+  WIRE_PHASE_TO_COLOR,
   type ActiveWorkbenchTool,
-  type MultimeterRange,
   type RecordingPreset,
   type WirePhaseCode,
   type WorkbenchDrawerTab,
 } from '../store/workbench-store'
+import { SimWorkerClient } from '../worker/sim-client'
+import type { SerializedCircuitSnapshot } from '../worker/sim-protocol'
 import {
   IconBack,
   IconCamera,
   IconClipboard,
   IconClose,
   IconCpu,
+  IconCrimper,
   IconCube,
   IconCutter,
   IconFolder,
@@ -42,10 +68,12 @@ import {
   IconSave,
   IconScrewdriver,
   IconStop,
+  IconStripper,
   IconSun,
   IconWire,
   IconWrench,
 } from './Icons'
+import { WorkbenchInspectorTabs } from './workbench/WorkbenchInspectorTabs'
 
 interface ClickRipplePoint {
   readonly id: number
@@ -72,22 +100,21 @@ const WIRE_PHASES: readonly { code: WirePhaseCode; label: string; className: str
   { code: 'L3', label: 'L3 红相', className: 'phase-l3' },
   { code: 'N', label: 'N 淡蓝零线', className: 'phase-n' },
   { code: 'PE', label: 'PE 黄绿保护地', className: 'phase-pe' },
+  { code: 'CTRL_R', label: '控制线 红', className: 'phase-ctrl-r' },
+  { code: 'CTRL_K', label: '控制线 黑', className: 'phase-ctrl-k' },
 ]
 
-const METER_RANGES: readonly { id: MultimeterRange; label: string; unit: string; title: string }[] = [
-  { id: 'VAC', label: 'V~', unit: 'V~', title: '交流电压' },
-  { id: 'VDC', label: 'V⎓', unit: 'V⎓', title: '直流电压' },
-  { id: 'OHM', label: 'Ω', unit: 'Ω', title: '电阻断电' },
-  { id: 'CONT', label: '通断', unit: 'Ω', title: '蜂鸣通断' },
+const TOOL_ITEMS: readonly { id: ActiveWorkbenchTool; label: string; title: string }[] = [
+  { id: 'select', label: '选择', title: '选择与柜面交互（点击 QF/SB/电机接线盒）' },
+  { id: 'wire', label: '布线', title: '点击起点端子与终点端子自动沿线槽布线' },
+  { id: 'stripper', label: '剥线', title: '剥线钳：剥离导线绝缘外皮' },
+  { id: 'crimper', label: '压线', title: '压线钳：压接针形/U型冷压端子' },
+  { id: 'screwdriver', label: '螺丝刀', title: '绝缘螺丝刀：点击未紧固端子拧紧螺钉' },
+  { id: 'cutter', label: '剪线钳', title: '斜口剪线钳：断电后点击导线拆除' },
+  { id: 'probe', label: '验电笔', title: '验电笔：点击任意端子检测 ≥50V 带电状态' },
 ]
 
-const TOOL_ITEMS: readonly { id: ActiveWorkbenchTool; label: string }[] = [
-  { id: 'select', label: '选择' },
-  { id: 'wire', label: '布线' },
-  { id: 'screwdriver', label: '螺丝刀' },
-  { id: 'cutter', label: '剪线钳' },
-  { id: 'probe', label: '验电笔' },
-]
+const CROSS_SECTIONS: readonly WireCrossSectionMm2[] = [0.5, 0.75, 1.0, 1.5, 2.5, 4.0]
 
 function renderToolIcon(tool: ActiveWorkbenchTool) {
   switch (tool) {
@@ -95,6 +122,10 @@ function renderToolIcon(tool: ActiveWorkbenchTool) {
       return <IconPointer />
     case 'wire':
       return <IconWire />
+    case 'stripper':
+      return <IconStripper />
+    case 'crimper':
+      return <IconCrimper />
     case 'screwdriver':
       return <IconScrewdriver />
     case 'cutter':
@@ -122,21 +153,39 @@ function renderRailIcon(tab: WorkbenchDrawerTab) {
 export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: WorkbenchShellProps) {
   const stageHostRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<TrainingRoomViewportHandle | null>(null)
+  const simClientRef = useRef<SimWorkerClient | null>(null)
   const recorderRef = useRef<StreamingRecordingController | null>(null)
   const rippleIdRef = useRef(1)
+  const wireSeqRef = useRef(1)
   const prevCameraModeRef = useRef<'fps' | 'focus'>('fps')
   const autoRecededRef = useRef(false)
+  const loadedProjectSignatureRef = useRef<string>('')
 
   const [ripples, setRipples] = useState<ClickRipplePoint[]>([])
-  const [assetStatus, setAssetStatus] = useState<{
-    loaded: boolean
-    terminalCount: number
-    error?: string
-  }>({
-    loaded: false,
-    terminalCount: 0,
-  })
   const [webglReady, setWebglReady] = useState(true)
+  const [simSnap, setSimSnap] = useState<SerializedCircuitSnapshot | null>(null)
+
+  // Interactive workbench runtime states
+  const [wireStartTerm, setWireStartTerm] = useState<{
+    componentId: string
+    terminalId: string
+    label: string
+  } | null>(null)
+  const [wirePrepState, setWirePrepState] = useState<'raw' | 'stripped' | 'crimped'>('crimped')
+  const [pendingMountDevice, setPendingMountDevice] = useState<MountableCatalogDevice | null>(null)
+  const [motorBoxOpenIds, setMotorBoxOpenIds] = useState<ReadonlySet<string>>(() => new Set())
+
+  // Instrument states
+  const [redProbeKey, setRedProbeKey] = useState<string | null>(null)
+  const [blackProbeKey, setBlackProbeKey] = useState<string | null>(null)
+  const [probePinned, setProbePinned] = useState(false)
+  const [meterReading, setMeterReading] = useState<MultimeterReading | null>(null)
+  const [voltageProbeKey, setVoltageProbeKey] = useState<string | null>(null)
+  const [voltageProbeLit, setVoltageProbeLit] = useState(false)
+  const [clampWireId, setClampWireId] = useState('')
+  const [clampAmps, setClampAmps] = useState(0)
+  const [tachoMotorId, setTachoMotorId] = useState('m1')
+  const [tachoRpm, setTachoRpm] = useState(0)
 
   const theme = useWorkbenchStore((s) => s.theme)
   const activeProject = useWorkbenchStore((s) => s.activeProject)
@@ -145,6 +194,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const drawerTab = useWorkbenchStore((s) => s.drawerTab)
   const activeTool = useWorkbenchStore((s) => s.activeTool)
   const wirePhase = useWorkbenchStore((s) => s.wirePhase)
+  const wireCrossSectionMm2 = useWorkbenchStore((s) => s.wireCrossSectionMm2)
+  const wireFerrule = useWorkbenchStore((s) => s.wireFerrule)
+  const wireLabelTube = useWorkbenchStore((s) => s.wireLabelTube)
   const constructionMode = useWorkbenchStore((s) => s.constructionMode)
   const meterRange = useWorkbenchStore((s) => s.meterRange)
   const cameraState = useWorkbenchStore((s) => s.cameraState)
@@ -161,11 +213,17 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme)
   const returnToLauncher = useWorkbenchStore((s) => s.returnToLauncher)
+  const openPedia = useWorkbenchStore((s) => s.openPedia)
+  const loadProject = useWorkbenchStore((s) => s.loadProject)
+  const updateActiveProject = useWorkbenchStore((s) => s.updateActiveProject)
   const setDrawerOpen = useWorkbenchStore((s) => s.setDrawerOpen)
   const toggleDrawer = useWorkbenchStore((s) => s.toggleDrawer)
   const openDrawerTab = useWorkbenchStore((s) => s.openDrawerTab)
   const setActiveTool = useWorkbenchStore((s) => s.setActiveTool)
   const setWirePhase = useWorkbenchStore((s) => s.setWirePhase)
+  const setWireCrossSectionMm2 = useWorkbenchStore((s) => s.setWireCrossSectionMm2)
+  const setWireFerrule = useWorkbenchStore((s) => s.setWireFerrule)
+  const setWireLabelTube = useWorkbenchStore((s) => s.setWireLabelTube)
   const setConstructionMode = useWorkbenchStore((s) => s.setConstructionMode)
   const setMeterRange = useWorkbenchStore((s) => s.setMeterRange)
   const setCameraState = useWorkbenchStore((s) => s.setCameraState)
@@ -178,15 +236,29 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const setRecordingProgress = useWorkbenchStore((s) => s.setRecordingProgress)
   const setNotice = useWorkbenchStore((s) => s.setNotice)
 
-  const matchedLab = useMemo(
-    () => ELECTRICAL_LABS.find((l) => l.id === activeProject.sceneId) ?? null,
-    [activeProject.sceneId],
-  )
-  const matchedScene = useMemo(
-    () => AUTOMATION_SCENES.find((sc) => sc.id === activeProject.sceneId) ?? null,
-    [activeProject.sceneId],
-  )
+  // Stable refs for viewport event handlers so Three.js scene never remounts on UI state change
+  const handlersRef = useRef({
+    onTerminalAction: (_componentId: string, _terminalId: string, _label: string) => {},
+    onWireAction: (_wireId: string) => {},
+    onComponentAction: (_componentId: string) => {},
+    onDinRailPlace: (_pos: [number, number, number]) => {},
+  })
 
+  // 1. Mount dedicated 100Hz SimWorkerClient
+  useEffect(() => {
+    const client = new SimWorkerClient()
+    simClientRef.current = client
+    const unsub = client.subscribe((snap) => {
+      setSimSnap(snap)
+    })
+    return () => {
+      unsub()
+      client.dispose()
+      simClientRef.current = null
+    }
+  }, [])
+
+  // 2. Mount streaming WebM recording controller
   useEffect(() => {
     const ctrl = new StreamingRecordingController({
       onStatusChange: setRecordingStatus,
@@ -200,32 +272,44 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
   }, [setNotice, setRecordingProgress, setRecordingStatus])
 
+  // 3. Mount calibrated 3D training room viewport once
   useEffect(() => {
     const container = stageHostRef.current
     if (!container) return
 
-    const sampleAssetUrl =
-      window.location.protocol === 'app:'
-        ? `${window.location.origin}/assets-fixtures/sample-breaker-qf1.glb`
-        : undefined
-
     const handle = mountTrainingRoomViewport({
       container,
-      sampleAssetUrl,
+      envHdrUrl: `/${OFFLINE_ENV_HDR_PATH}`,
       theme: useWorkbenchStore.getState().theme,
       onCameraChange: setCameraState,
       onKeyboardFocusChange: setKeyboardFocus,
       onTerminalListChange: setTerminals,
       onKeyboardConfirm: (res) => {
-        if (res.type === 'wire_complete') {
-          setNotice({
-            severity: 'ok',
-            code: 'keyboard_wire_selected',
-            message: `已选定端子对：${res.from.label} → ${res.to.label}`,
-          })
+        if (res.type === 'wire_complete' && res.from.terminalId && res.to.terminalId) {
+          handlersRef.current.onTerminalAction(res.from.componentId, res.from.terminalId, res.from.label)
+          handlersRef.current.onTerminalAction(res.to.componentId, res.to.terminalId, res.to.label)
         }
       },
-      onAssetStatus: setAssetStatus,
+      onTerminalPick: (evt) => {
+        handlersRef.current.onTerminalAction(
+          evt.componentId,
+          evt.terminalId,
+          `${evt.componentId.toUpperCase()} · ${evt.terminalId}`,
+        )
+      },
+      onWireClick: (wireId) => {
+        handlersRef.current.onWireAction(wireId)
+      },
+      onComponentClick: (componentId) => {
+        handlersRef.current.onComponentAction(componentId)
+      },
+      onDinRailPlace: (evt) => {
+        handlersRef.current.onDinRailPlace([
+          evt.snappedPosition[0],
+          evt.snappedPosition[1],
+          evt.snappedPosition[2],
+        ])
+      },
     })
 
     viewportRef.current = handle
@@ -239,12 +323,186 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       handle.dispose()
       viewportRef.current = null
     }
-  }, [setCameraState, setKeyboardFocus, setNotice, setTerminals])
+  }, [setCameraState, setKeyboardFocus, setTerminals])
 
+  // 4. Sync Light/Dark theme to 3D viewport
   useEffect(() => {
     viewportRef.current?.setTheme(theme)
   }, [theme])
 
+  // 5. Hydrate SimWorker + 3D cabinet whenever a new lab or saved .plcproj is opened
+  useEffect(() => {
+    const sig = `${activeProject.projectId}:${activeProject.sceneId}:${activeFilePath ?? 'draft'}:${activeProject.components.length > 0 ? 'hydrated' : 'empty'}`
+    if (loadedProjectSignatureRef.current === sig) return
+    loadedProjectSignatureRef.current = sig
+
+    const client = simClientRef.current
+    if (!client) return
+
+    if (activeProject.components.length === 0) {
+      const built = buildProjectFromStandardLab(activeProject.sceneId, {
+        includeReferenceWires: true,
+      })
+      loadedProjectSignatureRef.current = `${built.project.projectId}:${built.project.sceneId}:draft:hydrated`
+      updateActiveProject(
+        (prev) => ({
+          ...prev,
+          components: built.project.components,
+          wires: built.project.wires,
+        }),
+        false,
+      )
+      void client.loadCircuit({
+        ...built.circuitInit,
+        constructionMode: useWorkbenchStore.getState().constructionMode,
+      })
+    } else {
+      const devices = mountedComponentsToDeviceSpecs(activeProject.components)
+      void client.loadCircuit({
+        devices,
+        wires: activeProject.wires,
+        faults: activeProject.faults,
+        constructionMode: useWorkbenchStore.getState().constructionMode,
+      })
+    }
+  }, [activeProject, activeFilePath, updateActiveProject])
+
+  // 6. Sync 3D `.glb` devices & wires whenever mounted components or wire list change
+  const effectiveWires = simSnap?.wireInstances ?? activeProject.wires
+  const visuals = useMemo(
+    () => mountedComponentsToViewportVisuals(activeProject.components),
+    [activeProject.components],
+  )
+
+  useEffect(() => {
+    const vp = viewportRef.current
+    if (!vp || visuals.length === 0) return
+    void vp.syncSceneLayout(visuals, effectiveWires)
+  }, [visuals])
+
+  useEffect(() => {
+    viewportRef.current?.syncWires(effectiveWires)
+  }, [effectiveWires])
+
+  // 7. Drive 3D device kinematics, lights & wire overcurrent directly from SimWorker snapshots
+  useEffect(() => {
+    const vp = viewportRef.current
+    if (!vp || !simSnap) return
+
+    const deviceVisuals: Record<string, ViewportDeviceVisualState> = {}
+    for (const [id, b] of Object.entries(simSnap.breakers)) {
+      deviceVisuals[id] = { closed: b.closed, tripped: b.tripped, energized: b.closed && !b.tripped }
+    }
+    for (const [id, km] of Object.entries(simSnap.contactors)) {
+      deviceVisuals[id] = { armaturePos: km.armaturePos, energized: km.energized }
+    }
+    for (const [id, kt] of Object.entries(simSnap.timers)) {
+      deviceVisuals[id] = { energized: kt.energized, lampLit: kt.upIndicatorOn }
+    }
+    for (const [id, fr] of Object.entries(simSnap.thermalRelays)) {
+      deviceVisuals[id] = { tripped: fr.tripped, energized: fr.heatRatio > 0.25 }
+    }
+    for (const [id, m] of Object.entries(simSnap.motors)) {
+      deviceVisuals[id] = {
+        motorRpm: m.rpm,
+        motorDirection: m.direction,
+        terminalBoxOpen: motorBoxOpenIds.has(id),
+        tripped: m.phaseLossDetected,
+      }
+    }
+    for (const [id, hl] of Object.entries(simSnap.lamps)) {
+      deviceVisuals[id] = { lampLit: hl.lit, energized: hl.lit }
+    }
+    for (const [id, vfd] of Object.entries(simSnap.vfds)) {
+      deviceVisuals[id] = { energized: vfd.powered, lampLit: vfd.outputFreqHz > 0.2 }
+    }
+    for (const [id, pressed] of Object.entries(simSnap.switchesPressed)) {
+      deviceVisuals[id] = { ...(deviceVisuals[id] ?? {}), pressed }
+    }
+
+    const overcurrentWireIds = Object.values(simSnap.wires)
+      .filter((w) => w.overcurrent)
+      .map((w) => w.id)
+
+    vp.applySimulationSnapshot({
+      devices: deviceVisuals,
+      overcurrentWireIds,
+    })
+
+    // Refresh clamp meter & tachometer live values
+    if (clampWireId && simSnap.wires[clampWireId]) {
+      setClampAmps(simSnap.wires[clampWireId]!.currentRmsA)
+    } else {
+      setClampAmps(0)
+    }
+    const tMotor = simSnap.motors[tachoMotorId] ?? Object.values(simSnap.motors)[0]
+    if (tMotor) {
+      setTachoRpm(tMotor.rpm)
+    }
+  }, [simSnap, motorBoxOpenIds, clampWireId, tachoMotorId])
+
+  // 8. Sync 3D probe markers & live DMM reading
+  useEffect(() => {
+    viewportRef.current?.setProbeMarkers({
+      redTerminalKey: redProbeKey,
+      blackTerminalKey: blackProbeKey,
+      voltageProbeTerminalKey: voltageProbeKey,
+      voltageProbeLit,
+    })
+  }, [redProbeKey, blackProbeKey, voltageProbeKey, voltageProbeLit])
+
+  useEffect(() => {
+    const client = simClientRef.current
+    if (!client) return
+    if (meterRange === 'OFF') {
+      setMeterReading({
+        mode: 'OFF',
+        numericValue: null,
+        unit: '',
+        displayText: 'OFF',
+        continuityBeep: false,
+        fuseBlown: false,
+      })
+      return
+    }
+    if (!redProbeKey || !blackProbeKey) {
+      setMeterReading(null)
+      return
+    }
+    let cancelled = false
+    void client
+      .measureMultimeter(meterRange, redProbeKey, blackProbeKey)
+      .then((reading) => {
+        if (cancelled) return
+        setMeterReading(reading)
+        if (reading.errorCode === 'live_resistance_measure') {
+          setNotice({
+            severity: 'error',
+            code: 'live_resistance_measure',
+            message: '严重违章：禁止在带电状态下使用电阻/通断档测量！万用表内部保险丝已熔断。',
+          })
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [meterRange, redProbeKey, blackProbeKey, simSnap?.tick, setNotice])
+
+  // 9. Sync DIN35 ghost preview to 3D viewport
+  useEffect(() => {
+    viewportRef.current?.setDinPlacementPreview(
+      pendingMountDevice
+        ? {
+            catalogId: pendingMountDevice.catalogId,
+            label: pendingMountDevice.name,
+            widthM: pendingMountDevice.widthM,
+          }
+        : null,
+    )
+  }, [pendingMountDevice])
+
+  // 10. Auto-recede inspector when entering focus mode
   useEffect(() => {
     const prev = prevCameraModeRef.current
     if (prev === 'fps' && cameraState.mode === 'focus') {
@@ -260,6 +518,414 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
     prevCameraModeRef.current = cameraState.mode
   }, [cameraState.mode, setDrawerOpen])
+
+  // --- Action Handlers ---
+
+  const handleToggleConstructionMode = useCallback(async () => {
+    const next = constructionMode === 'strict' ? 'fast' : 'strict'
+    setConstructionMode(next)
+    await simClientRef.current?.setConstructionMode(next)
+    setNotice({
+      severity: 'ok',
+      code: 'construction_mode_changed',
+      message:
+        next === 'strict'
+          ? '已切换「规范施工档」：新接导线默认未紧固，须用螺丝刀紧固端子且剪线须用剪线钳。'
+          : '已切换「高效联调档」：自动剥线/压接/紧固，专注电路与控制逻辑联调。',
+    })
+  }, [constructionMode, setConstructionMode, setNotice])
+
+  const handleAddWireBetween = useCallback(
+    async (
+      fromCompId: string,
+      fromTermId: string,
+      toCompId: string,
+      toTermId: string,
+    ) => {
+      const client = simClientRef.current
+      if (!client) return
+      const wireId = `w_user_${Date.now().toString(36)}_${wireSeqRef.current++}`
+      const wire: WireInstance = {
+        id: wireId,
+        fromComponentId: fromCompId,
+        fromTerminalId: fromTermId,
+        toComponentId: toCompId,
+        toTerminalId: toTermId,
+        color: WIRE_PHASE_TO_COLOR[wirePhase],
+        crossSectionMm2: wireCrossSectionMm2,
+        ferrule: wireFerrule,
+        screwTightened: constructionMode === 'fast',
+        labelTube: wireLabelTube.trim() ? wireLabelTube.trim().slice(0, 16) : undefined,
+        waypoints: [],
+      }
+      const res = await client.addWire(wire)
+      if (!res.ok) {
+        setNotice({ severity: 'error', code: res.code, message: res.message })
+        return
+      }
+      updateActiveProject((prev) => ({ ...prev, wires: [...prev.wires, res.value] }))
+      setNotice({
+        severity: constructionMode === 'strict' ? 'partial' : 'ok',
+        code: 'wire_added',
+        message:
+          constructionMode === 'strict'
+            ? `导线 ${fromCompId}:${fromTermId}→${toCompId}:${toTermId} 已入槽（未紧固，请切换螺丝刀点击两端端子拧紧）`
+            : `导线 ${fromCompId}:${fromTermId}→${toCompId}:${toTermId} 已接入并自动紧固。`,
+      })
+    },
+    [
+      wirePhase,
+      wireCrossSectionMm2,
+      wireFerrule,
+      wireLabelTube,
+      constructionMode,
+      updateActiveProject,
+      setNotice,
+    ],
+  )
+
+  const handleTerminalAction = useCallback(
+    async (componentId: string, terminalId: string, label: string) => {
+      const key = terminalKey(componentId, terminalId)
+      const client = simClientRef.current
+      if (!client) return
+
+      if (activeTool === 'wire') {
+        if (constructionMode === 'strict' && wirePrepState === 'raw') {
+          setNotice({
+            severity: 'partial',
+            code: 'wire_prep_recommended',
+            message: '提示：规范施工档建议先用剥线钳/压线钳备线，当前仍可完成端子插入。',
+          })
+        }
+        if (!wireStartTerm) {
+          setWireStartTerm({ componentId, terminalId, label })
+          setNotice({
+            severity: 'ok',
+            code: 'wire_start_picked',
+            message: `已选布线起点 ${label}，请继续点击终点端子。`,
+          })
+        } else if (
+          wireStartTerm.componentId === componentId &&
+          wireStartTerm.terminalId === terminalId
+        ) {
+          setWireStartTerm(null)
+        } else {
+          const start = wireStartTerm
+          setWireStartTerm(null)
+          await handleAddWireBetween(start.componentId, start.terminalId, componentId, terminalId)
+        }
+        return
+      }
+
+      if (activeTool === 'screwdriver') {
+        const res = await client.tightenTerminal(componentId, terminalId, 'screwdriver')
+        if (!res.ok) {
+          setNotice({ severity: 'error', code: res.code, message: res.message })
+          return
+        }
+        updateActiveProject((prev) => ({ ...prev, wires: res.value.wires }))
+        setNotice({
+          severity: 'ok',
+          code: 'terminal_tightened',
+          message:
+            res.value.tightenedCount > 0
+              ? `已用绝缘螺丝刀紧固端子 ${label}（${res.value.tightenedCount} 根导线螺钉到位）。`
+              : `端子 ${label} 螺钉已处于紧固状态。`,
+        })
+        return
+      }
+
+      if (activeTool === 'probe') {
+        const lit = await client.testVoltageProbe(key)
+        setVoltageProbeKey(key)
+        setVoltageProbeLit(lit)
+        setNotice({
+          severity: lit ? 'partial' : 'ok',
+          code: 'voltage_probe_result',
+          message: lit
+            ? `验电笔检测 ${label}：氖管亮灯（对地电压 ≥ 50V，带电危险！）`
+            : `验电笔检测 ${label}：氖管熄灭（无危险对地电压）`,
+        })
+        return
+      }
+
+      if (activeTool === 'stripper') {
+        setWirePrepState('stripped')
+        setNotice({
+          severity: 'ok',
+          code: 'wire_stripped',
+          message: '剥线钳已剥除 8mm 绝缘层，可继续使用压线钳压接冷压端子。',
+        })
+        return
+      }
+
+      if (activeTool === 'crimper') {
+        setWirePrepState('crimped')
+        setNotice({
+          severity: 'ok',
+          code: 'wire_crimped',
+          message: `压线钳已完成 ${wireFerrule === 'PIN' ? '针形' : wireFerrule === 'FORK_U' ? 'U型' : '裸线'} 端头压接。`,
+        })
+        return
+      }
+
+      // Select tool: focus anchor & optionally place DMM probe when meter tab is active
+      viewportRef.current?.focusAnchorById(key)
+      if (drawerTab === 'meter' && !probePinned) {
+        if (!redProbeKey) {
+          setRedProbeKey(key)
+        } else if (!blackProbeKey) {
+          setBlackProbeKey(key)
+        } else {
+          setRedProbeKey(key)
+        }
+      }
+    },
+    [
+      activeTool,
+      constructionMode,
+      wirePrepState,
+      wireStartTerm,
+      wireFerrule,
+      drawerTab,
+      probePinned,
+      redProbeKey,
+      blackProbeKey,
+      handleAddWireBetween,
+      updateActiveProject,
+      setNotice,
+    ],
+  )
+
+  const handleWireAction = useCallback(
+    async (wireId: string) => {
+      const client = simClientRef.current
+      if (!client) return
+      if (drawerTab === 'meter' && activeTool === 'select') {
+        setClampWireId(wireId)
+        setNotice({ severity: 'ok', code: 'clamp_selected', message: `钳形表已卡住导线 ${wireId}` })
+        return
+      }
+      const res = await client.removeWire(wireId, activeTool)
+      if (!res.ok) {
+        setNotice({ severity: 'error', code: res.code, message: res.message })
+        return
+      }
+      updateActiveProject((prev) => ({ ...prev, wires: res.value }))
+      setNotice({ severity: 'ok', code: 'wire_removed', message: `已拆除导线 ${wireId}` })
+    },
+    [activeTool, drawerTab, updateActiveProject, setNotice],
+  )
+
+  const handleComponentAction = useCallback(
+    (componentId: string) => {
+      const client = simClientRef.current
+      if (!client || !simSnap) return
+      const b = simSnap.breakers[componentId]
+      if (b) {
+        void client.setBreakerClosed(componentId, !b.closed)
+        return
+      }
+      if (simSnap.motors[componentId]) {
+        setMotorBoxOpenIds((prev) => {
+          const next = new Set(prev)
+          if (next.has(componentId)) next.delete(componentId)
+          else next.add(componentId)
+          return next
+        })
+        return
+      }
+      if (componentId in simSnap.switchesPressed) {
+        void client.setSwitchPressed(componentId, true)
+        window.setTimeout(() => {
+          void simClientRef.current?.setSwitchPressed(componentId, false)
+        }, 360)
+      }
+    },
+    [simSnap],
+  )
+
+  const handleMountDeviceAtPosition = useCallback(
+    async (item: MountableCatalogDevice, pos: [number, number, number]) => {
+      const client = simClientRef.current
+      if (!client) return
+      const { mounted, spec } = buildMountedComponentForCatalogPlacement({
+        item,
+        existing: activeProject.components,
+        position: pos,
+      })
+      const res = await client.addComponent(spec)
+      if (!res.ok) {
+        setNotice({ severity: 'error', code: res.code, message: res.message })
+        return
+      }
+      setPendingMountDevice(null)
+      updateActiveProject((prev) => ({ ...prev, components: [...prev.components, mounted] }))
+      setNotice({
+        severity: 'ok',
+        code: 'component_mounted',
+        message: `已将 ${mounted.designator}（${item.name}）按 5mm 步进卡装到 DIN35 导轨。`,
+      })
+    },
+    [activeProject.components, updateActiveProject, setNotice],
+  )
+
+  const handleQuickAutoMount = useCallback(
+    async (item: MountableCatalogDevice) => {
+      const spans: Din35MountedSpan[] = []
+      for (const c of activeProject.components) {
+        for (const rail of DEFAULT_CABINET_DIN35_RAILS) {
+          if (Math.abs(c.position[1] - rail.y) < 0.06) {
+            spans.push({
+              componentId: c.id,
+              railId: rail.id,
+              centerX: c.position[0],
+              widthM: estimateDeviceWidthM(
+                (c.parameters?.engineKind as MountableCatalogDevice['engineKind']) ?? 'TERMINAL_BLOCK',
+              ),
+            })
+            break
+          }
+        }
+      }
+      for (const rail of DEFAULT_CABINET_DIN35_RAILS) {
+        for (let x = rail.minX + item.widthM / 2 + 0.01; x <= rail.maxX - item.widthM / 2; x += 0.015) {
+          const check = tryPlaceOnDin35Rail({
+            candidateX: x,
+            widthM: item.widthM,
+            rail,
+            existingSpans: spans,
+          })
+          if (check.ok) {
+            await handleMountDeviceAtPosition(item, check.value.snappedPosition)
+            return
+          }
+        }
+      }
+      setNotice({
+        severity: 'error',
+        code: 'din_rail_collision',
+        message: '上下 DIN35 导轨暂无足够空余宽度，请先拆卸多余元器件后再安装。',
+      })
+    },
+    [activeProject.components, handleMountDeviceAtPosition, setNotice],
+  )
+
+  // Keep viewport callback refs fresh
+  useEffect(() => {
+    handlersRef.current = {
+      onTerminalAction: (c, t, l) => void handleTerminalAction(c, t, l),
+      onWireAction: (w) => void handleWireAction(w),
+      onComponentAction: (c) => handleComponentAction(c),
+      onDinRailPlace: (pos) => {
+        if (pendingMountDevice) {
+          void handleMountDeviceAtPosition(pendingMountDevice, pos)
+        }
+      },
+    }
+  }, [
+    handleTerminalAction,
+    handleWireAction,
+    handleComponentAction,
+    pendingMountDevice,
+    handleMountDeviceAtPosition,
+  ])
+
+  const handleSwitchLab = useCallback(
+    async (sceneId: string, includeWires: boolean) => {
+      const built = buildProjectFromStandardLab(sceneId, { includeReferenceWires: includeWires })
+      loadedProjectSignatureRef.current = `${built.project.projectId}:${built.project.sceneId}:draft:hydrated`
+      loadProject(built.project, null)
+      setWireStartTerm(null)
+      setRedProbeKey(null)
+      setBlackProbeKey(null)
+      setVoltageProbeKey(null)
+      await simClientRef.current?.loadCircuit({
+        ...built.circuitInit,
+        constructionMode,
+      })
+      setNotice({
+        severity: 'ok',
+        code: 'lab_switched',
+        message: includeWires
+          ? `已加载实训「${built.project.name}」标准参考接线。`
+          : `已清空导线，可在「${built.project.name}」开展自主装调接线。`,
+      })
+    },
+    [constructionMode, loadProject, setNotice],
+  )
+
+  const handleSetMotorBridge = useCallback(
+    async (motorId: string, bridge: MotorBridgeMode) => {
+      const res = await simClientRef.current?.setMotorBridge(motorId, bridge)
+      if (!res) return
+      if (!res.ok) {
+        setNotice({ severity: 'error', code: res.code, message: res.message })
+        return
+      }
+      updateActiveProject((prev) => ({
+        ...prev,
+        components: syncComponentBridgeAndParams(prev.components, motorId, { motorBridge: bridge }),
+      }))
+      setNotice({
+        severity: 'ok',
+        code: 'motor_bridge_updated',
+        message: `电机 ${motorId.toUpperCase()} 接线盒连片已切换为「${bridge === 'Y' ? '星形 Y' : bridge === 'DELTA' ? '三角形 △' : '无连片'}」。`,
+      })
+    },
+    [updateActiveProject, setNotice],
+  )
+
+  const handleRemoveComponent = useCallback(
+    async (componentId: string) => {
+      const res = await simClientRef.current?.removeComponent(componentId)
+      if (!res) return
+      if (!res.ok) {
+        setNotice({ severity: 'error', code: res.code, message: res.message })
+        return
+      }
+      updateActiveProject((prev) => ({
+        ...prev,
+        components: prev.components.filter((c) => c.id !== componentId),
+      }))
+      setNotice({ severity: 'ok', code: 'component_removed', message: `已从导轨卸下元器件 ${componentId}` })
+    },
+    [updateActiveProject, setNotice],
+  )
+
+  const handleExportEncryptedExam = useCallback(
+    async (examProject: PlcProject) => {
+      const api = window.plcDesktop?.project
+      if (api) {
+        const res = await api.save(examProject)
+        if (res.saved) {
+          setNotice({
+            severity: 'ok',
+            code: 'exam_exported',
+            message: `加密考核工程已导出至 ${res.filePath}（明文故障表已清零）`,
+          })
+        } else if (res.error) {
+          setNotice({ severity: 'error', code: 'exam_export_failed', message: res.error })
+        }
+        return
+      }
+      // Browser preview fallback: download encrypted .plcproj JSON directly
+      const blob = new Blob([JSON.stringify(examProject, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${examProject.sceneId.toLowerCase()}-exam.plcproj`
+      a.click()
+      URL.revokeObjectURL(url)
+      setNotice({
+        severity: 'ok',
+        code: 'exam_exported_browser',
+        message: '已生成加密考核 .plcproj 文件（明文 faults 已清零，答案受 PBKDF2+AES-256-GCM 保护）。',
+      })
+    },
+    [setNotice],
+  )
 
   const handleToggleCameraMode = (): void => {
     const vp = viewportRef.current
@@ -302,7 +968,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   const isRecordingActive = recordingStatus === 'recording' || recordingStatus === 'paused'
   const isFinalizing = recordingStatus === 'finalizing'
-  const activeMeterMeta = METER_RANGES.find((r) => r.id === meterRange) ?? METER_RANGES[0]!
+  const qf1State = simSnap ? Object.values(simSnap.breakers)[0] : null
 
   return (
     <div className="workbench-root">
@@ -360,14 +1026,37 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         </div>
 
         <div className="tb-group">
+          {qf1State && (
+            <button
+              type="button"
+              className={`tb-btn ${qf1State.closed ? 'tb-btn-warn' : ''}`}
+              onClick={() => void simClientRef.current?.setBreakerClosed(qf1State.id, !qf1State.closed)}
+              title="主断路器总闸控制"
+            >
+              <span
+                className="status-dot"
+                style={{
+                  background: qf1State.tripped
+                    ? 'var(--signal-err)'
+                    : qf1State.closed
+                      ? 'var(--signal-ok)'
+                      : 'var(--chrome-bar-muted)',
+                }}
+              />
+              <span className="mono">
+                {qf1State.id.toUpperCase()} {qf1State.tripped ? '脱扣' : qf1State.closed ? '合闸' : '分闸'}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             className="tb-btn"
             onClick={() => openDrawerTab('plc')}
-            title="外部 PLC 通讯与自由 I/O 状态"
+            title="外部 PLC 通讯与 UPI 实时遥测"
           >
-            <span className="status-dot" style={{ background: 'var(--chrome-bar-muted)' }} />
-            <span>PLC 未连接</span>
+            <span className="status-dot" style={{ background: 'var(--signal-ok)' }} />
+            <span className="mono">100Hz</span>
           </button>
 
           <span className="tb-divider" />
@@ -417,9 +1106,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   }}
                 />
                 <span>
-                  {isFinalizing
-                    ? '修头中...'
-                    : `REC ${formatDurationClock(recordingElapsedMs)}`}
+                  {isFinalizing ? '修头中...' : `REC ${formatDurationClock(recordingElapsedMs)}`}
                 </span>
               </div>
               <button
@@ -569,224 +1256,206 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             </div>
 
             <div className="drawer-body">
-              {drawerTab === 'task' && (
-                <>
-                  <div className="drawer-section">
-                    <h3 className="panel-heading">工程与配电规格</h3>
-                    <dl className="kv-list">
-                      <dt>编号</dt>
-                      <dd className="mono">{activeProject.sceneId}</dd>
-                      <dt>数据源</dt>
-                      <dd>
-                        {activeProject.wiringMode === 'FULL_CABINET_WIRING'
-                          ? '3D 柜内导线网表'
-                          : '2D 自由 I/O 表'}
-                      </dd>
-                      {matchedLab && (
-                        <>
-                          <dt>电机连片</dt>
-                          <dd>
-                            {matchedLab.defaultMotorBridge === 'NONE'
-                              ? '无连片（六线引出）'
-                              : '星形短接（Y）'}
-                          </dd>
-                        </>
-                      )}
-                      {matchedScene && (
-                        <>
-                          <dt>点位规模</dt>
-                          <dd className="mono">{matchedScene.ioScale}</dd>
-                        </>
-                      )}
-                      <dt>元件 / 导线</dt>
-                      <dd className="tabular">
-                        <span className="mono">{activeProject.components.length}</span> 件 /{' '}
-                        <span className="mono">{activeProject.wires.length}</span> 根
-                      </dd>
-                      <dt>存档</dt>
-                      <dd title={activeFilePath ?? '未保存草稿'}>
-                        {activeFilePath ?? '未保存草稿'}
-                      </dd>
-                    </dl>
-                  </div>
-
-                  <div className="drawer-section">
-                    <h3 className="panel-heading">
-                      三维端子定位（
-                      <span className="mono">
-                        {assetStatus.loaded ? `${assetStatus.terminalCount}` : '0'}
-                      </span>
-                      ）
-                    </h3>
-                    {terminals.length > 0 ? (
-                      <div className="anchor-row-list">
-                        {terminals.map((item) => {
-                          const isFocused = focusedAnchor?.id === item.id
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              className={`anchor-row-btn ${isFocused ? 'anchor-row-active' : ''}`}
-                              onClick={() => viewportRef.current?.focusAnchorById(item.id)}
-                            >
-                              <span className="mono">{item.label}</span>
-                              <span style={{ fontSize: '11px' }}>
-                                {isFocused ? '焦点' : '定位'}
-                              </span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    ) : (
-                      <div className="standby-row">
-                        <span>{assetStatus.error ? `加载异常` : '未检测到端子节点'}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="drawer-section">
-                    <h3 className="panel-heading">录屏设置</h3>
-                    <dl className="kv-list">
-                      <dt>写入周期</dt>
-                      <dd className="mono">2000 ms</dd>
-                      <dt>已写体积</dt>
-                      <dd className="mono">
-                        {(recordingBytes / (1024 * 1024)).toFixed(2)} MiB
-                      </dd>
-                      <dt>点击波纹</dt>
-                      <dd>
-                        <button type="button" className="btn btn-sm" onClick={toggleClickRipple}>
-                          {clickRippleEnabled ? '开启' : '关闭'}
-                        </button>
-                      </dd>
-                    </dl>
-                  </div>
-                </>
-              )}
-
-              {drawerTab === 'meter' && (
-                <>
-                  <div className="drawer-section">
-                    <div className="meter-lcd">
-                      <span className="meter-lcd-mode">{activeMeterMeta.title}</span>
-                      <span className="meter-lcd-val mono">---.- {activeMeterMeta.unit}</span>
-                    </div>
-
-                    <div className="segmented-row" role="group" aria-label="万用表量程">
-                      {METER_RANGES.map((r) => (
-                        <button
-                          key={r.id}
-                          type="button"
-                          className="seg-btn"
-                          aria-pressed={meterRange === r.id}
-                          onClick={() => setMeterRange(r.id)}
-                        >
-                          {r.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <dl className="kv-list" style={{ marginTop: '2px' }}>
-                      <dt>红表笔</dt>
-                      <dd className={focusedAnchor ? 'mono' : ''}>
-                        {focusedAnchor?.label ?? '未搭接'}
-                      </dd>
-                      <dt>黑表笔</dt>
-                      <dd className={pendingWireStart ? 'mono' : ''}>
-                        {pendingWireStart?.label ?? '未搭接'}
-                      </dd>
-                      <dt>保护机制</dt>
-                      <dd>电阻档带电拦截</dd>
-                    </dl>
-                  </div>
-
-                  <div className="standby-row">
-                    <span>测量引擎</span>
-                    <span>待机（未上电求解）</span>
-                  </div>
-                </>
-              )}
-
-              {drawerTab === 'fault' && (
-                <>
-                  <div className="drawer-section">
-                    <h3 className="panel-heading">排故工单</h3>
-                    <dl className="kv-list">
-                      <dt>已注入故障</dt>
-                      <dd className="tabular">
-                        <span className="mono">{activeProject.faults.length}</span> 项
-                      </dd>
-                      <dt>作业规范</dt>
-                      <dd>{constructionMode === 'strict' ? '规范施工档' : '高效联调档'}</dd>
-                      <dt>考核题包</dt>
-                      <dd className="mono">AES-256-GCM</dd>
-                    </dl>
-                  </div>
-                  <div className="standby-row">
-                    <span>排故状态</span>
-                    <span>待机（无活动故障）</span>
-                  </div>
-                </>
-              )}
-
-              {drawerTab === 'pedia' && (
-                <>
-                  <div className="drawer-section">
-                    <h3 className="panel-heading">当前元器件模型</h3>
-                    <dl className="kv-list">
-                      <dt>样例型号</dt>
-                      <dd className="mono">QF1 · 3P 断路器</dd>
-                      <dt>语义锚点</dt>
-                      <dd className="tabular">
-                        {assetStatus.loaded ? (
-                          <>
-                            <span className="mono">{assetStatus.terminalCount}</span> 端子
-                          </>
-                        ) : (
-                          '未加载'
-                        )}
-                      </dd>
-                      <dt>标准库规模</dt>
-                      <dd className="tabular">
-                        <span className="mono">{DEVICE_PEDIA_FAMILIES.length}</span> 类 ·{' '}
-                        <span className="mono">
-                          {DEVICE_PEDIA_FAMILIES.reduce((acc, f) => acc + f.count, 0)}
-                        </span>{' '}
-                        种
-                      </dd>
-                    </dl>
-                  </div>
-                  <button type="button" className="btn btn-sm" onClick={returnToLauncher}>
-                    打开元器件目录
-                  </button>
-                </>
-              )}
-
-              {drawerTab === 'plc' && (
-                <>
-                  <div className="drawer-section">
-                    <h3 className="panel-heading">PLC 通信与映射</h3>
-                    <dl className="kv-list">
-                      <dt>连接状态</dt>
-                      <dd>未连接</dd>
-                      <dt>默认驱动</dt>
-                      <dd className="mono">{activeProject.driver}</dd>
-                      <dt>过程映像</dt>
-                      <dd className="mono">{UPI_BYTE_LENGTH} B · SeqLock</dd>
-                      <dt>I/O 映射</dt>
-                      <dd className="tabular">
-                        <span className="mono">{activeProject.ioMappings.length}</span> 条
-                      </dd>
-                      <dt>外联倍速</dt>
-                      <dd className="mono">1.0x</dd>
-                    </dl>
-                  </div>
-                  <div className="standby-row">
-                    <span>桥接网关</span>
-                    <span>空闲待命</span>
-                  </div>
-                </>
-              )}
+              <WorkbenchInspectorTabs
+                drawerTab={drawerTab}
+                activeProject={activeProject}
+                activeFilePath={activeFilePath}
+                simSnap={simSnap}
+                terminals={terminals}
+                focusedAnchor={focusedAnchor}
+                activeTool={activeTool}
+                constructionMode={constructionMode}
+                meterRange={meterRange}
+                meterReading={meterReading}
+                redProbeKey={redProbeKey}
+                blackProbeKey={blackProbeKey}
+                probePinned={probePinned}
+                voltageProbeKey={voltageProbeKey}
+                voltageProbeLit={voltageProbeLit}
+                clampWireId={clampWireId}
+                clampAmps={clampAmps}
+                tachoMotorId={tachoMotorId}
+                tachoRpm={tachoRpm}
+                pendingMountDevice={pendingMountDevice}
+                motorBoxOpenIds={motorBoxOpenIds}
+                recordingBytes={recordingBytes}
+                clickRippleEnabled={clickRippleEnabled}
+                onToggleClickRipple={toggleClickRipple}
+                onSwitchLab={(id, inc) => void handleSwitchLab(id, inc)}
+                onSetBreakerClosed={(id, closed) =>
+                  void simClientRef.current?.setBreakerClosed(id, closed)
+                }
+                onSetSwitchPressed={(id, pressed) =>
+                  void simClientRef.current?.setSwitchPressed(id, pressed)
+                }
+                onSetMotorBridge={(id, br) => void handleSetMotorBridge(id, br)}
+                onSetMotorLoadTorque={(id, nm) =>
+                  void simClientRef.current?.setMotorLoadTorque(id, nm)
+                }
+                onToggleMotorBox={(id) =>
+                  setMotorBoxOpenIds((prev) => {
+                    const next = new Set(prev)
+                    if (next.has(id)) next.delete(id)
+                    else next.add(id)
+                    return next
+                  })
+                }
+                onSetTimerConfig={(id, patch) => {
+                  void simClientRef.current?.setTimerConfig(id, patch)
+                  updateActiveProject((prev) => ({
+                    ...prev,
+                    components: syncComponentBridgeAndParams(prev.components, id, {
+                      paramsPatch: {
+                        ...(patch.mode ? { timerMode: patch.mode } : {}),
+                        ...(patch.delaySeconds !== undefined
+                          ? { timerDelaySeconds: patch.delaySeconds }
+                          : {}),
+                      },
+                    }),
+                  }))
+                }}
+                onSetThermalConfig={(id, patch) => {
+                  void simClientRef.current?.setThermalRelayConfig(id, patch)
+                  updateActiveProject((prev) => ({
+                    ...prev,
+                    components: syncComponentBridgeAndParams(prev.components, id, {
+                      paramsPatch: {
+                        ...(patch.ratedCurrentAmps !== undefined
+                          ? { ratedCurrentAmps: patch.ratedCurrentAmps }
+                          : {}),
+                        ...(patch.resetMode ? { thermalResetMode: patch.resetMode } : {}),
+                      },
+                    }),
+                  }))
+                }}
+                onTriggerThermalTest={(id) =>
+                  void simClientRef.current?.triggerThermalRelayTest(id)
+                }
+                onResetThermalRelay={(id) => void simClientRef.current?.resetThermalRelay(id)}
+                onSetVfdParams={(id, patch: Partial<VfdParameters>) => {
+                  void simClientRef.current?.setVfdParameters(id, patch)
+                  const encoded: Record<string, number> = {}
+                  for (const [k, v] of Object.entries(patch)) {
+                    if (typeof v === 'number') encoded[`vfd_${k}`] = v
+                  }
+                  updateActiveProject((prev) => ({
+                    ...prev,
+                    components: syncComponentBridgeAndParams(prev.components, id, {
+                      paramsPatch: encoded,
+                    }),
+                  }))
+                }}
+                onSetVfdExternal={(id, inputs) =>
+                  void simClientRef.current?.setVfdExternalInputs(id, inputs)
+                }
+                onSetVfdPu={(id, cmd) => void simClientRef.current?.setVfdPuCommand(id, cmd)}
+                onSelectMountDevice={(item) => {
+                  setPendingMountDevice(item)
+                  if (item && cameraState.mode !== 'focus') {
+                    viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+                  }
+                }}
+                onQuickAutoMount={(item) => void handleQuickAutoMount(item)}
+                onRemoveComponent={(id) => void handleRemoveComponent(id)}
+                onTerminalClick={(item: KeyboardFocusItem) => {
+                  if (item.terminalId) {
+                    void handleTerminalAction(item.componentId, item.terminalId, item.label)
+                  }
+                }}
+                onWireClick={(wId) => void handleWireAction(wId)}
+                onWireHover={(wId) => viewportRef.current?.setHighlightedWire(wId)}
+                onSetMeterRange={setMeterRange}
+                onSetRedProbe={setRedProbeKey}
+                onSetBlackProbe={setBlackProbeKey}
+                onToggleProbePinned={() => setProbePinned((v) => !v)}
+                onResetMultimeterFuse={() => {
+                  void simClientRef.current?.resetMultimeterFuse()
+                  setMeterReading(null)
+                  setNotice({
+                    severity: 'ok',
+                    code: 'meter_fuse_replaced',
+                    message: '已更换万用表熔断器，电阻与通断档恢复可用。',
+                  })
+                }}
+                onSelectClampWire={setClampWireId}
+                onSelectTachoMotor={setTachoMotorId}
+                onVoltageTestTerminal={(key) => {
+                  const sep = key.indexOf(':')
+                  if (sep > 0) {
+                    void simClientRef.current?.testVoltageProbe(key).then((lit) => {
+                      setVoltageProbeKey(key)
+                      setVoltageProbeLit(lit)
+                    })
+                  }
+                }}
+                onInjectRandomFault={() => {
+                  void simClientRef.current?.injectRandomPracticeFault().then((res) => {
+                    setNotice({
+                      severity: res.faultCount > 0 ? 'partial' : 'error',
+                      code: 'practice_fault_injected',
+                      message: res.hint,
+                    })
+                  })
+                }}
+                onUnlockEncryptedExam={async (passphrase) => {
+                  if (!activeProject.encryptedFaults) return
+                  const devices = mountedComponentsToDeviceSpecs(activeProject.components)
+                  const res = await simClientRef.current?.loadEncryptedExamBundle(
+                    {
+                      devices,
+                      wires: activeProject.wires,
+                      constructionMode,
+                    },
+                    activeProject.encryptedFaults,
+                    passphrase,
+                  )
+                  if (!res) return
+                  if (res.ok) {
+                    setNotice({
+                      severity: 'ok',
+                      code: 'exam_unlocked',
+                      message: `考核故障包已解锁并注入 ${res.faultCount} 处隐藏故障，开始排查！`,
+                    })
+                  } else {
+                    setNotice({ severity: 'error', code: 'exam_unlock_failed', message: res.message })
+                  }
+                }}
+                onRepairFaultTarget={async (targetId) => {
+                  const res = await simClientRef.current?.repairFaultTarget(targetId)
+                  if (!res) return
+                  if (!res.ok) {
+                    setNotice({ severity: 'error', code: res.code, message: res.message })
+                    return
+                  }
+                  if (res.value.repairedCount > 0) {
+                    setNotice({
+                      severity: 'ok',
+                      code: 'fault_repaired',
+                      message: `已完成目标 ${targetId} 断电修复，请合闸并使用万用表复测验证后提交工单。`,
+                    })
+                  } else if (res.value.misreplacedHealthy) {
+                    setNotice({
+                      severity: 'partial',
+                      code: 'healthy_target_replaced',
+                      message: `已完成目标 ${targetId} 更换（内核已记录本次操作，请确认故障判断）。`,
+                    })
+                  }
+                }}
+                onSubmitTroubleshootingTicket={async (
+                  diags: readonly TroubleshootingDiagnosisItem[],
+                ): Promise<TroubleshootingScoreReport> => {
+                  const report = await simClientRef.current!.submitTroubleshootingTicket(diags)
+                  setNotice({
+                    severity: report.passed ? 'ok' : 'partial',
+                    code: 'troubleshooting_graded',
+                    message: `工单已评分：${report.score} 分（命中 ${report.hitCount}/${report.totalFaults}，${report.passed ? '考核通过' : '未达标'}）`,
+                  })
+                  return report
+                }}
+                onExportEncryptedExam={handleExportEncryptedExam}
+                onOpenPedia={(id) => openPedia(id)}
+                onNotice={setNotice}
+              />
             </div>
           </aside>
 
@@ -798,7 +1467,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   type="button"
                   className="dock-tool-btn"
                   aria-pressed={activeTool === item.id}
-                  onClick={() => setActiveTool(item.id)}
+                  title={item.title}
+                  onClick={() => {
+                    setActiveTool(item.id)
+                    if (item.id !== 'wire') setWireStartTerm(null)
+                  }}
                 >
                   {renderToolIcon(item.id)}
                   <span>{item.label}</span>
@@ -826,15 +1499,51 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                 ))}
               </div>
 
+              <select
+                aria-label="导线线径"
+                className="dock-mini-select mono"
+                value={wireCrossSectionMm2}
+                onChange={(e) =>
+                  setWireCrossSectionMm2(Number(e.target.value) as WireCrossSectionMm2)
+                }
+              >
+                {CROSS_SECTIONS.map((sz) => (
+                  <option key={sz} value={sz}>
+                    {sz}mm²
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="冷压端子规格"
+                className="dock-mini-select"
+                value={wireFerrule}
+                onChange={(e) => setWireFerrule(e.target.value as WireFerrule)}
+              >
+                <option value="PIN">针形</option>
+                <option value="FORK_U">U型</option>
+                <option value="BARE">裸线</option>
+              </select>
+
+              {activeTool === 'wire' && (
+                <input
+                  type="text"
+                  maxLength={12}
+                  aria-label="号码管编号"
+                  className="dock-label-input mono"
+                  placeholder="号管"
+                  value={wireLabelTube}
+                  onChange={(e) => setWireLabelTube(e.target.value)}
+                />
+              )}
+
               <span className="surface-divider" />
 
               <button
                 type="button"
                 className="dock-mode-btn"
                 aria-pressed={constructionMode === 'strict'}
-                onClick={() =>
-                  setConstructionMode(constructionMode === 'strict' ? 'fast' : 'strict')
-                }
+                onClick={() => void handleToggleConstructionMode()}
                 title="切换规范施工档或高效联调档"
               >
                 {constructionMode === 'strict' ? '规范施工' : '高效联调'}
@@ -847,10 +1556,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               </span>
               <span className="surface-divider" />
               <span className="mono">
-                X {cameraState.position[0].toFixed(2)} · Y {cameraState.position[1].toFixed(2)} ·
-                Z {cameraState.position[2].toFixed(2)}
+                X {cameraState.position[0].toFixed(2)} · Y {cameraState.position[1].toFixed(2)} · Z{' '}
+                {cameraState.position[2].toFixed(2)}
               </span>
-              {cameraState.mode === 'focus' && focusedAnchor ? (
+              {wireStartTerm ? (
+                <>
+                  <span className="surface-divider" />
+                  <span className="hud-focus-pill mono">起点 {wireStartTerm.label} → 选终点</span>
+                </>
+              ) : cameraState.mode === 'focus' && focusedAnchor ? (
                 <>
                   <span className="surface-divider" />
                   <span className="hud-focus-pill mono">
@@ -861,7 +1575,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               ) : (
                 <span className="hud-coords-extra">
                   <span className="surface-divider" style={{ marginRight: '8px' }} />
-                  {cameraState.mode === 'fps' ? 'WASD 移动 · 点击聚焦' : 'Tab 切端子 · Enter 选线'}
+                  {cameraState.mode === 'fps' ? 'WASD 移动 · 点击聚焦' : '点击 3D 端子作业 · Esc 退回'}
                 </span>
               )}
             </div>

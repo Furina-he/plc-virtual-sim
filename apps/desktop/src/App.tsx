@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DevicePediaView } from './components/DevicePediaView'
 import { LauncherHall } from './components/LauncherHall'
 import { WorkbenchShell } from './components/WorkbenchShell'
 import { useWorkbenchStore } from './store/workbench-store'
@@ -83,6 +84,10 @@ export function App() {
     return (
       <LauncherHall runtimeMode={runtimeMode} onOpenProjectFile={handleOpenProjectFile} />
     )
+  }
+
+  if (surface === 'pedia') {
+    return <DevicePediaView />
   }
 
   return (
