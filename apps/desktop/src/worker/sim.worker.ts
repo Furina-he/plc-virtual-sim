@@ -28,10 +28,10 @@ function buildSnapshot(): SerializedCircuitSnapshot {
     switchesPressed: engine?.getSwitchesPressedSnapshot() ?? {},
     audit: kernel.getTroubleshootingAuditSummary(),
     upiHeader: {
-      tick: upiSnap.tick,
-      solverTimeUs: upiSnap.solverTimeUs,
-      simSpeedPermille: upiSnap.simSpeedPermille,
-      statusFlags: upiSnap.statusFlags,
+      tick: upiSnap.telemetry.tick,
+      solverTimeUs: upiSnap.telemetry.solverTimeUs,
+      simSpeedPermille: upiSnap.telemetry.simSpeedPermille,
+      statusFlags: upiSnap.telemetry.statusAndFaultFlags,
     },
   })
 }

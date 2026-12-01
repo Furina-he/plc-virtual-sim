@@ -10,7 +10,7 @@ import {
 } from '@plc-sim/core'
 import {
   buildStandardElectricalLabNetlist,
-  buildVfdBenchNetlist,
+  buildVfdTestBench,
   type CircuitComponentKind,
   type CircuitDeviceSpec,
   type CircuitEngineInit,
@@ -415,7 +415,7 @@ export function buildProjectFromStandardLab(
   const includeWires = options.includeReferenceWires ?? true
   const tpl =
     sceneId === 'VFD-BENCH'
-      ? buildVfdBenchNetlist()
+      ? buildVfdTestBench()
       : isStandardElectricalLabId(sceneId)
         ? buildStandardElectricalLabNetlist(sceneId)
         : buildStandardElectricalLabNetlist('E-01')
