@@ -159,15 +159,29 @@ export interface UpiFrameWriter {
   setStatusFlags(flags: number): void
 }
 
+const IS_LITTLE_ENDIAN = new Uint16Array(new Uint8Array([1, 0]).buffer)[0] === 1
+
 /**
  * Lock-free single-writer / multi-reader UPI buffer protected by an odd/even
  * SeqLock generation counter stored in Telemetry_Header[0].
+ * All backing views and the writer facade are pre-allocated once in the
+ * constructor so zero heap allocations occur inside the SeqLock odd window.
  */
 export class UpiSeqLockBuffer {
   readonly buffer: SharedArrayBuffer
   private readonly bytes: Uint8Array
   private readonly view: DataView
+  private readonly diView: Uint8Array
+  private readonly doView: Uint8Array
+  private readonly forceDiMaskView: Uint8Array
+  private readonly forceDiValView: Uint8Array
+  private readonly forceDoMaskView: Uint8Array
+  private readonly forceDoValView: Uint8Array
+  private readonly aiView: Int16Array
+  private readonly aoView: Int16Array
+  private readonly hmiView: Int16Array
   private readonly telemetryI32: Int32Array
+  private readonly writer: UpiFrameWriter
 
   constructor(buffer?: SharedArrayBuffer) {
     if (buffer) {
@@ -183,11 +197,126 @@ export class UpiSeqLockBuffer {
 
     this.bytes = new Uint8Array(this.buffer)
     this.view = new DataView(this.buffer)
+    this.diView = this.bytes.subarray(UPI_DI_OFFSET, UPI_DI_OFFSET + UPI_DI_BYTES)
+    this.doView = this.bytes.subarray(UPI_DO_OFFSET, UPI_DO_OFFSET + UPI_DO_BYTES)
+    this.forceDiMaskView = this.bytes.subarray(
+      UPI_FORCE_DI_MASK_OFFSET,
+      UPI_FORCE_DI_MASK_OFFSET + UPI_FORCE_SEGMENT_BYTES,
+    )
+    this.forceDiValView = this.bytes.subarray(
+      UPI_FORCE_DI_VAL_OFFSET,
+      UPI_FORCE_DI_VAL_OFFSET + UPI_FORCE_SEGMENT_BYTES,
+    )
+    this.forceDoMaskView = this.bytes.subarray(
+      UPI_FORCE_DO_MASK_OFFSET,
+      UPI_FORCE_DO_MASK_OFFSET + UPI_FORCE_SEGMENT_BYTES,
+    )
+    this.forceDoValView = this.bytes.subarray(
+      UPI_FORCE_DO_VAL_OFFSET,
+      UPI_FORCE_DO_VAL_OFFSET + UPI_FORCE_SEGMENT_BYTES,
+    )
+    this.aiView = new Int16Array(this.buffer, UPI_AI_OFFSET, UPI_AI_COUNT)
+    this.aoView = new Int16Array(this.buffer, UPI_AO_OFFSET, UPI_AO_COUNT)
+    this.hmiView = new Int16Array(this.buffer, UPI_HMI_OFFSET, UPI_HMI_COUNT)
     this.telemetryI32 = new Int32Array(
       this.buffer,
       UPI_TELEMETRY_OFFSET,
       UPI_TELEMETRY_INT32_COUNT,
     )
+
+    this.writer = {
+      setDiBit: (bitIndex, value) => setBit(this.diView, bitIndex, value),
+      setDoBit: (bitIndex, value) => setBit(this.doView, bitIndex, value),
+      writeDiBytes: (src) => {
+        if (src.byteLength !== UPI_DI_BYTES) {
+          throw new RangeError(`DI bytes must be ${UPI_DI_BYTES} bytes`)
+        }
+        this.diView.set(src)
+      },
+      writeDoBytes: (src) => {
+        if (src.byteLength !== UPI_DO_BYTES) {
+          throw new RangeError(`DO bytes must be ${UPI_DO_BYTES} bytes`)
+        }
+        this.doView.set(src)
+      },
+      setForceDi: (bitIndex, enabled, value) => {
+        setBit(this.forceDiMaskView, bitIndex, enabled)
+        setBit(this.forceDiValView, bitIndex, value)
+      },
+      setForceDo: (bitIndex, enabled, value) => {
+        setBit(this.forceDoMaskView, bitIndex, enabled)
+        setBit(this.forceDoValView, bitIndex, value)
+      },
+      setAi: (channel, rawInt16) => {
+        if (channel < 0 || channel >= UPI_AI_COUNT) {
+          throw new RangeError(`AI channel ${channel} out of range [0, ${UPI_AI_COUNT - 1}]`)
+        }
+        if (IS_LITTLE_ENDIAN) {
+          this.aiView[channel] = rawInt16
+        } else {
+          this.view.setInt16(UPI_AI_OFFSET + channel * 2, rawInt16, true)
+        }
+      },
+      setAo: (channel, rawInt16) => {
+        if (channel < 0 || channel >= UPI_AO_COUNT) {
+          throw new RangeError(`AO channel ${channel} out of range [0, ${UPI_AO_COUNT - 1}]`)
+        }
+        if (IS_LITTLE_ENDIAN) {
+          this.aoView[channel] = rawInt16
+        } else {
+          this.view.setInt16(UPI_AO_OFFSET + channel * 2, rawInt16, true)
+        }
+      },
+      writeAiValues: (values) => {
+        if (values.length !== UPI_AI_COUNT) {
+          throw new RangeError(`AI array must have ${UPI_AI_COUNT} Int16 entries`)
+        }
+        if (IS_LITTLE_ENDIAN) {
+          this.aiView.set(values)
+        } else {
+          for (let i = 0; i < UPI_AI_COUNT; i++) {
+            this.view.setInt16(UPI_AI_OFFSET + i * 2, values[i] ?? 0, true)
+          }
+        }
+      },
+      writeAoValues: (values) => {
+        if (values.length !== UPI_AO_COUNT) {
+          throw new RangeError(`AO array must have ${UPI_AO_COUNT} Int16 entries`)
+        }
+        if (IS_LITTLE_ENDIAN) {
+          this.aoView.set(values)
+        } else {
+          for (let i = 0; i < UPI_AO_COUNT; i++) {
+            this.view.setInt16(UPI_AO_OFFSET + i * 2, values[i] ?? 0, true)
+          }
+        }
+      },
+      setHmiRegister: (index, value) => {
+        if (index < 0 || index >= UPI_HMI_COUNT) {
+          throw new RangeError(`HMI register ${index} out of range [0, ${UPI_HMI_COUNT - 1}]`)
+        }
+        if (IS_LITTLE_ENDIAN) {
+          this.hmiView[index] = value
+        } else {
+          this.view.setInt16(UPI_HMI_OFFSET + index * 2, value, true)
+        }
+      },
+      setTick: (tick) => {
+        Atomics.store(this.telemetryI32, UPI_TELEMETRY_TICK_INDEX, tick | 0)
+      },
+      setSolverTimeUs: (us) => {
+        Atomics.store(this.telemetryI32, UPI_TELEMETRY_SOLVER_US_INDEX, us | 0)
+      },
+      setSidecarRttUs: (us) => {
+        Atomics.store(this.telemetryI32, UPI_TELEMETRY_SIDECAR_RTT_US_INDEX, us | 0)
+      },
+      setSimSpeedPermille: (permille) => {
+        Atomics.store(this.telemetryI32, UPI_TELEMETRY_SPEED_PERMILLE_INDEX, permille | 0)
+      },
+      setStatusFlags: (flags) => {
+        Atomics.store(this.telemetryI32, UPI_TELEMETRY_STATUS_FLAGS_INDEX, flags | 0)
+      },
+    }
   }
 
   getSeqGeneration(): number {
@@ -202,99 +331,7 @@ export class UpiSeqLockBuffer {
   writeFrame(mutator: (writer: UpiFrameWriter) => void): number {
     Atomics.add(this.telemetryI32, UPI_TELEMETRY_SEQ_INDEX, 1)
     try {
-      const diSlice = this.bytes.subarray(UPI_DI_OFFSET, UPI_DI_OFFSET + UPI_DI_BYTES)
-      const doSlice = this.bytes.subarray(UPI_DO_OFFSET, UPI_DO_OFFSET + UPI_DO_BYTES)
-      const forceDiMask = this.bytes.subarray(
-        UPI_FORCE_DI_MASK_OFFSET,
-        UPI_FORCE_DI_MASK_OFFSET + UPI_FORCE_SEGMENT_BYTES,
-      )
-      const forceDiVal = this.bytes.subarray(
-        UPI_FORCE_DI_VAL_OFFSET,
-        UPI_FORCE_DI_VAL_OFFSET + UPI_FORCE_SEGMENT_BYTES,
-      )
-      const forceDoMask = this.bytes.subarray(
-        UPI_FORCE_DO_MASK_OFFSET,
-        UPI_FORCE_DO_MASK_OFFSET + UPI_FORCE_SEGMENT_BYTES,
-      )
-      const forceDoVal = this.bytes.subarray(
-        UPI_FORCE_DO_VAL_OFFSET,
-        UPI_FORCE_DO_VAL_OFFSET + UPI_FORCE_SEGMENT_BYTES,
-      )
-
-      const writer: UpiFrameWriter = {
-        setDiBit: (bitIndex, value) => setBit(diSlice, bitIndex, value),
-        setDoBit: (bitIndex, value) => setBit(doSlice, bitIndex, value),
-        writeDiBytes: (src) => {
-          if (src.byteLength !== UPI_DI_BYTES) {
-            throw new RangeError(`DI bytes must be ${UPI_DI_BYTES} bytes`)
-          }
-          diSlice.set(src)
-        },
-        writeDoBytes: (src) => {
-          if (src.byteLength !== UPI_DO_BYTES) {
-            throw new RangeError(`DO bytes must be ${UPI_DO_BYTES} bytes`)
-          }
-          doSlice.set(src)
-        },
-        setForceDi: (bitIndex, enabled, value) => {
-          setBit(forceDiMask, bitIndex, enabled)
-          setBit(forceDiVal, bitIndex, value)
-        },
-        setForceDo: (bitIndex, enabled, value) => {
-          setBit(forceDoMask, bitIndex, enabled)
-          setBit(forceDoVal, bitIndex, value)
-        },
-        setAi: (channel, rawInt16) => {
-          if (channel < 0 || channel >= UPI_AI_COUNT) {
-            throw new RangeError(`AI channel ${channel} out of range [0, ${UPI_AI_COUNT - 1}]`)
-          }
-          this.view.setInt16(UPI_AI_OFFSET + channel * 2, rawInt16, true)
-        },
-        setAo: (channel, rawInt16) => {
-          if (channel < 0 || channel >= UPI_AO_COUNT) {
-            throw new RangeError(`AO channel ${channel} out of range [0, ${UPI_AO_COUNT - 1}]`)
-          }
-          this.view.setInt16(UPI_AO_OFFSET + channel * 2, rawInt16, true)
-        },
-        writeAiValues: (values) => {
-          if (values.length !== UPI_AI_COUNT) {
-            throw new RangeError(`AI array must have ${UPI_AI_COUNT} Int16 entries`)
-          }
-          for (let i = 0; i < UPI_AI_COUNT; i++) {
-            this.view.setInt16(UPI_AI_OFFSET + i * 2, values[i] ?? 0, true)
-          }
-        },
-        writeAoValues: (values) => {
-          if (values.length !== UPI_AO_COUNT) {
-            throw new RangeError(`AO array must have ${UPI_AO_COUNT} Int16 entries`)
-          }
-          for (let i = 0; i < UPI_AO_COUNT; i++) {
-            this.view.setInt16(UPI_AO_OFFSET + i * 2, values[i] ?? 0, true)
-          }
-        },
-        setHmiRegister: (index, value) => {
-          if (index < 0 || index >= UPI_HMI_COUNT) {
-            throw new RangeError(`HMI register ${index} out of range [0, ${UPI_HMI_COUNT - 1}]`)
-          }
-          this.view.setInt16(UPI_HMI_OFFSET + index * 2, value, true)
-        },
-        setTick: (tick) => {
-          Atomics.store(this.telemetryI32, UPI_TELEMETRY_TICK_INDEX, tick | 0)
-        },
-        setSolverTimeUs: (us) => {
-          Atomics.store(this.telemetryI32, UPI_TELEMETRY_SOLVER_US_INDEX, us | 0)
-        },
-        setSidecarRttUs: (us) => {
-          Atomics.store(this.telemetryI32, UPI_TELEMETRY_SIDECAR_RTT_US_INDEX, us | 0)
-        },
-        setSimSpeedPermille: (permille) => {
-          Atomics.store(this.telemetryI32, UPI_TELEMETRY_SPEED_PERMILLE_INDEX, permille | 0)
-        },
-        setStatusFlags: (flags) => {
-          Atomics.store(this.telemetryI32, UPI_TELEMETRY_STATUS_FLAGS_INDEX, flags | 0)
-        },
-      }
-      mutator(writer)
+      mutator(this.writer)
     } finally {
       Atomics.add(this.telemetryI32, UPI_TELEMETRY_SEQ_INDEX, 1)
     }
@@ -302,78 +339,86 @@ export class UpiSeqLockBuffer {
   }
 
   /**
-   * Reads a tear-free snapshot of the entire 1024B UPI region.
-   * Retries if a concurrent write is in flight (odd generation or changed generation).
+   * Reads a tear-free snapshot of the entire 1024B UPI region using a single
+   * 1024B copy inside the SeqLock window; unpacking occurs outside the lock.
    */
-  readSnapshot(maxRetries = 10_000): UpiSnapshot {
+  readSnapshot(maxRetries = 2_000_000): UpiSnapshot {
+    const rawCopy = new Uint8Array(UPI_BYTE_LENGTH)
+
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       const seqBefore = Atomics.load(this.telemetryI32, UPI_TELEMETRY_SEQ_INDEX)
       if ((seqBefore & 1) !== 0) continue
 
-      const di = new Uint8Array(UPI_DI_BYTES)
-      di.set(this.bytes.subarray(UPI_DI_OFFSET, UPI_DI_OFFSET + UPI_DI_BYTES))
-
-      const doBytes = new Uint8Array(UPI_DO_BYTES)
-      doBytes.set(this.bytes.subarray(UPI_DO_OFFSET, UPI_DO_OFFSET + UPI_DO_BYTES))
-
-      const forceDiMask = new Uint8Array(UPI_FORCE_SEGMENT_BYTES)
-      forceDiMask.set(
-        this.bytes.subarray(
-          UPI_FORCE_DI_MASK_OFFSET,
-          UPI_FORCE_DI_MASK_OFFSET + UPI_FORCE_SEGMENT_BYTES,
-        ),
-      )
-
-      const forceDiVal = new Uint8Array(UPI_FORCE_SEGMENT_BYTES)
-      forceDiVal.set(
-        this.bytes.subarray(
-          UPI_FORCE_DI_VAL_OFFSET,
-          UPI_FORCE_DI_VAL_OFFSET + UPI_FORCE_SEGMENT_BYTES,
-        ),
-      )
-
-      const forceDoMask = new Uint8Array(UPI_FORCE_SEGMENT_BYTES)
-      forceDoMask.set(
-        this.bytes.subarray(
-          UPI_FORCE_DO_MASK_OFFSET,
-          UPI_FORCE_DO_MASK_OFFSET + UPI_FORCE_SEGMENT_BYTES,
-        ),
-      )
-
-      const forceDoVal = new Uint8Array(UPI_FORCE_SEGMENT_BYTES)
-      forceDoVal.set(
-        this.bytes.subarray(
-          UPI_FORCE_DO_VAL_OFFSET,
-          UPI_FORCE_DO_VAL_OFFSET + UPI_FORCE_SEGMENT_BYTES,
-        ),
-      )
-
-      const ai = new Int16Array(UPI_AI_COUNT)
-      for (let i = 0; i < UPI_AI_COUNT; i++) {
-        ai[i] = this.view.getInt16(UPI_AI_OFFSET + i * 2, true)
-      }
-
-      const ao = new Int16Array(UPI_AO_COUNT)
-      for (let i = 0; i < UPI_AO_COUNT; i++) {
-        ao[i] = this.view.getInt16(UPI_AO_OFFSET + i * 2, true)
-      }
-
-      const hmi = new Int16Array(UPI_HMI_COUNT)
-      for (let i = 0; i < UPI_HMI_COUNT; i++) {
-        hmi[i] = this.view.getInt16(UPI_HMI_OFFSET + i * 2, true)
-      }
-
-      const tick = Atomics.load(this.telemetryI32, UPI_TELEMETRY_TICK_INDEX)
-      const solverTimeUs = Atomics.load(this.telemetryI32, UPI_TELEMETRY_SOLVER_US_INDEX)
-      const sidecarRttUs = Atomics.load(this.telemetryI32, UPI_TELEMETRY_SIDECAR_RTT_US_INDEX)
-      const simSpeedPermille = Atomics.load(this.telemetryI32, UPI_TELEMETRY_SPEED_PERMILLE_INDEX)
-      const statusAndFaultFlags = Atomics.load(
-        this.telemetryI32,
-        UPI_TELEMETRY_STATUS_FLAGS_INDEX,
-      )
+      rawCopy.set(this.bytes)
 
       const seqAfter = Atomics.load(this.telemetryI32, UPI_TELEMETRY_SEQ_INDEX)
       if (seqBefore === seqAfter && (seqAfter & 1) === 0) {
+        const copyBuf = rawCopy.buffer
+        const copyView = new DataView(copyBuf)
+
+        const di = new Uint8Array(copyBuf, UPI_DI_OFFSET, UPI_DI_BYTES)
+        const doBytes = new Uint8Array(copyBuf, UPI_DO_OFFSET, UPI_DO_BYTES)
+        const forceDiMask = new Uint8Array(
+          copyBuf,
+          UPI_FORCE_DI_MASK_OFFSET,
+          UPI_FORCE_SEGMENT_BYTES,
+        )
+        const forceDiVal = new Uint8Array(
+          copyBuf,
+          UPI_FORCE_DI_VAL_OFFSET,
+          UPI_FORCE_SEGMENT_BYTES,
+        )
+        const forceDoMask = new Uint8Array(
+          copyBuf,
+          UPI_FORCE_DO_MASK_OFFSET,
+          UPI_FORCE_SEGMENT_BYTES,
+        )
+        const forceDoVal = new Uint8Array(
+          copyBuf,
+          UPI_FORCE_DO_VAL_OFFSET,
+          UPI_FORCE_SEGMENT_BYTES,
+        )
+
+        let ai: Int16Array
+        let ao: Int16Array
+        let hmi: Int16Array
+        if (IS_LITTLE_ENDIAN) {
+          ai = new Int16Array(copyBuf, UPI_AI_OFFSET, UPI_AI_COUNT)
+          ao = new Int16Array(copyBuf, UPI_AO_OFFSET, UPI_AO_COUNT)
+          hmi = new Int16Array(copyBuf, UPI_HMI_OFFSET, UPI_HMI_COUNT)
+        } else {
+          ai = new Int16Array(UPI_AI_COUNT)
+          for (let i = 0; i < UPI_AI_COUNT; i++) {
+            ai[i] = copyView.getInt16(UPI_AI_OFFSET + i * 2, true)
+          }
+          ao = new Int16Array(UPI_AO_COUNT)
+          for (let i = 0; i < UPI_AO_COUNT; i++) {
+            ao[i] = copyView.getInt16(UPI_AO_OFFSET + i * 2, true)
+          }
+          hmi = new Int16Array(UPI_HMI_COUNT)
+          for (let i = 0; i < UPI_HMI_COUNT; i++) {
+            hmi[i] = copyView.getInt16(UPI_HMI_OFFSET + i * 2, true)
+          }
+        }
+
+        const tick = copyView.getInt32(UPI_TELEMETRY_OFFSET + UPI_TELEMETRY_TICK_INDEX * 4, true)
+        const solverTimeUs = copyView.getInt32(
+          UPI_TELEMETRY_OFFSET + UPI_TELEMETRY_SOLVER_US_INDEX * 4,
+          true,
+        )
+        const sidecarRttUs = copyView.getInt32(
+          UPI_TELEMETRY_OFFSET + UPI_TELEMETRY_SIDECAR_RTT_US_INDEX * 4,
+          true,
+        )
+        const simSpeedPermille = copyView.getInt32(
+          UPI_TELEMETRY_OFFSET + UPI_TELEMETRY_SPEED_PERMILLE_INDEX * 4,
+          true,
+        )
+        const statusAndFaultFlags = copyView.getInt32(
+          UPI_TELEMETRY_OFFSET + UPI_TELEMETRY_STATUS_FLAGS_INDEX * 4,
+          true,
+        )
+
         return {
           di,
           do: doBytes,
