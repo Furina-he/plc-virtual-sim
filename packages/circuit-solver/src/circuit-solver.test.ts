@@ -415,9 +415,10 @@ describe('AC-2: 150-node / 40-contact stability, anti-singularity, anti-oscillat
     expect(firstSnap.shortCircuitDetected).toBe(true)
     expect(firstSnap.breakers.get('qf_short')?.closed).toBe(false)
 
-    // Verify isolated TC secondary carries exact ~24V differential despite zero ground bond
-    const vS1 = firstSnap.acNodeVoltages.get('tc_iso:S1')!
-    const vS2 = firstSnap.acNodeVoltages.get('tc_iso:S2')!
+    // On step 2 (after qf_short cleared the bus fault), verify isolated TC secondary carries exact ~24V differential despite zero ground bond
+    const secondSnap = engine.step(0.01)
+    const vS1 = secondSnap.acNodeVoltages.get('tc_iso:S1')!
+    const vS2 = secondSnap.acNodeVoltages.get('tc_iso:S2')!
     expect(Math.abs(complexAbs(complexSub(vS1, vS2)) - 24)).toBeLessThanOrEqual(1.0)
 
     // Warm up JIT slightly, then run 10,000 continuous steps

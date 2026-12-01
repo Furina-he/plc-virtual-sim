@@ -280,7 +280,7 @@ function buildE06(): StandardLabCircuitTemplate {
     devices: [
       ...base.devices.map((d) =>
         d.id === 'fr1'
-          ? { ...d, ratedCurrentAmps: 4.5, thermalResetMode: 'H' as const, thermalTimeConstantS: 1.5 }
+          ? { ...d, ratedCurrentAmps: 4.5, thermalResetMode: 'H' as const, thermalTimeConstantS: 10.0 }
           : d,
       ),
       { id: 'hl1', designator: 'HL1', kind: 'INDICATOR_LAMP', ratedVoltageV: 220 }, // Running green lamp

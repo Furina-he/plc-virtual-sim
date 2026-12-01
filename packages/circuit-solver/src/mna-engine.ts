@@ -316,7 +316,7 @@ export class CircuitSimulationEngine {
         this.thermals.set(dev.id, {
           ratedCurrentAmps: dev.ratedCurrentAmps ?? 4.5,
           resetMode: dev.thermalResetMode ?? 'H',
-          timeConstantS: dev.thermalTimeConstantS ?? 4.0,
+          timeConstantS: dev.thermalTimeConstantS ?? 24.0,
           heatRatio: 0,
           maxPhaseCurrentA: 0,
           tripped: false,
@@ -739,7 +739,8 @@ export class CircuitSimulationEngine {
       this.findFault(terminalKey(wire.fromComponentId, wire.fromTerminalId), 'OPEN_CIRCUIT') ??
       this.findFault(terminalKey(wire.toComponentId, wire.toTerminalId), 'OPEN_CIRCUIT')
     if (openFault) {
-      return { conductanceS: CONTACT_OPEN_CONDUCTANCE_S, looseUnfastened: false }
+      // Truly severed conductor core (0 S); global G_min = 1e-12 S preserves matrix nonsingularity
+      return { conductanceS: 0, looseUnfastened: false }
     }
 
     const looseFault =
