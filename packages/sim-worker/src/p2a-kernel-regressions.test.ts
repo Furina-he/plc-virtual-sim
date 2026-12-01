@@ -178,6 +178,54 @@ describe('P2a kernel-owned troubleshooting evidence', () => {
     expect(repaired.passed).toBe(true)
   })
 
+  it('checks every strict wire even when duplicate IDs collapse the telemetry map', () => {
+    const kernel = new SimKernel()
+    const answer = [{ targetId: 'w_e01_c4', kind: 'OPEN_CIRCUIT' as const }]
+    const engine = kernel.loadStandardElectricalLab('E-01', {
+      constructionMode: 'strict',
+      faults: [{ id: 'f-control', targetId: 'w_e01_c4', kind: 'OPEN_CIRCUIT' }],
+    })
+    const c4 = engine.getWires().find((wire) => wire.id === 'w_e01_c4')!
+    const c3 = engine.getWires().find((wire) => wire.id === 'w_e01_c3')!
+    engine.setBreakerClosed('qf1', false)
+    expect(kernel.removeWire(c4.id, 'cutter').ok).toBe(true)
+    expect(kernel.removeWire(c3.id, 'cutter').ok).toBe(true)
+    expect(kernel.addWire({ ...c4, id: 'repair-dup' }).ok).toBe(true)
+    expect(kernel.addWire({ ...c3, id: 'repair-dup' }).ok).toBe(true)
+    const tightened = kernel.tightenTerminal('sb2', '3', 'screwdriver')
+    expect(tightened.ok).toBe(true)
+    if (tightened.ok) expect(tightened.value.tightenedCount).toBe(1)
+    const duplicateWires = engine.getWires().filter((wire) => wire.id === 'repair-dup')
+    expect(duplicateWires).toHaveLength(2)
+    expect(duplicateWires.map((wire) => wire.screwTightened)).toEqual([false, true])
+    kernel.setFaults([])
+    engine.setBreakerClosed('qf1', true)
+    step(kernel)
+
+    // The later tightened wire overwrites the loose wire's ID-keyed telemetry, not the real netlist.
+    expect(kernel.getLastCircuitSnapshot()?.wires.get('repair-dup')?.looseUnfastened).toBe(false)
+    expect(kernel.measureMultimeter('VAC', 'km1:13', 'src:N').numericValue).toBeGreaterThan(219)
+    expect(kernel.submitTroubleshootingTicket(answer).score).toBe(80)
+    expect(kernel.submitTroubleshootingTicket(answer).passed).toBe(false)
+    engine.setSwitchPressed('sb2', true)
+    step(kernel)
+    expect(kernel.getLastCircuitSnapshot()?.contactors.get('km1')?.energized).toBe(false)
+
+    engine.setSwitchPressed('sb2', false)
+    engine.setBreakerClosed('qf1', false)
+    expect(kernel.tightenTerminal('km1', 'A1', 'screwdriver').ok).toBe(true)
+    engine.setBreakerClosed('qf1', true)
+    engine.setSwitchPressed('sb2', true)
+    step(kernel)
+    engine.setSwitchPressed('sb2', false)
+    step(kernel)
+    expect(kernel.getLastCircuitSnapshot()?.contactors.get('km1')?.energized).toBe(true)
+    const coilVoltage = kernel.measureMultimeter('VAC', 'km1:A1', 'km1:A2').numericValue!
+    expect(Math.abs(coilVoltage - 220)).toBeLessThanOrEqual(1)
+    expect(kernel.submitTroubleshootingTicket(answer).score).toBe(100)
+    expect(kernel.submitTroubleshootingTicket(answer).passed).toBe(true)
+  })
+
   it('preserves exam answers and requires post-repair, powered remeasurement of the correct netlist', () => {
     const kernel = new SimKernel()
     const engine = kernel.loadStandardElectricalLab('E-01', { faults })

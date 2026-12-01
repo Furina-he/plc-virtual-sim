@@ -311,7 +311,8 @@ export class SimKernel {
     if (!engine || !snapshot || engine.getFaults().length > 0 ||
       this.measuredCircuitRevision !== engine.getCircuitRevision() ||
       snapshot.energizedNodeIds.length === 0 || hasLiveElectricalAnomaly(snapshot) ||
-      [...snapshot.wires.values()].some((wire) => wire.looseUnfastened) ||
+      (engine.getConstructionMode() === 'strict' &&
+        engine.getWires().some((wire) => !wire.screwTightened)) ||
       [...snapshot.breakers.values()].some((breaker) => !breaker.closed)) return false
 
     const devices = engine.getDevices()

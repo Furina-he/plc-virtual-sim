@@ -104,6 +104,7 @@ export interface CircuitDiagnosticEvent {
     | 'thermal_overload_trip'
     | 'phase_loss_stall'
     | 'loose_terminal_unfastened'
+    | 'loose_terminal_voltage_drop'
     | 'wire_overcurrent_overheat'
     | 'oscillation_chatter'
     | 'live_resistance_measure'
