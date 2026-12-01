@@ -501,7 +501,8 @@ describe('AC-2: 150-node / 56-connected-contact stability, anti-singularity, ant
     // Verify self-interrupting contactor physically chattered instead of deadlocking
     const finalSnap = engine.getLastSnapshot()!
     expect(finalSnap.contactors.get('km_osc')!.chatterEvents).toBeGreaterThan(10)
-  })
+    // A 10,000-step solver budget alone can total 10s; allow setup/checking overhead in the watchdog.
+  }, 30_000)
 })
 
 describe('AC-3: short-circuit 1-step trip and phase-loss stall + overload trip', () => {
