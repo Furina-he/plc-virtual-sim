@@ -25,7 +25,7 @@
 
 ## 3. 客观验收门槛（Acceptance Gates）
 
-- [ ] **8 项标准图纸黄金单测与性能防线通过（`feature-circuit-and-faults.md` AC-1 ~ AC-4）：** `E-01..E-08` 节点电压误差 `<= 1.0V`、转向符号及能耗制动停转时间（`<= 1.5s` 且显著快于 `E-02`）达标；`150` 节点 / `40` 触点（含悬空导线、隔离 `TC` 次级、短路环路与自断振荡拓扑）单步 `<= 1.0ms` 且连续 `10,000` 步零 `NaN` / `Infinity`；`E-05` 漏互锁 1 步短路跳闸、缺相堵转过载脱扣及变频器 `P79/P4/P5/P7` 调速斜率误差 `<= 2%`。
-- [ ] **万用表分段排故、工具安全互锁与加密题包闭环通过（`feature-circuit-and-faults.md` AC-5、`feature-workbench-and-tools.md` AC-2 & AC-4）：** `E-01` 注入 `OPEN_CIRCUIT` 后万用表 `V~` 档准确测出 `220V -> 0V` 阶跃，电阻档带电触碰触发 `ERR: LIVE CIRCUIT`（`live_resistance_measure`），修复提交判分 `100` 分且加密故障块不可明文读取；规范施工档未紧固触发 `loose_terminal_unfastened`、螺丝刀紧固后吸合；带电剪线返回 `live_wiring_forbidden` 且网表不变；单端子超 2 线拦截。
-- [ ] **36+ 种元器件百科结构化目录完备性通过（`feature-device-pedia.md` AC-1）：** 四大家族注册表 `>= 36` 种元数据全部具备非空 `structureDesc`、`>= 4` 项 `specsTable`、`applicationScope`、国标符号，且所有 `supportsExplosion: true` 元器件声明 `>= 3` 个 `PART__L*` 拆解层级。
-- [ ] **文档门禁与 GitHub 云端 CI 全绿：** 本机 `python scripts/check_docs.py --root . --phase P2a --check-code-refs` 输出 `0 FAIL`；GitHub Actions 云端运行 `docs-gate`、`typecheck`、`vitest`、`validate:assets`、`verify:coi` 与 `dotnet test` 全部退出码 `0`。
+- [x] **8 项标准图纸黄金单测与性能防线通过（`feature-circuit-and-faults.md` AC-1 ~ AC-4）：** `E-01..E-08` 节点电压误差 `<= 1.0V`、转向符号及能耗制动停转时间（`<= 1.5s` 且显著快于 `E-02`）达标；`150` 节点 / `40` 触点（含悬空导线、隔离 `TC` 次级、短路环路与自断振荡拓扑）单步 `<= 1.0ms` 且连续 `10,000` 步零 `NaN` / `Infinity`；`E-05` 漏互锁 1 步短路跳闸、缺相堵转过载脱扣及变频器 `P79/P4/P5/P7` 调速斜率误差 `<= 2%`。
+- [x] **万用表分段排故、工具安全互锁与加密题包闭环通过（`feature-circuit-and-faults.md` AC-5、`feature-workbench-and-tools.md` AC-2 & AC-4）：** `E-01` 注入 `OPEN_CIRCUIT` 后万用表 `V~` 档准确测出 `220V -> 0V` 阶跃，电阻档带电触碰触发 `ERR: LIVE CIRCUIT`（`live_resistance_measure`），修复提交判分 `100` 分且加密故障块不可明文读取；规范施工档未紧固触发 `loose_terminal_unfastened`、螺丝刀紧固后吸合；带电剪线返回 `live_wiring_forbidden` 且网表不变；单端子超 2 线拦截。
+- [x] **36+ 种元器件百科结构化目录完备性通过（`feature-device-pedia.md` AC-1）：** 四大家族注册表 `>= 36` 种元数据全部具备非空 `structureDesc`、`>= 4` 项 `specsTable`、`applicationScope`、国标符号，且所有 `supportsExplosion: true` 元器件声明 `>= 3` 个 `PART__L*` 拆解层级。
+- [x] **文档门禁与 GitHub 云端 CI 全绿：** 本机 `python scripts/check_docs.py --root . --phase P2a --check-code-refs` 输出 `0 FAIL`；GitHub Actions 云端运行 `docs-gate`、`typecheck`、`vitest`、`validate:assets`、`verify:coi` 与 `dotnet test` 全部退出码 `0`。
