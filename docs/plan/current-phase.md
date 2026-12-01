@@ -24,7 +24,7 @@
 
 ## 3. 客观验收门槛（Acceptance Gates）
 
-- [ ] **`★(1)` EBML 封尾修头与磁盘保护单测通过：** 针对流式无时长/无索引 WebM 样本执行修头后，独立解析验证 `Segment` 有限字节长度、`SeekHead` 偏移有效、`Info.Duration` 有限且误差 `<= 1.5s`、`Cues` 全部精准命中对应 `Cluster` 起始字节；模拟剩余空间 `< 100 MiB` 时触发 `disk_space_exhausted` 并安全保留已录片段。
-- [ ] **双视角相机与键盘焦点单测通过（AC-3）：** 断言漫游速度 `2.2 m/s` 与碰撞不穿墙、聚焦切换时间（正常 `250ms` / `reduced-motion` `0ms`）、按 `Escape` 恢复原漫游位置与朝向误差 `<= 0.01m`，以及 `Tab`/`Enter` 键盘端子循环拾取。
-- [ ] **`.plcproj` 存档往返一致性单测通过（AC-5）：** 含元器件装配、导线网表、电机连片状态与加密故障包的工程原子保存后重新加载，结构与字段 100% 无损一致，非法或未来版本被准确拦截。
-- [ ] **GitHub 云端 CI 全栈与 `1280×720` Electron 冒烟全绿：** 云端 CI 执行 `check_docs.py`、`pnpm typecheck`、`pnpm test:unit`、`pnpm validate:assets`、`pnpm verify:coi`（验证 `app://` `COOP/COEP` + WASM 编译 + `1280×720` 双侧栏展开中央视口净宽 `>= 640px` 无横向溢出）及 `dotnet test` 退出码全部为 `0`。
+- [x] **`★(1)` EBML 封尾修头与磁盘保护单测通过：** 针对流式无时长/无索引 WebM 样本执行修头后，独立解析验证 `Segment` 有限字节长度、`SeekHead` 偏移有效、`Info.Duration` 有限且误差 `<= 1.5s`、`Cues` 全部精准命中对应 `Cluster` 起始字节；模拟剩余空间 `< 100 MiB` 时触发 `disk_space_exhausted` 并安全保留已录片段。
+- [x] **双视角相机与键盘焦点单测通过（AC-3）：** 断言漫游速度 `2.2 m/s` 与碰撞不穿墙、聚焦切换时间（正常 `250ms` / `reduced-motion` `0ms`）、按 `Escape` 恢复原漫游位置与朝向误差 `<= 0.01m`，以及 `Tab`/`Enter` 键盘端子循环拾取。
+- [x] **`.plcproj` 存档往返一致性单测通过（AC-5）：** 含元器件装配、导线网表、电机连片状态与加密故障包的工程原子保存后重新加载，结构与字段 100% 无损一致，非法或未来版本被准确拦截。
+- [x] **GitHub 云端 CI 全栈与 `1280×720` Electron 冒烟全绿：** 云端 CI 执行 `check_docs.py`、`pnpm typecheck`、`pnpm test:unit`、`pnpm validate:assets`、`pnpm verify:coi`（验证 `app://` `COOP/COEP` + WASM 编译 + `1280×720` 双侧栏展开中央视口净宽 `>= 640px` 无横向溢出）及 `dotnet test` 退出码全部为 `0`。
