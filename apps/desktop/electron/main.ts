@@ -37,6 +37,7 @@ const MIME_TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
 }
 
 protocol.registerSchemesAsPrivileged([
@@ -301,7 +302,7 @@ function createMainWindow(verifyCoi: boolean): BrowserWindow {
     minHeight: 720,
     useContentSize: verifyCoi,
     show: !verifyCoi,
-    backgroundColor: '#0d1117',
+    backgroundColor: '#edf2f6',
     title: '电气控制与PLC应用技术虚拟仿真教学软件',
     webPreferences: {
       preload: preloadPath,

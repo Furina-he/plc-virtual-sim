@@ -30,6 +30,8 @@ npm-debug.log*
 pnpm-debug.log*
 *.tmp
 .cache/
+.impeccable/mocks/
+.impeccable/review/
 
 # Local environment secrets (never commit)
 .env

@@ -1,30 +1,27 @@
-# 当前阶段工作单：P1 桌面工作台外壳、双视角视口与流式本地录屏
+# 当前阶段工作单：P1b 前端工业样本与铭牌视觉体系重构及设计规范固化
 
-> 本阶段验收确认后，重命名归档至 `docs/plan/archive/P1-desktop-workbench-and-recorder.md`，同步更新 `docs/plan/ROADMAP.md`，再将 `P2` 阶段任务单写入本文件。
+> 本阶段验收确认后，重命名归档至 `docs/plan/archive/P1b-ui-design-system-and-workbench-shell.md`，同步更新 `docs/plan/ROADMAP.md`，再将 `P2` 阶段任务单写入本文件。
 
 ## 1. 阶段目标
 
-落地离线桌面工作台完整外壳与核心基础交互：在 `app://` 跨域隔离宿主下实现启动大厅与适配 `1440×900` / `1280×720` 视口的实训工作台骨架，构建 `FPS 漫游 / 工位聚焦` 双模式相机与纯键盘无障碍焦点环，完整实现 `★(1)` 分片流式本地 WebM 录屏及纯 Node Buffer 原地 EBML `Duration + Cues` 封尾修头器，并打通 `.plcproj` 工程存档原子读写与校验闭环。
+在进入 `P2` 深度电路引擎与实训交互开发前，正式落地经确认的 **「工业样本与铭牌体系（Catalog & Rating Plate）」** 视觉与交互体系：默认面向白天教室投影的高对比浅色主题并支持一键切换暗色实训室主题（同步驱动 Three.js 3D 实训室照明与背景）；将工作台重构为 **3D 控制柜绝对主导、工具栏与抽屉按需悬浮滑出且工位聚焦自动退让** 的空间架构；预留 `P2`（元器件拆解百科、万用表、排故工单、`★4` 工具辅材）与 `P3`（虚实 PLC / 自由 I/O）的标准容器；同步 `E-01..E-08` 权威实训清单，并从实际落地的界面中产出带完整 Design Tokens 的 `DESIGN.md` 与 `.impeccable/design.json`。
 
 ## 2. 任务清单
 
-1. **`★(1)` 分片流式本地录屏与 EBML 封尾修头（关联 `docs/specs/feature-workbench-and-tools.md` F-204）**
-   - 实现 `apps/desktop/electron/webm-ebml-patcher.ts`：零新增依赖流式解析未知大小 `Segment` 与 `Cluster` 偏移，生成含 `SeekHead`、精确浮点 `Info.Duration` 及关键帧 `Cues` 索引的完整可拖动 `.webm` 文件（流式分块拷贝，不将整段视频载入内存）。
-   - 完善 `apps/desktop/electron/recorder-writer.ts`：接入 `< 100 MiB` 磁盘剩余空间保护（`disk_space_exhausted` 时安全封尾已录分片）、停止时调用 EBML 修头器并弹出 `<实训项目名>_<YYYYMMDD_HHmmss>.webm` 保存框落盘。
-   - 在 `apps/desktop/electron/main.ts` 与 `preload.ts` 暴露完整录屏 IPC（创建会话、分片落盘、停止修头与导出），渲染端实现 `MediaRecorder.start(2000)` 流式推送、麦克风缺失自动静音降级（`partial` 琥珀提示）、`1080p@30fps` / `720p@24fps` 清晰度切换与鼠标点击波纹高亮。
-2. **`.plcproj` 工程存档原子读写与离线文件桥（关联 `docs/specs/domain-and-contracts.md`、`feature-workbench-and-tools.md` AC-5）**
-   - 实现 `apps/desktop/electron/project-storage.ts`：基于 `@plc-sim/core` `PlcProjectSchema` 与 `migratePlcProject` 提供原子写盘（临时文件+重命名）与版本校验读取，对接 Electron 原生打开/保存对话框。
-3. **双视角三维视口、键盘焦点环与 `.glb` 加载底座（关联 `feature-workbench-and-tools.md` F-201、`stack-and-rules.md` 3D 资产红线）**
-   - 实现 `packages/scene-3d/src/camera/dual-camera.ts`：第一视角漫游（`W/A/S/D` 方向键 `2.2 m/s`、房间与工位 AABB 碰撞阻挡、右键环视）与工位聚焦（`250ms` 平滑过渡、`prefers-reduced-motion` 下 `0ms`、`Escape` 精确复原至进入聚焦前的站立位误差 `<= 0.01m`）。
-   - 实现 `packages/scene-3d/src/interaction/keyboard-focus.ts`：工位聚焦态 `Tab` / `Shift+Tab` / 方向键循环高亮可见元器件及 `TERM__*` 端子、`Enter` 选定起止端子。
-   - 实现 `packages/scene-3d/src/loader/glb-loader.ts`：接入 `Three.js GLTFLoader` + `MeshoptDecoder`，解析 `.glb` 中的 `TERM__*` / `MOUNT__DIN35` / `PIVOT__*` / `PART__*` / `EMIT__*` 语义锚点；视口仅加载真实 `.glb` 资产与基础实训室空间框架，严禁用简陋方块冒充工业元器件。
-4. **启动大厅、实训工作台 UI 外壳与 `1280×720` 布局护栏**
-   - 在 `apps/desktop/src/` 实现启动大厅（`3.2.1 ▲` 元器件百科入口、`E-01..E-08` 电工实训清单、`A-01..A-20` PLC 自动化场景清单、打开 `.plcproj`）与实训工作台（44px 顶栏含常驻录屏条、可折叠左右面板与中央 Three.js 视口，严格确保 `1280×720` 下双侧展开时中央视口净宽 `>= 640px` 且无横向溢出）。
-   - 升级 Electron 冒烟校验（`verify:coi`）同时在 `1280×720` 窗口下实测 `crossOriginIsolated`、WASM 编译与工作台中央视口净宽 `>= 640px`、零横向滚动条。
+1. **视觉方向契约与设计 Token 体系落地**
+   - 通过 `apps/desktop/src/styles.css` 建立完整语义化 CSS 变量体系：白天教室投影浅色默认（深石油青 `#0f3d4c` 铭牌顶栏、瓷白 `#ffffff` 悬浮样本抽屉、`#edf2f6` 日光实训底、技术青 `#00798c` 激活态、国标相色与平直三态安全色）+ 暗色实训室主题（`[data-theme="dark"]`），并统一定制滚动条、文本选区、焦点环与等宽数字排版。
+   - 同步 `packages/training-packs/src/index.ts` 中的 `E-01..E-08` 实训项目标题、BOM 概要与电机默认连片状态，与 `docs/specs/feature-circuit-and-faults.md` 第 3 节严格一致。
+2. **启动大厅与 3D 主导工作台重构（含 Three.js 视口明暗联动）**
+   - 重构 `apps/desktop/src/components/LauncherHall.tsx`：深石油青铭牌顶栏（含明暗主题切换、打开 `.plcproj`、新建自由装调）、左侧课程导航轨、瓷白高对比课程选型表（含检索/筛选与关键电气规格列）、诚实的底部离线运行时遥测条。
+   - 重构 `apps/desktop/src/components/WorkbenchShell.tsx` 与 `apps/desktop/src/store/workbench-store.ts`：`48px` 深石油青铭牌顶栏（返回大厅、项目铭牌卡、打开/保存、工位聚焦切换、诚实三态 PLC 徽标、常驻 `★(1)` 录屏条、明暗主题切换）；中央全幅 `data-testid="workbench-stage"` 三维视口；左下角悬浮 `★(4)` 实训工具与施工模式切换条；右下角相机与键盘端子焦点 HUD；右侧按需滑出单抽屉（任务与元件 / 万用表槽位 / 排故工单槽位 / 设备拆解槽位 / PLC 与 I-O 槽位），并在进入工位聚焦态时自动收起非必要抽屉让位于 3D 控制柜与 `TERM__*` 焦点高亮联动。
+   - 升级 `packages/scene-3d/src/viewport/training-room-viewport.ts`：支持运行时 `setTheme('light' | 'dark')` 动态切换日光教室与暗色实训室的 Three.js 场景背景、雾效、半球/主光及地面/背板材质对比度。
+3. **实机渲染视觉评审、机械化检测与 `DESIGN.md` 固化**
+   - 截取 `1440×900` 与 `1280×720` 多状态实机截图进行对照检查并运行机械化前端检测器清零问题，完成独立完成态视觉审查。
+   - 产出并持久化 `DESIGN.md` 与 `.impeccable/design.json` 作为 `P2`~`P5` 全部后续页面的单一设计系统事实源。
 
 ## 3. 客观验收门槛（Acceptance Gates）
 
-- [x] **`★(1)` EBML 封尾修头与磁盘保护单测通过：** 针对流式无时长/无索引 WebM 样本执行修头后，独立解析验证 `Segment` 有限字节长度、`SeekHead` 偏移有效、`Info.Duration` 有限且误差 `<= 1.5s`、`Cues` 全部精准命中对应 `Cluster` 起始字节；模拟剩余空间 `< 100 MiB` 时触发 `disk_space_exhausted` 并安全保留已录片段。
-- [x] **双视角相机与键盘焦点单测通过（AC-3）：** 断言漫游速度 `2.2 m/s` 与碰撞不穿墙、聚焦切换时间（正常 `250ms` / `reduced-motion` `0ms`）、按 `Escape` 恢复原漫游位置与朝向误差 `<= 0.01m`，以及 `Tab`/`Enter` 键盘端子循环拾取。
-- [x] **`.plcproj` 存档往返一致性单测通过（AC-5）：** 含元器件装配、导线网表、电机连片状态与加密故障包的工程原子保存后重新加载，结构与字段 100% 无损一致，非法或未来版本被准确拦截。
-- [x] **GitHub 云端 CI 全栈与 `1280×720` Electron 冒烟全绿：** 云端 CI 执行 `check_docs.py`、`pnpm typecheck`、`pnpm test:unit`、`pnpm validate:assets`、`pnpm verify:coi`（验证 `app://` `COOP/COEP` + WASM 编译 + `1280×720` 双侧栏展开中央视口净宽 `>= 640px` 无横向溢出）及 `dotnet test` 退出码全部为 `0`。
+- [x] **双主题与 `1280×720` / `1440×900` 布局无溢出：** `LauncherHall` 与 `WorkbenchShell` 在浅色默认与暗色切换下均无横向溢出，`1280×720` 下 `data-testid="workbench-stage"` 宽度 `>= 640px`（抽屉收起时占满全幅视口），所有悬浮控件无遮挡或裁切。
+- [x] **实训目录与规格单一事实源对齐：** `packages/training-packs/src/index.ts` 中 `E-01..E-08` 标题与 `defaultMotorBridge` 与 `docs/specs/feature-circuit-and-faults.md` 第 3 节 100% 一致，且通过对应单测校验。
+- [x] **视觉审查与设计规范落盘：** 完成独立 Finish Review 并清零实质性缺陷，仓库根目录生成完整 token 化 `DESIGN.md` 及 `.impeccable/design.json`。
+- [ ] **文档门禁与 GitHub 云端 CI 全绿：** 本机 `python scripts/check_docs.py --root . --check-code-refs` 输出 `0 FAIL`；GitHub Actions 云端运行 `typecheck`、`vitest`、`validate:assets`、`verify:coi` 与 `dotnet test` 全部退出码 `0`。

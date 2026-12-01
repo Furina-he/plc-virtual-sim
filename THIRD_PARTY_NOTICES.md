@@ -43,3 +43,12 @@ THE SOFTWARE.
 
 - **S7netplus** (`https://github.com/S7NetPlus/s7netplus`) — MIT License
 - **IoTClient** (`https://github.com/zhaopeiym/IoTClient`) — MIT License
+
+---
+
+## Self-Hosted Technical Typography Assets
+
+Bundled offline in `apps/desktop/src/assets/fonts/` for air-gapped Windows training labs:
+
+- **Roboto & Roboto Condensed v2** (via `@fontsource/roboto@4.5.8` and `@fontsource/roboto-condensed@4.5.8`) — Apache-2.0 License (packaging MIT)
+- **Hack** (`https://github.com/source-foundry/Hack`) — MIT License (with Bitstream Vera permissive notice)

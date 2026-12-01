@@ -6,6 +6,7 @@ import { useWorkbenchStore } from './store/workbench-store'
 export function App() {
   const [runtimeMode, setRuntimeMode] = useState<string>('loading')
   const surface = useWorkbenchStore((s) => s.surface)
+  const theme = useWorkbenchStore((s) => s.theme)
   const activeProject = useWorkbenchStore((s) => s.activeProject)
   const activeFilePath = useWorkbenchStore((s) => s.activeFilePath)
   const loadProject = useWorkbenchStore((s) => s.loadProject)
@@ -13,8 +14,21 @@ export function App() {
   const setNotice = useWorkbenchStore((s) => s.setNotice)
 
   useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    try {
+      window.localStorage.setItem('plc-sim-theme', theme)
+    } catch {
+      // Ignore storage errors under strict sandbox policies
+    }
+  }, [theme])
+
+  useEffect(() => {
+    if (!window.plcDesktop) {
+      setRuntimeMode('browser-preview')
+      return
+    }
     window.plcDesktop
-      ?.getRuntimeInfo()
+      .getRuntimeInfo()
       .then((info) => setRuntimeMode(info.mode))
       .catch(() => setRuntimeMode('browser-preview'))
   }, [])

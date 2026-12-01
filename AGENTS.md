@@ -15,6 +15,7 @@
 | **新会话接力 / 推进当前阶段** | `docs/plan/ROADMAP.md` → `docs/plan/current-phase.md` → 关联的 `docs/specs/*` |
 | **理解产品目标、受众与 Non-Goals** | `PRODUCT.md` |
 | **确认技术选型、许可证边界与架构约定** | `docs/specs/stack-and-rules.md` |
+| **修改前端界面、双主题 Token、工作台浮窗或新增抽屉面板** | `DESIGN.md` |
 | **修改领域概念、`UPI` 映像、Sidecar 协议或 `.glb` 锚点** | `docs/specs/domain-and-contracts.md` |
 | **实现 3D 元器件拆解学习模块 (`3.2.1 ▲`)** | `docs/specs/feature-device-pedia.md` |
 | **实现三维漫游、导轨装配、`★`工具库与`★`流式录屏** | `docs/specs/feature-workbench-and-tools.md` |

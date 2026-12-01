@@ -42,9 +42,20 @@ export class KeyboardFocusRing {
     }
   }
 
+  getItems(): readonly KeyboardFocusItem[] {
+    return this.items
+  }
+
   getActiveItem(): KeyboardFocusItem | null {
     if (this.activeIndex < 0 || this.activeIndex >= this.items.length) return null
     return this.items[this.activeIndex] ?? null
+  }
+
+  selectById(id: string): KeyboardFocusItem | null {
+    const idx = this.items.findIndex((item) => item.id === id)
+    if (idx < 0) return null
+    this.activeIndex = idx
+    return this.getActiveItem()
   }
 
   getPendingWireStart(): KeyboardFocusItem | null {
