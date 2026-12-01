@@ -183,8 +183,13 @@ describe('P2a kernel-owned troubleshooting evidence', () => {
     engine.setSwitchPressed('sb2', true)
     step(kernel)
     engine.setSwitchPressed('sb2', false)
-    step(kernel)
-    expect(kernel.getLastCircuitSnapshot()?.contactors.get('km1')?.energized).toBe(true)
+    // Wait for normal running current, not merely contactor pull-in during motor startup.
+    step(kernel, 120)
+    const running = kernel.getLastCircuitSnapshot()!
+    expect(running.contactors.get('km1')?.energized).toBe(true)
+    expect(running.motors.get('m1')?.rpm).toBeGreaterThan(1400)
+    expect(running.events.filter((event) => event.severity !== 'info'), electricalHealthEvidence(kernel)).toEqual([])
+    expect(flags(kernel) & UPI_STATUS_LIVE_FAULT_ACTIVE).toBe(0)
     expect(kernel.submitTroubleshootingTicket(answer).passed).toBe(false)
     const coilVoltage = kernel.measureMultimeter('VAC', 'km1:A1', 'km1:A2').numericValue!
     expect(Math.abs(coilVoltage - 220)).toBeLessThanOrEqual(1)
@@ -233,8 +238,13 @@ describe('P2a kernel-owned troubleshooting evidence', () => {
     engine.setSwitchPressed('sb2', true)
     step(kernel)
     engine.setSwitchPressed('sb2', false)
-    step(kernel)
-    expect(kernel.getLastCircuitSnapshot()?.contactors.get('km1')?.energized).toBe(true)
+    // Wait for normal running current, not merely contactor pull-in during motor startup.
+    step(kernel, 120)
+    const running = kernel.getLastCircuitSnapshot()!
+    expect(running.contactors.get('km1')?.energized).toBe(true)
+    expect(running.motors.get('m1')?.rpm).toBeGreaterThan(1400)
+    expect(running.events.filter((event) => event.severity !== 'info'), electricalHealthEvidence(kernel)).toEqual([])
+    expect(flags(kernel) & UPI_STATUS_LIVE_FAULT_ACTIVE).toBe(0)
     const coilVoltage = kernel.measureMultimeter('VAC', 'km1:A1', 'km1:A2').numericValue!
     expect(Math.abs(coilVoltage - 220)).toBeLessThanOrEqual(1)
     expect(kernel.submitTroubleshootingTicket(answer).score, electricalHealthEvidence(kernel)).toBe(100)
