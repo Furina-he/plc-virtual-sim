@@ -20,6 +20,21 @@ function flags(kernel: SimKernel): number {
   return kernel.upi.readSnapshot().telemetry.statusAndFaultFlags
 }
 
+function electricalHealthEvidence(kernel: SimKernel): string {
+  const snapshot = kernel.getLastCircuitSnapshot()
+  if (!snapshot) return 'Missing circuit snapshot'
+  return JSON.stringify({
+    tick: snapshot.tick,
+    statusFlags: flags(kernel),
+    shortCircuitDetected: snapshot.shortCircuitDetected,
+    events: snapshot.events,
+    overcurrentWires: [...snapshot.wires.values()].filter((wire) => wire.overcurrent),
+    breakers: [...snapshot.breakers.values()],
+    thermalRelays: [...snapshot.thermalRelays.values()],
+    motors: [...snapshot.motors.values()],
+  })
+}
+
 describe('P2a kernel safety boundaries', () => {
   it('blocks live bridge changes and device removal, then requires attached wires to be cut before removal', () => {
     const kernel = new SimKernel()
@@ -174,7 +189,7 @@ describe('P2a kernel-owned troubleshooting evidence', () => {
     const coilVoltage = kernel.measureMultimeter('VAC', 'km1:A1', 'km1:A2').numericValue!
     expect(Math.abs(coilVoltage - 220)).toBeLessThanOrEqual(1)
     const repaired = kernel.submitTroubleshootingTicket(answer)
-    expect(repaired.score).toBe(100)
+    expect(repaired.score, electricalHealthEvidence(kernel)).toBe(100)
     expect(repaired.passed).toBe(true)
   })
 
@@ -222,7 +237,7 @@ describe('P2a kernel-owned troubleshooting evidence', () => {
     expect(kernel.getLastCircuitSnapshot()?.contactors.get('km1')?.energized).toBe(true)
     const coilVoltage = kernel.measureMultimeter('VAC', 'km1:A1', 'km1:A2').numericValue!
     expect(Math.abs(coilVoltage - 220)).toBeLessThanOrEqual(1)
-    expect(kernel.submitTroubleshootingTicket(answer).score).toBe(100)
+    expect(kernel.submitTroubleshootingTicket(answer).score, electricalHealthEvidence(kernel)).toBe(100)
     expect(kernel.submitTroubleshootingTicket(answer).passed).toBe(true)
   })
 

@@ -1,5 +1,5 @@
 import { Worker } from 'node:worker_threads'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import {
   applyForceMask,
   getBit,
@@ -118,9 +118,11 @@ describe('UPI 1024B layout & SeqLock', () => {
     // Worker imports and executes the REAL UpiSeqLockBuffer.writeFrame implementation
     // writing paired coherent invariants across DO[0..1], AI[0], AO[63], HMI[287], and tick.
     const workerCode = `
-      const { workerData } = require('node:worker_threads');
+      const { parentPort, workerData } = require('node:worker_threads');
       (async () => {
+        parentPort.postMessage('worker-started');
         const { UpiSeqLockBuffer } = await import(workerData.layoutUrl);
+        parentPort.postMessage('layout-imported');
         const upi = new UpiSeqLockBuffer(workerData.sab);
         for (let i = 1; i <= 25000; i++) {
           const odd = (i & 1) === 1;
@@ -134,21 +136,41 @@ describe('UPI 1024B layout & SeqLock', () => {
             w.setTick(i);
           });
         }
+        parentPort.postMessage('frames-written');
       })().catch((err) => {
         console.error(err);
         process.exit(1);
       });
     `
 
+    const startedAt = performance.now()
+    const lifecycle: { phase: string; elapsedMs: number }[] = []
     const worker = new Worker(workerCode, {
       eval: true,
       execArgv: ['--experimental-strip-types', '--disable-warning=ExperimentalWarning'],
       workerData: { sab, layoutUrl },
     })
+    const recordPhase = (phase: string): void => {
+      lifecycle.push({ phase, elapsedMs: Math.round(performance.now() - startedAt) })
+    }
+    worker.once('online', () => recordPhase('online'))
+    worker.on('message', (phase: string) => recordPhase(phase))
+    worker.once('error', (error) => recordPhase(`error: ${error.message}`))
+    worker.once('exit', (code) => recordPhase(`exit: ${code}`))
     let snapshotsChecked = 0
     let tornReads = 0
 
     let done = false
+    onTestFinished(() => {
+      console.info('UPI stress lifecycle', JSON.stringify({
+        lifecycle,
+        elapsedMs: Math.round(performance.now() - startedAt),
+        done,
+        snapshotsChecked,
+        tornReads,
+        seqGeneration: reader.getSeqGeneration(),
+      }))
+    })
     const workerDone = new Promise<void>((resolve, reject) => {
       worker.once('exit', (code) => {
         done = true
