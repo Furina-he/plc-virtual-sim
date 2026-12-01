@@ -1,3 +1,4 @@
+using System.Net.WebSockets;
 using PlcSidecar.Protocol;
 using Xunit;
 
@@ -22,12 +23,10 @@ public sealed class SidecarProtocolTests
 
         Assert.Equal(169, encoded.Length);
         Assert.Equal(0x01, encoded[0]);
-        // Little-Endian SessionEpoch 0x01020304
         Assert.Equal(0x04, encoded[1]);
         Assert.Equal(0x03, encoded[2]);
         Assert.Equal(0x02, encoded[3]);
         Assert.Equal(0x01, encoded[4]);
-        // Little-Endian Tick 42
         Assert.Equal(42, encoded[5]);
         Assert.Equal(0b1010_0101, encoded[9]);
         Assert.Equal(0x7F, encoded[40]);
@@ -81,13 +80,17 @@ public sealed class SidecarProtocolTests
     }
 
     [Fact]
-    public void LoopbackMockPlcAdapter_EnforcesStatesEpochFencingAndHmiSync()
+    public void LoopbackMockPlcAdapter_EnforcesStatesDynamicEpochHandshakeAndBidirectionalHmiSync()
     {
         var adapter = new LoopbackMockPlcAdapter();
         Assert.Equal(PlcConnectionState.Configured, adapter.State);
 
-        adapter.ConfigureSession(sessionEpoch: 3, cpuRunning: false);
-        Assert.Equal(PlcConnectionState.BridgeReady, adapter.State);
+        var handshakeStop = adapter.ApplyHandshake(new SidecarHandshakeConfig(
+            Driver: "SIEMENS_PLCSIM",
+            SessionEpoch: 3,
+            CpuRunning: false));
+        Assert.Equal(PlcConnectionState.BridgeReady, handshakeStop.State);
+        Assert.Equal(SidecarDiagnosticCodes.PlcCpuStopped, handshakeStop.Code);
 
         var di = new byte[SidecarProtocolConstants.BitPayloadBytes];
         di[0] = 0x05;
@@ -101,31 +104,70 @@ public sealed class SidecarProtocolTests
         Assert.Equal(0, decodedStop.BitPayload[0]);
         Assert.Equal(0, decodedStop.AnalogPayload[0]);
 
-        // Switch CPU to RUN -> PlcRunSynced
-        adapter.SetCpuRunning(true);
-        Assert.Equal(PlcConnectionState.PlcRunSynced, adapter.State);
+        // Dynamic handshake switches epoch to 9 and CPU to RUN -> PlcRunSynced
+        var handshakeRun = adapter.ApplyHandshake(new SidecarHandshakeConfig(
+            Driver: "SIEMENS_PLCSIM",
+            SessionEpoch: 9,
+            CpuRunning: true));
+        Assert.Equal(PlcConnectionState.PlcRunSynced, handshakeRun.State);
+        Assert.Equal(9u, adapter.SessionEpoch);
 
-        // Stale epoch 2 is dropped (returns null)
-        var staleReply = adapter.HandleBinaryFrame(SidecarFrameCodec.EncodeIoCycle(new IoCycleFrame(2, 2, di, ai)));
+        // Stale epoch 3 is dropped (returns null)
+        var staleReply = adapter.HandleBinaryFrame(SidecarFrameCodec.EncodeIoCycle(new IoCycleFrame(3, 2, di, ai)));
         Assert.Null(staleReply);
 
-        // Current epoch 3 echoes DI->DO and AI->AO
-        var runReply = adapter.HandleBinaryFrame(SidecarFrameCodec.EncodeIoCycle(new IoCycleFrame(3, 2, di, ai)));
+        // Current epoch 9 echoes DI->DO and AI->AO
+        var runReply = adapter.HandleBinaryFrame(SidecarFrameCodec.EncodeIoCycle(new IoCycleFrame(9, 2, di, ai)));
         Assert.NotNull(runReply);
         var decodedRun = SidecarFrameCodec.DecodeIoCycle(runReply!);
         Assert.Equal(0x05, decodedRun.BitPayload[0]);
         Assert.Equal(1000, decodedRun.AnalogPayload[0]);
 
-        // HMI register delta roundtrip
+        // HMI -> PLC write
         var hmiReq = SidecarFrameCodec.EncodeHmiRegDelta(
-            new HmiRegDeltaFrame(3, [new HmiRegDeltaEntry(12, 450)]));
+            new HmiRegDeltaFrame(9, [new HmiRegDeltaEntry(12, 450)]));
         var hmiReply = adapter.HandleBinaryFrame(hmiReq);
         Assert.NotNull(hmiReply);
         Assert.Equal(450, adapter.ReadHmiRegister(12));
 
+        // PLC -> HMI feedback write delivered on next HMI delta poll
+        adapter.WriteHmiRegisterFromPlc(25, 1450);
+        var plcDeltaReply = adapter.HandleBinaryFrame(
+            SidecarFrameCodec.EncodeHmiRegDelta(new HmiRegDeltaFrame(9, [])));
+        Assert.NotNull(plcDeltaReply);
+        var decodedDelta = SidecarFrameCodec.DecodeHmiRegDelta(plcDeltaReply!);
+        Assert.Single(decodedDelta.Entries);
+        Assert.Equal(new HmiRegDeltaEntry(25, 1450), decodedDelta.Entries[0]);
+
         // Disconnect freezes state
         adapter.FreezeOnDisconnect();
         Assert.Equal(PlcConnectionState.DisconnectedFrozen, adapter.State);
+    }
+
+    [Fact]
+    public async Task SidecarWebSocketFraming_ReassemblesFragmentedIoCycleFrameAcrossMultipleChunks()
+    {
+        var fullBytes = SidecarFrameCodec.EncodeIoCycle(new IoCycleFrame(
+            SessionEpoch: 11,
+            Tick: 77,
+            BitPayload: new byte[SidecarProtocolConstants.BitPayloadBytes],
+            AnalogPayload: new short[SidecarProtocolConstants.AnalogChannelCount]));
+
+        var fragments = new[]
+        {
+            (fullBytes[..50], false),
+            (fullBytes[50..120], false),
+            (fullBytes[120..], true),
+        };
+        using var fakeWs = new FragmentedTestWebSocket(fragments);
+
+        var msg = await SidecarWebSocketFraming.ReceiveFullMessageAsync(fakeWs);
+        Assert.Equal(WebSocketMessageType.Binary, msg.MessageType);
+        Assert.Equal(169, msg.Payload.Length);
+
+        var decoded = SidecarFrameCodec.DecodeIoCycle(msg.Payload);
+        Assert.Equal(11u, decoded.SessionEpoch);
+        Assert.Equal(77u, decoded.Tick);
     }
 
     [Fact]
@@ -140,7 +182,31 @@ public sealed class SidecarProtocolTests
         Assert.Throws<InvalidOperationException>(() =>
             HardwareIsolationGuard.EnsureHardwareAllowed(true, PlcDriverKind.MitsubishiMcTcp));
 
-        // Built-in soft PLC is allowed in test mode
         HardwareIsolationGuard.EnsureHardwareAllowed(true, PlcDriverKind.BuiltinIec);
+    }
+
+    private sealed class FragmentedTestWebSocket(IReadOnlyList<(byte[] Data, bool EndOfMessage)> fragments) : WebSocket
+    {
+        private int _index;
+
+        public override WebSocketCloseStatus? CloseStatus => null;
+        public override string? CloseStatusDescription => null;
+        public override WebSocketState State => WebSocketState.Open;
+        public override string? SubProtocol => null;
+
+        public override Task<WebSocketReceiveResult> ReceiveAsync(
+            ArraySegment<byte> buffer,
+            CancellationToken cancellationToken)
+        {
+            var (data, endOfMessage) = fragments[_index++];
+            data.CopyTo(buffer.Array!, buffer.Offset);
+            return Task.FromResult(new WebSocketReceiveResult(data.Length, WebSocketMessageType.Binary, endOfMessage));
+        }
+
+        public override void Abort() { }
+        public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => Task.CompletedTask;
+        public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => Task.CompletedTask;
+        public override void Dispose() { }
+        public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

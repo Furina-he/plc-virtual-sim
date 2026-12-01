@@ -5,6 +5,7 @@ public interface IPlcBridgeDriver
     PlcConnectionState State { get; }
     uint SessionEpoch { get; }
     void ConfigureSession(uint sessionEpoch, bool cpuRunning);
+    SidecarConnectionEvent ApplyHandshake(SidecarHandshakeConfig config);
     byte[]? HandleBinaryFrame(ReadOnlySpan<byte> frameBytes);
     void FreezeOnDisconnect();
 }
@@ -16,6 +17,7 @@ public interface IPlcBridgeDriver
 public sealed class LoopbackMockPlcAdapter : IPlcBridgeDriver
 {
     private readonly short[] _hmiRegisters = new short[SidecarProtocolConstants.HmiRegisterCount];
+    private readonly HashSet<ushort> _dirtyPlcHmiIndices = [];
     private readonly Func<byte[], short[], short[], (byte[] DoBits, short[] AoValues)> _logic;
     private bool _cpuRunning;
 
@@ -35,6 +37,15 @@ public sealed class LoopbackMockPlcAdapter : IPlcBridgeDriver
         State = cpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
     }
 
+    public SidecarConnectionEvent ApplyHandshake(SidecarHandshakeConfig config)
+    {
+        ConfigureSession(config.SessionEpoch, config.CpuRunning);
+        return new SidecarConnectionEvent(
+            SessionEpoch,
+            State,
+            _cpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped);
+    }
+
     public void SetCpuRunning(bool running)
     {
         _cpuRunning = running;
@@ -45,6 +56,17 @@ public sealed class LoopbackMockPlcAdapter : IPlcBridgeDriver
     }
 
     public short ReadHmiRegister(ushort regIndex) => _hmiRegisters[regIndex];
+
+    public void WriteHmiRegisterFromPlc(ushort regIndex, short value)
+    {
+        if (regIndex >= SidecarProtocolConstants.HmiRegisterCount)
+        {
+            throw new ArgumentOutOfRangeException(nameof(regIndex));
+        }
+
+        _hmiRegisters[regIndex] = value;
+        _dirtyPlcHmiIndices.Add(regIndex);
+    }
 
     public byte[]? HandleBinaryFrame(ReadOnlySpan<byte> frameBytes)
     {
@@ -94,13 +116,20 @@ public sealed class LoopbackMockPlcAdapter : IPlcBridgeDriver
             return null;
         }
 
-        var echoed = new List<HmiRegDeltaEntry>(incoming.Entries.Count);
+        var merged = new SortedDictionary<ushort, short>();
         foreach (var entry in incoming.Entries)
         {
             _hmiRegisters[entry.RegIndex] = entry.Value;
-            echoed.Add(new HmiRegDeltaEntry(entry.RegIndex, _hmiRegisters[entry.RegIndex]));
+            merged[entry.RegIndex] = _hmiRegisters[entry.RegIndex];
         }
 
-        return SidecarFrameCodec.EncodeHmiRegDelta(new HmiRegDeltaFrame(SessionEpoch, echoed));
+        foreach (var dirtyIdx in _dirtyPlcHmiIndices)
+        {
+            merged[dirtyIdx] = _hmiRegisters[dirtyIdx];
+        }
+        _dirtyPlcHmiIndices.Clear();
+
+        var outbound = merged.Select(kv => new HmiRegDeltaEntry(kv.Key, kv.Value)).ToList();
+        return SidecarFrameCodec.EncodeHmiRegDelta(new HmiRegDeltaFrame(SessionEpoch, outbound));
     }
 }

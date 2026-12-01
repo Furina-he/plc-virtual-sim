@@ -1,6 +1,10 @@
 import { Document } from '@gltf-transform/core'
 import { describe, expect, it } from 'vitest'
-import { validateGlbDocument } from './validate-assets'
+import {
+  countDocumentTriangles,
+  inferAssetModeFromPath,
+  validateGlbDocument,
+} from './validate-assets'
 
 function buildSyntheticDoc(triangleCount: number, nodeNames: string[]): Document {
   const doc = new Document()
@@ -39,6 +43,55 @@ describe('.glb asset validator', () => {
     expect(report.anchors.pivots).toEqual(['PIVOT__HANDLE'])
     expect(report.anchors.parts).toEqual(['PART__L0_BODY'])
     expect(report.anchors.emitters).toEqual(['EMIT__TRIP'])
+  })
+
+  it('counts triangles per scene instance (shared meshes multiply, unreferenced meshes count 0)', () => {
+    const doc = new Document()
+    const buffer = doc.createBuffer()
+    const scene = doc.createScene('Scene')
+
+    // One 400-tri screw mesh instanced 10 times => 4,000 rendered triangles (> 3,500 cabinet budget)
+    const screwPos = new Float32Array(400 * 3 * 3)
+    const screwAcc = doc.createAccessor('screwPos').setType('VEC3').setArray(screwPos).setBuffer(buffer)
+    const screwMesh = doc.createMesh('Screw').addPrimitive(doc.createPrimitive().setAttribute('POSITION', screwAcc))
+    for (let i = 0; i < 10; i++) {
+      scene.addChild(doc.createNode(`Screw_${i}`).setMesh(screwMesh))
+    }
+
+    // One orphan 5,000-tri mesh NOT attached to any scene node => must NOT inflate triangle count
+    const orphanPos = new Float32Array(5_000 * 3 * 3)
+    const orphanAcc = doc.createAccessor('orphanPos').setType('VEC3').setArray(orphanPos).setBuffer(buffer)
+    doc.createMesh('OrphanMesh').addPrimitive(doc.createPrimitive().setAttribute('POSITION', orphanAcc))
+
+    scene.addChild(doc.createNode('TERM__L1'))
+    scene.addChild(doc.createNode('MOUNT__DIN35'))
+
+    expect(countDocumentTriangles(doc)).toBe(4_000)
+    const report = validateGlbDocument(doc, 'instanced-screws.glb', { mode: 'cabinet' })
+    expect(report.ok).toBe(false)
+    expect(report.triangleCount).toBe(4_000)
+    expect(report.issues.some((i) => i.code === 'triangle_budget_exceeded')).toBe(true)
+  })
+
+  it('infers budget mode strictly from asset-relative directories or suffixes, not outer paths', () => {
+    // Component under packages/scene-3d/ must NOT be misclassified as a 200k scene!
+    expect(
+      inferAssetModeFromPath(
+        'D:/repo/packages/scene-3d/fixtures/breaker-qf1.glb',
+        'D:/repo/packages/scene-3d/fixtures',
+      ),
+    ).toBe('cabinet')
+    expect(inferAssetModeFromPath('D:/repo/packages/scene-3d/fixtures/breaker-qf1.glb')).toBe(
+      'cabinet',
+    )
+    expect(inferAssetModeFromPath('D:/repo/assets/pedia/breaker-qf1.glb', 'D:/repo/assets')).toBe(
+      'pedia',
+    )
+    expect(inferAssetModeFromPath('D:/repo/assets/scenes/A-03-traffic.glb', 'D:/repo/assets')).toBe(
+      'scene',
+    )
+    expect(inferAssetModeFromPath('D:/repo/packages/scene-3d/breaker.pedia.glb')).toBe('pedia')
+    expect(inferAssetModeFromPath('D:/repo/packages/scene-3d/A-03.scene.glb')).toBe('scene')
   })
 
   it('rejects cabinet model exceeding 3,500 triangles while allowing pedia high-poly <= 15,000', () => {

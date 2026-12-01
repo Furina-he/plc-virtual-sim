@@ -234,6 +234,7 @@ export class LoopbackMockPlcAdapter implements IPlcBridgeAdapter {
   private _sessionEpoch = 0
   private cpuRunning = false
   private readonly hmiRegisters = new Int16Array(UPI_HMI_COUNT)
+  private readonly dirtyPlcHmiIndices = new Set<number>()
   private logic: LoopbackLogicFn
 
   constructor(logic?: LoopbackLogicFn) {
@@ -278,6 +279,7 @@ export class LoopbackMockPlcAdapter implements IPlcBridgeAdapter {
       throw new RangeError(`HMI register index ${regIndex} out of range`)
     }
     this.hmiRegisters[regIndex] = value
+    this.dirtyPlcHmiIndices.add(regIndex)
   }
 
   async connect(config: SidecarHandshakeConfig): Promise<SidecarConnectionEvent> {
@@ -323,17 +325,23 @@ export class LoopbackMockPlcAdapter implements IPlcBridgeAdapter {
     if (incoming.sessionEpoch !== this._sessionEpoch) {
       return null
     }
-    const echoed: HmiRegisterEntry[] = []
+    const merged = new Map<number, number>()
     for (const entry of incoming.entries) {
       this.hmiRegisters[entry.regIndex] = entry.value
-      echoed.push({
-        regIndex: entry.regIndex,
-        value: this.hmiRegisters[entry.regIndex] ?? 0,
-      })
+      merged.set(entry.regIndex, this.hmiRegisters[entry.regIndex] ?? 0)
     }
+    for (const regIndex of this.dirtyPlcHmiIndices) {
+      merged.set(regIndex, this.hmiRegisters[regIndex] ?? 0)
+    }
+    this.dirtyPlcHmiIndices.clear()
+
+    const outbound: HmiRegisterEntry[] = Array.from(merged.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([regIndex, value]) => ({ regIndex, value }))
+
     return encodeHmiRegDeltaFrame({
       sessionEpoch: this._sessionEpoch,
-      entries: echoed,
+      entries: outbound,
     })
   }
 

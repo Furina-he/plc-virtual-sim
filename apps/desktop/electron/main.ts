@@ -11,7 +11,7 @@ export const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`
 
 export const STRICT_CSP = [
   "default-src 'self' app:",
-  "script-src 'self' app:",
+  "script-src 'self' app: 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline' app:",
   "img-src 'self' app: data: blob:",
   "font-src 'self' app:",
@@ -167,19 +167,30 @@ app.whenReady().then(async () => {
     mainWindow.webContents.once('did-finish-load', async () => {
       try {
         const probe = await mainWindow!.webContents.executeJavaScript(`
-          (() => ({
-            origin: window.location.origin,
-            crossOriginIsolated: window.crossOriginIsolated,
-            sharedArrayBufferAvailable: typeof SharedArrayBuffer === 'function',
-            sabByteLength: typeof SharedArrayBuffer === 'function' ? new SharedArrayBuffer(1024).byteLength : 0
-          }))()
+          (() => {
+            let wasmCompileAllowed = false
+            try {
+              const minimalWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])
+              wasmCompileAllowed = new WebAssembly.Module(minimalWasm) instanceof WebAssembly.Module
+            } catch {
+              wasmCompileAllowed = false
+            }
+            return {
+              origin: window.location.origin,
+              crossOriginIsolated: window.crossOriginIsolated,
+              sharedArrayBufferAvailable: typeof SharedArrayBuffer === 'function',
+              sabByteLength: typeof SharedArrayBuffer === 'function' ? new SharedArrayBuffer(1024).byteLength : 0,
+              wasmCompileAllowed
+            }
+          })()
         `)
         process.stdout.write(`VERIFY_COI_RESULT=${JSON.stringify(probe)}\n`)
         const ok =
           probe.origin === APP_ORIGIN &&
           probe.crossOriginIsolated === true &&
           probe.sharedArrayBufferAvailable === true &&
-          probe.sabByteLength === 1024
+          probe.sabByteLength === 1024 &&
+          probe.wasmCompileAllowed === true
         app.exit(ok ? 0 : 1)
       } catch (err) {
         process.stderr.write(`VERIFY_COI_ERROR=${String(err)}\n`)

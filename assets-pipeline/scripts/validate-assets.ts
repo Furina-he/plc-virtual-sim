@@ -1,7 +1,7 @@
 import { readdirSync, statSync } from 'node:fs'
-import { extname, resolve } from 'node:path'
+import { basename, extname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { type Document, NodeIO } from '@gltf-transform/core'
+import { type Document, type Mesh, type Node as GltfNode, NodeIO } from '@gltf-transform/core'
 
 export type AssetValidationMode = 'cabinet' | 'pedia' | 'scene'
 
@@ -14,6 +14,7 @@ export const TRIANGLE_BUDGETS: Record<AssetValidationMode, number> = {
 export interface AssetValidationOptions {
   readonly mode?: AssetValidationMode
   readonly requireSemanticAnchor?: boolean
+  readonly baseDir?: string
 }
 
 export interface AssetValidationIssue {
@@ -58,17 +59,85 @@ function countPrimitiveTriangles(mode: number, vertexCount: number): number {
   return 0
 }
 
-export function countDocumentTriangles(doc: Document): number {
+function countMeshTriangles(mesh: Mesh): number {
   let total = 0
-  for (const mesh of doc.getRoot().listMeshes()) {
-    for (const prim of mesh.listPrimitives()) {
-      const indices = prim.getIndices()
-      const position = prim.getAttribute('POSITION')
-      const count = indices ? indices.getCount() : position ? position.getCount() : 0
-      total += countPrimitiveTriangles(prim.getMode(), count)
+  for (const prim of mesh.listPrimitives()) {
+    const indices = prim.getIndices()
+    const position = prim.getAttribute('POSITION')
+    const count = indices ? indices.getCount() : position ? position.getCount() : 0
+    total += countPrimitiveTriangles(prim.getMode(), count)
+  }
+  return total
+}
+
+function getGpuInstanceMultiplier(node: GltfNode): number {
+  const ext = node.getExtension('EXT_mesh_gpu_instancing') as
+    | { getAttribute?: (semantic: string) => { getCount(): number } | null }
+    | null
+  if (!ext || typeof ext.getAttribute !== 'function') return 1
+  const attr =
+    ext.getAttribute('TRANSLATION') ?? ext.getAttribute('ROTATION') ?? ext.getAttribute('SCALE')
+  return attr ? Math.max(1, attr.getCount()) : 1
+}
+
+/**
+ * Counts rendered triangles by traversing scene node instances rather than raw
+ * mesh definitions. Shared meshes (e.g. CAD screws/terminals instanced across
+ * multiple nodes) are summed per instance; unreferenced orphan meshes count 0.
+ */
+export function countDocumentTriangles(doc: Document): number {
+  const meshCache = new Map<Mesh, number>()
+  const meshTriCount = (mesh: Mesh): number => {
+    const cached = meshCache.get(mesh)
+    if (cached !== undefined) return cached
+    const computed = countMeshTriangles(mesh)
+    meshCache.set(mesh, computed)
+    return computed
+  }
+
+  let total = 0
+  const visitNode = (node: GltfNode): void => {
+    const mesh = node.getMesh()
+    if (mesh) {
+      total += meshTriCount(mesh) * getGpuInstanceMultiplier(node)
+    }
+    for (const child of node.listChildren()) {
+      visitNode(child)
+    }
+  }
+
+  for (const scene of doc.getRoot().listScenes()) {
+    for (const rootNode of scene.listChildren()) {
+      visitNode(rootNode)
     }
   }
   return total
+}
+
+/**
+ * Infers budget mode solely from explicit asset-relative directory segments
+ * (`pedia/`, `device-pedia/`, `scenes/`) or filename suffixes (`.pedia.glb`,
+ * `.scene.glb`), never from arbitrary outer workspace directories such as
+ * `packages/scene-3d/`.
+ */
+export function inferAssetModeFromPath(filePath: string, baseDir?: string): AssetValidationMode {
+  const rel = baseDir ? relative(baseDir, filePath) : basename(filePath)
+  const effectiveRel = rel.startsWith('..') ? basename(filePath) : rel
+  const segments = effectiveRel.split(/[/\\]+/).map((s) => s.toLowerCase())
+  const fileName = segments[segments.length - 1] ?? ''
+  const dirSegments = segments.slice(0, -1)
+
+  if (
+    dirSegments.includes('pedia') ||
+    dirSegments.includes('device-pedia') ||
+    fileName.endsWith('.pedia.glb')
+  ) {
+    return 'pedia'
+  }
+  if (dirSegments.includes('scenes') || fileName.endsWith('.scene.glb')) {
+    return 'scene'
+  }
+  return 'cabinet'
 }
 
 export function validateGlbDocument(
@@ -163,14 +232,18 @@ export async function validateGlbFile(
   const io = new NodeIO()
   const doc = await io.read(filePath)
   const inferredMode: AssetValidationMode =
-    options.mode ??
-    (filePath.includes('pedia') ? 'pedia' : filePath.includes('scene') ? 'scene' : 'cabinet')
+    options.mode ?? inferAssetModeFromPath(filePath, options.baseDir)
   return validateGlbDocument(doc, filePath, { ...options, mode: inferredMode })
 }
 
-function collectGlbFiles(roots: readonly string[]): string[] {
-  const found: string[] = []
-  const visit = (target: string): void => {
+interface DiscoveredGlb {
+  readonly filePath: string
+  readonly baseDir: string
+}
+
+function collectGlbFiles(roots: readonly string[]): DiscoveredGlb[] {
+  const found: DiscoveredGlb[] = []
+  const visit = (target: string, baseDir: string): void => {
     let st
     try {
       st = statSync(target)
@@ -178,17 +251,17 @@ function collectGlbFiles(roots: readonly string[]): string[] {
       return
     }
     if (st.isFile()) {
-      if (extname(target).toLowerCase() === '.glb') found.push(target)
+      if (extname(target).toLowerCase() === '.glb') found.push({ filePath: target, baseDir })
       return
     }
     if (st.isDirectory()) {
       for (const entry of readdirSync(target)) {
-        visit(resolve(target, entry))
+        visit(resolve(target, entry), baseDir)
       }
     }
   }
-  for (const r of roots) visit(r)
-  return found.sort()
+  for (const r of roots) visit(r, r)
+  return found.sort((a, b) => a.filePath.localeCompare(b.filePath))
 }
 
 async function runCli(): Promise<void> {
@@ -204,8 +277,8 @@ async function runCli(): Promise<void> {
   }
 
   let failed = 0
-  for (const file of files) {
-    const report = await validateGlbFile(file)
+  for (const { filePath, baseDir } of files) {
+    const report = await validateGlbFile(filePath, { baseDir })
     const status = report.ok ? 'PASS' : 'FAIL'
     console.log(
       `[${status}] ${report.filePath} (${report.mode}, ${report.triangleCount}/${report.maxTriangles} tris, TERM=${report.anchors.terminals.length}, MOUNT=${report.anchors.mounts.length}, PIVOT=${report.anchors.pivots.length}, PART=${report.anchors.parts.length}, EMIT=${report.anchors.emitters.length})`,

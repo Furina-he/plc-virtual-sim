@@ -47,7 +47,7 @@ describe('Cross-brand PLC address parser & templates', () => {
     }
   })
 
-  it('strictly enforces Mitsubishi FX octal X/Y addressing and rejects digits 8/9', () => {
+  it('strictly enforces Mitsubishi FX octal X/Y addressing and computes exact octal suggestions', () => {
     for (const valid of ['X000', 'X007', 'X010', 'Y000', 'Y007', 'Y020', 'M100', 'D100']) {
       const res = parsePlcAddress('MITSUBISHI', valid)
       expect(res.ok).toBe(true)
@@ -59,12 +59,23 @@ describe('Cross-brand PLC address parser & templates', () => {
       expect(x010.address.flatBitOffset).toBe(8)
     }
 
-    for (const invalidOctal of ['X008', 'X009', 'X080', 'Y018', 'Y019']) {
+    const expectedSuggestions: readonly [string, string][] = [
+      ['X008', 'X010'],
+      ['X009', 'X010'],
+      ['Y018', 'Y020'],
+      ['Y019', 'Y020'],
+      ['X078', 'X100'],
+      ['X080', 'X100'],
+      ['X180', 'X200'],
+      ['X778', 'X1000'],
+    ]
+
+    for (const [invalidOctal, expectedSuggestion] of expectedSuggestions) {
       const res = parsePlcAddress('MITSUBISHI', invalidOctal)
       expect(res.ok).toBe(false)
       if (!res.ok) {
         expect(res.code).toBe('invalid_octal_address')
-        expect(res.suggestion).toBeDefined()
+        expect(res.suggestion).toBe(expectedSuggestion)
       }
     }
   })
@@ -94,7 +105,7 @@ describe('Cross-brand PLC address parser & templates', () => {
 
     const mitsuSim = generateDefaultIoTemplate('MITSUBISHI', 'SIMULATOR', ports)
     expect(mitsuSim[7]?.plcAddress).toBe('X007')
-    expect(mitsuSim[8]?.plcAddress).toBe('X010') // octal wrap!
+    expect(mitsuSim[8]?.plcAddress).toBe('X010')
     expect(mitsuSim[10]?.plcAddress).toBe('Y000')
     expect(mitsuSim[11]?.plcAddress).toBe('D100')
     expect(mitsuSim[12]?.plcAddress).toBe('D200')
@@ -111,18 +122,37 @@ describe('Cross-brand PLC address parser & templates', () => {
     expect(mitsuPhysExt[8]?.plcAddress).toBe('X110')
   })
 
-  it('warns on onboard I0.0 / X000 when targeting a physical PLC and detects binding conflicts', () => {
+  it('warns on onboard I0.0 / X000 on physical PLC and detects equivalent-notation conflicts', () => {
     const warnSiemens = parsePlcAddress('SIEMENS', 'I0.0', { targetProfile: 'PHYSICAL_PLC' })
     expect(warnSiemens.ok).toBe(true)
     if (warnSiemens.ok) {
-      expect(warnSiemens.address.warnings.some((w) => w.code === 'physical_onboard_input_overwrite_risk')).toBe(true)
+      expect(
+        warnSiemens.address.warnings.some(
+          (w) => w.code === 'physical_onboard_input_overwrite_risk',
+        ),
+      ).toBe(true)
     }
 
-    const conflicts = detectIoMappingConflicts([
-      { portId: 'motor_fwd', kind: 'DO', plcAddress: 'Q0.0' },
-      { portId: 'motor_rev', kind: 'DO', plcAddress: 'q0.0' },
-    ])
-    expect(conflicts).toHaveLength(1)
-    expect(conflicts[0]?.kind).toBe('duplicate_output_binding')
+    const siemensConflicts = detectIoMappingConflicts(
+      [
+        { portId: 'motor_fwd', kind: 'DO', plcAddress: 'Q0.0' },
+        { portId: 'motor_rev', kind: 'DO', plcAddress: '%q0.0' },
+      ],
+      'SIEMENS',
+    )
+    expect(siemensConflicts).toHaveLength(1)
+    expect(siemensConflicts[0]?.plcAddress).toBe('Q0.0')
+    expect(siemensConflicts[0]?.kind).toBe('duplicate_output_binding')
+
+    const mitsuConflicts = detectIoMappingConflicts(
+      [
+        { portId: 'sensor_a', kind: 'DI', plcAddress: 'X0' },
+        { portId: 'sensor_b', kind: 'DI', plcAddress: 'X000' },
+      ],
+      'MITSUBISHI',
+    )
+    expect(mitsuConflicts).toHaveLength(1)
+    expect(mitsuConflicts[0]?.plcAddress).toBe('X000')
+    expect(mitsuConflicts[0]?.kind).toBe('duplicate_input_binding')
   })
 })

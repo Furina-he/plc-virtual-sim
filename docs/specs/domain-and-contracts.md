@@ -68,6 +68,7 @@
 2. **`wiringMode` 单一事实源不变量：** `SOFT_IO_MAPPING` 模式（20 项自动化场景默认）以 2D I/O 映射表为唯一事实源；`FULL_CABINET_WIRING` 模式（全配电装调）以三维柜内接入虚拟 PLC 端子的导线网表为唯一事实源，此时 2D 映射表锁定为只读派生视图，严禁双源并写。
 3. **外联实时倍速锁与会话代次（`sessionEpoch`）：** 仅 `BUILTIN_IEC` 或纯电工模式允许 `1x / 2x / 5x` 倍速；外部仿真器或真机会话激活期间强制锁定 `1.0x`。切换场景或重连时 `sessionEpoch + 1`，过期异步回包直接丢弃。
 4. **电工带电安全互锁与存档演进：** 主断路器 `QF` 合闸得电期间禁止拆改导线或电机连片（返回 `live_wiring_forbidden`）。`.plcproj` 顶层必含整数 `schemaVersion` 并经纯函数迁移链向前兼容；考核题包采用教师设题口令派生的 `PBKDF2-SHA256 + AES-256-GCM` 加密 `FaultDecorator[]`（防学生直接查看存档明文透题）。
-5. **`.glb` 三维语义锚点与面数预算：**
-   - 必选锚点前缀：`TERM__<TerminalId>`（接线螺丝位点，`+Z` 朝引出方向）、`MOUNT__DIN35`（导轨卡槽）、`PIVOT__<PartId>`（旋转/平移机构原点）、`PART__L<Depth>_<Name>`（百科爆炸拆解层级）、`EMIT__<ChannelId>`（独立自发光材质）。
-   - 面数与显存上限：柜内运行态单个元器件 `<= 3,500 Triangles`（设备学习百科独立高模 `<= 15,000 Triangles`）；单实训场景同屏总面数 `<= 200,000 Triangles`，总显存占用 `<= 350 MiB`。
+5. **`.glb` 三维资产来源、语义锚点与面数预算：**
+   - **资产获取原则：** 优先采用现成开源 `.glb`（如 `Open-Industry-Project` MIT 资产、`CC0/CC-BY` 模型库）或原厂公开免费 `STEP` CAD 经脚本减面转换产出，禁止从零手工建模；仅动态连接导线、变化液面与粒子特效采用运行时程序化几何体。
+   - **必选锚点前缀：** `TERM__<TerminalId>`（接线螺丝位点，`+Z` 朝引出方向）、`MOUNT__DIN35`（导轨卡槽）、`PIVOT__<PartId>`（旋转/平移机构原点）、`PART__L<Depth>_<Name>`（百科爆炸拆解层级）、`EMIT__<ChannelId>`（独立自发光材质）。
+   - **面数与显存上限：** 柜内运行态单个元器件 `<= 3,500 Triangles`（设备学习百科独立高模 `<= 15,000 Triangles`）；单实训场景同屏总面数 `<= 200,000 Triangles`，总显存占用 `<= 350 MiB`。

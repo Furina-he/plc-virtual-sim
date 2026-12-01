@@ -60,6 +60,9 @@ export class SimKernel {
     this.driver = driver
     this.connectionState = state
     this.missedExternalCycles = 0
+    if (state === 'DisconnectedFrozen') {
+      this.freezeOutputs()
+    }
   }
 
   setRequestedSpeed(speed: SimSpeedMultiplier): SimSpeedMultiplier {
@@ -124,11 +127,14 @@ export class SimKernel {
   private freezeOutputs(): void {
     const zeroDo = new Uint8Array(UPI_DO_BYTES)
     const zeroAo = new Int16Array(UPI_AO_COUNT)
+    const flags =
+      UPI_STATUS_DISCONNECTED_FROZEN |
+      (isExternalPlcDriver(this.driver) ? UPI_STATUS_EXTERNAL_PLC_LOCKED_1X : 0)
     this.upi.writeFrame((w) => {
       w.writeDoBytes(zeroDo)
       w.writeAoValues(zeroAo)
-      w.setSimSpeedPermille(1000)
-      w.setStatusFlags(UPI_STATUS_DISCONNECTED_FROZEN | UPI_STATUS_EXTERNAL_PLC_LOCKED_1X)
+      w.setSimSpeedPermille(this.getEffectiveSpeed() * 1000)
+      w.setStatusFlags(flags)
     })
   }
 }

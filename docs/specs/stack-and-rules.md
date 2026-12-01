@@ -33,6 +33,9 @@
    - **Windows Sidecar 进程托管：** 统一由 `apps/desktop/electron/sidecar-supervisor.ts` 以 `windowsHide: true`（禁止黑框闪烁）拉起并注入一次性 `sessionToken`，父进程退出时 Sidecar 监听 `stdin` 闭合自动释放句柄退出。
    - **结构化诊断与权限感知提示：** `SimWorker` 与 `.NET Sidecar` 仅向上返回结构化错误标识与参数（不直接抛原始 C# COM 堆栈）；针对端口 `102` 冲突等系统级问题，须区分管理员权限与机房普通学生账号给出诚实可行的恢复指引。
    - **测试态真实工业硬件隔离：** 单元与集成测试环境下，真实 TCP `102` / `SLMP` 客户端与原生 `ActUtlType` / `S7ProSim` COM 激活器必须拒绝真实外部连接，统一走内存态 `LoopbackMockPlcAdapter`（`packages/core/src/contracts/sidecar.ts` 与 `services/plc-sidecar-dotnet/PlcSidecar.Protocol/LoopbackMockPlcAdapter.cs`）。
+   - **三维模型现成获取与转换管线（禁止从零建模）：**
+     1. **直接复用开源 `.glb`：** 传送带、光电传感器、箱体托盘等通用产线件优先复用 `Open-Industry-Project` (MIT) 等宽松协议仓库现成网格；环境背景道具（十字路口车辆、灯架、台架）优先选用 `CC0 / MIT / CC-BY` 公开低模库（如 Kenney、Quaternius、Poly Pizza、Sketchfab 宽松许可资产，按要求在 `THIRD_PARTY_NOTICES.md` 署名）。
+     2. **原厂免费 3D CAD 自动转换：** 断路器、接触器、继电器、PLC、变频器、气缸等标准工业件，优先从西门子 SiePortal CAx、三菱电机 CAD 库、施耐德/正泰、SMC/亚德客或嘉立创 FA 标准件库下载现成免费 `STEP/IGES/glTF` 模型，经脚本化转换与 `@gltf-transform/core` 减面压缩后补挂语义锚点，**严禁从零手搓元器件网格或用简陋 `BoxGeometry` 方块冒充工业元器件**（仅动态路径导线、液面与粒子效果使用程序化几何体）。
 
 ---
 

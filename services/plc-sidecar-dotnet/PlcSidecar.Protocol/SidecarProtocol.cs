@@ -1,6 +1,9 @@
 using System.Buffers.Binary;
+using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace PlcSidecar.Protocol;
 
@@ -219,6 +222,91 @@ public static class SessionTokenAuth
     }
 }
 
+public static class SidecarDiagnosticCodes
+{
+    public const string Ok = "ok";
+    public const string UnauthorizedToken = "unauthorized_token";
+    public const string Port102Occupied = "port_102_occupied";
+    public const string MxComponentMissing = "mx_component_missing";
+    public const string PlcCpuStopped = "plc_cpu_stopped";
+    public const string WatchdogTimeoutFrozen = "watchdog_timeout_frozen";
+    public const string LivePlcHardwareForbiddenInTestMode = "live_plc_hardware_forbidden_in_test_mode";
+}
+
+public sealed record SidecarHandshakeConfig(
+    string Driver,
+    uint SessionEpoch,
+    string? Host = null,
+    int? Port = null,
+    int? Rack = null,
+    int? Slot = null,
+    int? LogicalStationNumber = null,
+    int CycleIntervalMs = 20,
+    bool CpuRunning = true
+);
+
+public sealed record SidecarConnectionEvent(
+    uint SessionEpoch,
+    PlcConnectionState State,
+    string Code,
+    string? Detail = null,
+    bool? RequiresAdminForPortRelease = null
+);
+
+public static class SidecarJson
+{
+    public static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new JsonStringEnumConverter() },
+    };
+}
+
+public sealed record WebSocketFrameMessage(WebSocketMessageType MessageType, byte[] Payload);
+
+public static class SidecarWebSocketFraming
+{
+    public const int DefaultMaxPayloadBytes = 65_536;
+
+    /// <summary>
+    /// Reads a complete WebSocket message across arbitrary transport fragments
+    /// until EndOfMessage is true, enforcing an upper payload cap.
+    /// </summary>
+    public static async Task<WebSocketFrameMessage> ReceiveFullMessageAsync(
+        WebSocket ws,
+        int maxPayloadBytes = DefaultMaxPayloadBytes,
+        CancellationToken cancellationToken = default)
+    {
+        var chunk = new byte[4096];
+        using var ms = new MemoryStream();
+        WebSocketReceiveResult result;
+        do
+        {
+            result = await ws.ReceiveAsync(chunk, cancellationToken);
+            if (result.MessageType == WebSocketMessageType.Close)
+            {
+                return new WebSocketFrameMessage(WebSocketMessageType.Close, []);
+            }
+
+            if (ms.Length + result.Count > maxPayloadBytes)
+            {
+                throw new InvalidDataException(
+                    $"WebSocket message exceeded max allowed size of {maxPayloadBytes} bytes.");
+            }
+
+            if (result.Count > 0)
+            {
+                ms.Write(chunk, 0, result.Count);
+            }
+        }
+        while (!result.EndOfMessage);
+
+        return new WebSocketFrameMessage(result.MessageType, ms.ToArray());
+    }
+}
+
 public static class HardwareIsolationGuard
 {
     /// <summary>
@@ -229,7 +317,7 @@ public static class HardwareIsolationGuard
     {
         if (isTestMode && driver != PlcDriverKind.BuiltinIec)
         {
-            throw new InvalidOperationException("live_plc_hardware_forbidden_in_test_mode");
+            throw new InvalidOperationException(SidecarDiagnosticCodes.LivePlcHardwareForbiddenInTestMode);
         }
     }
 }

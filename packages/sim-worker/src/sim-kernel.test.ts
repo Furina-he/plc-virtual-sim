@@ -34,4 +34,19 @@ describe('SimKernel 100Hz invariants', () => {
     expect(snap.ao[0]).toBe(0)
     expect((snap.telemetry.statusAndFaultFlags & UPI_STATUS_DISCONNECTED_FROZEN) !== 0).toBe(true)
   })
+
+  it('zeros DO/AO immediately when configureDriver transitions directly to DisconnectedFrozen', () => {
+    const kernel = new SimKernel()
+    kernel.configureDriver('SIEMENS_S7_TCP', 'PlcRunSynced')
+    kernel.upi.writeFrame((w) => {
+      w.setDoBit(3, true)
+      w.setAo(1, 27_648)
+    })
+
+    kernel.configureDriver('SIEMENS_S7_TCP', 'DisconnectedFrozen')
+    const snap = kernel.upi.readSnapshot()
+    expect(getBit(snap.do, 3)).toBe(false)
+    expect(snap.ao[1]).toBe(0)
+    expect((snap.telemetry.statusAndFaultFlags & UPI_STATUS_DISCONNECTED_FROZEN) !== 0).toBe(true)
+  })
 })

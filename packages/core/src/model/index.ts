@@ -92,12 +92,22 @@ export const EncryptedFaultBundleSchema = z.object({
 })
 export type EncryptedFaultBundle = z.infer<typeof EncryptedFaultBundleSchema>
 
-export const SceneSignalPortSchema = z.object({
-  portId: z.string().min(1),
-  direction: z.enum(['DI', 'DO', 'AI', 'AO']),
-  upiChannel: z.number().int().min(0).max(255),
-  label: z.string().min(1),
-})
+export const SceneSignalPortSchema = z
+  .object({
+    portId: z.string().min(1),
+    direction: z.enum(['DI', 'DO', 'AI', 'AO']),
+    upiChannel: z.number().int().min(0).max(255),
+    label: z.string().min(1),
+  })
+  .superRefine((port, ctx) => {
+    if ((port.direction === 'AI' || port.direction === 'AO') && port.upiChannel > 63) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['upiChannel'],
+        message: `Analog channel ${port.upiChannel} exceeds UPI 64-channel limit (0..63)`,
+      })
+    }
+  })
 export type SceneSignalPort = z.infer<typeof SceneSignalPortSchema>
 
 export const IoMappingEntrySchema = z.object({

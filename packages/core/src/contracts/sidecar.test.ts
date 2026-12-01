@@ -131,7 +131,7 @@ describe('Sidecar binary protocol & LoopbackMockPlcAdapter', () => {
     expect(parsedOut.bitPayload[0]).toBe(0x0f)
     expect(parsedOut.analogPayload[0]).toBe(2500)
 
-    // Bidirectional HMI delta sync
+    // Bidirectional HMI delta sync: HMI -> PLC AND PLC -> HMI feedback
     const hmiOut = await adapter.syncHmiRegisters(
       encodeHmiRegDeltaFrame({
         sessionEpoch: 5,
@@ -140,7 +140,24 @@ describe('Sidecar binary protocol & LoopbackMockPlcAdapter', () => {
     )
     expect(hmiOut).not.toBeNull()
     expect(adapter.readHmiRegister(15)).toBe(500)
-    expect(decodeHmiRegDeltaFrame(hmiOut!).entries[0]?.value).toBe(500)
+    expect(decodeHmiRegDeltaFrame(hmiOut!).entries).toEqual([{ regIndex: 15, value: 500 }])
+
+    // PLC updates a separate feedback register (e.g. VFD speed word at index 25) -> delivered back to HMI
+    adapter.writeHmiRegisterFromPlc(25, 1450)
+    const plcToHmiOut = await adapter.syncHmiRegisters(
+      encodeHmiRegDeltaFrame({
+        sessionEpoch: 5,
+        entries: [],
+      }),
+    )
+    expect(plcToHmiOut).not.toBeNull()
+    expect(decodeHmiRegDeltaFrame(plcToHmiOut!).entries).toEqual([{ regIndex: 25, value: 1450 }])
+
+    // Subsequent poll with no new writes drains cleanly
+    const cleanOut = await adapter.syncHmiRegisters(
+      encodeHmiRegDeltaFrame({ sessionEpoch: 5, entries: [] }),
+    )
+    expect(decodeHmiRegDeltaFrame(cleanOut!).entries).toEqual([])
 
     await adapter.disconnect()
     expect(adapter.state).toBe('DisconnectedFrozen')

@@ -54,13 +54,34 @@ function formatMitsubishiOctal(area: 'X' | 'Y', bitNumber: number): string {
 }
 
 function suggestNextValidOctal(area: 'X' | 'Y', digits: string): string {
-  const num = Number.parseInt(digits, 10)
-  if (!Number.isFinite(num)) return `${area}000`
-  // Round digits containing 8/9 up to next octal boundary (e.g. 008 -> 010, 019 -> 020)
-  const tens = Math.floor(num / 10) + 1
-  const normalizedOctal = Number.parseInt(String(tens).replace(/[89]/g, '0'), 8)
-  const bitVal = Number.isNaN(normalizedOctal) ? 8 : normalizedOctal * 8
-  return formatMitsubishiOctal(area, bitVal)
+  const chars = digits.split('')
+  const badIdx = chars.findIndex((c) => c === '8' || c === '9')
+  if (badIdx === -1) {
+    const parsed = Number.parseInt(digits, 8)
+    return formatMitsubishiOctal(area, Number.isNaN(parsed) ? 0 : parsed)
+  }
+
+  // Zero out from the first non-octal digit onward and ripple a base-8 carry leftward
+  // (e.g. 008 -> 010, 019 -> 020, 078 -> 100, 080 -> 100, 180 -> 200).
+  const prefix = chars.slice(0, badIdx).map((c) => Number.parseInt(c, 10))
+  const tailZeros = chars.length - badIdx
+  let carry = 1
+  for (let i = prefix.length - 1; i >= 0 && carry > 0; i--) {
+    const sum = (prefix[i] ?? 0) + carry
+    if (sum >= 8) {
+      prefix[i] = 0
+      carry = 1
+    } else {
+      prefix[i] = sum
+      carry = 0
+    }
+  }
+  if (carry > 0) {
+    prefix.unshift(1)
+  }
+
+  const octalDigits = (prefix.join('') + '0'.repeat(tailZeros)).replace(/^0+(?=\d)/, '')
+  return `${area}${octalDigits.padStart(3, '0')}`
 }
 
 export function parsePlcAddress(
@@ -363,12 +384,26 @@ export interface IoMappingConflict {
   readonly kind: 'duplicate_output_binding' | 'duplicate_input_binding'
 }
 
+function canonicalizeForConflict(rawAddress: string, brand?: PlcBrand): string {
+  const trimmed = rawAddress.trim().toUpperCase()
+  if (brand) {
+    const parsed = parsePlcAddress(brand, trimmed)
+    return parsed.ok ? parsed.address.canonical : trimmed
+  }
+  const siemens = parsePlcAddress('SIEMENS', trimmed)
+  if (siemens.ok) return siemens.address.canonical
+  const mitsubishi = parsePlcAddress('MITSUBISHI', trimmed)
+  if (mitsubishi.ok) return mitsubishi.address.canonical
+  return trimmed
+}
+
 export function detectIoMappingConflicts(
   mappings: readonly Pick<GeneratedIoMapping, 'portId' | 'kind' | 'plcAddress'>[],
+  brand?: PlcBrand,
 ): IoMappingConflict[] {
   const byKey = new Map<string, { kind: Exclude<SignalKind, 'HMI_REG'>; address: string; ports: string[] }>()
   for (const m of mappings) {
-    const canonical = m.plcAddress.trim().toUpperCase()
+    const canonical = canonicalizeForConflict(m.plcAddress, brand)
     const direction = m.kind === 'DO' || m.kind === 'AO' ? 'OUT' : 'IN'
     const key = `${direction}:${canonical}`
     const existing = byKey.get(key)

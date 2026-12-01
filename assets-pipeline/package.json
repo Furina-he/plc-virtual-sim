@@ -5,7 +5,7 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "validate": "node scripts/validate-assets.ts"
+    "validate": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/validate-assets.ts"
   },
   "dependencies": {
     "@gltf-transform/core": "^4.5.1",

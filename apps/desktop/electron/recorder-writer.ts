@@ -34,11 +34,20 @@ export function createRecorderSession(header: RecorderChunkHeader): RecorderSess
   mkdirSync(baseDir, { recursive: true })
   const tempFilePath = join(baseDir, `rec_${sessionId}.part.webm`)
   let stream: WriteStream | null = null
+  let streamError: Error | null = null
   let bytesWritten = 0
 
   const ensureStream = (): WriteStream => {
+    if (streamError) {
+      throw streamError
+    }
     if (!stream) {
       stream = createWriteStream(tempFilePath, { flags: 'a' })
+      // Permanent error listener prevents unhandled EventEmitter crashes on disk-full / I/O failure
+      stream.on('error', (err) => {
+        streamError = err
+        stream = null
+      })
     }
     return stream
   }
@@ -47,14 +56,32 @@ export function createRecorderSession(header: RecorderChunkHeader): RecorderSess
     sessionId,
     tempFilePath,
     appendChunk(chunk: Uint8Array): Promise<void> {
-      const target = ensureStream()
+      let target: WriteStream
+      try {
+        target = ensureStream()
+      } catch (err) {
+        return Promise.reject(err)
+      }
       bytesWritten += chunk.byteLength
       return new Promise((resolve, reject) => {
-        target.write(chunk, (err) => (err ? reject(err) : resolve()))
+        target.write(chunk, (err) => {
+          if (err) {
+            streamError = err
+            reject(err)
+          } else if (streamError) {
+            reject(streamError)
+          } else {
+            resolve()
+          }
+        })
       })
     },
     finalize(durationMs: number): Promise<RecorderFinalizeResult> {
       return new Promise((resolve, reject) => {
+        if (streamError) {
+          reject(streamError)
+          return
+        }
         if (!stream) {
           resolve({
             sessionId,
@@ -67,7 +94,22 @@ export function createRecorderSession(header: RecorderChunkHeader): RecorderSess
         }
         const active = stream
         stream = null
+        let settled = false
+        const onErr = (err: Error): void => {
+          if (settled) return
+          settled = true
+          streamError = err
+          reject(err)
+        }
+        active.once('error', onErr)
         active.end(() => {
+          active.off('error', onErr)
+          if (settled) return
+          settled = true
+          if (streamError) {
+            reject(streamError)
+            return
+          }
           resolve({
             sessionId,
             tempFilePath,
@@ -76,7 +118,6 @@ export function createRecorderSession(header: RecorderChunkHeader): RecorderSess
             ebmlPatched: false,
           })
         })
-        active.once('error', reject)
       })
     },
   }

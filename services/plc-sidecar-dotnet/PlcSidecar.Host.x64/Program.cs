@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.WebSockets;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -8,6 +9,7 @@ using PlcSidecar.Protocol;
 // P0 x64 Sidecar host skeleton:
 // - Binds strictly to 127.0.0.1:0 (dynamic ephemeral port)
 // - Reads 32-byte hex sessionToken from stdin; rejects mismatched WebSocket clients with HTTP 403
+// - Reassembles fragmented WebSocket messages (EndOfMessage) and accepts JSON handshake config updates
 // - Exits cleanly when parent Electron process closes stdin
 // - Links MIT S7netplus & IoTClient packages (live adapters wired in P3; P0 defaults to LoopbackMockPlcAdapter)
 
@@ -53,20 +55,35 @@ app.Map("/ws", async context =>
     }
 
     using var ws = await context.WebSockets.AcceptWebSocketAsync();
-    var recvBuffer = new byte[4096];
 
     while (ws.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
     {
-        var result = await ws.ReceiveAsync(recvBuffer, context.RequestAborted);
-        if (result.MessageType == WebSocketMessageType.Close)
+        var message = await SidecarWebSocketFraming.ReceiveFullMessageAsync(
+            ws,
+            SidecarWebSocketFraming.DefaultMaxPayloadBytes,
+            context.RequestAborted);
+
+        if (message.MessageType == WebSocketMessageType.Close)
         {
             await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "closed", CancellationToken.None);
             break;
         }
 
-        if (result.MessageType == WebSocketMessageType.Binary)
+        if (message.MessageType == WebSocketMessageType.Text)
         {
-            var reply = driver.HandleBinaryFrame(recvBuffer.AsSpan(0, result.Count));
+            var cfg = JsonSerializer.Deserialize<SidecarHandshakeConfig>(message.Payload, SidecarJson.Options);
+            if (cfg is not null)
+            {
+                var evt = driver.ApplyHandshake(cfg);
+                var evtBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(evt, SidecarJson.Options));
+                await ws.SendAsync(evtBytes, WebSocketMessageType.Text, true, context.RequestAborted);
+            }
+            continue;
+        }
+
+        if (message.MessageType == WebSocketMessageType.Binary)
+        {
+            var reply = driver.HandleBinaryFrame(message.Payload);
             if (reply is not null)
             {
                 await ws.SendAsync(reply, WebSocketMessageType.Binary, true, context.RequestAborted);

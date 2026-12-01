@@ -110,34 +110,41 @@ describe('UPI 1024B layout & SeqLock', () => {
     expect(scaleMitsubishiRawToNormalized(4_000)).toBe(1)
   })
 
-  it('guarantees zero torn reads under concurrent multi-threaded SeqLock stress', async () => {
+  it('guarantees zero torn reads under concurrent multi-threaded UpiSeqLockBuffer.writeFrame stress', async () => {
     const sab = new SharedArrayBuffer(UPI_BYTE_LENGTH)
     const reader = new UpiSeqLockBuffer(sab)
+    const layoutUrl = new URL('./layout.ts', import.meta.url).href
 
-    // Worker writes paired coherent invariants across DO[0..1], AI[0], AO[63], HMI[287], and tick
-    // such that KM1/KM2 interlock bits (DO bit 0 and bit 1) are ALWAYS mutually exclusive,
-    // and AI[0] === -AO[63] === (tick & 0x3FFF).
+    // Worker imports and executes the REAL UpiSeqLockBuffer.writeFrame implementation
+    // writing paired coherent invariants across DO[0..1], AI[0], AO[63], HMI[287], and tick.
     const workerCode = `
       const { workerData } = require('node:worker_threads');
-      const sab = workerData.sab;
-      const bytes = new Uint8Array(sab);
-      const view = new DataView(sab);
-      const telemetry = new Int32Array(sab, 0x3c0, 16);
-      for (let i = 1; i <= 25000; i++) {
-        Atomics.add(telemetry, 0, 1);
-        const odd = (i & 1) === 1;
-        // KM1 (bit 0) and KM2 (bit 1) must NEVER both be 1 in any coherent snapshot
-        bytes[0x020] = odd ? 0b01 : 0b10;
-        const val = i & 0x3fff;
-        view.setInt16(0x080, val, true);
-        view.setInt16(0x100 + 63 * 2, -val, true);
-        view.setInt16(0x180 + 287 * 2, val, true);
-        Atomics.store(telemetry, 1, i);
-        Atomics.add(telemetry, 0, 1);
-      }
+      (async () => {
+        const { UpiSeqLockBuffer } = await import(workerData.layoutUrl);
+        const upi = new UpiSeqLockBuffer(workerData.sab);
+        for (let i = 1; i <= 25000; i++) {
+          const odd = (i & 1) === 1;
+          const val = i & 0x3fff;
+          upi.writeFrame((w) => {
+            w.setDoBit(0, odd);
+            w.setDoBit(1, !odd);
+            w.setAi(0, val);
+            w.setAo(63, -val);
+            w.setHmiRegister(287, val);
+            w.setTick(i);
+          });
+        }
+      })().catch((err) => {
+        console.error(err);
+        process.exit(1);
+      });
     `
 
-    const worker = new Worker(workerCode, { eval: true, workerData: { sab } })
+    const worker = new Worker(workerCode, {
+      eval: true,
+      execArgv: ['--experimental-strip-types', '--disable-warning=ExperimentalWarning'],
+      workerData: { sab, layoutUrl },
+    })
     let snapshotsChecked = 0
     let tornReads = 0
 
