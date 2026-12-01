@@ -1,4 +1,4 @@
-import type { ConstructionMode, MountedComponent, Vec3, WireInstance } from './index'
+import type { ConstructionMode, Vec3, WireInstance } from './index'
 
 /**
  * Pure headless electrical installation rules, DIN35 rail snap/collision engine,
@@ -67,6 +67,7 @@ export type ElectricalRuleViolationCode =
   | 'self_terminal_loop'
   | 'duplicate_wire_endpoints'
   | 'component_has_active_wires'
+  | 'component_not_found'
   | 'cutter_tool_required'
   | 'screwdriver_tool_required'
   | 'din_rail_collision'
@@ -153,7 +154,7 @@ export function validateAndPrepareWireAddition(
 
   const prepared: WireInstance = {
     ...wire,
-    screwTightened: req.constructionMode === 'fast' ? true : wire.screwTightened,
+    screwTightened: req.constructionMode === 'fast',
   }
   return { ok: true, value: prepared }
 }
@@ -212,18 +213,34 @@ export function tightenWiresAtTerminal(params: {
   return { ok: true, value: { wires: nextWires, tightenedCount } }
 }
 
-export function validateComponentRemoval(params: {
+export function validateMotorBridgeChange(params: {
+  readonly circuitEnergized: boolean
+}): ElectricalRuleResult {
+  if (params.circuitEnergized) {
+    return {
+      ok: false,
+      code: 'live_wiring_forbidden',
+      message: '主断路器 QF 合闸带电期间禁止拆改电机连片，请先断电。',
+    }
+  }
+  return { ok: true, value: undefined }
+}
+
+export function validateComponentRemoval<T extends { readonly id: string }>(params: {
   readonly componentId: string
-  readonly existingComponents: readonly MountedComponent[]
+  readonly existingComponents: readonly T[]
   readonly existingWires: readonly WireInstance[]
   readonly circuitEnergized: boolean
-}): ElectricalRuleResult<MountedComponent[]> {
+}): ElectricalRuleResult<T[]> {
   if (params.circuitEnergized) {
     return {
       ok: false,
       code: 'live_wiring_forbidden',
       message: '主断路器 QF 合闸带电期间禁止拆卸元器件，请先断电。',
     }
+  }
+  if (!params.existingComponents.some((c) => c.id === params.componentId)) {
+    return { ok: false, code: 'component_not_found', message: '未找到待拆卸的元器件。' }
   }
   const hasWire = params.existingWires.some(
     (w) => w.fromComponentId === params.componentId || w.toComponentId === params.componentId,

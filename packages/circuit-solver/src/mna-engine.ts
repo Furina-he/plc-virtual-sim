@@ -1,7 +1,10 @@
 import {
   isWireOvercurrent,
   terminalKey,
+  validateComponentRemoval,
+  validateMotorBridgeChange,
   type ConstructionMode,
+  type ElectricalRuleResult,
   type FaultDecorator,
   type MotorBridgeMode,
   type WireInstance,
@@ -104,6 +107,55 @@ function defaultContactsForDevice(spec: CircuitDeviceSpec): readonly ContactDefi
       ]
     default:
       return []
+  }
+}
+
+/** Terminal IDs shared by the electrical topology, pedia contract tests and asset anchors. */
+export function listDeviceTerminalIds(dev: CircuitDeviceSpec): string[] {
+  switch (dev.kind) {
+    case 'THREE_PHASE_SOURCE':
+      return ['L1', 'L2', 'L3', 'N', 'PE']
+    case 'DC_POWER_SUPPLY':
+      return ['L', 'N', 'DC_POS', 'DC_NEG']
+    case 'MCB_3P':
+      return ['L1', 'T1', 'L2', 'T2', 'L3', 'T3']
+    case 'FUSE':
+      return (dev.fusePoles ?? 1) === 3 ? ['L1', 'T1', 'L2', 'T2', 'L3', 'T3'] : ['1', '2']
+    case 'CONTACTOR':
+    case 'RELAY':
+    case 'TIMER_RELAY': {
+      const names = new Set<string>(['A1', 'A2'])
+      for (const c of defaultContactsForDevice(dev)) {
+        names.add(c.fromTerminal)
+        names.add(c.toTerminal)
+      }
+      return [...names]
+    }
+    case 'THERMAL_RELAY':
+      return ['1', '2', '3', '4', '5', '6', '95', '96', '97', '98']
+    case 'PUSH_BUTTON':
+    case 'SELECTOR_SWITCH':
+    case 'LIMIT_SWITCH': {
+      const names = new Set<string>()
+      for (const c of defaultContactsForDevice(dev)) {
+        names.add(c.fromTerminal)
+        names.add(c.toTerminal)
+      }
+      return [...names]
+    }
+    case 'INDICATOR_LAMP':
+      return ['X1', 'X2']
+    case 'TRANSFORMER':
+      return ['P1', 'P2', 'S1', 'S2']
+    case 'BRIDGE_RECTIFIER':
+      return ['AC1', 'AC2', 'DC_POS', 'DC_NEG']
+    case 'RESISTOR':
+    case 'TERMINAL_BLOCK':
+      return ['1', '2']
+    case 'MOTOR_3P':
+      return ['U1', 'V1', 'W1', 'U2', 'V2', 'W2']
+    case 'VFD':
+      return ['R', 'S', 'T', 'U', 'V', 'W', 'STF', 'STR', 'RH', 'RM', 'RL', 'SD', 'AI_10V']
   }
 }
 
@@ -241,9 +293,24 @@ export class CircuitSimulationEngine {
 
   // Virtual multimeter fuse state (F-304 live resistance safety interlock)
   private multimeterFuseBlown = false
+  private liveResistanceViolationCount = 0
 
-  // Cached latest step snapshot
+  // Edits invalidate measurement evidence; physics ticks do not change the circuit revision.
+  private circuitRevision = 0
   private lastSnapshot: CircuitStepSnapshot | null = null
+
+  private invalidateSnapshot(): void {
+    this.circuitRevision += 1
+    this.lastSnapshot = null
+  }
+
+  getCircuitRevision(): number {
+    return this.circuitRevision
+  }
+
+  getLiveResistanceViolationCount(): number {
+    return this.liveResistanceViolationCount
+  }
 
   constructor(init: CircuitEngineInit) {
     this.loadCircuit(init)
@@ -270,6 +337,7 @@ export class CircuitSimulationEngine {
     this.lamps.clear()
     this.wireTelemetry.clear()
     this.multimeterFuseBlown = false
+    this.liveResistanceViolationCount = 0
 
     for (const dev of this.devices) {
       this.deviceMap.set(dev.id, dev)
@@ -278,7 +346,7 @@ export class CircuitSimulationEngine {
     }
 
     this.rebuildTopology()
-    this.lastSnapshot = null
+    this.invalidateSnapshot()
   }
 
   private initDeviceState(dev: CircuitDeviceSpec): void {
@@ -377,55 +445,6 @@ export class CircuitSimulationEngine {
     }
   }
 
-  private collectDeviceTerminalNames(dev: CircuitDeviceSpec): string[] {
-    switch (dev.kind) {
-      case 'THREE_PHASE_SOURCE':
-        return ['L1', 'L2', 'L3', 'N', 'PE']
-      case 'DC_POWER_SUPPLY':
-        return ['L', 'N', 'DC_POS', 'DC_NEG']
-      case 'MCB_3P':
-        return ['L1', 'T1', 'L2', 'T2', 'L3', 'T3']
-      case 'FUSE':
-        return (dev.fusePoles ?? 1) === 3 ? ['L1', 'T1', 'L2', 'T2', 'L3', 'T3'] : ['1', '2']
-      case 'CONTACTOR':
-      case 'RELAY':
-      case 'TIMER_RELAY': {
-        const names = new Set<string>(['A1', 'A2'])
-        for (const c of this.deviceContacts.get(dev.id) ?? []) {
-          names.add(c.fromTerminal)
-          names.add(c.toTerminal)
-        }
-        return [...names]
-      }
-      case 'THERMAL_RELAY':
-        return ['1', '2', '3', '4', '5', '6', '95', '96', '97', '98']
-      case 'PUSH_BUTTON':
-      case 'SELECTOR_SWITCH':
-      case 'LIMIT_SWITCH': {
-        const names = new Set<string>()
-        for (const c of this.deviceContacts.get(dev.id) ?? []) {
-          names.add(c.fromTerminal)
-          names.add(c.toTerminal)
-        }
-        return [...names]
-      }
-      case 'INDICATOR_LAMP':
-        return ['X1', 'X2']
-      case 'TRANSFORMER':
-        return ['P1', 'P2', 'S1', 'S2']
-      case 'BRIDGE_RECTIFIER':
-        return ['AC1', 'AC2', 'DC_POS', 'DC_NEG']
-      case 'RESISTOR':
-        return ['1', '2']
-      case 'MOTOR_3P':
-        return ['U1', 'V1', 'W1', 'U2', 'V2', 'W2']
-      case 'VFD':
-        return ['R', 'S', 'T', 'U', 'V', 'W', 'STF', 'STR', 'RH', 'RM', 'RL', 'SD', 'AI_10V']
-      case 'TERMINAL_BLOCK':
-        return []
-    }
-  }
-
   /**
    * Builds compact terminal-to-node indexing sorted by ascending static degree so
    * high-degree bus nodes (L1/L2/L3) are eliminated last, avoiding matrix fill-in.
@@ -454,7 +473,7 @@ export class CircuitSimulationEngine {
     }
 
     for (const dev of this.devices) {
-      for (const t of this.collectDeviceTerminalNames(dev)) {
+      for (const t of listDeviceTerminalIds(dev)) {
         touch(terminalKey(dev.id, t))
       }
       for (const c of this.deviceContacts.get(dev.id) ?? []) {
@@ -529,7 +548,9 @@ export class CircuitSimulationEngine {
   /* ------------------------------------------------------------------------ */
 
   setConstructionMode(mode: ConstructionMode): void {
+    if (this.constructionMode === mode) return
     this.constructionMode = mode
+    this.invalidateSnapshot()
   }
 
   getConstructionMode(): ConstructionMode {
@@ -539,14 +560,45 @@ export class CircuitSimulationEngine {
   setWires(wires: readonly WireInstance[]): void {
     this.wires = wires.map((w) => ({ ...w }))
     this.rebuildTopology()
+    this.invalidateSnapshot()
   }
 
   getWires(): readonly WireInstance[] {
     return this.wires
   }
 
+  getDevices(): readonly CircuitDeviceSpec[] {
+    return this.devices
+  }
+
+  removeDevice(deviceId: string): ElectricalRuleResult<CircuitDeviceSpec[]> {
+    const result = validateComponentRemoval({
+      componentId: deviceId,
+      existingComponents: this.devices,
+      existingWires: this.wires,
+      circuitEnergized: this.isMainPowerEnergized(),
+    })
+    if (!result.ok) return result
+    this.devices = result.value
+    this.deviceMap.delete(deviceId)
+    this.deviceContacts.delete(deviceId)
+    this.breakers.delete(deviceId)
+    this.contactors.delete(deviceId)
+    this.timers.delete(deviceId)
+    this.thermals.delete(deviceId)
+    this.switchesPressed.delete(deviceId)
+    this.motors.delete(deviceId)
+    this.vfds.delete(deviceId)
+    this.rectifiers.delete(deviceId)
+    this.lamps.delete(deviceId)
+    this.rebuildTopology()
+    this.invalidateSnapshot()
+    return result
+  }
+
   setFaults(faults: readonly FaultDecorator[]): void {
     this.faults = faults.map((f) => ({ ...f }))
+    this.invalidateSnapshot()
   }
 
   getFaults(): readonly FaultDecorator[] {
@@ -563,26 +615,39 @@ export class CircuitSimulationEngine {
   setBreakerClosed(breakerId: string, closed: boolean): void {
     const b = this.breakers.get(breakerId)
     if (!b) return
+    const changed = b.closed !== closed || (closed && b.tripped)
     b.closed = closed
     if (closed) {
       b.tripped = false
     }
+    if (changed) this.invalidateSnapshot()
   }
 
   setSwitchPressed(switchId: string, pressed: boolean): void {
-    if (this.switchesPressed.has(switchId)) {
+    if (this.switchesPressed.has(switchId) && this.switchesPressed.get(switchId) !== pressed) {
       this.switchesPressed.set(switchId, pressed)
+      this.invalidateSnapshot()
     }
   }
 
-  setMotorBridge(motorId: string, bridge: MotorBridgeMode): void {
+  setMotorBridge(motorId: string, bridge: MotorBridgeMode): ElectricalRuleResult<MotorBridgeMode> {
+    const guard = validateMotorBridgeChange({ circuitEnergized: this.isMainPowerEnergized() })
+    if (!guard.ok) return guard
     const m = this.motors.get(motorId)
-    if (m) m.bridge = bridge
+    if (!m) return { ok: false, code: 'component_not_found', message: '未找到待拆改连片的电动机。' }
+    if (m.bridge !== bridge) {
+      m.bridge = bridge
+      this.invalidateSnapshot()
+    }
+    return { ok: true, value: bridge }
   }
 
   setMotorLoadTorque(motorId: string, torqueNm: number): void {
     const m = this.motors.get(motorId)
-    if (m) m.loadTorqueNm = Math.max(0, torqueNm)
+    if (m) {
+      m.loadTorqueNm = Math.max(0, torqueNm)
+      this.invalidateSnapshot()
+    }
   }
 
   setTimerConfig(
@@ -595,6 +660,7 @@ export class CircuitSimulationEngine {
     if (patch.delaySeconds !== undefined) {
       t.delaySeconds = Math.max(0.1, Math.min(600, patch.delaySeconds))
     }
+    this.invalidateSnapshot()
   }
 
   setThermalRelayConfig(
@@ -608,6 +674,7 @@ export class CircuitSimulationEngine {
     }
     if (patch.resetMode !== undefined) fr.resetMode = patch.resetMode
     if (patch.timeConstantS !== undefined) fr.timeConstantS = Math.max(0.2, patch.timeConstantS)
+    this.invalidateSnapshot()
   }
 
   triggerThermalRelayTest(relayId: string): void {
@@ -615,6 +682,7 @@ export class CircuitSimulationEngine {
     if (fr) {
       fr.tripped = true
       fr.heatRatio = Math.max(fr.heatRatio, 1.0)
+      this.invalidateSnapshot()
     }
   }
 
@@ -623,6 +691,7 @@ export class CircuitSimulationEngine {
     if (fr) {
       fr.tripped = false
       fr.heatRatio = 0
+      this.invalidateSnapshot()
     }
   }
 
@@ -637,6 +706,7 @@ export class CircuitSimulationEngine {
     if (patch.P7 !== undefined) vfd.params.P7 = Math.max(0.1, Math.min(60, patch.P7))
     if (patch.P8 !== undefined) vfd.params.P8 = Math.max(0.1, Math.min(60, patch.P8))
     if (patch.P79 !== undefined) vfd.params.P79 = patch.P79
+    this.invalidateSnapshot()
   }
 
   setVfdExternalInputs(
@@ -650,6 +720,7 @@ export class CircuitSimulationEngine {
     if (inputs.rh !== undefined) vfd.extRh = inputs.rh
     if (inputs.rm !== undefined) vfd.extRm = inputs.rm
     if (inputs.rl !== undefined) vfd.extRl = inputs.rl
+    this.invalidateSnapshot()
   }
 
   setVfdPuCommand(
@@ -661,6 +732,7 @@ export class CircuitSimulationEngine {
     if (cmd.run !== undefined) vfd.puRun = cmd.run
     if (cmd.reverse !== undefined) vfd.puReverse = cmd.reverse
     if (cmd.freqHz !== undefined) vfd.puFreqHz = Math.max(0, Math.min(120, cmd.freqHz))
+    this.invalidateSnapshot()
   }
 
   resetMultimeterFuse(): void {
@@ -807,6 +879,7 @@ export class CircuitSimulationEngine {
     let hasActiveDcSource = false
 
     const stampResistorBoth = (n1: number, n2: number, g: number): void => {
+      if (g === 0) return
       this.acSolver.stampAdmittance(n1, n2, g, 0)
       if (stampDc) this.dcSolver.stampConductance(n1, n2, g)
     }
@@ -852,15 +925,10 @@ export class CircuitSimulationEngine {
           const nNode = this.getNode(dev.id, 'N')
           // Input AC impedance
           this.acSolver.stampAdmittance(lNode, nNode, 1 / 2000, 0)
-          if (stampDc) {
-            const vOut = dev.ratedVoltageV ?? 24
-            if (includeIndependentSources) {
-              this.dcSolver.stampNortonSource(pos, neg, vOut, DC_SOURCE_CONDUCTANCE_S)
-              hasActiveDcSource = true
-            } else {
-              this.dcSolver.stampConductance(pos, neg, DC_SOURCE_CONDUCTANCE_S)
-            }
+          if (stampDc && !includeIndependentSources) {
+            this.dcSolver.stampConductance(pos, neg, DC_SOURCE_CONDUCTANCE_S)
           }
+          // Powered DC injection is stamped after this tick's AC solve, not from a stale input state.
           break
         }
 
@@ -1125,8 +1193,15 @@ export class CircuitSimulationEngine {
           break
         }
 
-        case 'TERMINAL_BLOCK':
+        case 'TERMINAL_BLOCK': {
+          const openFault = Boolean(this.findFault(dev.id, 'OPEN_CIRCUIT'))
+          stampResistorBoth(
+            this.getNode(dev.id, '1'),
+            this.getNode(dev.id, '2'),
+            openFault ? CONTACT_OPEN_CONDUCTANCE_S : WIRE_CLOSED_CONDUCTANCE_S,
+          )
           break
+        }
       }
     }
 
@@ -1159,8 +1234,26 @@ export class CircuitSimulationEngine {
     let solvedDc = false
 
     for (let iter = 0; iter < maxIters; iter++) {
-      const { hasActiveDcSource } = this.stampPassiveNetwork(true, hasDcDevices)
+      let { hasActiveDcSource } = this.stampPassiveNetwork(true, hasDcDevices)
       acSol = this.acSolver.solve()
+      // A PSU is a converter, not an unconditional battery: qualify L/N from the current AC solution.
+      for (const dev of this.devices) {
+        if (dev.kind !== 'DC_POWER_SUPPLY') continue
+        const l = this.getNode(dev.id, 'L')
+        const n = this.getNode(dev.id, 'N')
+        const inputVac = Math.hypot(
+          (l >= 0 ? acSol.re[l]! : 0) - (n >= 0 ? acSol.re[n]! : 0),
+          (l >= 0 ? acSol.im[l]! : 0) - (n >= 0 ? acSol.im[n]! : 0),
+        )
+        if (inputVac < 85) continue
+        this.dcSolver.stampNortonSource(
+          this.getNode(dev.id, 'DC_POS'),
+          this.getNode(dev.id, 'DC_NEG'),
+          dev.ratedVoltageV ?? 24,
+          DC_SOURCE_CONDUCTANCE_S,
+        )
+        hasActiveDcSource = true
+      }
       if (hasDcDevices && hasActiveDcSource) {
         dcSol = this.dcSolver.solve()
         solvedDc = true
@@ -1626,7 +1719,7 @@ export class CircuitSimulationEngine {
       lamp.lit = vEff >= 0.6 * uRated
     }
 
-    // 9. Update Wire Telemetry (current, ampacity overheat, strict-mode loose terminal alert)
+    // 9. Update Wire Telemetry (current, ampacity overheat, electrically active high-resistance drop)
     this.wireTelemetry.clear()
     for (const w of this.wires) {
       const n1 = this.getNode(w.fromComponentId, w.fromTerminalId)
@@ -1643,13 +1736,15 @@ export class CircuitSimulationEngine {
         overcurrent,
         looseUnfastened,
       })
-      if (looseUnfastened && dVEff > 15) {
+      if (conductanceS > 0 && conductanceS < WIRE_CLOSED_CONDUCTANCE_S && dVEff > 15) {
         events.push({
           tick: this.tick,
           severity: 'warn',
-          code: 'loose_terminal_unfastened',
+          code: looseUnfastened ? 'loose_terminal_unfastened' : 'loose_terminal_voltage_drop',
           targetId: w.id,
-          message: `导线 ${w.id} 端螺钉未紧固导致高阻虚接压降 (${dVEff.toFixed(1)}V)，请使用绝缘螺丝刀紧固。`,
+          message: looseUnfastened
+            ? `导线 ${w.id} 端螺钉未紧固导致高阻虚接压降 (${dVEff.toFixed(1)}V)，请使用绝缘螺丝刀紧固。`
+            : `导线 ${w.id} 发生异常压降 (${dVEff.toFixed(1)}V)，请使用万用表分段检测回路。`,
         })
       }
       if (overcurrent) {
@@ -1915,6 +2010,7 @@ export class CircuitSimulationEngine {
     const vEff = Math.hypot(vAcDiff, vDcDiff)
     if (vEff > LIVE_RESISTANCE_TRIP_VOLTS) {
       this.multimeterFuseBlown = true
+      this.liveResistanceViolationCount += 1
       return {
         mode,
         numericValue: null,

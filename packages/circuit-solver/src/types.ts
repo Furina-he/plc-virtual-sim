@@ -11,12 +11,12 @@ import type { Complex } from './linear-solver'
  * Numerical stability axioms from ADR-000 R-04 / ADR-003:
  * - G_min = 1e-12 S leakage conductance to ground prevents singular matrices on floating nodes.
  * - Norton source internal impedance prevents singular ideal voltage loops.
- * - Closed contact conductance = 1e3 S, open contact conductance = 1e-9 S.
+ * - Closed contact conductance = 1e3 S; open branches are 0 S (isolation, not cross-gap leakage).
  */
 export const G_MIN_LEAKAGE_S = 1e-12
 export const DEFAULT_SOURCE_IMPEDANCE_OHM: Complex = { re: 0.02, im: 0.01 }
 export const CONTACT_CLOSED_CONDUCTANCE_S = 1e3
-export const CONTACT_OPEN_CONDUCTANCE_S = 1e-9
+export const CONTACT_OPEN_CONDUCTANCE_S = 0
 export const WIRE_CLOSED_CONDUCTANCE_S = 200 // 5 mOhm nominal copper jumper
 export const LOOSE_TERMINAL_DEFAULT_OHM = 1500
 export const MAX_NONLINEAR_ITERATIONS = 8
@@ -219,10 +219,11 @@ export interface TroubleshootingDiagnosisItem {
   readonly kind: FaultDecoratorKind
 }
 
+/** Trusted grading input assembled by SimKernel; never accept these evidence fields from the UI. */
 export interface TroubleshootingSubmission {
   readonly diagnoses: readonly TroubleshootingDiagnosisItem[]
   readonly circuitVerifiedHealthy: boolean
-  readonly misreplacedHealthyCount: number
+  readonly misreplacedHealthyCount: number // Audited replacements not already covered by a wrong diagnosis
   readonly liveSafetyViolationCount: number
 }
 

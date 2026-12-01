@@ -18,3 +18,4 @@
 | [ADR-001](./001-tech-stack-and-oss-reuse.md) | 商业竞品对标、Web 3D + Electron 技术栈选型与开源底座复用红线 | `Accepted` | 2026-11-30 |
 | [ADR-002](./002-plc-bridge-and-dual-track-teaching.md) | 双进程 `.NET Sidecar` 虚实 PLC 桥接与院校教学「外联+内置」双轨策略 | `Accepted` | 2026-11-30 |
 | [ADR-003](./003-phasor-dc-mna-circuit-solver.md) | 采用工频复数相量 + DC 叠加 MNA 混合电路求解器替代硬编码回路脚本 | `Accepted` | 2026-11-30 |
+| [ADR-004](./004-circuit-pedia-and-runtime-fault-contracts.md) | 统一开路数值语义、百科端子与首批计数，并隔离运行异常标志与题包答案 | `Accepted` | 2026-12-01 |

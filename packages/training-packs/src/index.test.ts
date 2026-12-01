@@ -43,9 +43,19 @@ describe('training-packs authoritative curriculum catalog', () => {
     ])
   })
 
-  it('declares 4 device pedia families with >= 36 complete structured entries (feature-device-pedia AC-1)', () => {
-    expect(DEVICE_PEDIA_FAMILIES).toHaveLength(4)
-    expect(DEVICE_PEDIA_CATALOG.length).toBeGreaterThanOrEqual(36)
+  it('declares exactly 38 complete entries across the 12/10/8/8 device pedia families (feature-device-pedia AC-1)', () => {
+    expect(DEVICE_PEDIA_CATALOG).toHaveLength(38)
+    expect(DEVICE_PEDIA_FAMILIES.map((f) => ({ id: f.id, count: f.count }))).toEqual([
+      { id: 'low-voltage', count: 12 },
+      { id: 'sensors', count: 10 },
+      { id: 'instruments', count: 8 },
+      { id: 'actuators', count: 8 },
+    ])
+    for (const family of DEVICE_PEDIA_FAMILIES) {
+      expect(DEVICE_PEDIA_CATALOG.filter((entry) => entry.family === family.id)).toHaveLength(
+        family.count,
+      )
+    }
     const totalFromFamilies = DEVICE_PEDIA_FAMILIES.reduce((acc, f) => acc + f.count, 0)
     expect(totalFromFamilies).toBe(DEVICE_PEDIA_CATALOG.length)
 
@@ -65,8 +75,12 @@ describe('training-packs authoritative curriculum catalog', () => {
       }
 
       expect(entry.terminals.length).toBeGreaterThanOrEqual(1)
+      const seenTerminalIds = new Set<string>()
       for (const term of entry.terminals) {
+        expect(seenTerminalIds.has(term.terminalId)).toBe(false)
+        seenTerminalIds.add(term.terminalId)
         expect(VALID_TERM_RE.test(term.anchorName)).toBe(true)
+        expect(term.anchorName).toBe(`TERM__${term.terminalId}`)
         expect(term.ratedCurrentAmps).toBeGreaterThan(0)
       }
 

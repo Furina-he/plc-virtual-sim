@@ -14,50 +14,33 @@ const SAFETY_VIOLATION_PENALTY_POINTS = 20
 
 /**
  * Grades a student's troubleshooting ticket per F-305:
- * Score = round(hitRate * 100) - misreplacedHealthyCount * 10 - liveSafetyViolationCount * 20
- * clamped to [0, 100]. Requires repaired circuit verification for full credit.
+ * Wrong/duplicate diagnoses cost 10 points each, in addition to audited extra replacements
+ * and live safety violations. Verification and audit counts come from SimKernel, not the UI.
  */
 export function gradeTroubleshootingTicket(
   actualFaults: readonly FaultDecorator[],
   submission: TroubleshootingSubmission,
 ): TroubleshootingScoreReport {
   const totalFaults = actualFaults.length
-  if (totalFaults === 0) {
-    const misreplacedPenalty =
-      Math.max(0, submission.misreplacedHealthyCount) * MISREPLACED_PENALTY_POINTS
-    const safetyViolationPenalty =
-      Math.max(0, submission.liveSafetyViolationCount) * SAFETY_VIOLATION_PENALTY_POINTS
-    const score = Math.max(0, 100 - misreplacedPenalty - safetyViolationPenalty)
-    return {
-      score,
-      hitCount: 0,
-      totalFaults: 0,
-      hitRate: 1,
-      misreplacedPenalty,
-      safetyViolationPenalty,
-      passed: score >= 60 && submission.circuitVerifiedHealthy,
-    }
-  }
-
   const matchedIds = new Set<string>()
+  let wrongDiagnosisCount = 0
   for (const diag of submission.diagnoses) {
-    for (const actual of actualFaults) {
-      if (
-        !matchedIds.has(actual.id) &&
-        actual.targetId === diag.targetId &&
-        actual.kind === diag.kind
-      ) {
-        matchedIds.add(actual.id)
-        break
-      }
+    const actual = actualFaults.find(
+      (fault) => !matchedIds.has(fault.id) && fault.targetId === diag.targetId && fault.kind === diag.kind,
+    )
+    if (actual) {
+      matchedIds.add(actual.id)
+    } else {
+      // Blanket selection and repeated guesses must not retain a perfect score.
+      wrongDiagnosisCount += 1
     }
   }
 
   const hitCount = matchedIds.size
-  const hitRate = hitCount / totalFaults
+  const hitRate = totalFaults === 0 ? 1 : hitCount / totalFaults
   const basePoints = Math.round(hitRate * (submission.circuitVerifiedHealthy ? 100 : 80))
   const misreplacedPenalty =
-    Math.max(0, submission.misreplacedHealthyCount) * MISREPLACED_PENALTY_POINTS
+    (wrongDiagnosisCount + Math.max(0, submission.misreplacedHealthyCount)) * MISREPLACED_PENALTY_POINTS
   const safetyViolationPenalty =
     Math.max(0, submission.liveSafetyViolationCount) * SAFETY_VIOLATION_PENALTY_POINTS
   const score = Math.max(0, Math.min(100, basePoints - misreplacedPenalty - safetyViolationPenalty))

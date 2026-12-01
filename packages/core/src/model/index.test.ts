@@ -17,6 +17,7 @@ import {
   tryPlaceOnDin35Rail,
   validateAndPrepareWireAddition,
   validateComponentRemoval,
+  validateMotorBridgeChange,
   validateWireRemoval,
 } from './electrical-rules'
 
@@ -206,6 +207,14 @@ describe('electrical installation rules, DIN35 snap/collision, and wire duct A* 
     expect(strictAdd1.ok).toBe(true)
     if (!strictAdd1.ok) return
     expect(strictAdd1.value.screwTightened).toBe(false)
+    const fastAdd = validateAndPrepareWireAddition({
+      wire: w1,
+      existingWires: [],
+      circuitEnergized: false,
+      constructionMode: 'fast',
+    })
+    expect(fastAdd.ok).toBe(true)
+    if (fastAdd.ok) expect(fastAdd.value.screwTightened).toBe(true)
 
     const strictAdd2 = validateAndPrepareWireAddition({
       wire: w2,
@@ -274,6 +283,30 @@ describe('electrical installation rules, DIN35 snap/collision, and wire duct A* 
     expect(getWireAmpacityAmps(0.5)).toBe(4)
     expect(isWireOvercurrent(0.5, 6.2)).toBe(true)
     expect(isWireOvercurrent(1.5, 6.2)).toBe(false)
+  })
+
+  it('guards motor bridge edits and component removal independently of the renderer', () => {
+    const liveBridge = validateMotorBridgeChange({ circuitEnergized: true })
+    expect(liveBridge.ok).toBe(false)
+    if (!liveBridge.ok) expect(liveBridge.code).toBe('live_wiring_forbidden')
+    expect(validateMotorBridgeChange({ circuitEnergized: false }).ok).toBe(true)
+
+    const component = { id: 'xt', catalogId: 'terminal-block-xt' }
+    const liveRemoval = validateComponentRemoval({
+      componentId: component.id,
+      existingComponents: [component],
+      existingWires: [],
+      circuitEnergized: true,
+    })
+    expect(liveRemoval.ok).toBe(false)
+    if (!liveRemoval.ok) expect(liveRemoval.code).toBe('live_wiring_forbidden')
+    const safeRemoval = validateComponentRemoval({
+      componentId: component.id,
+      existingComponents: [component],
+      existingWires: [],
+      circuitEnergized: false,
+    })
+    expect(safeRemoval).toEqual({ ok: true, value: [] })
   })
 
   it('snaps components to DIN35 5mm grid, prevents overlap, and routes wires along PVC ducts', () => {

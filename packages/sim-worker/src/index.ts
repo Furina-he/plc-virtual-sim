@@ -1,4 +1,5 @@
 import {
+  terminalKey,
   tightenWiresAtTerminal,
   UPI_AI_COUNT,
   UPI_AO_COUNT,
@@ -13,6 +14,7 @@ import {
   type ConstructionMode,
   type ElectricalRuleResult,
   type FaultDecorator,
+  type MotorBridgeMode,
   type PlcConnectionState,
   type PlcDriverKind,
   type WireInstance,
@@ -21,11 +23,15 @@ import {
 import {
   buildStandardElectricalLabNetlist,
   CircuitSimulationEngine,
+  gradeTroubleshootingTicket,
+  type CircuitDeviceSpec,
   type CircuitEngineInit,
   type CircuitStepSnapshot,
   type MultimeterMode,
   type MultimeterReading,
   type StandardElectricalLabId,
+  type TroubleshootingDiagnosisItem,
+  type TroubleshootingScoreReport,
 } from '@plc-sim/circuit-solver'
 
 export const SIM_FIXED_HZ = 100
@@ -57,6 +63,22 @@ export interface SimWatchdogState {
   readonly speedMultiplier: SimSpeedMultiplier
 }
 
+function wireConnection(wire: WireInstance): string {
+  return JSON.stringify([
+    terminalKey(wire.fromComponentId, wire.fromTerminalId),
+    terminalKey(wire.toComponentId, wire.toTerminalId),
+  ].sort())
+}
+
+function hasLiveElectricalAnomaly(snapshot: CircuitStepSnapshot): boolean {
+  return snapshot.shortCircuitDetected ||
+    [...snapshot.breakers.values()].some((b) => b.tripped) ||
+    [...snapshot.thermalRelays.values()].some((fr) => fr.tripped) ||
+    [...snapshot.motors.values()].some((motor) => motor.phaseLossDetected) ||
+    [...snapshot.wires.values()].some((wire) => wire.overcurrent) ||
+    snapshot.events.some((event) => event.severity === 'warn' || event.severity === 'error')
+}
+
 /**
  * Headless 100Hz simulation kernel coordinator (`SimWorker`).
  * Owns the UPI writer side, runs the dual-channel AC/DC MNA circuit engine,
@@ -73,6 +95,12 @@ export class SimKernel {
 
   private circuitEngine: CircuitSimulationEngine | null = null
   private lastCircuitSnapshot: CircuitStepSnapshot | null = null
+  private assessmentFaults: FaultDecorator[] = []
+  private assessmentDevices: CircuitDeviceSpec[] = []
+  private assessmentConnections: string[] = []
+  private liveWiringViolationCount = 0
+  private removedHealthyComponentIds: string[] = []
+  private measuredCircuitRevision: number | null = null
 
   constructor(buffer?: SharedArrayBuffer) {
     this.upi = new UpiSeqLockBuffer(buffer)
@@ -112,6 +140,12 @@ export class SimKernel {
   loadElectricalCircuit(init: CircuitEngineInit): CircuitSimulationEngine {
     this.circuitEngine = new CircuitSimulationEngine(init)
     this.lastCircuitSnapshot = null
+    this.assessmentFaults = (init.faults ?? []).map((fault) => ({ ...fault }))
+    this.assessmentDevices = init.devices.map((device) => ({ ...device }))
+    this.assessmentConnections = init.wires.map(wireConnection).sort()
+    this.liveWiringViolationCount = 0
+    this.removedHealthyComponentIds = []
+    this.measuredCircuitRevision = null
     return this.circuitEngine
   }
 
@@ -160,7 +194,7 @@ export class SimKernel {
     if (res.ok) {
       this.circuitEngine.setWires([...this.circuitEngine.getWires(), res.value])
     }
-    return res
+    return this.auditElectricalRule(res)
   }
 
   removeWire(
@@ -180,7 +214,34 @@ export class SimKernel {
     if (res.ok) {
       this.circuitEngine.setWires(res.value)
     }
-    return res
+    return this.auditElectricalRule(res)
+  }
+
+  setMotorBridge(motorId: string, bridge: MotorBridgeMode): ElectricalRuleResult<MotorBridgeMode> {
+    if (!this.circuitEngine) {
+      return { ok: false, code: 'component_not_found', message: '尚未加载电路。' }
+    }
+    return this.auditElectricalRule(this.circuitEngine.setMotorBridge(motorId, bridge))
+  }
+
+  removeComponent(componentId: string): ElectricalRuleResult<CircuitDeviceSpec[]> {
+    if (!this.circuitEngine) {
+      return { ok: false, code: 'component_not_found', message: '尚未加载电路。' }
+    }
+    const result = this.circuitEngine.removeDevice(componentId)
+    if (result.ok && !this.assessmentFaults.some(
+      (fault) => fault.targetId === componentId || fault.targetId.startsWith(`${componentId}:`),
+    )) {
+      this.removedHealthyComponentIds.push(componentId)
+    }
+    return this.auditElectricalRule(result)
+  }
+
+  private auditElectricalRule<T>(result: ElectricalRuleResult<T>): ElectricalRuleResult<T> {
+    if (!result.ok && result.code === 'live_wiring_forbidden') {
+      this.liveWiringViolationCount += 1
+    }
+    return result
   }
 
   tightenTerminal(
@@ -219,7 +280,49 @@ export class SimKernel {
         errorCode: 'probe_disconnected',
       }
     }
-    return this.circuitEngine.measureMultimeter(mode, redProbeTerminalKey, blackProbeTerminalKey)
+    const reading = this.circuitEngine.measureMultimeter(mode, redProbeTerminalKey, blackProbeTerminalKey)
+    if ((mode === 'VAC' || mode === 'VDC') && reading.numericValue !== null &&
+      !reading.errorCode && this.circuitEngine.getLastSnapshot()) {
+      this.measuredCircuitRevision = this.circuitEngine.getCircuitRevision()
+    }
+    return reading
+  }
+
+  /** Answers and evidence stay in the kernel; students submit only diagnoses. */
+  submitTroubleshootingTicket(diagnoses: readonly TroubleshootingDiagnosisItem[]): TroubleshootingScoreReport {
+    const extraHealthyReplacements = this.removedHealthyComponentIds.filter((id) =>
+      !diagnoses.some((diagnosis) =>
+        (diagnosis.targetId === id || diagnosis.targetId.startsWith(`${id}:`)) &&
+        !this.assessmentFaults.some((fault) => fault.targetId === diagnosis.targetId && fault.kind === diagnosis.kind),
+      ),
+    ).length
+    return gradeTroubleshootingTicket(this.assessmentFaults, {
+      diagnoses,
+      circuitVerifiedHealthy: this.isCircuitVerifiedHealthy(),
+      misreplacedHealthyCount: extraHealthyReplacements,
+      liveSafetyViolationCount: this.liveWiringViolationCount +
+        (this.circuitEngine?.getLiveResistanceViolationCount() ?? 0),
+    })
+  }
+
+  private isCircuitVerifiedHealthy(): boolean {
+    const engine = this.circuitEngine
+    const snapshot = engine?.getLastSnapshot()
+    if (!engine || !snapshot || engine.getFaults().length > 0 ||
+      this.measuredCircuitRevision !== engine.getCircuitRevision() ||
+      snapshot.energizedNodeIds.length === 0 || hasLiveElectricalAnomaly(snapshot) ||
+      [...snapshot.wires.values()].some((wire) => wire.looseUnfastened) ||
+      [...snapshot.breakers.values()].some((breaker) => !breaker.closed)) return false
+
+    const devices = engine.getDevices()
+    if (devices.length !== this.assessmentDevices.length || !this.assessmentDevices.every((expected) =>
+      devices.some((device) => device.id === expected.id && device.kind === expected.kind) &&
+      (expected.kind !== 'MOTOR_3P' || snapshot.motors.get(expected.id)?.bridge === (expected.motorBridge ?? 'Y')),
+    )) return false
+
+    const connections = engine.getWires().map(wireConnection).sort()
+    return connections.length === this.assessmentConnections.length &&
+      connections.every((connection, i) => connection === this.assessmentConnections[i])
   }
 
   measureClampCurrent(wireId: string): number {
@@ -259,14 +362,13 @@ export class SimKernel {
       w.setTick(this.tick)
       w.setSidecarRttUs(rttUs)
       w.setSimSpeedPermille(this.getEffectiveSpeed() * 1000)
-      w.setStatusFlags(isExternalPlcDriver(this.driver) ? UPI_STATUS_EXTERNAL_PLC_LOCKED_1X : 0)
+      w.setStatusFlags(this.statusFlags())
     })
   }
 
   stepOnce(solverTimeUs?: number): number {
     this.tick += 1
     let effectiveSolverUs = solverTimeUs ?? 0
-    let liveFaultActive = false
 
     if (this.circuitEngine) {
       const snap = this.circuitEngine.step(SIM_FIXED_DT_S)
@@ -274,17 +376,10 @@ export class SimKernel {
       if (solverTimeUs === undefined) {
         effectiveSolverUs = snap.solverTimeUs
       }
-      liveFaultActive =
-        snap.shortCircuitDetected ||
-        this.circuitEngine.getFaults().length > 0 ||
-        snap.events.some((e) => e.severity === 'error' || e.severity === 'warn')
     }
 
     const speedPermille = this.getEffectiveSpeed() * 1000
-    let flags = 0
-    if (isExternalPlcDriver(this.driver)) flags |= UPI_STATUS_EXTERNAL_PLC_LOCKED_1X
-    if (this.connectionState === 'DisconnectedFrozen') flags |= UPI_STATUS_DISCONNECTED_FROZEN
-    if (liveFaultActive) flags |= UPI_STATUS_LIVE_FAULT_ACTIVE
+    const flags = this.statusFlags()
 
     this.upi.writeFrame((w) => {
       w.setTick(this.tick)
@@ -295,12 +390,20 @@ export class SimKernel {
     return this.tick
   }
 
+  private statusFlags(): number {
+    let flags = 0
+    if (isExternalPlcDriver(this.driver)) flags |= UPI_STATUS_EXTERNAL_PLC_LOCKED_1X
+    if (this.connectionState === 'DisconnectedFrozen') flags |= UPI_STATUS_DISCONNECTED_FROZEN
+    if (this.lastCircuitSnapshot && hasLiveElectricalAnomaly(this.lastCircuitSnapshot)) {
+      flags |= UPI_STATUS_LIVE_FAULT_ACTIVE
+    }
+    return flags
+  }
+
   private freezeOutputs(): void {
     const zeroDo = new Uint8Array(UPI_DO_BYTES)
     const zeroAo = new Int16Array(UPI_AO_COUNT)
-    const flags =
-      UPI_STATUS_DISCONNECTED_FROZEN |
-      (isExternalPlcDriver(this.driver) ? UPI_STATUS_EXTERNAL_PLC_LOCKED_1X : 0)
+    const flags = this.statusFlags()
     this.upi.writeFrame((w) => {
       w.writeDoBytes(zeroDo)
       w.writeAoValues(zeroAo)

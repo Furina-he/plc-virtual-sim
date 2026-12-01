@@ -67,7 +67,7 @@ function p(
 }
 
 /**
- * Authoritative 3D Device Pedia catalog covering all 4 families (38 industrial devices >= 36 baseline).
+ * Authoritative 3D Device Pedia catalog covering all 4 families (38 industrial devices).
  * Aligned with docs/specs/feature-device-pedia.md F-101 / AC-1 / AC-2.
  */
 export const DEVICE_PEDIA_CATALOG: readonly DevicePediaEntry[] = [
@@ -127,7 +127,16 @@ export const DEVICE_PEDIA_CATALOG: readonly DevicePediaEntry[] = [
     ],
     applicationScope:
       '串联于控制回路及主回路分支前端，为接触器线圈、变压器及线路提供低成本短路后备保护。',
-    terminals: [t('1', '进线端 1', 20), t('2', '出线端 2', 20)],
+    terminals: [
+      t('1', '1P 进线端 1', 20),
+      t('2', '1P 出线端 2', 20),
+      t('L1', '3P L1 进线相', 20),
+      t('T1', '3P T1 出线相', 20),
+      t('L2', '3P L2 进线相', 20),
+      t('T2', '3P T2 出线相', 20),
+      t('L3', '3P L3 进线相', 20),
+      t('T3', '3P T3 出线相', 20),
+    ],
     supportsExplosion: true,
     explosionParts: [
       p(0, 'HOLDER_BASE', '导轨绝缘底座与夹簧', [0, 0, -0.03]),
@@ -152,7 +161,7 @@ export const DEVICE_PEDIA_CATALOG: readonly DevicePediaEntry[] = [
       { label: '线圈额定电压 Us', value: 'AC 220V 50Hz' },
       { label: '吸合 / 释放阈值', value: '85% Us 吸合 / 35% Us 释放' },
       { label: '机械动作时间', value: '15 ~ 20 ms' },
-      { label: '辅助触点配置', value: '1NO (13-14) + 1NC (21-22)' },
+      { label: '辅助触点配置', value: '2NO (13-14,43-44) + 2NC (21-22,31-32)' },
     ],
     applicationScope:
       '广泛用于三相异步电动机频繁启停、自锁保持、正反转主回路换相、Y-△切换与能耗制动控制。',
@@ -167,6 +176,10 @@ export const DEVICE_PEDIA_CATALOG: readonly DevicePediaEntry[] = [
       t('14', '辅助常开 14', 10),
       t('21', '辅助常闭 21', 10),
       t('22', '辅助常闭 22', 10),
+      t('31', '辅助常闭 31', 10),
+      t('32', '辅助常闭 32', 10),
+      t('43', '辅助常开 43', 10),
+      t('44', '辅助常开 44', 10),
       t('A1', '电磁线圈 A1', 2),
       t('A2', '电磁线圈 A2', 2),
     ],
@@ -187,13 +200,13 @@ export const DEVICE_PEDIA_CATALOG: readonly DevicePediaEntry[] = [
     family: 'low-voltage',
     name: '中间继电器及插座',
     gbSymbol: 'KA',
-    typicalModel: 'MY4N-J AC220V / DC24V',
+    typicalModel: '通用 2NO+2NC AC220V / DC24V',
     structureDesc:
-      '采用透明防尘罩、微型电磁线圈、四组双掷（4PDT）镀银触点簧片与 14 脚导轨螺钉插座，内置 LED 吸合状态指示灯。',
+      '采用防尘罩、微型电磁线圈、两组常开与两组常闭镀银触点簧片及导轨螺钉接线座，内置吸合状态指示灯。',
     specsTable: [
       { label: '线圈规格', value: 'DC 24V / AC 220V' },
       { label: '触点容量', value: '5A 250VAC / 30VDC' },
-      { label: '触点形式', value: '4 组常开 / 常闭转换触点' },
+      { label: '触点形式', value: '2NO (13-14,43-44) + 2NC (21-22,31-32)' },
       { label: '电气寿命', value: '≥ 2 × 10⁵ 次' },
     ],
     applicationScope:
@@ -205,12 +218,16 @@ export const DEVICE_PEDIA_CATALOG: readonly DevicePediaEntry[] = [
       t('14', '常开触点 14', 5),
       t('21', '常闭触点 21', 5),
       t('22', '常闭触点 22', 5),
+      t('31', '常闭触点 31', 5),
+      t('32', '常闭触点 32', 5),
+      t('43', '常开触点 43', 5),
+      t('44', '常开触点 44', 5),
     ],
     supportsExplosion: true,
     explosionParts: [
-      p(0, 'SOCKET_BASE', '14 脚导轨螺钉插座', [0, 0, -0.04]),
+      p(0, 'SOCKET_BASE', '导轨螺钉接线座', [0, 0, -0.04]),
       p(1, 'COIL_CORE', '微型磁路与线圈组件', [0, 0, 0]),
-      p(2, 'LEAF_CONTACTS', '四组双掷动静簧片', [0, 0.015, 0.03]),
+      p(2, 'LEAF_CONTACTS', '两常开与两常闭动静簧片', [0, 0.015, 0.03]),
       p(3, 'CLEAR_SHELL', '透明防尘外罩', [0, 0, 0.07]),
     ],
     supportsActionPreview: true,
@@ -237,6 +254,10 @@ export const DEVICE_PEDIA_CATALOG: readonly DevicePediaEntry[] = [
     terminals: [
       t('A1', '电源端 A1', 1),
       t('A2', '电源端 A2', 1),
+      t('13', '瞬时常开 13', 5),
+      t('14', '瞬时常开 14', 5),
+      t('21', '瞬时常闭 21', 5),
+      t('22', '瞬时常闭 22', 5),
       t('55', '延时常闭 55', 5),
       t('56', '延时常闭 56', 5),
       t('67', '延时常开 67', 5),
@@ -411,7 +432,6 @@ export const DEVICE_PEDIA_CATALOG: readonly DevicePediaEntry[] = [
     terminals: [
       t('L', '交流火线 L', 5),
       t('N', '交流零线 N', 5),
-      t('PE', '保护接地 PE', 5),
       t('DC_POS', '直流输出 +24V', 10),
       t('DC_NEG', '直流公共 0V', 10),
     ],

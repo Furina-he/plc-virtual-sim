@@ -67,12 +67,13 @@ describe('SimKernel 100Hz invariants', () => {
     }
     expect(engine.getWires()).toHaveLength(wireCountBefore)
 
-    // AC-2: Leave wire w_e01_c4 (sb2:4 -> km1:A1) untightened in strict construction mode
+    // AC-2: Exercise the real remove/add entry point, including an untrusted pre-tightened input.
     engine.setBreakerClosed('qf1', false)
-    const modifiedWires = engine.getWires().map((w) =>
-      w.id === 'w_e01_c4' ? { ...w, screwTightened: false } : w,
-    )
-    engine.setWires(modifiedWires)
+    const controlWire = engine.getWires().find((w) => w.id === 'w_e01_c4')!
+    expect(kernel.removeWire(controlWire.id, 'cutter').ok).toBe(true)
+    const reinstalled = kernel.addWire({ ...controlWire, screwTightened: true })
+    expect(reinstalled.ok).toBe(true)
+    if (reinstalled.ok) expect(reinstalled.value.screwTightened).toBe(false)
 
     // Energize QF1 and press SB2: KM1 coil must fail to pull in due to high-resistance loose drop
     engine.setBreakerClosed('qf1', true)

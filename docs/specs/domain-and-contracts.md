@@ -31,6 +31,7 @@
 | **场景、配电网表与工程存档 Schema** | `packages/core/src/model/index.ts` | `.plcproj`（含 `schemaVersion`）结构、元器件实例、导线网表、故障与 I/O 映射模型 |
 | **UPI `1024B` 内存布局与 `SeqLock` 读写器** | `packages/core/src/upi/layout.ts` | 固定字节偏移、奇偶代次原子整帧读写与模拟量工程量换算 |
 | **TS ↔ .NET Sidecar 协议定义** | `packages/core/src/contracts/sidecar.ts` ↔ `services/plc-sidecar-dotnet/PlcSidecar.Protocol/` | 握手配置、连接三态事件、I/O 与 HMI 寄存器双向二进制帧结构 |
+| **电工引擎与标准实训端子契约** | `packages/circuit-solver/src/mna-engine.ts`（`listDeviceTerminalIds`）与 `packages/circuit-solver/src/standard-labs.ts` | 与引擎拓扑同源的端子清单及 `E-01..E-08` 权威网表；百科端子与 `.glb` 锚点据此派生 |
 | **三维模型资产校验契约** | `assets-pipeline/scripts/validate-assets.ts` | 机械化校验 `.glb` 语义锚点完整性与三角面预算 |
 
 ---
@@ -52,6 +53,7 @@
 | `0x3C0 .. 0x3FF` | `Telemetry_Header` | `16 × Int32` (`64 B`) | `SimWorker` → `UI` | **全定点 `Int32`**：`[0] seqGeneration`（奇=写入中，偶=整帧就绪）、`[1] tick`、`[2] solverTimeUs`、`[3] sidecarRttUs`、`[4] simSpeedPermille`（`1000=1.0x`）、`[5] statusAndFaultFlags` |
 
 - **`SeqLock` 整帧读写规约：** 写方更新前先 `Atomics.add(header, 0, 1)` 置为奇数，完成整帧拷贝后再 `+1` 恢复偶数；读方读取前后复核序列号为同一偶数，否则立即重试，确保电路求解器绝不读到半截脏帧。
+- **`statusAndFaultFlags` 位语义（以 `packages/core/src/upi/layout.ts` 为权威定义）：** `bit0`（`DISCONNECTED_FROZEN`）表示断线冻结安全态；`bit1`（`EXTERNAL_PLC_LOCKED_1X`）表示外部仿真器/实体 PLC 会话激活并强制锁定 `1.0x`；`bit2`（`LIVE_FAULT_ACTIVE`）只表示当前运行期电气异常（短路/热过载跳闸、导线过热、缺相堵转、虚接、衔铁抖动等），由内核电路状态派生，高阻虚接须有实际异常压降才置位，不因注入故障或加密题包答案是否存在而置位。`bit3..bit31` 保留且始终写 `0`。
 
 ### 3.2 `SimWorker` ↔ `.NET Sidecar` 二进制帧契约
 
