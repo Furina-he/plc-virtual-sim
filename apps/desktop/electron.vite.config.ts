@@ -6,6 +6,17 @@ export default defineConfig({
   main: {
     build: {
       outDir: 'out/main',
+      externalizeDeps: {
+        exclude: [
+          '@plc-sim/core',
+          '@plc-sim/circuit-solver',
+          '@plc-sim/plc-runtime',
+          '@plc-sim/sim-worker',
+          '@plc-sim/scene-3d',
+          '@plc-sim/hmi-studio',
+          '@plc-sim/training-packs',
+        ],
+      },
       rollupOptions: {
         input: {
           main: resolve(__dirname, 'electron/main.ts'),

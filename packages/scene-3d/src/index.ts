@@ -20,3 +20,8 @@ export type BehaviorTraitKind =
   | 'FluidThermalTank'
   | 'VisualEmitter'
   | 'SafetyRuleMonitor'
+
+export * from './camera/dual-camera'
+export * from './interaction/keyboard-focus'
+export * from './loader/glb-loader'
+export * from './viewport/training-room-viewport'

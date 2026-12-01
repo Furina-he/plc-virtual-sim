@@ -1,8 +1,14 @@
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { extname, normalize, resolve } from 'node:path'
 import { Readable } from 'node:stream'
-import { app, BrowserWindow, ipcMain, protocol, session } from 'electron'
-import { createRecorderSession, type RecorderChunkHeader } from './recorder-writer'
+import { app, BrowserWindow, dialog, ipcMain, protocol, session } from 'electron'
+import type { PlcProject } from '@plc-sim/core'
+import { loadPlcProjectFile, savePlcProjectFile } from './project-storage'
+import {
+  createRecorderSession,
+  type RecorderChunkHeader,
+  type RecorderSessionHandle,
+} from './recorder-writer'
 import { SidecarSupervisor } from './sidecar-supervisor'
 
 export const APP_SCHEME = 'app'
@@ -47,6 +53,7 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 let mainWindow: BrowserWindow | null = null
+const activeRecorders = new Map<string, RecorderSessionHandle>()
 const sidecarSupervisor = new SidecarSupervisor({
   testMode: process.env.PLC_SIM_MODE === 'mock' || process.env.NODE_ENV === 'test',
 })
@@ -61,6 +68,33 @@ function buildSecurityHeaders(contentType: string): Headers {
   })
 }
 
+function resolveStaticAssetFile(rendererRoot: string, rawPath: string): string | null {
+  const cleanRel = normalize(rawPath).replace(/^[/\\]+/, '')
+
+  // Map `/assets-fixtures/<name>` to bundled sample/converted .glb assets safely
+  if (cleanRel.startsWith('assets-fixtures/') || cleanRel.startsWith('assets-fixtures\\')) {
+    const assetName = cleanRel.slice('assets-fixtures/'.length)
+    const candidateRoots = [
+      resolve(rendererRoot, '../../assets-fixtures'),
+      resolve(rendererRoot, '../../../../assets-pipeline/fixtures'),
+      resolve(rendererRoot, '../../../../assets'),
+    ]
+    for (const root of candidateRoots) {
+      const resolved = resolve(root, assetName)
+      if (resolved.startsWith(root) && existsSync(resolved) && !statSync(resolved).isDirectory()) {
+        return resolved
+      }
+    }
+    return null
+  }
+
+  const candidate = resolve(rendererRoot, cleanRel)
+  if (!candidate.startsWith(rendererRoot) || !existsSync(candidate) || statSync(candidate).isDirectory()) {
+    return null
+  }
+  return candidate
+}
+
 function registerAppProtocol(rendererDir: string): void {
   const rootDir = resolve(rendererDir)
 
@@ -71,14 +105,13 @@ function registerAppProtocol(rendererDir: string): void {
     }
 
     const rawPath = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname)
-    const candidate = resolve(rootDir, normalize(rawPath).replace(/^[/\\]+/, ''))
-
-    if (!candidate.startsWith(rootDir) || !existsSync(candidate) || statSync(candidate).isDirectory()) {
+    const resolvedFile = resolveStaticAssetFile(rootDir, rawPath)
+    if (!resolvedFile) {
       return new Response('Not Found', { status: 404 })
     }
 
-    const mime = MIME_TYPES[extname(candidate).toLowerCase()] ?? 'application/octet-stream'
-    const body = Readable.toWeb(createReadStream(candidate)) as unknown as BodyInit
+    const mime = MIME_TYPES[extname(resolvedFile).toLowerCase()] ?? 'application/octet-stream'
+    const body = Readable.toWeb(createReadStream(resolvedFile)) as unknown as BodyInit
     return new Response(body, {
       status: 200,
       headers: buildSecurityHeaders(mime),
@@ -119,20 +152,156 @@ function registerIpcHandlers(): void {
     sidecarState: sidecarSupervisor.getStatus(),
   }))
 
-  ipcMain.handle('recorder:createSession', (_evt, header: RecorderChunkHeader) => {
-    const rec = createRecorderSession(header)
-    return rec.sessionId
+  // ★(1) Streaming local WebM recorder IPC
+  ipcMain.handle('recorder:start', (_evt, header: RecorderChunkHeader) => {
+    const cacheDir = header.cacheDir ?? resolve(app.getPath('temp'), 'plc-virtual-sim-recordings')
+    const rec = createRecorderSession({ projectName: header.projectName, cacheDir })
+    activeRecorders.set(rec.sessionId, rec)
+    return { sessionId: rec.sessionId }
+  })
+
+  ipcMain.handle(
+    'recorder:appendChunk',
+    async (_evt, payload: { sessionId: string; chunk: Uint8Array }) => {
+      const rec = activeRecorders.get(payload.sessionId)
+      if (!rec) {
+        return { ok: false as const, code: 'session_not_found' as const, bytesWritten: 0 }
+      }
+      const bytes = payload.chunk instanceof Uint8Array ? payload.chunk : new Uint8Array(payload.chunk)
+      return rec.appendChunk(bytes)
+    },
+  )
+
+  ipcMain.handle(
+    'recorder:finalizeAndSave',
+    async (
+      _evt,
+      payload: {
+        sessionId: string
+        durationMs: number
+        stoppedReason?: 'completed' | 'disk_space_exhausted'
+      },
+    ) => {
+      const rec = activeRecorders.get(payload.sessionId)
+      if (!rec) {
+        return { saved: false, error: 'session_not_found' }
+      }
+      activeRecorders.delete(payload.sessionId)
+
+      try {
+        const finalized = await rec.finalize(payload.durationMs, payload.stoppedReason)
+        if (!mainWindow || mainWindow.isDestroyed()) {
+          rec.cleanup()
+          return { saved: false, error: 'window_closed' }
+        }
+
+        const dialogRes = await dialog.showSaveDialog(mainWindow, {
+          title: '保存实训录屏视频',
+          defaultPath: finalized.suggestedFileName,
+          filters: [{ name: 'WebM 视频文件', extensions: ['webm'] }],
+        })
+
+        if (dialogRes.canceled || !dialogRes.filePath) {
+          rec.cleanup()
+          return {
+            saved: false,
+            canceled: true,
+            durationMs: finalized.durationMs,
+            bytesWritten: finalized.bytesWritten,
+            ebmlPatched: finalized.ebmlPatched,
+          }
+        }
+
+        rec.exportTo(dialogRes.filePath)
+        rec.cleanup()
+        return {
+          saved: true,
+          filePath: dialogRes.filePath,
+          durationMs: finalized.durationMs,
+          bytesWritten: finalized.bytesWritten,
+          clusterCount: finalized.clusterCount,
+          cueCount: finalized.cueCount,
+          ebmlPatched: finalized.ebmlPatched,
+          stoppedReason: finalized.stoppedReason,
+        }
+      } catch (err) {
+        rec.cleanup()
+        return { saved: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+
+  ipcMain.handle('recorder:discard', (_evt, sessionId: string) => {
+    const rec = activeRecorders.get(sessionId)
+    if (rec) {
+      activeRecorders.delete(sessionId)
+      rec.cleanup()
+    }
+    return { ok: true }
+  })
+
+  // `.plcproj` atomic save / open IPC
+  ipcMain.handle(
+    'project:save',
+    async (_evt, payload: { filePath?: string; project: PlcProject }) => {
+      let targetPath = payload.filePath
+      if (!targetPath) {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+          return { saved: false, error: 'window_closed' }
+        }
+        const safeName = `${payload.project.name.replace(/[<>:"/\\|?*]/g, '_') || 'untitled'}.plcproj`
+        const res = await dialog.showSaveDialog(mainWindow, {
+          title: '保存实训工程文件',
+          defaultPath: safeName,
+          filters: [{ name: 'PLC 虚拟仿真工程 (.plcproj)', extensions: ['plcproj'] }],
+        })
+        if (res.canceled || !res.filePath) {
+          return { saved: false, canceled: true }
+        }
+        targetPath = res.filePath
+      }
+
+      try {
+        const saved = savePlcProjectFile(targetPath, payload.project)
+        return { saved: true, filePath: targetPath, project: saved }
+      } catch (err) {
+        return { saved: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+
+  ipcMain.handle('project:open', async () => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return { opened: false, error: 'window_closed' }
+    }
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: '打开实训工程文件',
+      properties: ['openFile'],
+      filters: [{ name: 'PLC 虚拟仿真工程 (.plcproj)', extensions: ['plcproj'] }],
+    })
+    if (res.canceled || res.filePaths.length === 0) {
+      return { opened: false, canceled: true }
+    }
+    const filePath = res.filePaths[0]!
+    try {
+      const project = loadPlcProjectFile(filePath)
+      return { opened: true, filePath, project }
+    } catch (err) {
+      return { opened: false, error: err instanceof Error ? err.message : String(err) }
+    }
   })
 }
 
 function createMainWindow(verifyCoi: boolean): BrowserWindow {
   const preloadPath = resolve(__dirname, '../preload/preload.cjs')
   const win = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    width: verifyCoi ? 1280 : 1440,
+    height: verifyCoi ? 720 : 900,
     minWidth: 1280,
     minHeight: 720,
+    useContentSize: verifyCoi,
     show: !verifyCoi,
+    backgroundColor: '#0d1117',
     title: '电气控制与PLC应用技术虚拟仿真教学软件',
     webPreferences: {
       preload: preloadPath,
@@ -146,7 +315,8 @@ function createMainWindow(verifyCoi: boolean): BrowserWindow {
   if (!verifyCoi && process.env.ELECTRON_RENDERER_URL) {
     void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   } else {
-    void win.loadURL(`${APP_ORIGIN}/index.html`)
+    const query = verifyCoi ? '?view=workbench' : ''
+    void win.loadURL(`${APP_ORIGIN}/index.html${query}`)
   }
 
   return win
@@ -166,23 +336,31 @@ app.whenReady().then(async () => {
   if (isVerifyCoi) {
     mainWindow.webContents.once('did-finish-load', async () => {
       try {
+        // Give React one animation frame to mount workbench layout before measuring
         const probe = await mainWindow!.webContents.executeJavaScript(`
-          (() => {
-            let wasmCompileAllowed = false
-            try {
-              const minimalWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])
-              wasmCompileAllowed = new WebAssembly.Module(minimalWasm) instanceof WebAssembly.Module
-            } catch {
-              wasmCompileAllowed = false
-            }
-            return {
-              origin: window.location.origin,
-              crossOriginIsolated: window.crossOriginIsolated,
-              sharedArrayBufferAvailable: typeof SharedArrayBuffer === 'function',
-              sabByteLength: typeof SharedArrayBuffer === 'function' ? new SharedArrayBuffer(1024).byteLength : 0,
-              wasmCompileAllowed
-            }
-          })()
+          new Promise((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+              let wasmCompileAllowed = false
+              try {
+                const minimalWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])
+                wasmCompileAllowed = new WebAssembly.Module(minimalWasm) instanceof WebAssembly.Module
+              } catch {
+                wasmCompileAllowed = false
+              }
+              const stage = document.querySelector('[data-testid="workbench-stage"]')
+              const stageRect = stage ? stage.getBoundingClientRect() : null
+              resolve({
+                origin: window.location.origin,
+                crossOriginIsolated: window.crossOriginIsolated,
+                sharedArrayBufferAvailable: typeof SharedArrayBuffer === 'function',
+                sabByteLength: typeof SharedArrayBuffer === 'function' ? new SharedArrayBuffer(1024).byteLength : 0,
+                wasmCompileAllowed,
+                innerWidth: window.innerWidth,
+                scrollWidth: document.documentElement.scrollWidth,
+                workbenchStageWidth: stageRect ? Math.round(stageRect.width) : 0
+              })
+            }))
+          })
         `)
         process.stdout.write(`VERIFY_COI_RESULT=${JSON.stringify(probe)}\n`)
         const ok =
@@ -190,7 +368,9 @@ app.whenReady().then(async () => {
           probe.crossOriginIsolated === true &&
           probe.sharedArrayBufferAvailable === true &&
           probe.sabByteLength === 1024 &&
-          probe.wasmCompileAllowed === true
+          probe.wasmCompileAllowed === true &&
+          probe.workbenchStageWidth >= 640 &&
+          probe.scrollWidth <= probe.innerWidth
         app.exit(ok ? 0 : 1)
       } catch (err) {
         process.stderr.write(`VERIFY_COI_ERROR=${String(err)}\n`)
@@ -201,6 +381,10 @@ app.whenReady().then(async () => {
 })
 
 app.on('before-quit', () => {
+  for (const rec of activeRecorders.values()) {
+    rec.cleanup()
+  }
+  activeRecorders.clear()
   void sidecarSupervisor.stopAll()
 })
 

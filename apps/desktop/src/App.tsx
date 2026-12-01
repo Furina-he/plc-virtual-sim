@@ -1,22 +1,16 @@
 import { useEffect, useState } from 'react'
-import { UPI_BYTE_LENGTH } from '@plc-sim/core'
-
-declare global {
-  interface Window {
-    plcDesktop?: {
-      getRuntimeInfo(): Promise<{
-        mode: 'mock' | 'standard'
-        origin: string
-        sidecarState: { running: boolean; port: number | null; arch: 'x64' | 'mx86' | 'mock' }
-      }>
-    }
-  }
-}
+import { LauncherHall } from './components/LauncherHall'
+import { WorkbenchShell } from './components/WorkbenchShell'
+import { useWorkbenchStore } from './store/workbench-store'
 
 export function App() {
   const [runtimeMode, setRuntimeMode] = useState<string>('loading')
-  const coi = typeof window !== 'undefined' ? window.crossOriginIsolated : false
-  const hasSab = typeof SharedArrayBuffer === 'function'
+  const surface = useWorkbenchStore((s) => s.surface)
+  const activeProject = useWorkbenchStore((s) => s.activeProject)
+  const activeFilePath = useWorkbenchStore((s) => s.activeFilePath)
+  const loadProject = useWorkbenchStore((s) => s.loadProject)
+  const markSaved = useWorkbenchStore((s) => s.markSaved)
+  const setNotice = useWorkbenchStore((s) => s.setNotice)
 
   useEffect(() => {
     window.plcDesktop
@@ -25,37 +19,60 @@ export function App() {
       .catch(() => setRuntimeMode('browser-preview'))
   }, [])
 
+  const handleOpenProjectFile = async (): Promise<void> => {
+    const api = window.plcDesktop?.project
+    if (!api) {
+      setNotice({
+        severity: 'error',
+        code: 'desktop_bridge_unavailable',
+        message: '打开本地 .plcproj 文件需在 Electron 桌面端运行。',
+      })
+      return
+    }
+    const res = await api.open()
+    if (res.opened && res.project) {
+      loadProject(res.project, res.filePath ?? null)
+    } else if (res.error) {
+      setNotice({
+        severity: 'error',
+        code: 'project_open_failed',
+        message: `无法打开工程文件：${res.error}`,
+      })
+    }
+  }
+
+  const handleSaveProjectFile = async (): Promise<void> => {
+    const api = window.plcDesktop?.project
+    if (!api) {
+      setNotice({
+        severity: 'error',
+        code: 'desktop_bridge_unavailable',
+        message: '保存本地 .plcproj 文件需在 Electron 桌面端运行。',
+      })
+      return
+    }
+    const res = await api.save(activeProject, activeFilePath ?? undefined)
+    if (res.saved && res.filePath && res.project) {
+      markSaved(res.filePath, res.project)
+    } else if (res.error) {
+      setNotice({
+        severity: 'error',
+        code: 'project_save_failed',
+        message: `保存工程失败：${res.error}`,
+      })
+    }
+  }
+
+  if (surface === 'launcher') {
+    return (
+      <LauncherHall runtimeMode={runtimeMode} onOpenProjectFile={handleOpenProjectFile} />
+    )
+  }
+
   return (
-    <main
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        background: '#11161d',
-        color: '#e6edf3',
-        minHeight: '100vh',
-        padding: '24px',
-        boxSizing: 'border-box',
-      }}
-    >
-      <h1 style={{ margin: '0 0 12px', fontSize: '20px' }}>
-        电气控制与PLC应用技术虚拟仿真教学软件（P0 离线工作台骨架）
-      </h1>
-      <section
-        style={{
-          display: 'grid',
-          gap: '8px',
-          maxWidth: '560px',
-          padding: '16px',
-          borderRadius: '8px',
-          background: '#1a222d',
-          border: '1px solid #2b3646',
-          fontSize: '14px',
-        }}
-      >
-        <div>Origin: <code>{typeof window !== 'undefined' ? window.location.origin : 'n/a'}</code></div>
-        <div>Cross-Origin Isolated: <code>{String(coi)}</code></div>
-        <div>SharedArrayBuffer: <code>{String(hasSab)}</code> (UPI = {UPI_BYTE_LENGTH} B)</div>
-        <div>Runtime Mode: <code>{runtimeMode}</code></div>
-      </section>
-    </main>
+    <WorkbenchShell
+      onOpenProjectFile={handleOpenProjectFile}
+      onSaveProjectFile={handleSaveProjectFile}
+    />
   )
 }
