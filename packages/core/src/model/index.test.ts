@@ -196,9 +196,9 @@ describe('electrical installation rules, DIN35 snap/collision, and wire duct A* 
     expect(liveRes.ok).toBe(false)
     if (!liveRes.ok) expect(liveRes.code).toBe('live_wiring_forbidden')
 
-    // Strict mode leaves screwTightened false; fast mode auto-tightens
+    // Strict mode must discard a caller-supplied tightened flag on a newly installed wire.
     const strictAdd1 = validateAndPrepareWireAddition({
-      wire: w1,
+      wire: { ...w1, screwTightened: true },
       existingWires: [],
       circuitEnergized: false,
       constructionMode: 'strict',
