@@ -79,8 +79,8 @@ export interface WorkbenchStoreState {
 const DEFAULT_LAB = ELECTRICAL_LABS[0]!
 
 function makeDefaultProject(
-  sceneId = DEFAULT_LAB.id,
-  name = DEFAULT_LAB.title,
+  sceneId: string = DEFAULT_LAB.id,
+  name: string = DEFAULT_LAB.title,
   wiringMode: WiringMode = 'FULL_CABINET_WIRING',
 ): PlcProject {
   return {
