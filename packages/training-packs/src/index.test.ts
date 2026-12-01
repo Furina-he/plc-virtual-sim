@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { AUTOMATION_SCENES, DEVICE_PEDIA_FAMILIES, ELECTRICAL_LABS } from './index'
+import {
+  AUTOMATION_SCENES,
+  DEVICE_PEDIA_CATALOG,
+  DEVICE_PEDIA_FAMILIES,
+  ELECTRICAL_LABS,
+} from './index'
+
+const VALID_TERM_RE = /^TERM__[A-Za-z0-9_]+$/
+const VALID_PART_RE = /^PART__L\d+_[A-Za-z0-9_]+$/
 
 describe('training-packs authoritative curriculum catalog', () => {
   it('matches the 8 electrical labs E-01..E-08 from feature-circuit-and-faults.md', () => {
@@ -35,9 +43,48 @@ describe('training-packs authoritative curriculum catalog', () => {
     ])
   })
 
-  it('declares 4 device pedia families summing to 36 baseline components', () => {
+  it('declares 4 device pedia families with >= 36 complete structured entries (feature-device-pedia AC-1)', () => {
     expect(DEVICE_PEDIA_FAMILIES).toHaveLength(4)
-    const total = DEVICE_PEDIA_FAMILIES.reduce((acc, f) => acc + f.count, 0)
-    expect(total).toBe(36)
+    expect(DEVICE_PEDIA_CATALOG.length).toBeGreaterThanOrEqual(36)
+    const totalFromFamilies = DEVICE_PEDIA_FAMILIES.reduce((acc, f) => acc + f.count, 0)
+    expect(totalFromFamilies).toBe(DEVICE_PEDIA_CATALOG.length)
+
+    const seenIds = new Set<string>()
+    for (const entry of DEVICE_PEDIA_CATALOG) {
+      expect(seenIds.has(entry.id)).toBe(false)
+      seenIds.add(entry.id)
+
+      expect(entry.name.trim().length).toBeGreaterThan(0)
+      expect(entry.gbSymbol.trim().length).toBeGreaterThan(0)
+      expect(entry.structureDesc.trim().length).toBeGreaterThan(10)
+      expect(entry.applicationScope.trim().length).toBeGreaterThan(10)
+      expect(entry.specsTable.length).toBeGreaterThanOrEqual(4)
+      for (const row of entry.specsTable) {
+        expect(row.label.trim().length).toBeGreaterThan(0)
+        expect(row.value.trim().length).toBeGreaterThan(0)
+      }
+
+      expect(entry.terminals.length).toBeGreaterThanOrEqual(1)
+      for (const term of entry.terminals) {
+        expect(VALID_TERM_RE.test(term.anchorName)).toBe(true)
+        expect(term.ratedCurrentAmps).toBeGreaterThan(0)
+      }
+
+      if (entry.supportsExplosion) {
+        expect(entry.explosionParts.length).toBeGreaterThanOrEqual(3)
+        for (const part of entry.explosionParts) {
+          expect(VALID_PART_RE.test(part.nodeName)).toBe(true)
+          expect(part.label.trim().length).toBeGreaterThan(0)
+        }
+      }
+    }
+
+    // Verify default entry (`contactor-ac`) and non-explodable partial entry (`terminal-block-xt`)
+    expect(DEVICE_PEDIA_CATALOG.some((e) => e.id === 'contactor-ac' && e.supportsExplosion)).toBe(
+      true,
+    )
+    expect(
+      DEVICE_PEDIA_CATALOG.some((e) => e.id === 'terminal-block-xt' && !e.supportsExplosion),
+    ).toBe(true)
   })
 })

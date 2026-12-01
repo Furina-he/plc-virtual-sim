@@ -29,11 +29,18 @@ export const WireColorSchema = z.enum([
   'N_LIGHT_BLUE',
   'PE_YELLOW_GREEN',
   'CTRL_BLACK',
+  'CTRL_RED',
   'DC24_BROWN',
   'DC0_BLUE',
+  'DC_WHITE',
 ])
+export type WireColor = z.infer<typeof WireColorSchema>
 
 export const WireFerruleSchema = z.enum(['PIN', 'FORK_U', 'BARE'])
+export type WireFerrule = z.infer<typeof WireFerruleSchema>
+
+export const ConstructionModeSchema = z.enum(['strict', 'fast'])
+export type ConstructionMode = z.infer<typeof ConstructionModeSchema>
 
 export const Vec3Schema = z.tuple([z.number(), z.number(), z.number()])
 export type Vec3 = z.infer<typeof Vec3Schema>
@@ -63,17 +70,21 @@ export type WireInstance = z.infer<typeof WireInstanceSchema>
 
 export const FaultDecoratorKindSchema = z.enum([
   'OPEN_CIRCUIT',
-  'HIGH_RESISTANCE_CONTACT',
-  'CONTACT_WELDED_CLOSED',
-  'COIL_BURNOUT',
-  'SHORT_CIRCUIT_FAULT',
+  'LOOSE_TERMINAL',
+  'CONTACT_WELDED',
+  'COIL_BURNED',
+  'PARAM_MISCONFIG',
 ])
+export type FaultDecoratorKind = z.infer<typeof FaultDecoratorKindSchema>
 
 export const FaultDecoratorSchema = z.object({
   id: z.string().min(1),
   targetId: z.string().min(1),
   kind: FaultDecoratorKindSchema,
   overrideResistanceOhm: z.number().nonnegative().optional(),
+  weldedClosed: z.boolean().optional(),
+  overrideParamKey: z.string().min(1).optional(),
+  overrideParamValue: z.union([z.number(), z.string(), z.boolean()]).optional(),
   description: z.string().optional(),
 })
 export type FaultDecorator = z.infer<typeof FaultDecoratorSchema>

@@ -1,4 +1,7 @@
 import type { MotorBridgeMode, WiringMode } from '@plc-sim/core'
+import { DEVICE_PEDIA_CATALOG } from './device-pedia-catalog'
+
+export * from './device-pedia-catalog'
 
 export interface ElectricalLabDescriptor {
   readonly id: `E-0${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}`
@@ -334,28 +337,28 @@ export const DEVICE_PEDIA_FAMILIES: readonly DevicePediaFamilyDescriptor[] = [
   {
     id: 'low-voltage',
     name: '低压电器类',
-    count: 12,
+    count: DEVICE_PEDIA_CATALOG.filter((d) => d.family === 'low-voltage').length,
     codeExamples: 'QF · FU · KM · KA · KT · FR · SB · SQ · XT',
     devicesSummary: '三极断路器、熔断器、交流接触器、中间/时间/热过载继电器、按钮与行程开关、开关电源、控制变压器及端子排',
   },
   {
     id: 'sensors',
     name: '传感器类',
-    count: 10,
+    count: DEVICE_PEDIA_CATALOG.filter((d) => d.family === 'sensors').length,
     codeExamples: 'SQ · SL · PT100 · BP · ENC',
     devicesSummary: '电感/电容接近开关、漫反射/对射/镜反光电开关、磁性开关、液位探头、PT100 温度与扩散硅压力变送器、旋转编码器',
   },
   {
     id: 'instruments',
     name: '仪器仪表与控制器类',
-    count: 6,
+    count: DEVICE_PEDIA_CATALOG.filter((d) => d.family === 'instruments').length,
     codeExamples: 'DMM · CLAMP · VFD · S7-1200 · FX3U · HMI',
     devicesSummary: '数字万用表、数字钳形表、光电转速表、三相智能电量表、通用变频器、西门子/三菱 PLC 主机及 7 寸触摸屏',
   },
   {
     id: 'actuators',
     name: '执行器类',
-    count: 8,
+    count: DEVICE_PEDIA_CATALOG.filter((d) => d.family === 'actuators').length,
     codeExamples: 'M · YV · LED · HA',
     devicesSummary: '六柱三相异步电动机、电磁抱闸电机、直流减速电机、步进驱动、双作用气缸、电磁换向阀/水阀及声光数码报警器',
   },

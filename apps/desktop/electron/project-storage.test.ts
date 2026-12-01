@@ -71,7 +71,7 @@ describe('.plcproj atomic persistence & AC-5 lossless round-trip', () => {
         {
           id: 'f1',
           targetId: 'km1_no',
-          kind: 'HIGH_RESISTANCE_CONTACT',
+          kind: 'LOOSE_TERMINAL',
           overrideResistanceOhm: 850,
         },
       ],

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { getBit, UPI_STATUS_DISCONNECTED_FROZEN } from '@plc-sim/core'
+import {
+  getBit,
+  UPI_STATUS_DISCONNECTED_FROZEN,
+  UPI_STATUS_LIVE_FAULT_ACTIVE,
+} from '@plc-sim/core'
 import { SimKernel } from './index'
 
 describe('SimKernel 100Hz invariants', () => {
@@ -48,5 +52,64 @@ describe('SimKernel 100Hz invariants', () => {
     expect(getBit(snap.do, 3)).toBe(false)
     expect(snap.ao[1]).toBe(0)
     expect((snap.telemetry.statusAndFaultFlags & UPI_STATUS_DISCONNECTED_FROZEN) !== 0).toBe(true)
+  })
+
+  it('enforces F-203 AC-2 strict-mode screwdriver tightening and AC-4 live-wiring block inside SimKernel', () => {
+    const kernel = new SimKernel()
+    const engine = kernel.loadStandardElectricalLab('E-01', { constructionMode: 'strict' })
+
+    // AC-4: When QF1 is closed/live, cutting any main circuit wire MUST be rejected and preserve wires
+    const wireCountBefore = engine.getWires().length
+    const liveCut = kernel.removeWire('w_e01_m_l1', 'cutter')
+    expect(liveCut.ok).toBe(false)
+    if (!liveCut.ok) {
+      expect(liveCut.code).toBe('live_wiring_forbidden')
+    }
+    expect(engine.getWires()).toHaveLength(wireCountBefore)
+
+    // AC-2: Leave wire w_e01_c4 (sb2:4 -> km1:A1) untightened in strict construction mode
+    engine.setBreakerClosed('qf1', false)
+    const modifiedWires = engine.getWires().map((w) =>
+      w.id === 'w_e01_c4' ? { ...w, screwTightened: false } : w,
+    )
+    engine.setWires(modifiedWires)
+
+    // Energize QF1 and press SB2: KM1 coil must fail to pull in due to high-resistance loose drop
+    engine.setBreakerClosed('qf1', true)
+    engine.setSwitchPressed('sb2', true)
+    let looseEventSeen = false
+    for (let i = 0; i < 10; i++) {
+      kernel.stepOnce()
+      const snap = kernel.getLastCircuitSnapshot()!
+      if (snap.events.some((e) => e.code === 'loose_terminal_unfastened')) {
+        looseEventSeen = true
+      }
+    }
+    expect(looseEventSeen).toBe(true)
+    expect(kernel.getLastCircuitSnapshot()?.contactors.get('km1')?.energized).toBe(false)
+    expect(
+      (kernel.upi.readSnapshot().telemetry.statusAndFaultFlags & UPI_STATUS_LIVE_FAULT_ACTIVE) !== 0,
+    ).toBe(true)
+
+    // Release SB2, power off, tighten km1:A1 using insulated screwdriver, re-energize and start
+    engine.setSwitchPressed('sb2', false)
+    engine.setBreakerClosed('qf1', false)
+    const tightenRes = kernel.tightenTerminal('km1', 'A1', 'screwdriver')
+    expect(tightenRes.ok).toBe(true)
+    if (tightenRes.ok) {
+      expect(tightenRes.value.tightenedCount).toBe(1)
+    }
+
+    engine.setBreakerClosed('qf1', true)
+    engine.setSwitchPressed('sb2', true)
+    for (let i = 0; i < 6; i++) kernel.stepOnce()
+    engine.setSwitchPressed('sb2', false)
+    for (let i = 0; i < 15; i++) kernel.stepOnce()
+
+    // Now KM1 must self-hold and motor M1 must accelerate!
+    const finalSnap = kernel.getLastCircuitSnapshot()!
+    expect(finalSnap.contactors.get('km1')?.energized).toBe(true)
+    expect(finalSnap.motors.get('m1')?.rpm).toBeGreaterThan(200)
+    expect(kernel.upi.readSnapshot().telemetry.solverTimeUs).toBeGreaterThan(0)
   })
 })

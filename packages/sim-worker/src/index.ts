@@ -1,14 +1,32 @@
 import {
+  tightenWiresAtTerminal,
   UPI_AI_COUNT,
   UPI_AO_COUNT,
   UPI_DI_BYTES,
   UPI_DO_BYTES,
   UPI_STATUS_DISCONNECTED_FROZEN,
   UPI_STATUS_EXTERNAL_PLC_LOCKED_1X,
+  UPI_STATUS_LIVE_FAULT_ACTIVE,
   UpiSeqLockBuffer,
+  validateAndPrepareWireAddition,
+  validateWireRemoval,
+  type ConstructionMode,
+  type ElectricalRuleResult,
+  type FaultDecorator,
   type PlcConnectionState,
   type PlcDriverKind,
+  type WireInstance,
+  type WorkbenchElectricalTool,
 } from '@plc-sim/core'
+import {
+  buildStandardElectricalLabNetlist,
+  CircuitSimulationEngine,
+  type CircuitEngineInit,
+  type CircuitStepSnapshot,
+  type MultimeterMode,
+  type MultimeterReading,
+  type StandardElectricalLabId,
+} from '@plc-sim/circuit-solver'
 
 export const SIM_FIXED_HZ = 100
 export const SIM_FIXED_DT_MS = 10
@@ -40,9 +58,10 @@ export interface SimWatchdogState {
 }
 
 /**
- * Headless 100Hz simulation kernel coordinator for P0.
- * Owns the UPI writer side, enforces external-PLC 1.0x speed lock, and triggers
- * safe zeroing (`DisconnectedFrozen`) after 3 consecutive missed 20ms cycles (60ms).
+ * Headless 100Hz simulation kernel coordinator (`SimWorker`).
+ * Owns the UPI writer side, runs the dual-channel AC/DC MNA circuit engine,
+ * enforces live-wiring / tool safety rules (`F-203` / `AC-4`), external-PLC
+ * 1.0x speed lock, and safe zeroing (`DisconnectedFrozen`) after 3 missed cycles (60ms).
  */
 export class SimKernel {
   readonly upi: UpiSeqLockBuffer
@@ -51,6 +70,9 @@ export class SimKernel {
   private connectionState: PlcConnectionState = 'Configured'
   private requestedSpeed: SimSpeedMultiplier = 1
   private missedExternalCycles = 0
+
+  private circuitEngine: CircuitSimulationEngine | null = null
+  private lastCircuitSnapshot: CircuitStepSnapshot | null = null
 
   constructor(buffer?: SharedArrayBuffer) {
     this.upi = new UpiSeqLockBuffer(buffer)
@@ -83,6 +105,139 @@ export class SimKernel {
     }
   }
 
+  /* ------------------------------------------------------------------------ */
+  /* Electrical Circuit & Tool Safety Integration (P2a)                       */
+  /* ------------------------------------------------------------------------ */
+
+  loadElectricalCircuit(init: CircuitEngineInit): CircuitSimulationEngine {
+    this.circuitEngine = new CircuitSimulationEngine(init)
+    this.lastCircuitSnapshot = null
+    return this.circuitEngine
+  }
+
+  loadStandardElectricalLab(
+    labId: StandardElectricalLabId,
+    options: {
+      readonly constructionMode?: ConstructionMode
+      readonly faults?: readonly FaultDecorator[]
+    } = {},
+  ): CircuitSimulationEngine {
+    const tpl = buildStandardElectricalLabNetlist(labId)
+    return this.loadElectricalCircuit({
+      devices: tpl.devices,
+      wires: tpl.wires,
+      constructionMode: options.constructionMode ?? 'fast',
+      faults: options.faults ?? [],
+    })
+  }
+
+  getCircuitEngine(): CircuitSimulationEngine | null {
+    return this.circuitEngine
+  }
+
+  getLastCircuitSnapshot(): CircuitStepSnapshot | null {
+    return this.lastCircuitSnapshot
+  }
+
+  setConstructionMode(mode: ConstructionMode): void {
+    this.circuitEngine?.setConstructionMode(mode)
+  }
+
+  setFaults(faults: readonly FaultDecorator[]): void {
+    this.circuitEngine?.setFaults(faults)
+  }
+
+  addWire(wire: WireInstance): ElectricalRuleResult<WireInstance> {
+    if (!this.circuitEngine) {
+      return { ok: true, value: wire }
+    }
+    const res = validateAndPrepareWireAddition({
+      wire,
+      existingWires: this.circuitEngine.getWires(),
+      circuitEnergized: this.circuitEngine.isMainPowerEnergized(),
+      constructionMode: this.circuitEngine.getConstructionMode(),
+    })
+    if (res.ok) {
+      this.circuitEngine.setWires([...this.circuitEngine.getWires(), res.value])
+    }
+    return res
+  }
+
+  removeWire(
+    wireId: string,
+    activeTool: WorkbenchElectricalTool,
+  ): ElectricalRuleResult<WireInstance[]> {
+    if (!this.circuitEngine) {
+      return { ok: true, value: [] }
+    }
+    const res = validateWireRemoval({
+      wireId,
+      existingWires: this.circuitEngine.getWires(),
+      circuitEnergized: this.circuitEngine.isMainPowerEnergized(),
+      constructionMode: this.circuitEngine.getConstructionMode(),
+      activeTool,
+    })
+    if (res.ok) {
+      this.circuitEngine.setWires(res.value)
+    }
+    return res
+  }
+
+  tightenTerminal(
+    componentId: string,
+    terminalId: string,
+    activeTool: WorkbenchElectricalTool,
+  ): ElectricalRuleResult<{ readonly wires: WireInstance[]; readonly tightenedCount: number }> {
+    if (!this.circuitEngine) {
+      return { ok: true, value: { wires: [], tightenedCount: 0 } }
+    }
+    const res = tightenWiresAtTerminal({
+      componentId,
+      terminalId,
+      existingWires: this.circuitEngine.getWires(),
+      activeTool,
+    })
+    if (res.ok) {
+      this.circuitEngine.setWires(res.value.wires)
+    }
+    return res
+  }
+
+  measureMultimeter(
+    mode: MultimeterMode,
+    redProbeTerminalKey: string | null,
+    blackProbeTerminalKey: string | null,
+  ): MultimeterReading {
+    if (!this.circuitEngine) {
+      return {
+        mode,
+        numericValue: null,
+        unit: mode === 'VAC' ? 'V~' : mode === 'VDC' ? 'V⎓' : 'Ω',
+        displayText: mode === 'OFF' ? 'OFF' : '---.-',
+        continuityBeep: false,
+        fuseBlown: false,
+        errorCode: 'probe_disconnected',
+      }
+    }
+    return this.circuitEngine.measureMultimeter(mode, redProbeTerminalKey, blackProbeTerminalKey)
+  }
+
+  measureClampCurrent(wireId: string): number {
+    return this.circuitEngine?.measureClampCurrent(wireId) ?? 0
+  }
+
+  measureTachometerRpm(motorId: string): number {
+    return this.circuitEngine?.measureTachometerRpm(motorId) ?? 0
+  }
+
+  testVoltageProbeNeonLit(targetTerminalKey: string): boolean {
+    return this.circuitEngine?.testVoltageProbeNeonLit(targetTerminalKey) ?? false
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* Watchdog & 100Hz Fixed-Step Advance                                      */
+  /* ------------------------------------------------------------------------ */
+
   /**
    * Records a missed external PLC 20ms cycle. At 3 consecutive misses (60ms),
    * immediately transitions to `DisconnectedFrozen` and zeros all DO/AO outputs.
@@ -108,16 +263,32 @@ export class SimKernel {
     })
   }
 
-  stepOnce(solverTimeUs = 0): number {
+  stepOnce(solverTimeUs?: number): number {
     this.tick += 1
+    let effectiveSolverUs = solverTimeUs ?? 0
+    let liveFaultActive = false
+
+    if (this.circuitEngine) {
+      const snap = this.circuitEngine.step(SIM_FIXED_DT_S)
+      this.lastCircuitSnapshot = snap
+      if (solverTimeUs === undefined) {
+        effectiveSolverUs = snap.solverTimeUs
+      }
+      liveFaultActive =
+        snap.shortCircuitDetected ||
+        this.circuitEngine.getFaults().length > 0 ||
+        snap.events.some((e) => e.severity === 'error' || e.severity === 'warn')
+    }
+
     const speedPermille = this.getEffectiveSpeed() * 1000
     let flags = 0
     if (isExternalPlcDriver(this.driver)) flags |= UPI_STATUS_EXTERNAL_PLC_LOCKED_1X
     if (this.connectionState === 'DisconnectedFrozen') flags |= UPI_STATUS_DISCONNECTED_FROZEN
+    if (liveFaultActive) flags |= UPI_STATUS_LIVE_FAULT_ACTIVE
 
     this.upi.writeFrame((w) => {
       w.setTick(this.tick)
-      w.setSolverTimeUs(solverTimeUs)
+      w.setSolverTimeUs(effectiveSolverUs)
       w.setSimSpeedPermille(speedPermille)
       w.setStatusFlags(flags)
     })
