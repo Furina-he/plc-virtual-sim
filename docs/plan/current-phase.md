@@ -1,39 +1,36 @@
-# 当前阶段工作单：P4 剩余 14 个自动化场景量产、38 种百科高精模型完备与配套示范工程
+# 当前阶段工作单：P5 实训室真机靶机联调、低配核显调优与离线安装包交付
 
-> 状态：待开始（已就绪）。前置阶段 P3 已完成，工作单见 [P3 归档](archive/P3-plc-gateway-hmi-and-benchmark-scenes.md)。本阶段体量较大，执行时可按需拆分为 `P4a`（剩余 14 个自动化场景与现成场景资产）与 `P4b`（剩余 27/38 种百科高精 CAD 模型与博途/GX Works2 示范模板包）；验收确认后归档至 `docs/plan/archive/P4-full-scenes-pedia-and-templates.md`。
+> 状态：待开始（已就绪）。前置阶段 P4 已完成，工作单见 [P4 归档](archive/P4-full-scenes-pedia-and-templates.md)。验收确认后归档至 `docs/plan/archive/P5-hil-optimization-and-installer.md`。
 
 ## 1. 阶段目标与边界
 
-将系统从 P3 的 6 个标杆自动化场景与 `11/38` 百科模型扩展至完整的 **20 项自动化实训场景（`A-01..A-20`）**、**首批全部 38 种设备认知与拆解高精 `.glb` 模型（`38/38`）**，以及可离线导出给院校机房直接导入使用的 **西门子博途（TIA Portal）/ 三菱 GX Works2 配套模板工程与点位表包**。
+完成软件正式交付前的最后一公里工程化闭环：**实训室真机与原厂仿真器硬件在环（HIL）联调验收**、**`1280×720` 低配集显（Intel UHD 630 等价）帧率与内存稳态调优**，以及 **纯离线 Windows NSIS 一键安装包（内嵌 `.NET 10` 双 Sidecar 自包含单文件、本地字体、HDR 与全部 106 个 `.glb` 离线资产）** 打包与干净环境安装验机。
 
-- **3D 资产硬红线：** 全部新增百科与场景设备模型一律通过 `assets-pipeline/sources-manifest.json` + `reproduce-assets.ts` 从宽松开源模型（`MIT / CC0 / CC-BY`）或原厂公开免费 STEP CAD 转换并登记于 `THIRD_PARTY_NOTICES.md`，严禁手建或用基础几何体拼装工业设备；百科拆解层级与 `PIVOT__*` 锚点须如实对应 CAD 真实子部件。
-- **合规与测试隔离：** 严禁打包商业 PLC DLL，严禁在单测/CI 中访问局域网真机或激活宿主机 COM 组件；所有 20 项场景回归与资产验证继续走 GitHub Actions 云端 CI。
-- **不越界范围：** 实训室实体西门子/三菱真机与原厂仿真器硬件在环实测、`1280×720` 低配核显帧率专项调优及 NSIS 纯离线安装包构建归属 P5。
+- **合规红线（持续生效）：** 安装包严禁夹带西门子（`S7ONLINE` / `PLCSIM`）或三菱（`MX Component`）私有商业 DLL；所有第三方依赖与 3D 资产均保持 `THIRD_PARTY_NOTICES.md` 清单可追溯。
+- **测试隔离边界：** 自动化单测与 GitHub Actions 云端 CI 依然严禁触达真实局域网 PLC 或宿主机 COM 组件；真机与原厂仿真器联调在本机实训靶机环境按验收清单人工/半自动执行并留痕于对话汇报。
 
 ## 2. 开工读取顺序
 
 1. `AGENTS.md` → `docs/plan/ROADMAP.md` → 本工作单 → `DESIGN.md`。
-2. `docs/specs/feature-plc-hmi-and-scenes.md` → `docs/specs/feature-device-pedia.md` → `docs/specs/domain-and-contracts.md` → `docs/lessons/pitfalls.md`。
-3. 先核对现有 `packages/sim-worker/src/automation/`、`packages/scene-3d/src/viewport/automation-stage.ts`、`packages/training-packs/src/device-pedia-catalog.ts` 与 `assets-pipeline/sources-manifest.json`，复用既有 `BehaviorTrait` 原语与可复现资产管线。
+2. `docs/specs/stack-and-rules.md` → `docs/specs/feature-plc-hmi-and-scenes.md` → `docs/lessons/pitfalls.md`。
+3. 核对 `apps/desktop/package.json`、`apps/desktop/electron/sidecar-supervisor.ts`、`services/plc-sidecar-dotnet/` 发布配置与 `.github/workflows/ci.yml`。
 
 ## 3. 任务清单
 
-1. **剩余 14 个自动化实训场景逻辑、物理与内置软 PLC 示范程序（`A-01..A-20` 全量 20/20）**
-   - 基于 6 类 `BehaviorTrait` 原语补充实现剩余 14 项场景及各自内置 IEC 61131-3（ST）标准示范程序、西门子/三菱仿真与真机双默认 I/O 映射及 `SafetyRuleMonitor` 联锁规则：
-     - **逻辑与顺控类：** `A-02` 装配流水线、`A-05` 抢答器、`A-07` 机械手、`A-11` 舞台灯光、`A-12` 音乐喷泉、`A-13` 邮件分拣、`A-17` 电镀槽生产线、`A-18` 自动送料小车、`A-19` 三层电梯、`A-20` 自动装箱生产线。
-     - **过程控制与 PID 闭环类：** `A-08` 多种液体混合装置、`A-14` 反应釜温压控制（含内置 HMI 趋势图）、`A-15` 恒压供水（含多泵工变频切换与内置 HMI）。
-     - **机床硬联锁类：** `A-16` 平面磨床控制（含电磁吸盘欠流/未充磁硬联锁告警）。
-   - 在启动大厅与工作台开放全部 `A-01..A-20` 入口，为新增场景补齐现成工业 `.glb` 场景资产并接入 `automation-stage.ts` 实时渲染。
-2. **剩余 `27/38` 种设备百科高精 CAD `.glb` 模型入库（补齐 `38/38`）**
-   - 补齐剩余低压电器（`SA` 旋钮开关、`SQ` 行程开关、`PSU-24V` 导轨电源）、全部 10 种工业传感器、剩余仪器仪表与控制器（万用表、钳形表、转速表、电量表、`S7-1214C`、`FX3U/FX5U`、`7` 寸 HMI）及剩余 7 种执行器（抱闸电机、直流减速电机、步进电机、气缸、电磁换向阀、电磁水阀、数码管/报警器）的现成 CAD / 开源 `.glb` 资产。
-   - 全部登记至 `assets-pipeline/sources-manifest.json`、`assets-pipeline/asset-manifest.json` 与 `THIRD_PARTY_NOTICES.md`，并更新 `packages/training-packs/src/device-pedia-catalog.ts` 的 `INSTALLED_PEDIA_ASSET_IDS` 至 `38/38`。
-3. **西门子博途（TIA Portal）与三菱 GX Works2 配套模板工程包**
-   - 在 `packages/training-packs/` 生成可离线导出的标准配套教学模板资源：覆盖全部 `A-01..A-20` 的西门子 `SCL` 示范源码、Tag 符号表 CSV、博途 `S7-1200/1500` DI `Process image = None` 与 `PUT/GET` 核查指引，以及三菱 `FX3U/FX5U` ST 示范源码与八进制软元件注释 CSV。
-   - 在工作台通讯中心 / I/O 映射面板提供一键导出当前场景对应品牌模板源码与点位表。
+1. **实训室真机与原厂仿真器硬件在环（HIL）联调验收**
+   - **西门子通道：** 验证 `TIA Portal` 导入本软件导出的 `.scl` + Tag CSV 后，经 `S7-PLCSIM` / `NetToPLCSim`（`S7-1200 G1`，`Process image = None`）及 `S7-PLCSIM Advanced` / 实体 `S7-1200/1500`（`PUT/GET` + `I10.0+ / IW96+` 免覆盖真机模板）运行代表性场景（`A-04 / A-06 / A-09 / A-14 / A-15 / A-19`）与 `60ms` 拔网线急停恢复。
+   - **三菱通道：** 验证 `GX Works2/3` 导入八进制软元件注释 CSV + ST 模板后，经 `GX Simulator2`（自动探测 64 位 `MX v5` 或独立 32 位 `x86 STA` 隔离调用 `MX v4`）及实体 `FX5U / FX3U-ENET`（`MC 3E SLMP 5000` + `M100+` 免覆盖真机模板）完成双向联调与断线急停。
+   - 依据真机实测结果修正通讯重连、超时诊断文案与 `docs/lessons/pitfalls.md`。
+2. **低配核显渲染性能与长时间运行稳定性调优**
+   - 在 `1280×720` 分辨率、高复杂场景（`E-08` 满载配电柜、`A-06` 四节传送带、`A-19` 三层电梯及 38/38 百科高频切换）下排查 draw calls、阴影贴图分辨率、HDR/材质复用与 `SimWorker` 100Hz 抖动，确保稳定 `>= 30 FPS`、显存占用 `<= 350 MiB` 且连续切换 100 次零 WebGL Context Lost / 内存泄漏。
+   - 核验流式 WebM 录屏在低配机上录制 `>= 10` 分钟渲染帧率无明显劣化、磁盘写满告警优雅止损且导出的 `.webm` 可拖动进度条。
+3. **Windows 纯离线 NSIS 安装包构建与断网干净机验机**
+   - 配置 `dotnet publish` 产出 `PlcSidecar.Host.x64`（`win-x64`）与 `PlcSidecar.Host.Mx86`（`win-x86`）自包含单文件，并集成至 `electron-builder` NSIS 打包流程（零外网依赖、无商业 DLL、含 `THIRD_PARTY_NOTICES.md` 与桌面/开始菜单快捷方式）。
+   - 在完全断网的 Windows 10/11 干净机器（无 Node.js / 无 .NET Runtime）完成安装、启动、离线字体渲染、`app://` COI 验证、全功能抽测与干净卸载。
 
 ## 4. 客观验收门槛（Acceptance Gates）
 
-- [ ] **20 项自动化场景全自动工艺循环与安全告警回归（`feature-plc-hmi-and-scenes.md` AC-3）：** 无头测试遍历加载 `A-01..A-20` 全部 20 个场景并运行内置软 PLC 示范程序，均在规定步数内完成 `>= 1` 个完整工艺循环且 `SafetyRuleMonitor` 零告警；代表性违规激励（如 `A-16` 欠磁启磨、`A-19` 开门启梯、`A-07` 越限撞击、`A-05` 提前抢答）均能精准触发对应安全告警。
-- [ ] **38 种百科模型全量入库与真实拆解校验（`feature-device-pedia.md` AC-1 ~ AC-3）：** `INSTALLED_PEDIA_ASSET_IDS` 覆盖 `38/38`，全部模型通过 `pnpm validate:assets`（单高模 `<= 15,000 tris`、运行态 `<= 3,500 tris`、`supportsExplosion: true` 具备 `>= 3` 个非空 `PART__L*`、动作 `PIVOT__*` 挂接正确且非空）；Electron `verify:coi` 真实点击切换首帧 p95 `<= 300ms`。
-- [ ] **配套模板导出与跨品牌地址一致性：** 20 项场景导出的西门子 Tag CSV 与三菱注释 CSV 全部通过 `address-parser.ts` 零错误校验（含仿真/真机双模板），且与对应场景 `SceneSignalPort` 定义严格同源。
-- [ ] **资产可复现性、文档治理与云端 CI 全绿：** 全部新增资产登记于 `sources-manifest.json`、`asset-manifest.json` 与 `THIRD_PARTY_NOTICES.md`，整库显存估算 `<= 350 MiB`；`python scripts/check_docs.py --root . --phase P4 --check-code-refs` 为 `0 FAIL`；GitHub Actions 云端全部 CI 作业全绿。
+- [ ] **双品牌仿真器 + 实体 PLC 真机联调闭环：** 西门子（`PLCSIM/NetToPLCSim` 与实体 `S7-1200/1500`）与三菱（`GX Simulator2 MX v4/v5` 与实体 `FX5U/FX3U`）双通路均跑通至少 1 个开关量与 1 个含模拟量/HMI 场景，真机板载输入零被覆盖，拔网线/停机 `<= 60ms` 触发 `DisconnectedFrozen` 清零保护。
+- [ ] **低配核显性能与稳态门槛：** `1280×720` 视口下核心电工柜与自动化场景稳态帧率 `>= 30 FPS`、显存 `<= 350 MiB`、3D 百科切换首帧 p95 `<= 300ms`、连续 100 次场景/百科切换无内存泄漏或崩溃。
+- [ ] **纯离线 NSIS 安装包干净机验收：** NSIS 安装包不含任何西门子/三菱商业 DLL，在断网无运行时依赖的 Windows 10/11 干净机安装启动一次成功，离线字体/HDR/106 项 `.glb`/双 Sidecar 均就绪可用，卸载无残留进程。
+- [ ] **文档治理与云端 CI 全绿：** `python scripts/check_docs.py --root . --phase P5 --check-code-refs` 为 `0 FAIL`；GitHub Actions 云端全部 CI 作业全绿。
