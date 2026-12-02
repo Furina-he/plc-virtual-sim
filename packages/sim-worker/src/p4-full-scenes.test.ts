@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { UpiSeqLockBuffer, UPI_AI_COUNT, UPI_AO_COUNT, UPI_DO_BYTES, setBit } from '@plc-sim/core'
+import { UpiSeqLockBuffer, UPI_AO_COUNT, UPI_DO_BYTES, setBit } from '@plc-sim/core'
 import {
   AutomationSceneCoordinator,
   BENCHMARK_AUTOMATION_SCENE_IDS,
@@ -109,7 +109,7 @@ describe('P4 Full 20/20 Automation Scenes Headless Regression & Safety Interlock
     coord.applyExternalPlcOutputs(illegalTraction, new Int16Array(UPI_AO_COUNT))
     const snap1 = coord.step(0.01, 21, true)!
     expect(snap1.safety.activeAlarms.some((a) => a.ruleId === 'elevator_door_open_traction')).toBe(true)
-    expect(snap1.actuators[0]?.position).toBe(0)
+    expect(snap1.actuators[0]?.positionM).toBe(0)
 
     // 3. Trigger light curtain while commanding door close (km_door_close = bit 4) -> anti-pinch alarm!
     coord.setOperatorControl('sq_light_curtain', true)

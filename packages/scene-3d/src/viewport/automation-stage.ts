@@ -96,7 +96,7 @@ export interface ViewportAutomationSnapshot {
   }[]
   readonly actuators?: readonly {
     readonly id: string
-    readonly position: number
+    readonly positionM: number
     readonly normalized01: number
   }[]
   readonly sensors: readonly {

@@ -160,8 +160,7 @@ export const A08_DEF: BenchmarkSceneDefinition = {
     const tank = new FluidThermalTankTrait({
       id: 'mixing_tank',
       capacityLiters: 100,
-      initialLevelLiters: 0,
-      initialTempC: 24,
+      initialLevel01: 0,
       ambientTempC: 24,
     })
     const emitter = new VisualEmitterTrait({
@@ -196,7 +195,7 @@ export const A08_DEF: BenchmarkSceneDefinition = {
     return {
       definition: A08_DEF,
       reset() {
-        tank.reset()
+        tank.reset(0)
         emitter.reset()
         safety.reset()
         simTime = 0
@@ -231,18 +230,18 @@ export const A08_DEF: BenchmarkSceneDefinition = {
         const inflowRate = (yvA ? 26 : 0) + (yvB ? 26 : 0) + (yvC ? 26 : 0)
         const outflowRate = drain ? 42 : 0
 
-        if (yvA && tank.levelLiters < 100) volA += 26 * dt
-        if (yvB && tank.levelLiters < 100) volB += 26 * dt
-        if (yvC && tank.levelLiters < 100) volC += 26 * dt
+        if (yvA && tank.volumeLiters < 100) volA += 26 * dt
+        if (yvB && tank.volumeLiters < 100) volB += 26 * dt
+        if (yvC && tank.volumeLiters < 100) volC += 26 * dt
 
         tank.step(dt, {
-          inflowLitersPerSec: inflowRate,
-          outflowLitersPerSec: outflowRate,
-          heaterKw: mixer ? 0.5 : 0,
+          inflowLps: inflowRate,
+          outflowLps: outflowRate,
+          heaterPowerKw: mixer ? 0.5 : 0,
         })
 
         // Scale stored species proportionally on drain
-        const currentL = tank.levelLiters
+        const currentL = tank.volumeLiters
         const speciesSum = volA + volB + volC
         if (currentL <= 0.1) {
           volA = 0
@@ -270,7 +269,7 @@ export const A08_DEF: BenchmarkSceneDefinition = {
           tick,
         })
         safety.evaluate('mix_inlet_drain_conflict', inletDrainConflict, {
-          severity: 'warning',
+          severity: 'warn',
           message: '进料阀与排料阀同时开启，存在跑料风险！',
           tick,
         })
@@ -305,17 +304,17 @@ export const A08_DEF: BenchmarkSceneDefinition = {
         }
       },
       snapshot() {
-        const levelPct = Number(tank.levelLiters.toFixed(1))
+        const levelPct = Number(tank.volumeLiters.toFixed(1))
         const mixHex = computeMixHex()
-        const phaseLabel = emitter.getChannel('yv_liquid_a')
+        const phaseLabel = emitter.channels.yv_liquid_a
           ? '注入 A 液'
-          : emitter.getChannel('yv_liquid_b')
+          : emitter.channels.yv_liquid_b
             ? '注入 B 液'
-            : emitter.getChannel('yv_liquid_c')
+            : emitter.channels.yv_liquid_c
               ? '注入 C 液'
-              : emitter.getChannel('km_mixer')
+              : emitter.channels.km_mixer
                 ? '多液搅拌均化中'
-                : emitter.getChannel('yv_drain')
+                : emitter.channels.yv_drain
                   ? '成品放料排空'
                   : '配料罐待机'
         return {
@@ -507,8 +506,7 @@ export const A12_DEF: BenchmarkSceneDefinition = {
     const pool = new FluidThermalTankTrait({
       id: 'fountain_pool',
       capacityLiters: 100,
-      initialLevelLiters: 82,
-      initialTempC: 20,
+      initialLevel01: 0.82,
       ambientTempC: 20,
     })
     const emitter = new VisualEmitterTrait({
@@ -543,7 +541,7 @@ export const A12_DEF: BenchmarkSceneDefinition = {
     return {
       definition: A12_DEF,
       reset() {
-        pool.reset()
+        pool.reset(0.82)
         emitter.reset()
         safety.reset()
         simTime = 0
@@ -577,13 +575,13 @@ export const A12_DEF: BenchmarkSceneDefinition = {
 
         // Maintain healthy 82L unless operator injects low-pool fault
         if (lowFault) {
-          pool.step(dt, { outflowLitersPerSec: 120, inflowLitersPerSec: 0 })
+          pool.step(dt, { outflowLps: 120, inflowLps: 0 })
         } else {
-          const refill = pool.levelLiters < 82 ? (82 - pool.levelLiters) * 4 : 0
-          pool.step(dt, { inflowLitersPerSec: refill, outflowLitersPerSec: 0 })
+          const refill = pool.volumeLiters < 82 ? (82 - pool.volumeLiters) * 4 : 0
+          pool.step(dt, { inflowLps: refill, outflowLps: 0 })
         }
 
-        const poolLow = pool.levelLiters < 15 || lowFault
+        const poolLow = pool.volumeLiters < 15 || lowFault
         const anyNozzle = v0 || v1 || v2 || v3
         if (pump && !anyNozzle) {
           deadheadTimer += dt
@@ -597,7 +595,7 @@ export const A12_DEF: BenchmarkSceneDefinition = {
           tick,
         })
         safety.evaluate('fountain_pump_deadhead', deadheadTimer > 0.6, {
-          severity: 'warning',
+          severity: 'warn',
           message: '喷泉主泵闷泵憋压警告：全部喷嘴关闭超过 0.6s 仍开启主泵！',
           tick,
         })
@@ -665,11 +663,11 @@ export const A12_DEF: BenchmarkSceneDefinition = {
           safety: safety.snapshot(),
           metrics: {
             completedCycles,
-            phaseLabel: emitter.getChannel('km_pump_main')
+            phaseLabel: emitter.channels.km_pump_main
               ? `喷泉演出中 (${activeCount} 组水柱联动)`
               : '喷泉待机',
-            poolLevelPct: Number(pool.levelLiters.toFixed(1)),
-            pumpRunning: emitter.getChannel('km_pump_main'),
+            poolLevelPct: Number(pool.volumeLiters.toFixed(1)),
+            pumpRunning: Boolean(emitter.channels.km_pump_main),
             fountainJets: [jets[0], jets[1], jets[2], jets[3]],
           },
           operatorControls: { ...controls },
@@ -859,8 +857,7 @@ export const A14_DEF: BenchmarkSceneDefinition = {
     const vessel = new FluidThermalTankTrait({
       id: 'reactor_vessel',
       capacityLiters: 100,
-      initialLevelLiters: 0,
-      initialTempC: 25,
+      initialLevel01: 0,
       ambientTempC: 25,
     })
     const emitter = new VisualEmitterTrait({
@@ -884,7 +881,7 @@ export const A14_DEF: BenchmarkSceneDefinition = {
     return {
       definition: A14_DEF,
       reset() {
-        vessel.reset()
+        vessel.reset(0)
         emitter.reset()
         safety.reset()
         simTime = 0
@@ -917,16 +914,16 @@ export const A14_DEF: BenchmarkSceneDefinition = {
         heaterPct = Number((heaterNorm * 100).toFixed(1))
 
         vessel.step(dt, {
-          inflowLitersPerSec: feed ? 38 : 0,
-          outflowLitersPerSec: discharge ? 45 : 0,
-          heaterKw: 0,
+          inflowLps: feed ? 38 : 0,
+          outflowLps: discharge ? 45 : 0,
+          heaterPowerKw: 0,
         })
 
         // Responsive first-order thermal & vapor-pressure kinetics
-        const heatRate = vessel.levelLiters >= 20 ? heaterNorm * 32 : heaterNorm * 65
+        const heatRate = vessel.volumeLiters >= 20 ? heaterNorm * 32 : heaterNorm * 65
         const coolRate = cooling ? 34 : 0
         const ambientLoss = (tempC - 25) * 0.08
-        const feedCooling = feed && vessel.levelLiters > 5 ? (tempC - 25) * 0.5 : 0
+        const feedCooling = feed && vessel.volumeLiters > 5 ? (tempC - 25) * 0.5 : 0
         tempC = clamp(tempC + (heatRate - coolRate - ambientLoss - feedCooling) * dt, 20, 195)
 
         const equilibriumP =
@@ -940,7 +937,7 @@ export const A14_DEF: BenchmarkSceneDefinition = {
           0.98,
         )
 
-        const dryHeat = heaterPct > 5 && vessel.levelLiters < 20
+        const dryHeat = heaterPct > 5 && vessel.volumeLiters < 20
         const overTempOrPress = tempC > 145 || pressureMpa > 0.78
 
         safety.evaluate('reactor_dry_heat', dryHeat, {
@@ -954,13 +951,13 @@ export const A14_DEF: BenchmarkSceneDefinition = {
           tick,
         })
 
-        const sqLvlMin = vessel.levelLiters >= 25
+        const sqLvlMin = vessel.volumeLiters >= 25
         const sqOverPress = pressureMpa >= 0.72
 
         if (tempC >= 80 && sqLvlMin) {
           reachedReactionTemp = true
         }
-        if (reachedReactionTemp && discharge && vessel.levelLiters <= 4) {
+        if (reachedReactionTemp && discharge && vessel.volumeLiters <= 4) {
           completedCycles += 1
           reachedReactionTemp = false
         }
@@ -986,18 +983,18 @@ export const A14_DEF: BenchmarkSceneDefinition = {
             { regIndex: 10, value: Math.round(tempC * 10) },
             { regIndex: 11, value: Math.round(pressureMpa * 1000) },
             { regIndex: 12, value: Math.round(heaterPct) },
-            { regIndex: 13, value: Math.round(vessel.levelLiters) },
+            { regIndex: 13, value: Math.round(vessel.volumeLiters) },
             { regIndex: 14, value: safety.hasActiveAlarms ? (dryHeat ? 1 : 2) : 0 },
           ],
         }
       },
       snapshot() {
-        const phaseLabel = emitter.getChannel('yv_feed')
-          ? `投料进液 (${vessel.levelLiters.toFixed(0)}%)`
-          : emitter.getChannel('yv_cooling')
+        const phaseLabel = emitter.channels.yv_feed
+          ? `投料进液 (${vessel.volumeLiters.toFixed(0)}%)`
+          : emitter.channels.yv_cooling
             ? `夹套冷却中 (${tempC.toFixed(1)}℃)`
-            : emitter.getChannel('yv_discharge')
-              ? `成品出料 (${vessel.levelLiters.toFixed(0)}%)`
+            : emitter.channels.yv_discharge
+              ? `成品出料 (${vessel.volumeLiters.toFixed(0)}%)`
               : heaterPct > 1
                 ? `PID 升温保温 (${tempC.toFixed(1)}℃ / ${pressureMpa.toFixed(2)}MPa)`
                 : `反应釜待机 (${tempC.toFixed(1)}℃)`
@@ -1013,7 +1010,6 @@ export const A14_DEF: BenchmarkSceneDefinition = {
             {
               ...vessel.snapshot(),
               temperatureC: Number(tempC.toFixed(1)),
-              heaterKw: Number(((heaterPct / 100) * 18).toFixed(1)),
             },
           ],
           emitters: [emitter.snapshot()],
@@ -1021,7 +1017,7 @@ export const A14_DEF: BenchmarkSceneDefinition = {
           metrics: {
             completedCycles,
             phaseLabel,
-            towerLevelPct: Number(vessel.levelLiters.toFixed(1)),
+            towerLevelPct: Number(vessel.volumeLiters.toFixed(1)),
             reactorTempC: Number(tempC.toFixed(1)),
             reactorPressureMpa: Number(pressureMpa.toFixed(3)),
             reactorHeaterPct: heaterPct,
@@ -1227,8 +1223,7 @@ export const A15_DEF: BenchmarkSceneDefinition = {
     const supplyTank = new FluidThermalTankTrait({
       id: 'water_supply_tank',
       capacityLiters: 100,
-      initialLevelLiters: 85,
-      initialTempC: 18,
+      initialLevel01: 0.85,
       ambientTempC: 18,
     })
     const emitter = new VisualEmitterTrait({
@@ -1253,7 +1248,7 @@ export const A15_DEF: BenchmarkSceneDefinition = {
     return {
       definition: A15_DEF,
       reset() {
-        supplyTank.reset()
+        supplyTank.reset(0.85)
         emitter.reset()
         safety.reset()
         simTime = 0
@@ -1363,9 +1358,9 @@ export const A15_DEF: BenchmarkSceneDefinition = {
       },
       snapshot() {
         const modeDesc =
-          emitter.getChannel('km_p1_line') && emitter.getChannel('km_p2_vfd')
+          emitter.channels.km_p1_line && emitter.channels.km_p2_vfd
             ? `1#工频 + 2#变频 (${vfdFreqHz.toFixed(1)}Hz)`
-            : emitter.getChannel('km_p1_vfd')
+            : emitter.channels.km_p1_vfd
               ? `1#单泵变频 (${vfdFreqHz.toFixed(1)}Hz)`
               : activePumps === 0
                 ? '工变频切换死区 / 停机'
@@ -1570,10 +1565,10 @@ export const A16_DEF: BenchmarkSceneDefinition = {
   createRuntime(): AutomationSceneRuntime {
     const table = new LinearActuatorTrait({
       id: 'grinder_table',
-      min: 0,
-      max: 1.0,
-      initial: 0,
-      speedUnitsPerSec: 0.95,
+      minM: 0,
+      maxM: 1.0,
+      initialPositionM: 0,
+      speedMps: 0.95,
     })
     const emitter = new VisualEmitterTrait({
       id: 'grinder_panel',
@@ -1667,13 +1662,12 @@ export const A16_DEF: BenchmarkSceneDefinition = {
 
         // Physical table motion only when safe
         if (!valveConflict && !undercurrentEject) {
-          const dir: -1 | 0 | 1 = tblRight ? 1 : tblLeft ? -1 : 0
-          table.step(dt, dir)
+          table.step(dt, { extend: tblRight, retract: tblLeft })
         }
         const targetRpm = wheel && !undercurrentEject ? 2880 : 0
         wheelRpm += (targetRpm - wheelRpm) * Math.min(1, dt * 8)
 
-        if (wheel && kaChuckCurrOk && table.position > 0.85) {
+        if (wheel && kaChuckCurrOk && table.positionM > 0.85) {
           groundCycleArmed = true
         }
         if (groundCycleArmed && demag && !wheel) {
@@ -1698,8 +1692,8 @@ export const A16_DEF: BenchmarkSceneDefinition = {
             btn_wheel_start: false,
             btn_wheel_stop: false,
             btn_table_start: false,
-            sq_table_left: table.position <= 0.03,
-            sq_table_right: table.position >= 0.97,
+            sq_table_left: table.positionM <= 0.03,
+            sq_table_right: table.positionM >= 0.97,
           },
           aiNormalized: {},
         }
@@ -1708,11 +1702,11 @@ export const A16_DEF: BenchmarkSceneDefinition = {
         const kaOk = chuckFlux >= 0.75 && !controls.chuck_coil_fault
         const phaseLabel = safety.hasActiveAlarms
           ? '硬联锁保护急停'
-          : emitter.getChannel('km_wheel_motor')
+          : emitter.channels.km_wheel_motor
             ? `磨削往复加工 (${Math.round(wheelRpm)} rpm)`
-            : emitter.getChannel('km_chuck_demag')
+            : emitter.channels.km_chuck_demag
               ? '工件反向退磁松夹'
-              : emitter.getChannel('km_chuck_mag')
+              : emitter.channels.km_chuck_mag
                 ? kaOk
                   ? '电磁吸盘充磁达标'
                   : '吸盘建磁中...'
@@ -1733,8 +1727,8 @@ export const A16_DEF: BenchmarkSceneDefinition = {
             phaseLabel,
             motorRpm: Math.round(wheelRpm),
             grinderChuckActive: kaOk,
-            grinderWheelRunning: emitter.getChannel('km_wheel_motor'),
-            grinderTableNorm: Number(table.position.toFixed(3)),
+            grinderWheelRunning: Boolean(emitter.channels.km_wheel_motor),
+            grinderTableNorm: Number(table.positionM.toFixed(3)),
           },
           operatorControls: { ...controls },
         }
@@ -1996,17 +1990,17 @@ export const A19_DEF: BenchmarkSceneDefinition = {
   createRuntime(): AutomationSceneRuntime {
     const car = new LinearActuatorTrait({
       id: 'elevator_car',
-      min: 0,
-      max: 6.0,
-      initial: 0,
-      speedUnitsPerSec: 2.3,
+      minM: 0,
+      maxM: 6.0,
+      initialPositionM: 0,
+      speedMps: 2.3,
     })
     const door = new LinearActuatorTrait({
       id: 'elevator_door',
-      min: 0,
-      max: 1.0,
-      initial: 0,
-      speedUnitsPerSec: 1.8,
+      minM: 0,
+      maxM: 1.0,
+      initialPositionM: 0,
+      speedMps: 1.8,
     })
     const emitter = new VisualEmitterTrait({
       id: 'elevator_panel',
@@ -2070,8 +2064,7 @@ export const A19_DEF: BenchmarkSceneDefinition = {
         const doorCloseCmd = Boolean(io.doValues.km_door_close)
         const lightCurtain = Boolean(controls.sq_light_curtain)
 
-        const sqDoorClosed = door.position <= 0.03
-        const sqDoorOpen = door.position >= 0.97
+        const sqDoorClosed = door.positionM <= 0.03
 
         // Critical safety interlocks
         const doorOpenTraction = (up || down || brakeRelease) && !sqDoorClosed
@@ -2096,24 +2089,22 @@ export const A19_DEF: BenchmarkSceneDefinition = {
 
         // Door actuator runs if no door conflict & not violating light curtain
         if (!dualConflict && !curtainCloseViolation) {
-          const doorDir: -1 | 0 | 1 = doorOpenCmd ? 1 : doorCloseCmd ? -1 : 0
-          door.step(dt, doorDir)
+          door.step(dt, { extend: doorOpenCmd, retract: doorCloseCmd })
         }
 
         // Car traction moves ONLY when door is closed and no traction safety alarm
         if (!doorOpenTraction && !dualConflict && sqDoorClosed) {
-          const carDir: -1 | 0 | 1 = up ? 1 : down ? -1 : 0
-          car.step(dt, carDir)
+          car.step(dt, { extend: up, retract: down })
         }
 
-        const sqF1 = Math.abs(car.position - 0.0) <= 0.14
-        const sqF2 = Math.abs(car.position - 3.0) <= 0.14
-        const sqF3 = Math.abs(car.position - 6.0) <= 0.14
+        const sqF1 = Math.abs(car.positionM - 0.0) <= 0.14
+        const sqF2 = Math.abs(car.positionM - 3.0) <= 0.14
+        const sqF3 = Math.abs(car.positionM - 6.0) <= 0.14
 
-        if (sqF3 && door.position >= 0.9) {
+        if (sqF3 && door.positionM >= 0.9) {
           visitedTopFloor = true
         }
-        if (visitedTopFloor && sqF1 && door.position >= 0.9) {
+        if (visitedTopFloor && sqF1 && door.positionM >= 0.9) {
           completedCycles += 1
           visitedTopFloor = false
         }
@@ -2135,8 +2126,8 @@ export const A19_DEF: BenchmarkSceneDefinition = {
             sq_floor_1: sqF1,
             sq_floor_2: sqF2,
             sq_floor_3: sqF3,
-            sq_door_closed: door.position <= 0.03,
-            sq_door_open: door.position >= 0.97,
+            sq_door_closed: door.positionM <= 0.03,
+            sq_door_open: door.positionM >= 0.97,
             sq_light_curtain: lightCurtain,
             btn_car_f1: Boolean(controls.btn_car_f1),
             btn_car_f2: Boolean(controls.btn_car_f2),
@@ -2151,14 +2142,14 @@ export const A19_DEF: BenchmarkSceneDefinition = {
         }
       },
       snapshot() {
-        const floor = car.position < 1.5 ? 1 : car.position < 4.5 ? 2 : 3
+        const floor = car.positionM < 1.5 ? 1 : car.positionM < 4.5 ? 2 : 3
         const phaseLabel = safety.hasActiveAlarms
           ? '电梯安全回路急停'
-          : emitter.getChannel('km_motor_up')
+          : emitter.channels.km_motor_up
             ? `${floor}F 上行中`
-            : emitter.getChannel('km_motor_down')
+            : emitter.channels.km_motor_down
               ? `${floor}F 下行中`
-              : door.position > 0.1
+              : door.positionM > 0.1
                 ? `${floor}F 开门上下客`
                 : `${floor}F 关门平层待命`
         return {
@@ -2176,7 +2167,7 @@ export const A19_DEF: BenchmarkSceneDefinition = {
             completedCycles,
             phaseLabel,
             elevatorFloor: floor,
-            elevatorDoorOpen01: Number(door.position.toFixed(3)),
+            elevatorDoorOpen01: Number(door.positionM.toFixed(3)),
           },
           operatorControls: { ...controls },
         }

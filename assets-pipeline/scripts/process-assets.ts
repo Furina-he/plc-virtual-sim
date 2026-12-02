@@ -1403,8 +1403,8 @@ function ensureMinimumSubpartNodes(
     if (!posAcc) break
     const pos = posAcc.getArray() as Float32Array
     const indAcc = prim.getIndices()
-    const rawInd = indAcc
-      ? Array.from(indAcc.getArray()!)
+    const rawInd: number[] = indAcc
+      ? Array.from(indAcc.getArray() as ArrayLike<number>, Number)
       : Array.from({ length: Math.floor(pos.length / 3) }, (_, i) => i)
     const triCount = Math.floor(rawInd.length / 3)
     if (triCount < needed) break
