@@ -291,14 +291,15 @@ const A01_DEF: BenchmarkSceneDefinition = {
         emitter.setChannel('dp', Boolean(io.doValues.seg_dp))
 
         const decoded = emitter.decodeSevenSegmentDigit()
-        const anySeg =
+        const anySeg = Boolean(
           emitter.channels.a ||
-          emitter.channels.b ||
-          emitter.channels.c ||
-          emitter.channels.d ||
-          emitter.channels.e ||
-          emitter.channels.f ||
-          emitter.channels.g
+            emitter.channels.b ||
+            emitter.channels.c ||
+            emitter.channels.d ||
+            emitter.channels.e ||
+            emitter.channels.f ||
+            emitter.channels.g,
+        )
         safety.evaluate('invalid_segment_pattern', anySeg && decoded === null, {
           severity: 'warn',
           message: '七段数码管译码异常：当前段选组合不对应 0..9 合法数字。',

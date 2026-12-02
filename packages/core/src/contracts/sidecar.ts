@@ -433,14 +433,35 @@ export interface WebSocketPlcBridgeOptions {
   readonly onDisconnect?: (reason: string) => void
 }
 
+type TimerHandle = unknown
+
+interface GlobalTimersLike {
+  setTimeout(cb: () => void, ms: number): TimerHandle
+  clearTimeout(handle: TimerHandle): void
+}
+
+function scheduleTimer(cb: () => void, ms: number): TimerHandle {
+  const g = globalThis as unknown as GlobalTimersLike
+  return g.setTimeout(cb, ms)
+}
+
+function cancelTimer(handle: TimerHandle): void {
+  const g = globalThis as unknown as GlobalTimersLike
+  g.clearTimeout(handle)
+}
+
 async function normalizeWsBinaryPayload(data: unknown): Promise<Uint8Array | null> {
   if (data instanceof Uint8Array) return data
   if (data instanceof ArrayBuffer) return new Uint8Array(data)
   if (ArrayBuffer.isView(data)) {
     return new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
   }
-  if (typeof Blob !== 'undefined' && data instanceof Blob) {
-    const buf = await data.arrayBuffer()
+  if (
+    typeof data === 'object' &&
+    data !== null &&
+    typeof (data as { arrayBuffer?: unknown }).arrayBuffer === 'function'
+  ) {
+    const buf = await (data as { arrayBuffer(): Promise<ArrayBuffer> }).arrayBuffer()
     return new Uint8Array(buf)
   }
   return null
@@ -464,17 +485,17 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
   private pendingHandshake: {
     resolve: (evt: SidecarConnectionEvent) => void
     reject: (err: Error) => void
-    timer: ReturnType<typeof setTimeout>
+    timer: TimerHandle
   } | null = null
   private pendingIo: {
     resolve: (bytes: Uint8Array | null) => void
     reject: (err: Error) => void
-    timer: ReturnType<typeof setTimeout>
+    timer: TimerHandle
   } | null = null
   private pendingHmi: {
     resolve: (bytes: Uint8Array | null) => void
     reject: (err: Error) => void
-    timer: ReturnType<typeof setTimeout>
+    timer: TimerHandle
   } | null = null
 
   constructor(options: WebSocketPlcBridgeOptions) {
@@ -509,19 +530,19 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
   private rejectAllPending(reason: string): void {
     const err = new Error(reason)
     if (this.pendingHandshake) {
-      clearTimeout(this.pendingHandshake.timer)
+      cancelTimer(this.pendingHandshake.timer)
       const p = this.pendingHandshake
       this.pendingHandshake = null
       p.reject(err)
     }
     if (this.pendingIo) {
-      clearTimeout(this.pendingIo.timer)
+      cancelTimer(this.pendingIo.timer)
       const p = this.pendingIo
       this.pendingIo = null
       p.reject(err)
     }
     if (this.pendingHmi) {
-      clearTimeout(this.pendingHmi.timer)
+      cancelTimer(this.pendingHmi.timer)
       const p = this.pendingHmi
       this.pendingHmi = null
       p.reject(err)
@@ -546,7 +567,7 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
       ws.binaryType = 'arraybuffer'
       let opened = false
 
-      const openTimer = setTimeout(() => {
+      const openTimer = scheduleTimer(() => {
         if (!opened) {
           try {
             ws.close()
@@ -559,20 +580,20 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
 
       ws.onopen = () => {
         opened = true
-        clearTimeout(openTimer)
+        cancelTimer(openTimer)
         this.ws = ws
         resolve(ws)
       }
 
       ws.onerror = () => {
         if (!opened) {
-          clearTimeout(openTimer)
+          cancelTimer(openTimer)
           reject(new Error('sidecar_ws_connect_failed'))
         }
       }
 
       ws.onclose = () => {
-        clearTimeout(openTimer)
+        cancelTimer(openTimer)
         const wasCurrent = this.ws === ws
         if (wasCurrent) {
           this.ws = null
@@ -593,7 +614,7 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
                 this._state = parsed.state
                 this.onConnectionEvent?.(parsed)
                 if (this.pendingHandshake) {
-                  clearTimeout(this.pendingHandshake.timer)
+                  cancelTimer(this.pendingHandshake.timer)
                   const p = this.pendingHandshake
                   this.pendingHandshake = null
                   p.resolve(parsed)
@@ -610,12 +631,12 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
           if (!bytes || bytes.byteLength === 0) return
           const frameType = bytes[0]
           if (frameType === SIDECAR_FRAME_IO_CYCLE && this.pendingIo) {
-            clearTimeout(this.pendingIo.timer)
+            cancelTimer(this.pendingIo.timer)
             const p = this.pendingIo
             this.pendingIo = null
             p.resolve(bytes)
           } else if (frameType === SIDECAR_FRAME_HMI_REG_DELTA && this.pendingHmi) {
-            clearTimeout(this.pendingHmi.timer)
+            cancelTimer(this.pendingHmi.timer)
             const p = this.pendingHmi
             this.pendingHmi = null
             p.resolve(bytes)
@@ -631,9 +652,9 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
 
     return new Promise<SidecarConnectionEvent>((resolve, reject) => {
       if (this.pendingHandshake) {
-        clearTimeout(this.pendingHandshake.timer)
+        cancelTimer(this.pendingHandshake.timer)
       }
-      const timer = setTimeout(() => {
+      const timer = scheduleTimer(() => {
         this.pendingHandshake = null
         reject(new Error('sidecar_handshake_timeout'))
       }, Math.max(1500, this.requestTimeoutMs * 20))
@@ -657,10 +678,10 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
 
     return new Promise<Uint8Array | null>((resolve, reject) => {
       if (this.pendingIo) {
-        clearTimeout(this.pendingIo.timer)
+        cancelTimer(this.pendingIo.timer)
         this.pendingIo.resolve(null)
       }
-      const timer = setTimeout(() => {
+      const timer = scheduleTimer(() => {
         this.pendingIo = null
         reject(new Error('sidecar_io_cycle_timeout'))
       }, this.requestTimeoutMs)
@@ -678,10 +699,10 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
 
     return new Promise<Uint8Array | null>((resolve, reject) => {
       if (this.pendingHmi) {
-        clearTimeout(this.pendingHmi.timer)
+        cancelTimer(this.pendingHmi.timer)
         this.pendingHmi.resolve(null)
       }
-      const timer = setTimeout(() => {
+      const timer = scheduleTimer(() => {
         this.pendingHmi = null
         reject(new Error('sidecar_hmi_sync_timeout'))
       }, this.requestTimeoutMs)
