@@ -437,8 +437,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     if (activeProject.sceneId.startsWith('A-') && !isBenchmarkAutomationSceneId(activeProject.sceneId)) {
       setNotice({
         severity: 'partial',
-        code: 'scene_scheduled_p4',
-        message: `场景 ${activeProject.sceneId} 归属 P4 批次量产；当前可在右侧 PLC 面板一键切换首批 6 个已实装标杆场景（A-01 / A-03 / A-04 / A-06 / A-09 / A-10）。`,
+        code: 'scene_unknown_id',
+        message: `未识别的自动化场景编号 ${activeProject.sceneId}；可在右侧 PLC 面板一键切换全量 20 项自动化场景（A-01 ~ A-20）。`,
       })
       return
     }
@@ -572,9 +572,32 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         emitters: autoSnap.emitters,
         tanks: autoSnap.tanks,
         conveyors: autoSnap.conveyors,
+        actuators: autoSnap.actuators,
         sensors: autoSnap.sensors,
         safetyAlarmCount: autoSnap.safety.activeAlarms.length,
         vehicles: m.vehicles,
+        metrics: {
+          quizWinnerSeat: m.quizWinnerSeat,
+          armXNorm: m.armXNorm,
+          armZNorm: m.armZNorm,
+          armClamped: m.armClamped,
+          platingTankIndex: m.platingTankIndex,
+          cartStation: m.cartStation,
+          packedBoxCount: m.packedBoxCount,
+          itemsInCurrentBox: m.itemsInCurrentBox,
+          mixColorHex: m.mixColorHex,
+          fountainJets: m.fountainJets,
+          reactorTempC: m.reactorTempC,
+          reactorPressureMpa: m.reactorPressureMpa,
+          reactorHeaterPct: m.reactorHeaterPct,
+          pipePressureMpa: m.pipePressureMpa,
+          activePumpCount: m.activePumpCount,
+          grinderChuckActive: m.grinderChuckActive,
+          grinderWheelRunning: m.grinderWheelRunning,
+          grinderTableNorm: m.grinderTableNorm,
+          elevatorFloor: m.elevatorFloor,
+          elevatorDoorOpen01: m.elevatorDoorOpen01,
+        },
       })
     } else {
       vp.applyAutomationSnapshot(null)

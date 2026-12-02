@@ -3,6 +3,7 @@ import { DEVICE_PEDIA_CATALOG } from './device-pedia-catalog'
 
 export * from './device-pedia-catalog'
 export * from './asset-registry'
+export * from './plc-templates'
 
 export interface ElectricalLabDescriptor {
   readonly id: `E-0${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}`
@@ -258,24 +259,24 @@ export const AUTOMATION_SCENES: readonly AutomationSceneDescriptor[] = [
   {
     id: 'A-14',
     title: '反应釜控制实训',
-    ioScale: '4 DI, 2 AI / 5 DO, 1 AO',
+    ioScale: '4 DI, 2 AI + HMI / 5 DO, 1 AO',
     category: 'process',
-    includesHmi: false,
+    includesHmi: true,
     hasAnalog: true,
     defaultWiringMode: 'SOFT_IO_MAPPING',
     mechanismSummary: '夹套反应釜、进排料阀、电加热管、冷却水阀、搅拌机、PT100 与压力 AI',
-    safetyRule: '一阶热工方程驱动，支持 PID 恒温调节与超温超压安全泄压告警。',
+    safetyRule: '一阶热工方程驱动，支持 PID 恒温调节、HMI 温压曲线与防干烧/超温超压告警。',
   },
   {
     id: 'A-15',
     title: '恒压供水控制实训',
-    ioScale: '5 DI, 1 AI / 6 DO, 1 AO',
+    ioScale: '5 DI, 1 AI + HMI / 6 DO, 1 AO',
     category: 'process',
-    includesHmi: false,
+    includesHmi: true,
     hasAnalog: true,
     defaultWiringMode: 'SOFT_IO_MAPPING',
     mechanismSummary: '储水箱、并联水泵组、工变频投切接触器、母管压力变送器与干扰阀',
-    safetyRule: '响应模拟用水量突变，验证 PLC PID 变频调速与多泵工变频切换稳压。',
+    safetyRule: '响应模拟用水量突变，验证 PLC PID 变频调速、HMI 水压趋势与工变频互锁防短路。',
   },
   {
     id: 'A-16',

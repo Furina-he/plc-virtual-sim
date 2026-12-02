@@ -14,6 +14,7 @@ import {
   type WiringMode,
 } from '@plc-sim/core'
 import type { AutomationRuntimeStatus } from '@plc-sim/sim-worker'
+import { buildPlcOfflineTemplatePackage } from '@plc-sim/training-packs'
 import { IconClose } from '../Icons'
 
 export interface IoMappingModalProps {
@@ -140,6 +141,29 @@ export function IoMappingModal(props: IoMappingModalProps) {
     }
   }
 
+  const handleExportTemplatePackage = (targetBrand: PlcBrand): void => {
+    if (!automation || ports.length === 0) {
+      props.onNotice('当前场景无自动化 I/O 端口可导出。', 'partial')
+      return
+    }
+    const pkg = buildPlcOfflineTemplatePackage({
+      sceneId: automation.sceneId,
+      title: activeProject.name,
+      brand: targetBrand,
+      targetProfile,
+      ports,
+      hmiBindings: automation.hmiBindings,
+      demoStSource: automation.builtinPlcSource,
+    })
+    downloadText(pkg.tagTableCsvFile.filename, pkg.tagTableCsvFile.content, pkg.tagTableCsvFile.mime)
+    downloadText(pkg.programFile.filename, pkg.programFile.content, pkg.programFile.mime)
+    downloadText(pkg.setupChecklistFile.filename, pkg.setupChecklistFile.content, pkg.setupChecklistFile.mime)
+    props.onNotice(
+      `已导出 ${targetBrand === 'SIEMENS' ? '西门子 TIA Portal' : '三菱 GX Works2/3'} 离线工程模板包（${pkg.rows.length} 项校验通过）。`,
+      'ok',
+    )
+  }
+
   return (
     <div className="wb-modal-backdrop" role="dialog" aria-modal="true" aria-label="跨品牌自由 I/O 映射工作台">
       <div className="wb-modal-shell wb-modal-io">
@@ -246,6 +270,24 @@ export function IoMappingModal(props: IoMappingModalProps) {
             <button type="button" className="btn btn-sm" onClick={() => handleExport('md')}>
               导出 Markdown
             </button>
+            {automation && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => handleExportTemplatePackage('SIEMENS')}
+                >
+                  导出 TIA 模板包
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => handleExportTemplatePackage('MITSUBISHI')}
+                >
+                  导出 GX Works2 模板包
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -320,7 +362,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                 {ports.length === 0 ? (
                   <tr>
                     <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '18px' }}>
-                      请先在左侧/大厅加载自动化场景（A-01 / A-03 / A-04 / A-06 / A-09 / A-10）以配置自由 I/O 点位。
+                      请先在左侧/大厅加载自动化场景（A-01 ~ A-20）以配置自由 I/O 点位。
                     </td>
                   </tr>
                 ) : (

@@ -479,8 +479,13 @@ app.whenReady().then(async () => {
             const pediaMotor = await checkGlb('/assets/pedia/motor-3ph.pedia.glb')
             const pediaVfd = await checkGlb('/assets/pedia/vfd-general.pedia.glb')
             const pediaXt = await checkGlb('/assets/pedia/terminal-block-xt.pedia.glb')
+            const pediaPlc = await checkGlb('/assets/pedia/plc-s7-1214c.pedia.glb')
+            const pediaSensor = await checkGlb('/assets/pedia/sensor-inductive.pedia.glb')
             const sceneConveyor = await checkGlb('/assets/scenes/conveyor-belt.glb')
             const sceneWaterTower = await checkGlb('/assets/scenes/water-tower.glb')
+            const sceneRobot = await checkGlb('/assets/scenes/robot-arm-6axis.glb')
+            const sceneReactor = await checkGlb('/assets/scenes/reactor-vessel.glb')
+            const sceneElevator = await checkGlb('/assets/scenes/elevator-cabin.glb')
             const missing404 = await checkGlb('/assets/pedia/does-not-exist-corrupt-test.glb')
             const hdrResp = await fetch('/assets/env/studio_small_09_1k.hdr', { cache: 'force-cache' })
             const hdrBytes = hdrResp.ok ? (await hdrResp.arrayBuffer()).byteLength : 0
@@ -500,8 +505,13 @@ app.whenReady().then(async () => {
                 pediaMotor.ok &&
                 pediaVfd.ok &&
                 pediaXt.ok &&
+                pediaPlc.ok &&
+                pediaSensor.ok &&
                 sceneConveyor.ok &&
                 sceneWaterTower.ok &&
+                sceneRobot.ok &&
+                sceneReactor.ok &&
+                sceneElevator.ok &&
                 hdrBytes > 100000,
               missingGlbHandled404: !missing404.ok && missing404.status === 404,
             }
@@ -558,8 +568,8 @@ app.whenReady().then(async () => {
               })
 
             await waitForReady(null, 5000)
-            // Let the idle preload settle (120ms timer in DevicePediaView)
-            await new Promise((r) => setTimeout(r, 500))
+            // Let the idle preload warm the offline 38-model cache cleanly
+            await new Promise((r) => setTimeout(r, 900))
 
             const root = document.querySelector('[data-surface="pedia"]')
             const stage = document.querySelector('.pedia-stage')
@@ -567,12 +577,17 @@ app.whenReady().then(async () => {
 
             const targetIds = [
               'mcb-3p',
+              'selector-switch-sa',
+              'sensor-inductive',
+              'sensor-pressure',
+              'meter-dmm',
+              'plc-s7-1214c',
+              'hmi-7inch',
               'motor-3ph',
               'vfd-general',
-              'thermal-relay-fr',
-              'timer-kt',
-              'fuse-rt18',
-              'push-button-sb',
+              'cylinder-double',
+              'valve-5-2',
+              'alarm-seg7-beacon',
               'contactor-ac',
             ]
             const clickToFrameSamples = []

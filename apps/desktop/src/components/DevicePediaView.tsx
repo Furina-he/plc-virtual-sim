@@ -108,16 +108,18 @@ export function DevicePediaView() {
     })
     viewportRef.current = handle
 
-    // Warm offline template cache for all 11 installed pedia `.glb` models in idle time
+    // Warm offline template cache for all installed pedia `.glb` models gently in idle time
     const installedUrls = DEVICE_PEDIA_CATALOG.filter((e) => hasInstalledPediaModel(e.id)).map(
       (e) => `/${e.pediaGlbPath.replace(/^\/+/, '')}`,
     )
+    const preloadAbort = new AbortController()
     const preloadTimer = window.setTimeout(() => {
-      void preloadGlbAssets(installedUrls)
+      void preloadGlbAssets(installedUrls, preloadAbort.signal)
     }, 120)
 
     return () => {
       window.clearTimeout(preloadTimer)
+      preloadAbort.abort()
       handle.dispose()
       viewportRef.current = null
     }
@@ -304,7 +306,7 @@ export function DevicePediaView() {
                       <span
                         className={`pedia-badge mono ${installed ? 'pedia-badge-ready' : 'pedia-badge-p4'}`}
                       >
-                        {installed ? '3D' : 'P4'}
+                        {installed ? '3D' : '待装'}
                       </span>
                     </div>
                     <span className="pedia-item-model mono">{entry.typicalModel}</span>
@@ -411,11 +413,11 @@ export function DevicePediaView() {
             </div>
           )}
 
-          {/* Honest Unavailable Notice for P4-Pending Devices */}
+          {/* Honest Unavailable Notice when model asset is absent */}
           {viewMode === 'unavailable' && (
             <div className="pedia-state-card" role="status">
               <p className="pedia-state-title">
-                {activeEntry.gbSymbol} · {activeEntry.name}（高精 CAD 模型待 P4 入库）
+                {activeEntry.gbSymbol} · {activeEntry.name}（高精 CAD 模型未安装）
               </p>
               <p className="pedia-state-desc">
                 P2b 首批已入库 11 种核心低压配电、变频器与电机 CAD 模型；本元器件的右侧结构原理、GB 电气图形符号、铭牌参数与端子定义已完整开放查阅。

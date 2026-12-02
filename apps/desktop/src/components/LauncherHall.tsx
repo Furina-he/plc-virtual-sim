@@ -86,7 +86,11 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
 
   const filteredPlc = useMemo(() => {
     return AUTOMATION_SCENES.filter((scene) => {
-      if (plcFilter !== 'all' && scene.category !== plcFilter) return false
+      if (plcFilter === 'hmi') {
+        if (!scene.includesHmi) return false
+      } else if (plcFilter !== 'all' && scene.category !== plcFilter) {
+        return false
+      }
       if (!normalizedQuery) return true
       return (
         scene.id.toLowerCase().includes(normalizedQuery) ||
@@ -549,8 +553,8 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                     <dt>实装状态</dt>
                     <dd>
                       {isBenchmarkAutomationSceneId(activeScene.id)
-                        ? '已实装标杆（含内置 ST 示范）'
-                        : '规划中（P4 批次量产）'}
+                        ? '已实装（含内置 ST 示范与离线模板）'
+                        : '待接入'}
                     </dd>
                   </dl>
                 </div>
@@ -627,7 +631,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                   进入 3D 元器件拆解百科
                 </button>
                 <p className="inspector-hint">
-                  全量 {DEVICE_PEDIA_CATALOG.length} 种目录已开放，首批 {INSTALLED_PEDIA_ASSET_IDS.size} 种核心 CAD 资产已入库
+                  全量 {INSTALLED_PEDIA_ASSET_IDS.size}/{DEVICE_PEDIA_CATALOG.length} 种高精 CAD 元器件已入库，支持爆炸拆解与透视检视
                 </p>
               </div>
             </>

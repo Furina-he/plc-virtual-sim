@@ -14,8 +14,18 @@ import {
   type BenchmarkAutomationSceneId,
   type SimSpeedMultiplier,
 } from '@plc-sim/sim-worker'
-import { AUTOMATION_SCENES } from '@plc-sim/training-packs'
+import { AUTOMATION_SCENES, buildPlcOfflineTemplatePackage } from '@plc-sim/training-packs'
 import type { SerializedCircuitSnapshot } from '../../worker/sim-protocol'
+
+function downloadTemplateArtifact(filename: string, content: string, mime: string): void {
+  const blob = new Blob([content], { type: mime })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
 
 export interface PlcGatewayTabProps {
   readonly activeProject: PlcProject
@@ -110,9 +120,9 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
     <>
       {/* 1. Automation Scene Switcher & Quick Entry to I/O + HMI */}
       <div className="drawer-section">
-        <h3 className="panel-heading">自动化标杆场景与工作台</h3>
+        <h3 className="panel-heading">自动化实训场景与离线模板（20 项全量）</h3>
         <select
-          aria-label="切换 P3 标杆自动化场景"
+          aria-label="切换自动化实训场景"
           className="wb-select"
           value={isBenchmarkAutomationSceneId(activeProject.sceneId) ? activeProject.sceneId : ''}
           onChange={(e) => {
@@ -147,6 +157,53 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
             800×480 HMI 屏
           </button>
         </div>
+
+        {automation && sceneDef && (
+          <div className="wb-btn-pair" style={{ marginTop: 4 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              title="一键导出西门子博途 TIA Portal SCL 模板、变量表 CSV 与配置清单"
+              onClick={() => {
+                const pkg = buildPlcOfflineTemplatePackage({
+                  sceneId: sceneDef.id,
+                  title: sceneDef.title,
+                  brand: 'SIEMENS',
+                  targetProfile: profile.brand === 'SIEMENS' ? profile.targetProfile : 'SIMULATOR',
+                  ports: sceneDef.ports,
+                  hmiBindings: sceneDef.hmiBindings,
+                  demoStSource: sceneDef.demoStSource,
+                })
+                downloadTemplateArtifact(pkg.tagTableCsvFile.filename, pkg.tagTableCsvFile.content, pkg.tagTableCsvFile.mime)
+                downloadTemplateArtifact(pkg.programFile.filename, pkg.programFile.content, pkg.programFile.mime)
+                downloadTemplateArtifact(pkg.setupChecklistFile.filename, pkg.setupChecklistFile.content, pkg.setupChecklistFile.mime)
+              }}
+            >
+              导出博途 TIA 模板
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              title="一键导出三菱 GX Works2/3 ST 模板、八进制软元件注释 CSV 与配置清单"
+              onClick={() => {
+                const pkg = buildPlcOfflineTemplatePackage({
+                  sceneId: sceneDef.id,
+                  title: sceneDef.title,
+                  brand: 'MITSUBISHI',
+                  targetProfile: profile.brand === 'MITSUBISHI' ? profile.targetProfile : 'SIMULATOR',
+                  ports: sceneDef.ports,
+                  hmiBindings: sceneDef.hmiBindings,
+                  demoStSource: sceneDef.demoStSource,
+                })
+                downloadTemplateArtifact(pkg.tagTableCsvFile.filename, pkg.tagTableCsvFile.content, pkg.tagTableCsvFile.mime)
+                downloadTemplateArtifact(pkg.programFile.filename, pkg.programFile.content, pkg.programFile.mime)
+                downloadTemplateArtifact(pkg.setupChecklistFile.filename, pkg.setupChecklistFile.content, pkg.setupChecklistFile.mime)
+              }}
+            >
+              导出三菱 GX 模板
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 2. Honest 3-State PLC Connection & 5-Channel Driver Center */}
@@ -436,10 +493,70 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
               <dd className="mono tabular">{automation.sceneSnapshot.metrics.completedCycles} 次</dd>
               {automation.sceneSnapshot.metrics.towerLevelPct !== undefined && (
                 <>
-                  <dt>水塔 / 水池</dt>
+                  <dt>{automation.sceneSnapshot.metrics.poolLevelPct !== undefined ? '水塔 / 水池' : '容器液位'}</dt>
                   <dd className="mono tabular">
-                    {automation.sceneSnapshot.metrics.towerLevelPct}% /{' '}
-                    {automation.sceneSnapshot.metrics.poolLevelPct}%
+                    {automation.sceneSnapshot.metrics.towerLevelPct}%
+                    {automation.sceneSnapshot.metrics.poolLevelPct !== undefined
+                      ? ` / ${automation.sceneSnapshot.metrics.poolLevelPct}%`
+                      : ''}
+                  </dd>
+                </>
+              )}
+              {automation.sceneSnapshot.metrics.reactorTempC !== undefined && (
+                <>
+                  <dt>反应釜温压</dt>
+                  <dd className="mono tabular">
+                    {automation.sceneSnapshot.metrics.reactorTempC.toFixed(1)} ℃ ·{' '}
+                    {automation.sceneSnapshot.metrics.reactorPressureMpa?.toFixed(3)} MPa
+                  </dd>
+                </>
+              )}
+              {automation.sceneSnapshot.metrics.pipePressureMpa !== undefined && (
+                <>
+                  <dt>母管压力 / 泵组</dt>
+                  <dd className="mono tabular">
+                    {automation.sceneSnapshot.metrics.pipePressureMpa.toFixed(3)} MPa ·{' '}
+                    {automation.sceneSnapshot.metrics.activePumpCount ?? 0} 泵
+                  </dd>
+                </>
+              )}
+              {automation.sceneSnapshot.metrics.elevatorFloor !== undefined && (
+                <>
+                  <dt>轿厢楼层 / 门位</dt>
+                  <dd className="mono tabular">
+                    {automation.sceneSnapshot.metrics.elevatorFloor}F · 门开度{' '}
+                    {Math.round((automation.sceneSnapshot.metrics.elevatorDoorOpen01 ?? 0) * 100)}%
+                  </dd>
+                </>
+              )}
+              {automation.sceneSnapshot.metrics.cartStation !== undefined && (
+                <>
+                  <dt>小车当前工位</dt>
+                  <dd className="mono tabular">{automation.sceneSnapshot.metrics.cartStation}# 工位</dd>
+                </>
+              )}
+              {automation.sceneSnapshot.metrics.packedBoxCount !== undefined && (
+                <>
+                  <dt>装箱进度</dt>
+                  <dd className="mono tabular">
+                    已完成 {automation.sceneSnapshot.metrics.packedBoxCount} 箱（当前{' '}
+                    {automation.sceneSnapshot.metrics.itemsInCurrentBox ?? 0} 件）
+                  </dd>
+                </>
+              )}
+              {automation.sceneSnapshot.metrics.grinderChuckActive !== undefined && (
+                <>
+                  <dt>电磁吸盘 KA</dt>
+                  <dd className="mono">
+                    {automation.sceneSnapshot.metrics.grinderChuckActive ? '吸合达标 (SAFE)' : '未充磁 / 欠流'}
+                  </dd>
+                </>
+              )}
+              {automation.sceneSnapshot.metrics.mailSortedCounts !== undefined && (
+                <>
+                  <dt>分拣计数 A/B/C</dt>
+                  <dd className="mono tabular">
+                    {automation.sceneSnapshot.metrics.mailSortedCounts.join(' / ')}
                   </dd>
                 </>
               )}
@@ -447,7 +564,10 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                 <>
                   <dt>电机转速</dt>
                   <dd className="mono tabular">
-                    {automation.sceneSnapshot.metrics.motorRpm} rpm ({automation.sceneSnapshot.metrics.vfdOutputFreqHz?.toFixed(1)} Hz)
+                    {automation.sceneSnapshot.metrics.motorRpm} rpm
+                    {automation.sceneSnapshot.metrics.vfdOutputFreqHz !== undefined
+                      ? ` (${automation.sceneSnapshot.metrics.vfdOutputFreqHz.toFixed(1)} Hz)`
+                      : ''}
                   </dd>
                 </>
               )}

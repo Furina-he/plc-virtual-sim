@@ -16,6 +16,21 @@ export const BENCHMARK_SCENE_GLB_URLS = {
   waterPump: '/assets/scenes/water-pump.glb',
   conveyorBelt: '/assets/scenes/conveyor-belt.glb',
   workpieceCrate: '/assets/scenes/workpiece-crate.glb',
+  robotArm6Axis: '/assets/scenes/robot-arm-6axis.glb',
+  mixingTank: '/assets/scenes/mixing-tank.glb',
+  reactorVessel: '/assets/scenes/reactor-vessel.glb',
+  elevatorCabin: '/assets/scenes/elevator-cabin.glb',
+  surfaceGrinder: '/assets/scenes/surface-grinder.glb',
+  gantryFrame: '/assets/scenes/gantry-frame.glb',
+  stageSpotlight: '/assets/scenes/stage-spotlight.glb',
+  stageMovingHead: '/assets/scenes/stage-moving-head.glb',
+  transferCart: '/assets/scenes/transfer-cart.glb',
+  cardboardCarton: '/assets/scenes/cardboard-carton.glb',
+  pneumaticPusher: '/assets/scenes/pneumatic-pusher.glb',
+  opticalScanner: '/assets/scenes/optical-scanner.glb',
+  feedHopper: '/assets/scenes/feed-hopper.glb',
+  buzzerPodium: '/assets/scenes/buzzer-podium.glb',
+  shaftStructure: '/assets/scenes/shaft-structure.glb',
 } as const
 
 export interface ViewportSpilledWorkpiece {
@@ -26,15 +41,36 @@ export interface ViewportSpilledWorkpiece {
   readonly tiltRad: number
 }
 
+export interface ViewportAutomationMetrics {
+  readonly quizWinnerSeat?: number
+  readonly armXNorm?: number
+  readonly armZNorm?: number
+  readonly armClamped?: boolean
+  readonly platingTankIndex?: number
+  readonly cartStation?: number
+  readonly packedBoxCount?: number
+  readonly itemsInCurrentBox?: number
+  readonly mixColorHex?: string
+  readonly fountainJets?: readonly [number, number, number, number]
+  readonly reactorTempC?: number
+  readonly reactorPressureMpa?: number
+  readonly reactorHeaterPct?: number
+  readonly pipePressureMpa?: number
+  readonly activePumpCount?: number
+  readonly grinderChuckActive?: boolean
+  readonly grinderWheelRunning?: boolean
+  readonly grinderTableNorm?: number
+  readonly elevatorFloor?: number
+  readonly elevatorDoorOpen01?: number
+}
+
 /**
  * Decoupled visual snapshot contract for the 3D automation bench overlay
  * (keeps `@plc-sim/scene-3d` strictly independent of `@plc-sim/sim-worker`).
  *
- * All industrial equipment (7-segment housing, traffic intersection/signals/vehicles,
- * water tower/reservoir/pump, stepped conveyor belts and workpiece crates) is loaded
- * strictly from ready-made `.glb` assets under `/assets/scenes/*.glb`; only dynamic
- * process media (live liquid level columns and emissive LED indicator overlays) are
- * updated procedurally.
+ * All industrial equipment across A-01..A-20 is loaded strictly from ready-made `.glb`
+ * assets under `/assets/scenes/*.glb`; only dynamic process media (live liquid columns,
+ * parabolic fountain jets, and emissive LED indicator overlays) are updated procedurally.
  */
 export interface ViewportAutomationSnapshot {
   readonly sceneId: string
@@ -58,6 +94,11 @@ export interface ViewportAutomationSnapshot {
     readonly overflowCount: number
     readonly jammed?: boolean
   }[]
+  readonly actuators?: readonly {
+    readonly id: string
+    readonly position: number
+    readonly normalized01: number
+  }[]
   readonly sensors: readonly {
     readonly id: string
     readonly triggered: boolean
@@ -69,7 +110,11 @@ export interface ViewportAutomationSnapshot {
     readonly pos: number
     readonly stopped: boolean
   }[]
+  readonly metrics?: ViewportAutomationMetrics
 }
+
+const STAGE_BASE_Y = 0.855
+const STAGE_CENTER_Z = -1.76
 
 export class AutomationStageController {
   readonly root: THREE.Group
@@ -83,21 +128,25 @@ export class AutomationStageController {
   // Dynamic procedural indicator/fluid overlays disposed separately from GLB template geometries
   private proceduralMeshes: THREE.Mesh[] = []
 
-  // A-01 seven segment emissive LED bar overlays
+  // Shared maps for dynamic indicator LEDs & animated ready-made GLB nodes
   private sevenSegMeshes = new Map<string, THREE.Mesh>()
-  // A-03 traffic signal emissive lamps & ready-made vehicle GLB roots
   private trafficLamps = new Map<string, THREE.Mesh>()
   private vehicleNodes = new Map<string, THREE.Object3D>()
-  // A-04 dynamic liquid level columns & level probe LED indicators
   private poolLiquidMesh: THREE.Mesh | null = null
   private towerLiquidMesh: THREE.Mesh | null = null
   private tankSensorMeshes = new Map<string, THREE.Mesh>()
-  // A-06 4-stage conveyor belt indicators, workpiece pools, spilled pools & crate GLB template
   private beltStatusMeshes: THREE.Mesh[] = []
   private beltWorkpieceGroups: THREE.Group[] = []
   private beltSpilledGroups: THREE.Group[] = []
   private crateTemplateAsset: LoadedGlbAsset | null = null
-  // Alarm beacon LED
+  private cartonTemplateAsset: LoadedGlbAsset | null = null
+
+  // P4 dynamic LED / fluid / animated GLB handles
+  private namedLeds = new Map<string, THREE.Mesh>()
+  private animatedNodes = new Map<string, THREE.Object3D>()
+  private fountainJetMeshes: THREE.Mesh[] = []
+  private processLiquidMesh: THREE.Mesh | null = null
+  private stageSpinAngle = 0
   private alarmBeacon: THREE.Mesh | null = null
 
   constructor() {
@@ -142,6 +191,10 @@ export class AutomationStageController {
       this.crateTemplateAsset.dispose()
       this.crateTemplateAsset = null
     }
+    if (this.cartonTemplateAsset) {
+      this.cartonTemplateAsset.dispose()
+      this.cartonTemplateAsset = null
+    }
 
     while (this.root.children.length > 0) {
       this.root.remove(this.root.children[0]!)
@@ -151,6 +204,10 @@ export class AutomationStageController {
     this.trafficLamps.clear()
     this.vehicleNodes.clear()
     this.tankSensorMeshes.clear()
+    this.namedLeds.clear()
+    this.animatedNodes.clear()
+    this.fountainJetMeshes = []
+    this.processLiquidMesh = null
     this.beltStatusMeshes = []
     this.beltWorkpieceGroups = []
     this.beltSpilledGroups = []
@@ -164,6 +221,25 @@ export class AutomationStageController {
     this.proceduralMeshes.push(mesh)
     parent.add(mesh)
     return mesh
+  }
+
+  private addLed(id: string, x: number, y: number, z: number, radius = 0.013): THREE.Mesh {
+    const mesh = this.registerProceduralMesh(
+      new THREE.Mesh(
+        new THREE.SphereGeometry(radius, 12, 10),
+        new THREE.MeshStandardMaterial({ color: '#475569', emissive: '#000000', roughness: 0.28 }),
+      ),
+    )
+    mesh.position.set(x, y, z)
+    this.namedLeds.set(id, mesh)
+    return mesh
+  }
+
+  private setLedState(id: string, lit: boolean, activeHex: string, offHex = '#475569'): void {
+    const mesh = this.namedLeds.get(id)
+    if (!mesh || !(mesh.material instanceof THREE.MeshStandardMaterial)) return
+    mesh.material.color.set(lit ? activeHex : offHex)
+    mesh.material.emissive.set(lit ? activeHex : '#000000')
   }
 
   private async loadStageGlb(
@@ -189,9 +265,9 @@ export class AutomationStageController {
     }
   }
 
-  private cloneCrateInstance(): THREE.Object3D | null {
-    if (!this.crateTemplateAsset) return null
-    const clone = this.crateTemplateAsset.root.clone(true)
+  private cloneAssetTemplate(template: LoadedGlbAsset | null): THREE.Object3D | null {
+    if (!template) return null
+    const clone = template.root.clone(true)
     clone.traverse((obj) => {
       if (obj instanceof THREE.Mesh && obj.material) {
         obj.material = Array.isArray(obj.material)
@@ -202,6 +278,33 @@ export class AutomationStageController {
     return clone
   }
 
+  private buildSevenSegOverlay(centerX: number, centerY: number, z: number, scale = 1): void {
+    const segSpecs: readonly [string, number, number, number, number][] = [
+      ['a', 0, 0.112, 0.095, 0.018],
+      ['b', 0.054, 0.056, 0.018, 0.092],
+      ['c', 0.054, -0.056, 0.018, 0.092],
+      ['d', 0, -0.112, 0.095, 0.018],
+      ['e', -0.054, -0.056, 0.018, 0.092],
+      ['f', -0.054, 0.056, 0.018, 0.092],
+      ['g', 0, 0, 0.095, 0.018],
+      ['dp', 0.092, -0.112, 0.022, 0.022],
+    ]
+    for (const [id, x, y, w, h] of segSpecs) {
+      const mesh = this.registerProceduralMesh(
+        new THREE.Mesh(
+          new THREE.PlaneGeometry(w * scale, h * scale),
+          new THREE.MeshStandardMaterial({
+            color: '#2b3945',
+            emissive: '#000000',
+            roughness: 0.25,
+          }),
+        ),
+      )
+      mesh.position.set(centerX + x * scale, centerY + y * scale, z)
+      this.sevenSegMeshes.set(id, mesh)
+    }
+  }
+
   private buildStageForScene(sceneId: string): void {
     this.clearActiveStage()
     this.activeSceneId = sceneId
@@ -209,8 +312,8 @@ export class AutomationStageController {
     const abort = new AbortController()
     this.stageAbort = abort
 
-    const stageBaseY = 0.855
-    const stageCenterZ = -1.76
+    const stageBaseY = STAGE_BASE_Y
+    const stageCenterZ = STAGE_CENTER_Z
 
     // Dynamic safety alarm status LED
     this.alarmBeacon = this.registerProceduralMesh(
@@ -226,7 +329,6 @@ export class AutomationStageController {
     this.alarmBeacon.position.set(0.56, stageBaseY + 0.04, stageCenterZ)
 
     if (sceneId === 'A-01') {
-      // Ready-made 7-segment display housing GLB + flush emissive LED segment overlays
       void this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.sevenSegDisplay, gen, abort.signal).then(
         (housing) => {
           if (!housing) return
@@ -235,36 +337,59 @@ export class AutomationStageController {
           this.root.add(housing.root)
         },
       )
+      this.buildSevenSegOverlay(0, 1.38, -1.832, 1)
+      return
+    }
 
-      const segSpecs: readonly [string, number, number, number, number][] = [
-        ['a', 0, 0.112, 0.095, 0.018],
-        ['b', 0.054, 0.056, 0.018, 0.092],
-        ['c', 0.054, -0.056, 0.018, 0.092],
-        ['d', 0, -0.112, 0.095, 0.018],
-        ['e', -0.054, -0.056, 0.018, 0.092],
-        ['f', -0.054, 0.056, 0.018, 0.092],
-        ['g', 0, 0, 0.095, 0.018],
-        ['dp', 0.092, -0.112, 0.022, 0.022],
-      ]
-      for (const [id, x, y, w, h] of segSpecs) {
-        const mesh = this.registerProceduralMesh(
-          new THREE.Mesh(
-            new THREE.PlaneGeometry(w, h),
-            new THREE.MeshStandardMaterial({
-              color: '#2b3945',
-              emissive: '#000000',
-              roughness: 0.25,
-            }),
-          ),
-        )
-        mesh.position.set(x, 1.38 + y, -1.832)
-        this.sevenSegMeshes.set(id, mesh)
-      }
+    if (sceneId === 'A-02') {
+      // Assembly line: 2x conveyors + overhead press pusher + optical inspection scanner + crates
+      const wpGroup = new THREE.Group()
+      wpGroup.position.set(-0.32, stageBaseY + 0.075, stageCenterZ)
+      this.root.add(wpGroup)
+      this.beltWorkpieceGroups.push(wpGroup)
+
+      this.addLed('km_belt', -0.26, stageBaseY + 0.14, stageCenterZ + 0.11)
+      this.addLed('yv_press', 0, stageBaseY + 0.28, stageCenterZ + 0.11)
+      this.addLed('hl_pass', 0.24, stageBaseY + 0.19, stageCenterZ + 0.11)
+      this.addLed('hl_reject', 0.3, stageBaseY + 0.19, stageCenterZ + 0.11)
+
+      void Promise.all([
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.conveyorBelt, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.conveyorBelt, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.pneumaticPusher, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.opticalScanner, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.workpieceCrate, gen, abort.signal),
+      ]).then(([b1, b2, press, scanner, crate]) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        if (crate) this.crateTemplateAsset = crate
+        if (b1) {
+          this.loadedAssets.push(b1)
+          b1.root.position.set(-0.18, stageBaseY + 0.02, stageCenterZ)
+          this.root.add(b1.root)
+        }
+        if (b2) {
+          this.loadedAssets.push(b2)
+          b2.root.position.set(0.18, stageBaseY + 0.02, stageCenterZ)
+          this.root.add(b2.root)
+        }
+        if (press) {
+          this.loadedAssets.push(press)
+          press.root.position.set(0, stageBaseY + 0.26, stageCenterZ)
+          press.root.rotation.z = -Math.PI / 2
+          this.root.add(press.root)
+          this.animatedNodes.set('press_head', press.root)
+        }
+        if (scanner) {
+          this.loadedAssets.push(scanner)
+          scanner.root.position.set(0.24, stageBaseY + 0.02, stageCenterZ)
+          this.root.add(scanner.root)
+        }
+        if (this.latestSnapshot?.sceneId === 'A-02') this.applyRuntimeValues(this.latestSnapshot)
+      })
       return
     }
 
     if (sceneId === 'A-03') {
-      // Load ready-made 4-way asphalt intersection, 2x traffic signal posts & 4x vehicles
       const lampPositions: readonly {
         readonly prefix: 'ew' | 'ns'
         readonly x: number
@@ -333,15 +458,12 @@ export class AutomationStageController {
           this.root.add(asset.root)
           this.vehicleNodes.set(id, asset.root)
         }
-        if (this.latestSnapshot?.sceneId === 'A-03') {
-          this.applyRuntimeValues(this.latestSnapshot)
-        }
+        if (this.latestSnapshot?.sceneId === 'A-03') this.applyRuntimeValues(this.latestSnapshot)
       })
       return
     }
 
     if (sceneId === 'A-04') {
-      // Load ready-made water reservoir, elevated water tower & centrifugal pump GLBs
       void Promise.all([
         this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.waterReservoir, gen, abort.signal),
         this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.waterTower, gen, abort.signal),
@@ -365,7 +487,6 @@ export class AutomationStageController {
         }
       })
 
-      // Dynamic translucent fluid level sight columns (permitted runtime fluid media per AGENTS.md §4)
       const waterMatPool = new THREE.MeshStandardMaterial({
         color: '#0284c7',
         transparent: true,
@@ -402,8 +523,40 @@ export class AutomationStageController {
       return
     }
 
+    if (sceneId === 'A-05') {
+      // Quiz buzzer: 4 contestant podiums + center 7-segment scoreboard
+      const podiumX = [-0.39, -0.13, 0.13, 0.39]
+      for (let i = 0; i < 4; i++) {
+        this.addLed(`hl_seat_${i + 1}`, podiumX[i]!, stageBaseY + 0.23, stageCenterZ + 0.12, 0.018)
+      }
+      this.addLed('ha_buzzer', 0, stageBaseY + 0.56, stageCenterZ - 0.1, 0.018)
+      this.buildSevenSegOverlay(0, 1.38, -1.832, 0.72)
+
+      void Promise.all([
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.sevenSegDisplay, gen, abort.signal),
+        ...podiumX.map(() =>
+          this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.buzzerPodium, gen, abort.signal),
+        ),
+      ]).then(([board, ...podiums]) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        if (board) {
+          this.loadedAssets.push(board)
+          board.root.scale.setScalar(0.72)
+          board.root.position.set(0, 1.38, -1.94)
+          this.root.add(board.root)
+        }
+        podiums.forEach((p, idx) => {
+          if (!p) return
+          this.loadedAssets.push(p)
+          p.root.position.set(podiumX[idx]!, stageBaseY, stageCenterZ + 0.08)
+          this.root.add(p.root)
+        })
+        if (this.latestSnapshot?.sceneId === 'A-05') this.applyRuntimeValues(this.latestSnapshot)
+      })
+      return
+    }
+
     if (sceneId === 'A-06') {
-      // 4 cascaded stepped conveyor lanes (M1 -> M2 -> M3 -> M4) using ready-made Kenney GLB models
       const laneWidth = 0.27
       const startX = -0.46
       const laneCoords: { x: number; y: number }[] = []
@@ -442,9 +595,7 @@ export class AutomationStageController {
       ]).then((results) => {
         if (gen !== this.stageGeneration || abort.signal.aborted) return
         const crateAsset = results[4]
-        if (crateAsset) {
-          this.crateTemplateAsset = crateAsset
-        }
+        if (crateAsset) this.crateTemplateAsset = crateAsset
         for (let i = 0; i < 4; i++) {
           const beltAsset = results[i]
           const pos = laneCoords[i]!
@@ -454,10 +605,527 @@ export class AutomationStageController {
             this.root.add(beltAsset.root)
           }
         }
-        if (this.latestSnapshot?.sceneId === 'A-06') {
-          this.applyRuntimeValues(this.latestSnapshot)
-        }
+        if (this.latestSnapshot?.sceneId === 'A-06') this.applyRuntimeValues(this.latestSnapshot)
       })
+      return
+    }
+
+    if (sceneId === 'A-07') {
+      // 6-axis industrial robot arm between left/right conveyor platforms + clamped workpiece
+      this.addLed('yv_clamp', 0, stageBaseY + 0.42, stageCenterZ + 0.14)
+      void Promise.all([
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.robotArm6Axis, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.conveyorBelt, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.conveyorBelt, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.workpieceCrate, gen, abort.signal),
+      ]).then(([arm, leftBelt, rightBelt, crate]) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        if (arm) {
+          this.loadedAssets.push(arm)
+          arm.root.position.set(0, stageBaseY, stageCenterZ)
+          this.root.add(arm.root)
+          this.animatedNodes.set('robot_arm', arm.root)
+        }
+        if (leftBelt) {
+          this.loadedAssets.push(leftBelt)
+          leftBelt.root.scale.setScalar(0.72)
+          leftBelt.root.position.set(-0.34, stageBaseY, stageCenterZ + 0.04)
+          this.root.add(leftBelt.root)
+        }
+        if (rightBelt) {
+          this.loadedAssets.push(rightBelt)
+          rightBelt.root.scale.setScalar(0.72)
+          rightBelt.root.position.set(0.34, stageBaseY, stageCenterZ + 0.04)
+          this.root.add(rightBelt.root)
+        }
+        if (crate) {
+          this.loadedAssets.push(crate)
+          crate.root.position.set(-0.28, stageBaseY + 0.06, stageCenterZ + 0.04)
+          this.root.add(crate.root)
+          this.animatedNodes.set('arm_workpiece', crate.root)
+        }
+        if (this.latestSnapshot?.sceneId === 'A-07') this.applyRuntimeValues(this.latestSnapshot)
+      })
+      return
+    }
+
+    if (sceneId === 'A-08') {
+      // Multi-liquid mixing tank with live blended RGB fluid sight column
+      this.addLed('yv_liquid_a', -0.22, stageBaseY + 0.36, stageCenterZ + 0.12)
+      this.addLed('yv_liquid_b', 0, stageBaseY + 0.38, stageCenterZ + 0.12)
+      this.addLed('yv_liquid_c', 0.22, stageBaseY + 0.36, stageCenterZ + 0.12)
+      this.addLed('km_mixer', 0.24, stageBaseY + 0.22, stageCenterZ + 0.12)
+      this.addLed('yv_drain', 0, stageBaseY + 0.04, stageCenterZ + 0.16)
+
+      this.processLiquidMesh = this.registerProceduralMesh(
+        new THREE.Mesh(
+          new THREE.CylinderGeometry(0.032, 0.032, 0.26, 18),
+          new THREE.MeshStandardMaterial({
+            color: '#2563eb',
+            transparent: true,
+            opacity: 0.86,
+            roughness: 0.2,
+          }),
+        ),
+      )
+      this.processLiquidMesh.position.set(0, stageBaseY + 0.15, stageCenterZ + 0.17)
+
+      void this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.mixingTank, gen, abort.signal).then((tank) => {
+        if (!tank) return
+        this.loadedAssets.push(tank)
+        tank.root.position.set(0, stageBaseY, stageCenterZ)
+        this.root.add(tank.root)
+        if (this.latestSnapshot?.sceneId === 'A-08') this.applyRuntimeValues(this.latestSnapshot)
+      })
+      return
+    }
+
+    if (sceneId === 'A-11') {
+      // Stage lighting gantry truss + 4 spotlights + 2 moving heads + 8 dynamic light orbs
+      for (let i = 0; i < 8; i++) {
+        const x = -0.42 + i * 0.12
+        this.addLed(`hl_spot_${i + 1}`, x, stageBaseY + 0.36, stageCenterZ + 0.09, 0.022)
+      }
+      void Promise.all([
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.gantryFrame, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.stageSpotlight, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.stageSpotlight, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.stageSpotlight, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.stageSpotlight, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.stageMovingHead, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.stageMovingHead, gen, abort.signal),
+      ]).then(([truss, s1, s2, s3, s4, mh1, mh2]) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        if (truss) {
+          this.loadedAssets.push(truss)
+          truss.root.position.set(0, stageBaseY, stageCenterZ - 0.04)
+          this.root.add(truss.root)
+        }
+        const spots = [s1, s2, s3, s4]
+        const sx = [-0.36, -0.12, 0.12, 0.36]
+        spots.forEach((sp, i) => {
+          if (!sp) return
+          this.loadedAssets.push(sp)
+          sp.root.position.set(sx[i]!, stageBaseY + 0.42, stageCenterZ)
+          this.root.add(sp.root)
+        })
+        if (mh1) {
+          this.loadedAssets.push(mh1)
+          mh1.root.position.set(-0.24, stageBaseY + 0.02, stageCenterZ + 0.08)
+          this.root.add(mh1.root)
+          this.animatedNodes.set('moving_head_1', mh1.root)
+        }
+        if (mh2) {
+          this.loadedAssets.push(mh2)
+          mh2.root.position.set(0.24, stageBaseY + 0.02, stageCenterZ + 0.08)
+          this.root.add(mh2.root)
+          this.animatedNodes.set('moving_head_2', mh2.root)
+        }
+        if (this.latestSnapshot?.sceneId === 'A-11') this.applyRuntimeValues(this.latestSnapshot)
+      })
+      return
+    }
+
+    if (sceneId === 'A-12') {
+      // Musical fountain: basin + pump GLB + 4 ring dynamic water jet columns
+      const jetRadii = [0.026, 0.065, 0.115, 0.165]
+      const jetHeights = [0.34, 0.27, 0.21, 0.16]
+      for (let i = 0; i < 4; i++) {
+        const mesh = this.registerProceduralMesh(
+          new THREE.Mesh(
+            new THREE.CylinderGeometry(0.012, 0.02 + i * 0.008, jetHeights[i]!, 16),
+            new THREE.MeshStandardMaterial({
+              color: '#38bdf8',
+              emissive: '#0284c7',
+              transparent: true,
+              opacity: 0.78,
+              roughness: 0.12,
+            }),
+          ),
+        )
+        mesh.position.set(i === 0 ? 0 : (i % 2 === 0 ? 1 : -1) * jetRadii[i]!, stageBaseY + 0.15, stageCenterZ)
+        this.fountainJetMeshes.push(mesh)
+      }
+
+      void Promise.all([
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.waterReservoir, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.waterPump, gen, abort.signal),
+      ]).then(([basin, pump]) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        if (basin) {
+          this.loadedAssets.push(basin)
+          basin.root.scale.set(1.4, 0.5, 1.2)
+          basin.root.position.set(0, stageBaseY, stageCenterZ)
+          this.root.add(basin.root)
+        }
+        if (pump) {
+          this.loadedAssets.push(pump)
+          pump.root.position.set(-0.34, stageBaseY, stageCenterZ + 0.08)
+          this.root.add(pump.root)
+        }
+        if (this.latestSnapshot?.sceneId === 'A-12') this.applyRuntimeValues(this.latestSnapshot)
+      })
+      return
+    }
+
+    if (sceneId === 'A-13') {
+      // Mail sorting line: 2x conveyors + optical barcode scanner + 3 pneumatic diverter pushers + cartons
+      const wpGroup = new THREE.Group()
+      wpGroup.position.set(-0.38, stageBaseY + 0.075, stageCenterZ)
+      this.root.add(wpGroup)
+      this.beltWorkpieceGroups.push(wpGroup)
+
+      this.addLed('yv_push_1', -0.12, stageBaseY + 0.14, stageCenterZ + 0.13)
+      this.addLed('yv_push_2', 0.1, stageBaseY + 0.14, stageCenterZ + 0.13)
+      this.addLed('yv_push_3', 0.32, stageBaseY + 0.14, stageCenterZ + 0.13)
+
+      void Promise.all([
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.conveyorBelt, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.conveyorBelt, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.opticalScanner, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.pneumaticPusher, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.pneumaticPusher, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.pneumaticPusher, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.cardboardCarton, gen, abort.signal),
+      ]).then(([b1, b2, scan, p1, p2, p3, carton]) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        if (carton) this.cartonTemplateAsset = carton
+        if (b1) {
+          this.loadedAssets.push(b1)
+          b1.root.position.set(-0.2, stageBaseY + 0.02, stageCenterZ)
+          this.root.add(b1.root)
+        }
+        if (b2) {
+          this.loadedAssets.push(b2)
+          b2.root.position.set(0.2, stageBaseY + 0.02, stageCenterZ)
+          this.root.add(b2.root)
+        }
+        if (scan) {
+          this.loadedAssets.push(scan)
+          scan.root.position.set(-0.32, stageBaseY + 0.02, stageCenterZ)
+          this.root.add(scan.root)
+        }
+        const pushers: readonly [LoadedGlbAsset | null, number, string][] = [
+          [p1, -0.12, 'pusher_1'],
+          [p2, 0.1, 'pusher_2'],
+          [p3, 0.32, 'pusher_3'],
+        ]
+        for (const [asset, x, key] of pushers) {
+          if (!asset) continue
+          this.loadedAssets.push(asset)
+          asset.root.position.set(x, stageBaseY + 0.08, stageCenterZ - 0.12)
+          asset.root.rotation.y = Math.PI / 2
+          this.root.add(asset.root)
+          this.animatedNodes.set(key, asset.root)
+        }
+        if (this.latestSnapshot?.sceneId === 'A-13') this.applyRuntimeValues(this.latestSnapshot)
+      })
+      return
+    }
+
+    if (sceneId === 'A-14') {
+      // Reactor vessel + thermal color-shifting sight column + valve/agitator LEDs
+      this.addLed('yv_feed', -0.22, stageBaseY + 0.38, stageCenterZ + 0.12)
+      this.addLed('km_agitator', 0, stageBaseY + 0.44, stageCenterZ + 0.12)
+      this.addLed('yv_cooling', 0.22, stageBaseY + 0.24, stageCenterZ + 0.12)
+      this.addLed('yv_relief', 0.18, stageBaseY + 0.42, stageCenterZ + 0.12)
+      this.addLed('yv_discharge', 0, stageBaseY + 0.04, stageCenterZ + 0.15)
+
+      this.processLiquidMesh = this.registerProceduralMesh(
+        new THREE.Mesh(
+          new THREE.CylinderGeometry(0.03, 0.03, 0.26, 18),
+          new THREE.MeshStandardMaterial({
+            color: '#0284c7',
+            emissive: '#000000',
+            transparent: true,
+            opacity: 0.85,
+            roughness: 0.2,
+          }),
+        ),
+      )
+      this.processLiquidMesh.position.set(0, stageBaseY + 0.16, stageCenterZ + 0.18)
+
+      void this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.reactorVessel, gen, abort.signal).then(
+        (vessel) => {
+          if (!vessel) return
+          this.loadedAssets.push(vessel)
+          vessel.root.position.set(0, stageBaseY, stageCenterZ)
+          this.root.add(vessel.root)
+          if (this.latestSnapshot?.sceneId === 'A-14') this.applyRuntimeValues(this.latestSnapshot)
+        },
+      )
+      return
+    }
+
+    if (sceneId === 'A-15') {
+      // Constant pressure water supply: supply reservoir + 2 parallel pumps + pressure tower
+      this.addLed('km_p1_vfd', -0.08, stageBaseY + 0.16, stageCenterZ + 0.14)
+      this.addLed('km_p1_line', -0.02, stageBaseY + 0.16, stageCenterZ + 0.14)
+      this.addLed('km_p2_vfd', 0.08, stageBaseY + 0.16, stageCenterZ + 0.14)
+      this.addLed('km_p2_line', 0.14, stageBaseY + 0.16, stageCenterZ + 0.14)
+      this.addLed('hl_const_ok', 0.32, stageBaseY + 0.36, stageCenterZ + 0.15)
+
+      this.processLiquidMesh = this.registerProceduralMesh(
+        new THREE.Mesh(
+          new THREE.CylinderGeometry(0.022, 0.022, 0.26, 16),
+          new THREE.MeshStandardMaterial({
+            color: '#0284c7',
+            transparent: true,
+            opacity: 0.84,
+            roughness: 0.18,
+          }),
+        ),
+      )
+      this.processLiquidMesh.position.set(0.32, stageBaseY + 0.22, stageCenterZ + 0.16)
+
+      void Promise.all([
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.waterReservoir, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.waterPump, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.waterPump, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.waterTower, gen, abort.signal),
+      ]).then(([tank, p1, p2, tower]) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        if (tank) {
+          this.loadedAssets.push(tank)
+          tank.root.position.set(-0.34, stageBaseY, stageCenterZ)
+          this.root.add(tank.root)
+        }
+        if (p1) {
+          this.loadedAssets.push(p1)
+          p1.root.position.set(-0.05, stageBaseY, stageCenterZ + 0.05)
+          this.root.add(p1.root)
+        }
+        if (p2) {
+          this.loadedAssets.push(p2)
+          p2.root.position.set(0.11, stageBaseY, stageCenterZ + 0.05)
+          this.root.add(p2.root)
+        }
+        if (tower) {
+          this.loadedAssets.push(tower)
+          tower.root.position.set(0.34, stageBaseY, stageCenterZ)
+          this.root.add(tower.root)
+        }
+        if (this.latestSnapshot?.sceneId === 'A-15') this.applyRuntimeValues(this.latestSnapshot)
+      })
+      return
+    }
+
+    if (sceneId === 'A-16') {
+      // Surface grinder GLB + reciprocating workpiece + chuck safety & wheel status LEDs
+      this.addLed('hl_chuck_safe', -0.22, stageBaseY + 0.24, stageCenterZ + 0.15, 0.017)
+      this.addLed('km_wheel_motor', 0, stageBaseY + 0.34, stageCenterZ + 0.15, 0.016)
+      this.addLed('km_coolant', 0.22, stageBaseY + 0.24, stageCenterZ + 0.15, 0.015)
+
+      void Promise.all([
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.surfaceGrinder, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.workpieceCrate, gen, abort.signal),
+      ]).then(([grinder, wp]) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        if (grinder) {
+          this.loadedAssets.push(grinder)
+          grinder.root.position.set(0, stageBaseY, stageCenterZ)
+          this.root.add(grinder.root)
+        }
+        if (wp) {
+          this.loadedAssets.push(wp)
+          wp.root.scale.set(1.2, 0.35, 0.8)
+          wp.root.position.set(-0.14, stageBaseY + 0.15, stageCenterZ + 0.06)
+          this.root.add(wp.root)
+          this.animatedNodes.set('grinder_workpiece', wp.root)
+        }
+        if (this.latestSnapshot?.sceneId === 'A-16') this.applyRuntimeValues(this.latestSnapshot)
+      })
+      return
+    }
+
+    if (sceneId === 'A-17') {
+      // Electroplating line: gantry frame + 3 treatment tanks + traveling hoist carriage
+      this.addLed('hl_tank_1', -0.06, stageBaseY + 0.2, stageCenterZ + 0.14)
+      this.addLed('hl_tank_2', 0.14, stageBaseY + 0.2, stageCenterZ + 0.14)
+      this.addLed('hl_tank_3', 0.34, stageBaseY + 0.2, stageCenterZ + 0.14)
+
+      void Promise.all([
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.gantryFrame, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.mixingTank, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.mixingTank, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.mixingTank, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.workpieceCrate, gen, abort.signal),
+      ]).then(([gantry, t1, t2, t3, basket]) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        if (gantry) {
+          this.loadedAssets.push(gantry)
+          gantry.root.position.set(0.05, stageBaseY, stageCenterZ)
+          this.root.add(gantry.root)
+        }
+        const tanks: readonly [LoadedGlbAsset | null, number][] = [
+          [t1, -0.06],
+          [t2, 0.14],
+          [t3, 0.34],
+        ]
+        for (const [tk, x] of tanks) {
+          if (!tk) continue
+          this.loadedAssets.push(tk)
+          tk.root.scale.setScalar(0.42)
+          tk.root.position.set(x, stageBaseY, stageCenterZ)
+          this.root.add(tk.root)
+        }
+        if (basket) {
+          this.loadedAssets.push(basket)
+          basket.root.position.set(-0.28, stageBaseY + 0.28, stageCenterZ + 0.04)
+          this.root.add(basket.root)
+          this.animatedNodes.set('plating_hoist', basket.root)
+        }
+        if (this.latestSnapshot?.sceneId === 'A-17') this.applyRuntimeValues(this.latestSnapshot)
+      })
+      return
+    }
+
+    if (sceneId === 'A-18') {
+      // Automatic feeding rail cart across stations 1..4 + loading hopper
+      const stX = [-0.36, -0.12, 0.12, 0.36]
+      stX.forEach((x, idx) => {
+        this.addLed(`hl_st_${idx + 1}`, x, stageBaseY + 0.04, stageCenterZ + 0.13)
+      })
+
+      void Promise.all([
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.conveyorBelt, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.conveyorBelt, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.feedHopper, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.transferCart, gen, abort.signal),
+      ]).then(([r1, r2, hopper, cart]) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        if (r1) {
+          this.loadedAssets.push(r1)
+          r1.root.scale.set(1.1, 0.45, 0.85)
+          r1.root.position.set(-0.2, stageBaseY, stageCenterZ)
+          this.root.add(r1.root)
+        }
+        if (r2) {
+          this.loadedAssets.push(r2)
+          r2.root.scale.set(1.1, 0.45, 0.85)
+          r2.root.position.set(0.2, stageBaseY, stageCenterZ)
+          this.root.add(r2.root)
+        }
+        if (hopper) {
+          this.loadedAssets.push(hopper)
+          hopper.root.position.set(-0.36, stageBaseY + 0.24, stageCenterZ)
+          this.root.add(hopper.root)
+        }
+        if (cart) {
+          this.loadedAssets.push(cart)
+          cart.root.position.set(-0.36, stageBaseY + 0.04, stageCenterZ)
+          this.root.add(cart.root)
+          this.animatedNodes.set('transfer_cart', cart.root)
+        }
+        if (this.latestSnapshot?.sceneId === 'A-18') this.applyRuntimeValues(this.latestSnapshot)
+      })
+      return
+    }
+
+    if (sceneId === 'A-19') {
+      // 3-floor elevator: shaft structure GLB + rising elevator cabin GLB + floor & door LEDs
+      this.addLed('hl_floor_1', 0.22, stageBaseY + 0.08, stageCenterZ + 0.14)
+      this.addLed('hl_floor_2', 0.22, stageBaseY + 0.28, stageCenterZ + 0.14)
+      this.addLed('hl_floor_3', 0.22, stageBaseY + 0.48, stageCenterZ + 0.14)
+      this.addLed('hl_dir_up', -0.22, stageBaseY + 0.46, stageCenterZ + 0.14)
+      this.addLed('hl_dir_down', -0.22, stageBaseY + 0.4, stageCenterZ + 0.14)
+      this.addLed('door_open_glow', 0, stageBaseY + 0.12, stageCenterZ + 0.16, 0.016)
+
+      void Promise.all([
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.shaftStructure, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.elevatorCabin, gen, abort.signal),
+      ]).then(([shaft, cabin]) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        if (shaft) {
+          this.loadedAssets.push(shaft)
+          shaft.root.position.set(0, stageBaseY, stageCenterZ)
+          this.root.add(shaft.root)
+        }
+        if (cabin) {
+          this.loadedAssets.push(cabin)
+          cabin.root.position.set(0, stageBaseY + 0.02, stageCenterZ + 0.02)
+          this.root.add(cabin.root)
+          this.animatedNodes.set('elevator_cabin', cabin.root)
+        }
+        if (this.latestSnapshot?.sceneId === 'A-19') this.applyRuntimeValues(this.latestSnapshot)
+      })
+      return
+    }
+
+    if (sceneId === 'A-20') {
+      // Automatic packing line: item conveyor + feed hopper + carton line + sealer pusher
+      const itemGroup = new THREE.Group()
+      itemGroup.position.set(-0.44, stageBaseY + 0.16, stageCenterZ)
+      this.root.add(itemGroup)
+      this.beltWorkpieceGroups.push(itemGroup)
+
+      const boxGroup = new THREE.Group()
+      boxGroup.position.set(-0.14, stageBaseY + 0.075, stageCenterZ)
+      this.root.add(boxGroup)
+      this.beltWorkpieceGroups.push(boxGroup)
+
+      this.addLed('km_item_belt', -0.28, stageBaseY + 0.22, stageCenterZ + 0.11)
+      this.addLed('km_box_belt', 0.18, stageBaseY + 0.12, stageCenterZ + 0.11)
+      this.addLed('yv_sealer', 0.26, stageBaseY + 0.26, stageCenterZ + 0.11)
+
+      void Promise.all([
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.conveyorBelt, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.conveyorBelt, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.feedHopper, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.pneumaticPusher, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.workpieceCrate, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.cardboardCarton, gen, abort.signal),
+      ]).then(([bItem, bBox, hopper, sealer, crate, carton]) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        if (crate) this.crateTemplateAsset = crate
+        if (carton) this.cartonTemplateAsset = carton
+        if (bItem) {
+          this.loadedAssets.push(bItem)
+          bItem.root.position.set(-0.28, stageBaseY + 0.11, stageCenterZ)
+          this.root.add(bItem.root)
+        }
+        if (bBox) {
+          this.loadedAssets.push(bBox)
+          bBox.root.position.set(0.14, stageBaseY + 0.02, stageCenterZ)
+          this.root.add(bBox.root)
+        }
+        if (hopper) {
+          this.loadedAssets.push(hopper)
+          hopper.root.position.set(-0.04, stageBaseY + 0.15, stageCenterZ)
+          this.root.add(hopper.root)
+        }
+        if (sealer) {
+          this.loadedAssets.push(sealer)
+          sealer.root.position.set(0.26, stageBaseY + 0.24, stageCenterZ)
+          sealer.root.rotation.z = -Math.PI / 2
+          this.root.add(sealer.root)
+          this.animatedNodes.set('box_sealer', sealer.root)
+        }
+        if (this.latestSnapshot?.sceneId === 'A-20') this.applyRuntimeValues(this.latestSnapshot)
+      })
+    }
+  }
+
+  private syncWorkpieceGroup(
+    group: THREE.Group | undefined,
+    template: LoadedGlbAsset | null,
+    positions: readonly number[],
+    lengthM: number,
+    spanX: number,
+  ): void {
+    if (!group || !template) return
+    while (group.children.length > positions.length) {
+      const extra = group.children.pop()!
+      disposeObject3DResources(extra, { disposeGeometries: false, disposeTextures: false })
+    }
+    while (group.children.length < positions.length) {
+      const clone = this.cloneAssetTemplate(template)
+      if (!clone) break
+      group.add(clone)
+    }
+    for (let j = 0; j < group.children.length; j++) {
+      const norm = (positions[j] ?? 0) / Math.max(0.1, lengthM)
+      group.children[j]!.position.set(norm * spanX, 0, 0)
     }
   }
 
@@ -468,18 +1136,50 @@ export class AutomationStageController {
       this.alarmBeacon.material.emissive.set(alarmed ? '#991b1b' : '#000000')
     }
 
-    if (snap.sceneId === 'A-01' && snap.emitters[0]) {
-      const ch = snap.emitters[0].channels
+    const ch = snap.emitters[0]?.channels ?? {}
+    const m = snap.metrics
+
+    if ((snap.sceneId === 'A-01' || snap.sceneId === 'A-05') && snap.emitters[0]) {
       for (const [id, mesh] of this.sevenSegMeshes.entries()) {
         const lit = Boolean(ch[id])
         const mat = mesh.material as THREE.MeshStandardMaterial
         mat.color.set(lit ? '#ef4444' : '#2b3945')
         mat.emissive.set(lit ? '#dc2626' : '#000000')
       }
+      if (snap.sceneId === 'A-05') {
+        const seatColors = ['#2563eb', '#16a34a', '#d97706', '#9333ea']
+        for (let i = 1; i <= 4; i++) {
+          this.setLedState(`hl_seat_${i}`, Boolean(ch[`hl_seat_${i}`]), seatColors[i - 1]!)
+        }
+        this.setLedState('ha_buzzer', Boolean(ch.ha_buzzer), '#f59e0b')
+      }
+      return
+    }
+
+    if (snap.sceneId === 'A-02') {
+      this.setLedState('km_belt', Boolean(ch.km_belt), '#15803d')
+      this.setLedState('yv_press', Boolean(ch.yv_press), '#f59e0b')
+      this.setLedState('hl_pass', Boolean(ch.hl_pass), '#16a34a')
+      this.setLedState('hl_reject', Boolean(ch.hl_reject), '#dc2626')
+      const pressHead = this.animatedNodes.get('press_head')
+      const pressPos = snap.actuators?.[0]?.normalized01 ?? (ch.yv_press ? 1 : 0)
+      if (pressHead) {
+        pressHead.position.y = STAGE_BASE_Y + 0.26 - pressPos * 0.1
+      }
+      const conv = snap.conveyors[0]
+      if (conv) {
+        this.syncWorkpieceGroup(
+          this.beltWorkpieceGroups[0],
+          this.crateTemplateAsset,
+          conv.itemPositions,
+          conv.lengthM,
+          0.64,
+        )
+      }
+      return
     }
 
     if (snap.sceneId === 'A-03' && snap.emitters[0]) {
-      const ch = snap.emitters[0].channels
       const colorMap: Record<string, string> = {
         red: '#dc2626',
         yellow: '#eab308',
@@ -500,13 +1200,14 @@ export class AutomationStageController {
           if (!node) continue
           if (v.axis === 'EW') {
             node.position.x = v.pos * 0.34
-            node.position.z = -1.76 + (v.id.endsWith('1') ? 0.055 : -0.055)
+            node.position.z = STAGE_CENTER_Z + (v.id.endsWith('1') ? 0.055 : -0.055)
           } else {
             node.position.x = v.id.endsWith('1') ? 0.055 : -0.055
-            node.position.z = -1.76 + v.pos * 0.32
+            node.position.z = STAGE_CENTER_Z + v.pos * 0.32
           }
         }
       }
+      return
     }
 
     if (snap.sceneId === 'A-04') {
@@ -515,12 +1216,12 @@ export class AutomationStageController {
       if (pool && this.poolLiquidMesh) {
         const hScale = Math.max(0.02, pool.level01)
         this.poolLiquidMesh.scale.y = hScale
-        this.poolLiquidMesh.position.y = 0.855 + 0.01 + 0.1 * hScale
+        this.poolLiquidMesh.position.y = STAGE_BASE_Y + 0.01 + 0.1 * hScale
       }
       if (tower && this.towerLiquidMesh) {
         const hScale = Math.max(0.02, tower.level01)
         this.towerLiquidMesh.scale.y = hScale
-        this.towerLiquidMesh.position.y = 0.855 + 0.17 + 0.12 * hScale
+        this.towerLiquidMesh.position.y = STAGE_BASE_Y + 0.17 + 0.12 * hScale
       }
       for (const s of snap.sensors) {
         const mesh = this.tankSensorMeshes.get(s.id)
@@ -529,6 +1230,7 @@ export class AutomationStageController {
         mat.color.set(s.triggered ? '#00798c' : '#64748b')
         mat.emissive.set(s.triggered ? '#005f6e' : '#000000')
       }
+      return
     }
 
     if (snap.sceneId === 'A-06') {
@@ -549,7 +1251,7 @@ export class AutomationStageController {
             disposeObject3DResources(extra, { disposeGeometries: false, disposeTextures: false })
           }
           while (wpGroup.children.length < conv.itemPositions.length) {
-            const crate = this.cloneCrateInstance()
+            const crate = this.cloneAssetTemplate(this.crateTemplateAsset)
             if (!crate) break
             wpGroup.add(crate)
           }
@@ -577,7 +1279,7 @@ export class AutomationStageController {
             disposeObject3DResources(extra, { disposeGeometries: false, disposeTextures: false })
           }
           while (spillGroup.children.length < spilled.length) {
-            const crate = this.cloneCrateInstance()
+            const crate = this.cloneAssetTemplate(this.crateTemplateAsset)
             if (!crate) break
             spillGroup.add(crate)
           }
@@ -588,6 +1290,225 @@ export class AutomationStageController {
             obj.rotation.set(sp.tiltRad * 0.5, sp.tiltRad, sp.tiltRad)
           }
         }
+      }
+      return
+    }
+
+    if (snap.sceneId === 'A-07') {
+      const xNorm = m?.armXNorm ?? snap.actuators?.[0]?.normalized01 ?? 0
+      const zNorm = m?.armZNorm ?? snap.actuators?.[1]?.normalized01 ?? 0
+      const clamped = Boolean(m?.armClamped ?? ch.yv_clamp)
+      this.setLedState('yv_clamp', clamped, '#f59e0b')
+
+      const arm = this.animatedNodes.get('robot_arm')
+      if (arm) {
+        arm.rotation.y = (0.5 - xNorm) * 1.9
+        arm.position.y = STAGE_BASE_Y - zNorm * 0.04
+      }
+      const wp = this.animatedNodes.get('arm_workpiece')
+      if (wp) {
+        const wpX = clamped ? -0.28 + xNorm * 0.56 : xNorm > 0.7 ? 0.28 : -0.28
+        const wpY = clamped ? STAGE_BASE_Y + 0.22 - zNorm * 0.14 : STAGE_BASE_Y + 0.06
+        wp.position.set(wpX, wpY, STAGE_CENTER_Z + 0.04)
+      }
+      return
+    }
+
+    if (snap.sceneId === 'A-08') {
+      this.setLedState('yv_liquid_a', Boolean(ch.yv_liquid_a), '#2563eb')
+      this.setLedState('yv_liquid_b', Boolean(ch.yv_liquid_b), '#f59e0b')
+      this.setLedState('yv_liquid_c', Boolean(ch.yv_liquid_c), '#10b981')
+      this.setLedState('km_mixer', Boolean(ch.km_mixer), '#00798c')
+      this.setLedState('yv_drain', Boolean(ch.yv_drain), '#ef4444')
+      const tk = snap.tanks[0]
+      if (tk && this.processLiquidMesh) {
+        const hScale = Math.max(0.02, tk.level01)
+        this.processLiquidMesh.scale.y = hScale
+        this.processLiquidMesh.position.y = STAGE_BASE_Y + 0.03 + 0.13 * hScale
+        const mat = this.processLiquidMesh.material as THREE.MeshStandardMaterial
+        mat.color.set(m?.mixColorHex ?? '#2563eb')
+      }
+      return
+    }
+
+    if (snap.sceneId === 'A-11') {
+      const palette = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899']
+      for (let i = 1; i <= 8; i++) {
+        this.setLedState(`hl_spot_${i}`, Boolean(ch[`hl_spot_${i}`]), palette[i - 1]!)
+      }
+      if (ch.km_chase_motor) {
+        this.stageSpinAngle += 0.08
+      }
+      const mh1 = this.animatedNodes.get('moving_head_1')
+      const mh2 = this.animatedNodes.get('moving_head_2')
+      if (mh1) mh1.rotation.y = Math.sin(this.stageSpinAngle) * 0.75
+      if (mh2) mh2.rotation.y = -Math.sin(this.stageSpinAngle) * 0.75
+      return
+    }
+
+    if (snap.sceneId === 'A-12') {
+      const jets = m?.fountainJets ?? [0, 0, 0, 0]
+      const r = ch.hl_rgb_r ? 239 : 40
+      const g = ch.hl_rgb_g ? 210 : 120
+      const b = ch.hl_rgb_b ? 250 : 140
+      const jetColor = new THREE.Color(r / 255, g / 255, b / 255)
+      const baseHeights = [0.34, 0.27, 0.21, 0.16]
+      for (let i = 0; i < this.fountainJetMeshes.length; i++) {
+        const mesh = this.fountainJetMeshes[i]!
+        const h = Math.max(0.02, jets[i] ?? 0)
+        mesh.scale.y = h
+        mesh.position.y = STAGE_BASE_Y + 0.05 + (baseHeights[i]! * h) / 2
+        const mat = mesh.material as THREE.MeshStandardMaterial
+        mat.color.copy(jetColor)
+        mat.emissive.copy(jetColor).multiplyScalar(ch.hl_beat_accent ? 0.65 : 0.3)
+      }
+      return
+    }
+
+    if (snap.sceneId === 'A-13') {
+      this.setLedState('yv_push_1', Boolean(ch.yv_push_1), '#3b82f6')
+      this.setLedState('yv_push_2', Boolean(ch.yv_push_2), '#10b981')
+      this.setLedState('yv_push_3', Boolean(ch.yv_push_3), '#f59e0b')
+      for (let i = 1; i <= 3; i++) {
+        const node = this.animatedNodes.get(`pusher_${i}`)
+        if (node) {
+          node.position.z = STAGE_CENTER_Z - 0.12 + (ch[`yv_push_${i}`] ? 0.065 : 0)
+        }
+      }
+      const conv = snap.conveyors[0]
+      if (conv) {
+        this.syncWorkpieceGroup(
+          this.beltWorkpieceGroups[0],
+          this.cartonTemplateAsset,
+          conv.itemPositions,
+          conv.lengthM,
+          0.76,
+        )
+      }
+      return
+    }
+
+    if (snap.sceneId === 'A-14') {
+      this.setLedState('yv_feed', Boolean(ch.yv_feed), '#0284c7')
+      this.setLedState('km_agitator', Boolean(ch.km_agitator), '#16a34a')
+      this.setLedState('yv_cooling', Boolean(ch.yv_cooling), '#06b6d4')
+      this.setLedState('yv_relief', Boolean(ch.yv_relief), '#dc2626')
+      this.setLedState('yv_discharge', Boolean(ch.yv_discharge), '#f59e0b')
+      const tk = snap.tanks[0]
+      if (tk && this.processLiquidMesh) {
+        const hScale = Math.max(0.02, tk.level01)
+        this.processLiquidMesh.scale.y = hScale
+        this.processLiquidMesh.position.y = STAGE_BASE_Y + 0.04 + 0.13 * hScale
+        const tempC = m?.reactorTempC ?? 25
+        const tNorm = Math.max(0, Math.min(1, (tempC - 25) / 100))
+        const mat = this.processLiquidMesh.material as THREE.MeshStandardMaterial
+        mat.color.setRGB(0.08 + tNorm * 0.85, 0.55 - tNorm * 0.35, 0.82 - tNorm * 0.72)
+        mat.emissive.setRGB(tNorm * 0.45, tNorm * 0.12, 0)
+      }
+      return
+    }
+
+    if (snap.sceneId === 'A-15') {
+      this.setLedState('km_p1_vfd', Boolean(ch.km_p1_vfd), '#0284c7')
+      this.setLedState('km_p1_line', Boolean(ch.km_p1_line), '#16a34a')
+      this.setLedState('km_p2_vfd', Boolean(ch.km_p2_vfd), '#0284c7')
+      this.setLedState('km_p2_line', Boolean(ch.km_p2_line), '#16a34a')
+      this.setLedState('hl_const_ok', Boolean(ch.hl_const_ok), '#15803d')
+      if (this.processLiquidMesh) {
+        const pNorm = Math.max(0.05, Math.min(1, (m?.pipePressureMpa ?? 0.2) / 0.8))
+        this.processLiquidMesh.scale.y = pNorm
+        this.processLiquidMesh.position.y = STAGE_BASE_Y + 0.08 + 0.13 * pNorm
+      }
+      return
+    }
+
+    if (snap.sceneId === 'A-16') {
+      this.setLedState('hl_chuck_safe', Boolean(m?.grinderChuckActive), '#16a34a', '#dc2626')
+      this.setLedState('km_wheel_motor', Boolean(m?.grinderWheelRunning), '#f59e0b')
+      this.setLedState('km_coolant', Boolean(ch.km_coolant), '#0284c7')
+      const wp = this.animatedNodes.get('grinder_workpiece')
+      if (wp) {
+        const tbl = m?.grinderTableNorm ?? snap.actuators?.[0]?.normalized01 ?? 0
+        wp.position.x = -0.14 + tbl * 0.28
+      }
+      return
+    }
+
+    if (snap.sceneId === 'A-17') {
+      const xNorm = m?.armXNorm ?? snap.actuators?.[0]?.normalized01 ?? 0
+      const zNorm = m?.armZNorm ?? snap.actuators?.[1]?.normalized01 ?? 0
+      const tankIdx = m?.platingTankIndex ?? 0
+      this.setLedState('hl_tank_1', tankIdx === 1, '#f59e0b')
+      this.setLedState('hl_tank_2', tankIdx === 2, '#0284c7')
+      this.setLedState('hl_tank_3', tankIdx === 3, '#10b981')
+      const hoist = this.animatedNodes.get('plating_hoist')
+      if (hoist) {
+        hoist.position.set(-0.28 + xNorm * 0.62, STAGE_BASE_Y + 0.29 - zNorm * 0.2, STAGE_CENTER_Z + 0.04)
+      }
+      return
+    }
+
+    if (snap.sceneId === 'A-18') {
+      const cartNorm = snap.actuators?.[0]?.normalized01 ?? ((m?.cartStation ?? 1) - 1) / 3
+      const st = m?.cartStation ?? 1
+      for (let i = 1; i <= 4; i++) {
+        this.setLedState(`hl_st_${i}`, st === i, '#16a34a')
+      }
+      const cart = this.animatedNodes.get('transfer_cart')
+      if (cart) {
+        cart.position.x = -0.36 + cartNorm * 0.72
+      }
+      return
+    }
+
+    if (snap.sceneId === 'A-19') {
+      const carNorm = snap.actuators?.[0]?.normalized01 ?? ((m?.elevatorFloor ?? 1) - 1) / 2
+      const doorOpen = m?.elevatorDoorOpen01 ?? snap.actuators?.[1]?.normalized01 ?? 0
+      this.setLedState('hl_floor_1', Boolean(ch.hl_floor_1), '#16a34a')
+      this.setLedState('hl_floor_2', Boolean(ch.hl_floor_2), '#16a34a')
+      this.setLedState('hl_floor_3', Boolean(ch.hl_floor_3), '#16a34a')
+      this.setLedState('hl_dir_up', Boolean(ch.hl_dir_up), '#0284c7')
+      this.setLedState('hl_dir_down', Boolean(ch.hl_dir_down), '#f59e0b')
+      this.setLedState('door_open_glow', doorOpen > 0.15, '#38bdf8')
+
+      const cabin = this.animatedNodes.get('elevator_cabin')
+      if (cabin) {
+        cabin.position.y = STAGE_BASE_Y + 0.02 + carNorm * 0.42
+      }
+      const doorGlow = this.namedLeds.get('door_open_glow')
+      if (doorGlow) {
+        doorGlow.position.y = STAGE_BASE_Y + 0.1 + carNorm * 0.42
+      }
+      return
+    }
+
+    if (snap.sceneId === 'A-20') {
+      this.setLedState('km_item_belt', Boolean(ch.km_item_belt), '#16a34a')
+      this.setLedState('km_box_belt', Boolean(ch.km_box_belt), '#0284c7')
+      this.setLedState('yv_sealer', Boolean(ch.yv_sealer), '#f59e0b')
+      const sealer = this.animatedNodes.get('box_sealer')
+      if (sealer) {
+        sealer.position.y = STAGE_BASE_Y + 0.24 - (ch.yv_sealer ? 0.07 : 0)
+      }
+      const itemConv = snap.conveyors[0]
+      if (itemConv) {
+        this.syncWorkpieceGroup(
+          this.beltWorkpieceGroups[0],
+          this.crateTemplateAsset,
+          itemConv.itemPositions,
+          itemConv.lengthM,
+          0.34,
+        )
+      }
+      const boxConv = snap.conveyors[1]
+      if (boxConv) {
+        this.syncWorkpieceGroup(
+          this.beltWorkpieceGroups[1],
+          this.cartonTemplateAsset,
+          boxConv.itemPositions,
+          boxConv.lengthM,
+          0.48,
+        )
       }
     }
   }

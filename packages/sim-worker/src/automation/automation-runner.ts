@@ -34,6 +34,7 @@ import {
   type AutomationSceneSnapshot,
   type BenchmarkAutomationSceneId,
   type BenchmarkSceneDefinition,
+  type HmiRegisterBindingSpec,
 } from './benchmark-scenes'
 
 export interface CompiledPortRoute {
@@ -57,6 +58,7 @@ export interface AutomationRuntimeStatus {
   readonly builtinPlcSource: string
   readonly builtinWatch: Readonly<Record<string, TagValue>>
   readonly ports: readonly SceneSignalPort[]
+  readonly hmiBindings: readonly HmiRegisterBindingSpec[]
   readonly ioMappings: readonly IoMappingEntry[]
   readonly sceneSnapshot: AutomationSceneSnapshot
   readonly diPortValues: Readonly<Record<string, boolean>>
@@ -183,6 +185,12 @@ export class AutomationSceneCoordinator {
       this.setHmiRegister(3, 350, false) // 35.0 Hz default target
     } else if (sceneId === 'A-10') {
       this.setHmiRegister(1, 1, false) // Auto multi-speed ladder cycle enabled by default for demo
+    } else if (sceneId === 'A-14') {
+      this.setHmiRegister(0, 850, false) // 85.0 deg C target reactor temperature
+      this.setHmiRegister(1, 1, false) // Auto batch enabled
+    } else if (sceneId === 'A-15') {
+      this.setHmiRegister(0, 450, false) // 0.450 MPa (450 kPa) target constant pressure
+      this.setHmiRegister(1, 35, false) // Default nominal demand (auto wave active)
     }
 
     const defaultTemplate = generateDefaultIoTemplate(
@@ -460,6 +468,12 @@ export class AutomationSceneCoordinator {
     } else if (this.def.id === 'A-10') {
       this.setHmiRegister(0, 0, false)
       this.setHmiRegister(1, 1, false)
+    } else if (this.def.id === 'A-14') {
+      this.setHmiRegister(0, 850, false)
+      this.setHmiRegister(1, 1, false)
+    } else if (this.def.id === 'A-15') {
+      this.setHmiRegister(0, 450, false)
+      this.setHmiRegister(1, 35, false)
     }
   }
 
@@ -677,7 +691,11 @@ export class AutomationSceneCoordinator {
             stInputs[varName] =
               baselineSlot !== undefined ? getBit(effectiveDiBytes, baselineSlot) : false
           } else if (port?.direction === 'AI') {
-            stInputs[varName] = baselineSlot !== undefined ? (this.aiRaw[baselineSlot] ?? 0) : 0
+            const rawSlot = baselineSlot !== undefined ? (this.aiRaw[baselineSlot] ?? 0) : 0
+            stInputs[varName] =
+              this.brand === 'MITSUBISHI'
+                ? scaleNormalizedToSiemensRaw(scaleMitsubishiRawToNormalized(rawSlot))
+                : rawSlot
           }
         }
       }
@@ -700,7 +718,11 @@ export class AutomationSceneCoordinator {
           if (port?.direction === 'DO' && baselineSlot !== undefined) {
             setBit(this.doBytes, baselineSlot, Boolean(val))
           } else if (port?.direction === 'AO' && baselineSlot !== undefined) {
-            this.aoRaw[baselineSlot] = Math.max(-32768, Math.min(32767, Math.round(Number(val) || 0)))
+            const siemensRaw = Math.max(-32768, Math.min(32767, Math.round(Number(val) || 0)))
+            this.aoRaw[baselineSlot] =
+              this.brand === 'MITSUBISHI'
+                ? scaleNormalizedToMitsubishiRaw(scaleSiemensRawToNormalized(siemensRaw))
+                : siemensRaw
           }
         }
       }
@@ -756,6 +778,7 @@ export class AutomationSceneCoordinator {
       builtinPlcSource: this.builtinPlcSource,
       builtinWatch: { ...this.builtinWatch },
       ports: this.def.ports,
+      hmiBindings: this.def.hmiBindings,
       ioMappings: [...this.getIoMappings()],
       sceneSnapshot: this.runtime.snapshot(),
       diPortValues: { ...this.lastDiByPort },

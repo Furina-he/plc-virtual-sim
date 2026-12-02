@@ -260,6 +260,21 @@ export const REQUIRED_BENCHMARK_SCENE_ASSETS: readonly string[] = [
   'water-pump',
   'conveyor-belt',
   'workpiece-crate',
+  'robot-arm-6axis',
+  'mixing-tank',
+  'reactor-vessel',
+  'elevator-cabin',
+  'surface-grinder',
+  'gantry-frame',
+  'stage-spotlight',
+  'stage-moving-head',
+  'transfer-cart',
+  'cardboard-carton',
+  'pneumatic-pusher',
+  'optical-scanner',
+  'feed-hopper',
+  'buzzer-podium',
+  'shaft-structure',
 ]
 
 const EXPECTED_PEDIA_PIVOT_PARENTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
@@ -739,10 +754,16 @@ async function runCli(): Promise<void> {
       failed += 1
     }
 
-    // Report pedia catalog coverage transparently (never inflate fixture count)
+    // Enforce full 38/38 Device Pedia production model coverage
     const installedPediaCount = DEVICE_PEDIA_CATALOG.filter((entry) =>
       existsSync(resolve(repoRoot, entry.pediaGlbPath)),
     ).length
+    if (installedPediaCount < DEVICE_PEDIA_CATALOG.length) {
+      console.error(
+        `[FAIL] Device Pedia production models incomplete: ${installedPediaCount}/${DEVICE_PEDIA_CATALOG.length}`,
+      )
+      failed += 1
+    }
     console.log(
       `[SUMMARY] production=${productionCount} (pedia=${installedPediaCount}/${DEVICE_PEDIA_CATALOG.length}, scenes=${sceneReportsByStem.size}/${REQUIRED_BENCHMARK_SCENE_ASSETS.length}), fixtures=${fixtureCount} (excluded from production), worstLab=${worstLabId}(${worstLabTris}/${TRIANGLE_BUDGETS.scene} tris), estVram=${totalVramMiB.toFixed(2)}/${SCENE_MAX_VRAM_MIB} MiB`,
     )

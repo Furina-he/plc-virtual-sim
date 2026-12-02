@@ -16,7 +16,8 @@ import {
 import { SimWorkerClient } from './worker/sim-client'
 
 describe('P3 Desktop Workbench Automation, Free I/O, HMI & Mock External Gateway E2E', () => {
-  it('builds all 6 benchmark automation projects with ready-made CAD visuals and lossless .plcproj roundtrip', () => {
+  it('builds all 20 automation scene projects with ready-made CAD visuals and lossless .plcproj roundtrip', () => {
+    expect(BENCHMARK_AUTOMATION_SCENE_IDS).toHaveLength(20)
     for (const sceneId of BENCHMARK_AUTOMATION_SCENE_IDS) {
       const project = buildProjectFromAutomationScene(sceneId)
       expect(project.wiringMode).toBe('SOFT_IO_MAPPING')

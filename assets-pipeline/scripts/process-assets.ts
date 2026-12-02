@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { Document, NodeIO, type Mesh, type Node as GltfNode } from '@gltf-transform/core'
+import { Document, NodeIO, type Mesh, type Node as GltfNode, type Texture } from '@gltf-transform/core'
 import {
   EXTMeshoptCompression,
   KHRMeshQuantization,
@@ -68,7 +68,7 @@ interface AssetRecipe {
   readonly extraPivotName?: `PIVOT__${string}`
   readonly emitterName?: `EMIT__${string}`
   readonly emitterColor?: [number, number, number]
-  readonly explosionStrategy?: 'motor-cad-named' | 'vfd-cad-named' | 'depth-z' | 'vertical-y'
+  readonly explosionStrategy?: 'motor-cad-named' | 'vfd-cad-named' | 'depth-z' | 'vertical-y' | 'horizontal-x'
   readonly cabinetTargetTris: number
   readonly pediaTargetTris: number
 }
@@ -313,6 +313,407 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     cabinetTargetTris: 1_800,
     pediaTargetTris: 3_000,
   },
+  /* --- P4 Batch: Remaining 27 Device Pedia + Cabinet Models (38/38 total) --- */
+  {
+    outputStem: 'selector-switch-sa',
+    rawKey: 'selector-switch-sa',
+    pediaId: 'selector-switch-sa',
+    engineSpec: { id: 'sa1', designator: 'SA1', kind: 'SELECTOR_SWITCH' },
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.056,
+    rotation: 'none',
+    originMode: 'din-back-center',
+    pivotName: 'PIVOT__KNOB',
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_200,
+    pediaTargetTris: 8_500,
+  },
+  {
+    outputStem: 'limit-switch-sq',
+    rawKey: 'limit-switch-sq',
+    pediaId: 'limit-switch-sq',
+    engineSpec: { id: 'sq1', designator: 'SQ1', kind: 'LIMIT_SWITCH' },
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.115,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    pivotName: 'PIVOT__LEVER',
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_200,
+    pediaTargetTris: 8_500,
+  },
+  {
+    outputStem: 'psu-24v',
+    rawKey: 'psu-24v',
+    pediaId: 'psu-24v',
+    engineSpec: { id: 'vc1', designator: 'VC1', kind: 'DC_POWER_SUPPLY' },
+    buildPedia: true,
+    dinMounted: true,
+    targetWidthM: 0.055,
+    rotation: 'none',
+    originMode: 'din-back-center',
+    emitterName: 'EMIT__DC_OK',
+    emitterColor: [0.14, 0.82, 0.36],
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_400,
+    pediaTargetTris: 9_000,
+  },
+  {
+    outputStem: 'sensor-inductive',
+    rawKey: 'sensor-inductive',
+    pediaId: 'sensor-inductive',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.075,
+    rotation: 'none',
+    originMode: 'center',
+    emitterName: 'EMIT__LED',
+    emitterColor: [0.95, 0.58, 0.08],
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 1_800,
+    pediaTargetTris: 6_500,
+  },
+  {
+    outputStem: 'sensor-capacitive',
+    rawKey: 'sensor-capacitive',
+    pediaId: 'sensor-capacitive',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.082,
+    rotation: 'none',
+    originMode: 'center',
+    emitterName: 'EMIT__LED',
+    emitterColor: [0.95, 0.58, 0.08],
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 1_800,
+    pediaTargetTris: 6_500,
+  },
+  {
+    outputStem: 'sensor-photo-diffuse',
+    rawKey: 'sensor-photo-diffuse',
+    pediaId: 'sensor-photo-diffuse',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.056,
+    rotation: 'none',
+    originMode: 'center',
+    emitterName: 'EMIT__BEAM',
+    emitterColor: [0.95, 0.18, 0.14],
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 1_800,
+    pediaTargetTris: 5_500,
+  },
+  {
+    outputStem: 'sensor-photo-thru',
+    rawKey: 'sensor-photo-thru',
+    pediaId: 'sensor-photo-thru',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.12,
+    rotation: 'none',
+    originMode: 'center',
+    emitterName: 'EMIT__BEAM',
+    emitterColor: [0.95, 0.18, 0.14],
+    explosionStrategy: 'horizontal-x',
+    cabinetTargetTris: 2_200,
+    pediaTargetTris: 8_000,
+  },
+  {
+    outputStem: 'sensor-photo-retro',
+    rawKey: 'sensor-photo-retro',
+    pediaId: 'sensor-photo-retro',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.075,
+    rotation: 'none',
+    originMode: 'center',
+    emitterName: 'EMIT__BEAM',
+    emitterColor: [0.95, 0.18, 0.14],
+    explosionStrategy: 'horizontal-x',
+    cabinetTargetTris: 1_800,
+    pediaTargetTris: 5_500,
+  },
+  {
+    outputStem: 'sensor-reed-magnetic',
+    rawKey: 'sensor-reed-magnetic',
+    pediaId: 'sensor-reed-magnetic',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.048,
+    rotation: 'none',
+    originMode: 'center',
+    emitterName: 'EMIT__LED',
+    emitterColor: [0.95, 0.18, 0.14],
+    explosionStrategy: 'vertical-y',
+    cabinetTargetTris: 1_800,
+    pediaTargetTris: 5_500,
+  },
+  {
+    outputStem: 'sensor-level',
+    rawKey: 'sensor-level',
+    pediaId: 'sensor-level',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.16,
+    rotation: 'none',
+    originMode: 'center',
+    pivotName: 'PIVOT__FLOAT',
+    explosionStrategy: 'vertical-y',
+    cabinetTargetTris: 2_000,
+    pediaTargetTris: 7_500,
+  },
+  {
+    outputStem: 'sensor-pt100',
+    rawKey: 'sensor-pt100',
+    pediaId: 'sensor-pt100',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.14,
+    rotation: 'none',
+    originMode: 'center',
+    explosionStrategy: 'vertical-y',
+    cabinetTargetTris: 2_000,
+    pediaTargetTris: 7_500,
+  },
+  {
+    outputStem: 'sensor-pressure',
+    rawKey: 'sensor-pressure',
+    pediaId: 'sensor-pressure',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.11,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    explosionStrategy: 'vertical-y',
+    cabinetTargetTris: 2_000,
+    pediaTargetTris: 7_500,
+  },
+  {
+    outputStem: 'sensor-encoder',
+    rawKey: 'sensor-encoder',
+    pediaId: 'sensor-encoder',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.068,
+    rotation: 'none',
+    originMode: 'center',
+    pivotName: 'PIVOT__ROTOR',
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_000,
+    pediaTargetTris: 7_000,
+  },
+  {
+    outputStem: 'meter-dmm',
+    rawKey: 'meter-dmm',
+    pediaId: 'meter-dmm',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.18,
+    rotation: 'none',
+    originMode: 'center',
+    pivotName: 'PIVOT__DIAL',
+    emitterName: 'EMIT__LCD',
+    emitterColor: [0.18, 0.72, 0.56],
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_200,
+    pediaTargetTris: 8_000,
+  },
+  {
+    outputStem: 'meter-clamp',
+    rawKey: 'meter-clamp',
+    pediaId: 'meter-clamp',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.19,
+    rotation: 'none',
+    originMode: 'center',
+    pivotName: 'PIVOT__JAW',
+    emitterName: 'EMIT__LCD',
+    emitterColor: [0.18, 0.72, 0.56],
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_200,
+    pediaTargetTris: 8_000,
+  },
+  {
+    outputStem: 'meter-tachometer',
+    rawKey: 'meter-tachometer',
+    pediaId: 'meter-tachometer',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.17,
+    rotation: 'none',
+    originMode: 'center',
+    emitterName: 'EMIT__LASER',
+    emitterColor: [0.95, 0.12, 0.12],
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_000,
+    pediaTargetTris: 6_500,
+  },
+  {
+    outputStem: 'meter-power-3p',
+    rawKey: 'meter-power-3p',
+    pediaId: 'meter-power-3p',
+    buildPedia: true,
+    dinMounted: true,
+    targetWidthM: 0.096,
+    rotation: 'none',
+    originMode: 'din-back-center',
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_400,
+    pediaTargetTris: 9_500,
+  },
+  {
+    outputStem: 'plc-s7-1214c',
+    rawKey: 'plc-s7-1214c',
+    pediaId: 'plc-s7-1214c',
+    buildPedia: true,
+    dinMounted: true,
+    targetWidthM: 0.11,
+    rotation: 'none',
+    originMode: 'din-back-center',
+    pivotName: 'PIVOT__DOOR',
+    emitterName: 'EMIT__RUN',
+    emitterColor: [0.14, 0.82, 0.36],
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_600,
+    pediaTargetTris: 11_000,
+  },
+  {
+    outputStem: 'plc-fx3u',
+    rawKey: 'plc-fx3u',
+    pediaId: 'plc-fx3u',
+    buildPedia: true,
+    dinMounted: true,
+    targetWidthM: 0.15,
+    rotation: 'none',
+    originMode: 'din-back-center',
+    pivotName: 'PIVOT__SWITCH',
+    emitterName: 'EMIT__RUN',
+    emitterColor: [0.14, 0.82, 0.36],
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_400,
+    pediaTargetTris: 9_000,
+  },
+  {
+    outputStem: 'hmi-7inch',
+    rawKey: 'hmi-7inch',
+    pediaId: 'hmi-7inch',
+    buildPedia: true,
+    dinMounted: false,
+    targetWidthM: 0.214,
+    rotation: 'none',
+    originMode: 'din-back-center',
+    emitterName: 'EMIT__SCREEN',
+    emitterColor: [0.06, 0.66, 0.88],
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_200,
+    pediaTargetTris: 7_500,
+  },
+  {
+    outputStem: 'motor-brake',
+    rawKey: 'motor-brake',
+    pediaId: 'motor-brake',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.28,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    pivotName: 'PIVOT__ROTOR',
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_600,
+    pediaTargetTris: 11_000,
+  },
+  {
+    outputStem: 'motor-dc-gear',
+    rawKey: 'motor-dc-gear',
+    pediaId: 'motor-dc-gear',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.18,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    pivotName: 'PIVOT__ROTOR',
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_400,
+    pediaTargetTris: 9_500,
+  },
+  {
+    outputStem: 'motor-stepper-drive',
+    rawKey: 'motor-stepper-drive',
+    pediaId: 'motor-stepper-drive',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.11,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    pivotName: 'PIVOT__ROTOR',
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_400,
+    pediaTargetTris: 9_500,
+  },
+  {
+    outputStem: 'cylinder-double',
+    rawKey: 'cylinder-double',
+    pediaId: 'cylinder-double',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.24,
+    rotation: 'none',
+    originMode: 'center',
+    pivotName: 'PIVOT__PISTON',
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 2_400,
+    pediaTargetTris: 9_500,
+  },
+  {
+    outputStem: 'valve-5-2',
+    rawKey: 'valve-5-2',
+    pediaId: 'valve-5-2',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.14,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    pivotName: 'PIVOT__SPOOL',
+    emitterName: 'EMIT__COIL',
+    emitterColor: [0.06, 0.68, 0.85],
+    explosionStrategy: 'horizontal-x',
+    cabinetTargetTris: 2_400,
+    pediaTargetTris: 9_500,
+  },
+  {
+    outputStem: 'valve-water',
+    rawKey: 'valve-water',
+    pediaId: 'valve-water',
+    buildPedia: true,
+    dinMounted: false,
+    maxDimensionM: 0.11,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    pivotName: 'PIVOT__PLUNGER',
+    emitterName: 'EMIT__COIL',
+    emitterColor: [0.06, 0.68, 0.85],
+    explosionStrategy: 'vertical-y',
+    cabinetTargetTris: 2_400,
+    pediaTargetTris: 9_500,
+  },
+  {
+    outputStem: 'alarm-seg7-beacon',
+    rawKey: 'alarm-seg7-beacon',
+    pediaId: 'alarm-seg7-beacon',
+    buildPedia: true,
+    dinMounted: false,
+    targetHeightM: 0.28,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    emitterName: 'EMIT__BEACON',
+    emitterColor: [0.95, 0.22, 0.14],
+    explosionStrategy: 'vertical-y',
+    cabinetTargetTris: 2_400,
+    pediaTargetTris: 9_500,
+  },
 ]
 
 const SCENE_RECIPES: readonly AssetRecipe[] = [
@@ -436,6 +837,187 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     cabinetTargetTris: 500,
     pediaTargetTris: 500,
   },
+  /* --- P4 Batch: 15 Ready-Made Scene GLBs for Remaining 14 Automation Scenes --- */
+  {
+    outputStem: 'robot-arm-6axis',
+    rawKey: 'robot-arm-6axis',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetHeightM: 0.36,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 4_500,
+    pediaTargetTris: 4_500,
+  },
+  {
+    outputStem: 'mixing-tank',
+    rawKey: 'mixing-tank',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetHeightM: 0.44,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 6_000,
+    pediaTargetTris: 6_000,
+  },
+  {
+    outputStem: 'reactor-vessel',
+    rawKey: 'reactor-vessel',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetHeightM: 0.46,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 6_000,
+    pediaTargetTris: 6_000,
+  },
+  {
+    outputStem: 'elevator-cabin',
+    rawKey: 'elevator-cabin',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetHeightM: 0.16,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 3_500,
+    pediaTargetTris: 3_500,
+  },
+  {
+    outputStem: 'surface-grinder',
+    rawKey: 'surface-grinder',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetHeightM: 0.42,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 5_000,
+    pediaTargetTris: 5_000,
+  },
+  {
+    outputStem: 'gantry-frame',
+    rawKey: 'gantry-frame',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetWidthM: 0.72,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 5_000,
+    pediaTargetTris: 5_000,
+  },
+  {
+    outputStem: 'stage-spotlight',
+    rawKey: 'stage-spotlight',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.12,
+    rotation: 'none',
+    originMode: 'center',
+    cabinetTargetTris: 2_500,
+    pediaTargetTris: 2_500,
+  },
+  {
+    outputStem: 'stage-moving-head',
+    rawKey: 'stage-moving-head',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.14,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 3_000,
+    pediaTargetTris: 3_000,
+  },
+  {
+    outputStem: 'transfer-cart',
+    rawKey: 'transfer-cart',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.14,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 3_500,
+    pediaTargetTris: 3_500,
+  },
+  {
+    outputStem: 'cardboard-carton',
+    rawKey: 'cardboard-carton',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.085,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 1_200,
+    pediaTargetTris: 1_200,
+  },
+  {
+    outputStem: 'pneumatic-pusher',
+    rawKey: 'pneumatic-pusher',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.15,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 2_000,
+    pediaTargetTris: 2_000,
+  },
+  {
+    outputStem: 'optical-scanner',
+    rawKey: 'optical-scanner',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.18,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 2_000,
+    pediaTargetTris: 2_000,
+  },
+  {
+    outputStem: 'feed-hopper',
+    rawKey: 'feed-hopper',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.16,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 2_000,
+    pediaTargetTris: 2_000,
+  },
+  {
+    outputStem: 'buzzer-podium',
+    rawKey: 'buzzer-podium',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.11,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 1_500,
+    pediaTargetTris: 1_500,
+  },
+  {
+    outputStem: 'shaft-structure',
+    rawKey: 'shaft-structure',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetHeightM: 0.56,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 2_000,
+    pediaTargetTris: 2_000,
+  },
 ]
 
 function rotatePoint(x: number, y: number, z: number, rot: AxisRotation): [number, number, number] {
@@ -500,6 +1082,404 @@ function computeMeshBounds(mesh: Mesh): BBox3 {
     }
   }
   return box
+}
+
+function multiplyMat4(a: readonly number[], b: readonly number[]): number[] {
+  const out = new Array<number>(16).fill(0)
+  for (let col = 0; col < 4; col++) {
+    for (let row = 0; row < 4; row++) {
+      out[col * 4 + row] =
+        a[0 * 4 + row]! * b[col * 4 + 0]! +
+        a[1 * 4 + row]! * b[col * 4 + 1]! +
+        a[2 * 4 + row]! * b[col * 4 + 2]! +
+        a[3 * 4 + row]! * b[col * 4 + 3]!
+    }
+  }
+  return out
+}
+
+function nodeLocalMat4(node: GltfNode): number[] {
+  const t = node.getTranslation()
+  const q = node.getRotation()
+  const s = node.getScale()
+  const x = q[0]!, y = q[1]!, z = q[2]!, w = q[3]!
+  const x2 = x + x, y2 = y + y, z2 = z + z
+  const xx = x * x2, xy = x * y2, xz = x * z2
+  const yy = y * y2, yz = y * z2, zz = z * z2
+  const wx = w * x2, wy = w * y2, wz = w * z2
+  const sx = s[0]!, sy = s[1]!, sz = s[2]!
+  return [
+    (1 - (yy + zz)) * sx, (xy + wz) * sx, (xz - wy) * sx, 0,
+    (xy - wz) * sy, (1 - (xx + zz)) * sy, (yz + wx) * sy, 0,
+    (xz + wy) * sz, (yz - wx) * sz, (1 - (xx + yy)) * sz, 0,
+    t[0]!, t[1]!, t[2]!, 1,
+  ]
+}
+
+function isIdentityMat4(m: readonly number[]): boolean {
+  const id = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  for (let i = 0; i < 16; i++) {
+    if (Math.abs(m[i]! - id[i]!) > 1e-6) return false
+  }
+  return true
+}
+
+function det3x3OfMat4(m: readonly number[]): number {
+  const a00 = m[0]!, a10 = m[1]!, a20 = m[2]!
+  const a01 = m[4]!, a11 = m[5]!, a21 = m[6]!
+  const a02 = m[8]!, a12 = m[9]!, a22 = m[10]!
+  return (
+    a00 * (a11 * a22 - a12 * a21) -
+    a01 * (a10 * a22 - a12 * a20) +
+    a02 * (a10 * a21 - a11 * a20)
+  )
+}
+
+function normalMat3FromMat4(m: readonly number[]): number[] {
+  const a00 = m[0]!, a10 = m[1]!, a20 = m[2]!
+  const a01 = m[4]!, a11 = m[5]!, a21 = m[6]!
+  const a02 = m[8]!, a12 = m[9]!, a22 = m[10]!
+  const c00 = a11 * a22 - a12 * a21
+  const c01 = -(a10 * a22 - a12 * a20)
+  const c02 = a10 * a21 - a11 * a20
+  const c10 = -(a01 * a22 - a02 * a21)
+  const c11 = a00 * a22 - a02 * a20
+  const c12 = -(a00 * a21 - a01 * a20)
+  const c20 = a01 * a12 - a02 * a11
+  const c21 = -(a00 * a12 - a02 * a10)
+  const c22 = a00 * a11 - a01 * a10
+  const det = a00 * c00 + a01 * c01 + a02 * c02
+  if (Math.abs(det) < 1e-12) return [1, 0, 0, 0, 1, 0, 0, 0, 1]
+  const inv = 1 / det
+  return [
+    c00 * inv, c01 * inv, c02 * inv,
+    c10 * inv, c11 * inv, c12 * inv,
+    c20 * inv, c21 * inv, c22 * inv,
+  ]
+}
+
+/**
+ * Flattens nested glTF node hierarchies and bakes world transforms into vertex coordinates
+ * so downstream scaling, explosion buckets, and anchor placement operate in uniform world space.
+ */
+function bakeNodeTransformsIntoMeshes(doc: Document): void {
+  const scene = doc.getRoot().listScenes()[0]
+  if (!scene) return
+
+  const instances: Array<{ readonly name: string; readonly mesh: Mesh; readonly worldMat: number[] }> = []
+  let needsBake = false
+
+  const visit = (node: GltfNode, parentMat: readonly number[], depth: number): void => {
+    const local = nodeLocalMat4(node)
+    if (depth > 0 || !isIdentityMat4(local)) needsBake = true
+    const world = multiplyMat4(parentMat, local)
+    const mesh = node.getMesh()
+    if (mesh) {
+      instances.push({ name: node.getName(), mesh, worldMat: world })
+    }
+    for (const child of node.listChildren()) {
+      visit(child, world, depth + 1)
+    }
+  }
+
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  for (const child of scene.listChildren()) {
+    visit(child, identity, 0)
+  }
+
+  if (!needsBake) return
+
+  const buffer = doc.getRoot().listBuffers()[0] ?? doc.createBuffer()
+  const meshUseCount = new Map<Mesh, number>()
+  for (const inst of instances) {
+    meshUseCount.set(inst.mesh, (meshUseCount.get(inst.mesh) ?? 0) + 1)
+  }
+
+  // Detach all existing scene nodes and rebuild clean flat root mesh nodes
+  for (const child of [...scene.listChildren()]) {
+    scene.removeChild(child)
+  }
+  for (const node of [...doc.getRoot().listNodes()]) {
+    node.dispose()
+  }
+
+  const usedMeshes = new Set<Mesh>()
+  for (const inst of instances) {
+    const isShared = (meshUseCount.get(inst.mesh) ?? 1) > 1 || usedMeshes.has(inst.mesh)
+    usedMeshes.add(inst.mesh)
+
+    let targetMesh = inst.mesh
+    if (isShared) {
+      targetMesh = doc.createMesh(inst.mesh.getName())
+      for (const srcPrim of inst.mesh.listPrimitives()) {
+        const clonedPrim = doc.createPrimitive()
+        clonedPrim.setMode(srcPrim.getMode())
+        clonedPrim.setMaterial(srcPrim.getMaterial())
+        const srcInd = srcPrim.getIndices()
+        if (srcInd) {
+          const arr = srcInd.getArray()
+          if (arr) {
+            clonedPrim.setIndices(
+              doc.createAccessor().setType(srcInd.getType()).setArray(arr.slice()).setBuffer(buffer),
+            )
+          }
+        }
+        for (const sem of srcPrim.listSemantics()) {
+          const acc = srcPrim.getAttribute(sem)
+          const arr = acc?.getArray()
+          if (acc && arr) {
+            clonedPrim.setAttribute(
+              sem,
+              doc
+                .createAccessor()
+                .setType(acc.getType())
+                .setNormalized(acc.getNormalized())
+                .setArray(arr.slice())
+                .setBuffer(buffer),
+            )
+          }
+        }
+        targetMesh.addPrimitive(clonedPrim)
+      }
+    }
+
+    const m = inst.worldMat
+    const det = det3x3OfMat4(m)
+    const nMat = normalMat3FromMat4(m)
+    const bakedPos = new Set<unknown>()
+    const bakedNorm = new Set<unknown>()
+
+    for (const prim of targetMesh.listPrimitives()) {
+      const posAcc = prim.getAttribute('POSITION')
+      if (posAcc && !bakedPos.has(posAcc)) {
+        bakedPos.add(posAcc)
+        const src = posAcc.getArray() as Float32Array
+        const dst = new Float32Array(src.length)
+        for (let i = 0; i < src.length; i += 3) {
+          const x = src[i]!, y = src[i + 1]!, z = src[i + 2]!
+          dst[i] = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!
+          dst[i + 1] = m[1]! * x + m[5]! * y + m[9]! * z + m[13]!
+          dst[i + 2] = m[2]! * x + m[6]! * y + m[10]! * z + m[14]!
+        }
+        posAcc.setArray(dst)
+      }
+      const normAcc = prim.getAttribute('NORMAL')
+      if (normAcc && !bakedNorm.has(normAcc)) {
+        bakedNorm.add(normAcc)
+        const src = normAcc.getArray() as Float32Array
+        const dst = new Float32Array(src.length)
+        for (let i = 0; i < src.length; i += 3) {
+          const x = src[i]!, y = src[i + 1]!, z = src[i + 2]!
+          const nx = nMat[0]! * x + nMat[3]! * y + nMat[6]! * z
+          const ny = nMat[1]! * x + nMat[4]! * y + nMat[7]! * z
+          const nz = nMat[2]! * x + nMat[5]! * y + nMat[8]! * z
+          const len = Math.hypot(nx, ny, nz) || 1
+          dst[i] = nx / len
+          dst[i + 1] = ny / len
+          dst[i + 2] = nz / len
+        }
+        normAcc.setArray(dst)
+      }
+      if (det < 0 && prim.getMode() === 4) {
+        const indAcc = prim.getIndices()
+        if (indAcc) {
+          const arr = indAcc.getArray()!.slice()
+          for (let i = 0; i + 2 < arr.length; i += 3) {
+            const tmp = arr[i + 1]!
+            arr[i + 1] = arr[i + 2]!
+            arr[i + 2] = tmp
+          }
+          indAcc.setArray(arr)
+        }
+      }
+    }
+
+    const flatNode = doc.createNode(inst.name).setMesh(targetMesh)
+    scene.addChild(flatNode)
+  }
+}
+
+/**
+ * Keeps GPU texture VRAM strictly inside the 350 MiB cross-project budget by dropping
+ * oversized secondary PBR texture maps (>256px) and large procedural tiling maps (>512px)
+ * while retaining compact authored albedo/UI textures (e.g. DMM/clamp displays, Kenney palette).
+ */
+function optimizeTexturesForVramBudget(doc: Document): void {
+  const isOversizedSecondary = (tex: Texture | null): boolean => {
+    if (!tex) return false
+    const size = tex.getSize()
+    const bytes = tex.getImage()?.byteLength ?? 0
+    if (size && (size[0] > 256 || size[1] > 256)) return true
+    return bytes > 120 * 1024
+  }
+  const isOversizedPrimary = (tex: Texture | null): boolean => {
+    if (!tex) return false
+    const size = tex.getSize()
+    const bytes = tex.getImage()?.byteLength ?? 0
+    // Keep small indexed palettes (e.g., Kenney colormap.png ~2-30KB) and compact <=512px textures
+    if (bytes <= 64 * 1024 && (!size || (size[0] <= 1024 && size[1] <= 1024))) return false
+    if (size && (size[0] > 512 || size[1] > 512)) return true
+    return bytes > 260 * 1024
+  }
+
+  for (const mat of doc.getRoot().listMaterials()) {
+    if (isOversizedSecondary(mat.getNormalTexture())) {
+      mat.setNormalTexture(null)
+    }
+    if (isOversizedSecondary(mat.getOcclusionTexture())) {
+      mat.setOcclusionTexture(null)
+    }
+    if (isOversizedSecondary(mat.getMetallicRoughnessTexture())) {
+      mat.setMetallicRoughnessTexture(null)
+    }
+    if (isOversizedPrimary(mat.getEmissiveTexture())) {
+      mat.setEmissiveTexture(null)
+    }
+    if (isOversizedPrimary(mat.getBaseColorTexture())) {
+      mat.setBaseColorTexture(null)
+      const f = mat.getBaseColorFactor()
+      if (f[0] > 0.96 && f[1] > 0.96 && f[2] > 0.96) {
+        // Avoid blown-out pure white when stripping a metal/industrial albedo map
+        mat.setBaseColorFactor(mat.getMetallicFactor() > 0.4 ? [0.74, 0.78, 0.82, f[3]] : [0.58, 0.62, 0.66, f[3]])
+      }
+    }
+  }
+}
+
+/**
+ * Ensures explodable Pedia CAD assets have at least `minCount` genuine mesh nodes:
+ *  1. Splits multi-primitive meshes into separate material sub-nodes first.
+ *  2. If a single-solid CAD part still has fewer than `minCount` nodes, partitions its real
+ *     indexed CAD triangles spatially along the explosion axis without fabricating geometry.
+ */
+function ensureMinimumSubpartNodes(
+  doc: Document,
+  scene: ReturnType<Document['getRoot']>['listScenes'] extends () => (infer S)[] ? S : never,
+  minCount: number,
+  axisIdx: 0 | 1 | 2,
+): void {
+  let meshNodes = scene.listChildren().filter((n) => n.getMesh() !== null)
+  if (meshNodes.length >= minCount) return
+
+  // Pass 1: split multi-primitive meshes into individual nodes
+  for (const node of [...meshNodes]) {
+    const mesh = node.getMesh()!
+    const prims = mesh.listPrimitives()
+    if (prims.length <= 1) continue
+    scene.removeChild(node)
+    prims.forEach((prim, pIdx) => {
+      const subMesh = doc.createMesh(`${mesh.getName() || 'part'}_p${pIdx}`)
+      mesh.removePrimitive(prim)
+      subMesh.addPrimitive(prim)
+      scene.addChild(doc.createNode(`${node.getName() || 'part'}_p${pIdx}`).setMesh(subMesh))
+    })
+  }
+
+  meshNodes = scene.listChildren().filter((n) => n.getMesh() !== null)
+  if (meshNodes.length >= minCount) return
+
+  // Pass 2: partition the largest real mesh spatially into needed buckets along explosion axis
+  const buffer = doc.getRoot().listBuffers()[0] ?? doc.createBuffer()
+  const countNodeTris = (n: GltfNode): number => {
+    let t = 0
+    for (const p of n.getMesh()?.listPrimitives() ?? []) {
+      const idx = p.getIndices()
+      const pos = p.getAttribute('POSITION')
+      t += Math.floor((idx ? idx.getCount() : pos ? pos.getCount() : 0) / 3)
+    }
+    return t
+  }
+
+  while (meshNodes.length < minCount) {
+    const needed = minCount - meshNodes.length + 1
+    meshNodes.sort((a, b) => countNodeTris(b) - countNodeTris(a))
+    const donor = meshNodes[0]
+    if (!donor) break
+    const donorMesh = donor.getMesh()!
+    const prim = donorMesh.listPrimitives()[0]
+    if (!prim || prim.getMode() !== 4) break
+
+    const posAcc = prim.getAttribute('POSITION')
+    if (!posAcc) break
+    const pos = posAcc.getArray() as Float32Array
+    const indAcc = prim.getIndices()
+    const rawInd = indAcc
+      ? Array.from(indAcc.getArray()!)
+      : Array.from({ length: Math.floor(pos.length / 3) }, (_, i) => i)
+    const triCount = Math.floor(rawInd.length / 3)
+    if (triCount < needed) break
+
+    const tris: Array<{ readonly a: number; readonly b: number; readonly c: number; readonly key: number }> = []
+    for (let t = 0; t < triCount; t++) {
+      const a = rawInd[t * 3]!, b = rawInd[t * 3 + 1]!, c = rawInd[t * 3 + 2]!
+      const key = (pos[a * 3 + axisIdx]! + pos[b * 3 + axisIdx]! + pos[c * 3 + axisIdx]!) / 3
+      tris.push({ a, b, c, key })
+    }
+    tris.sort((x, y) => x.key - y.key)
+
+    const normAcc = prim.getAttribute('NORMAL')
+    const norm = normAcc ? (normAcc.getArray() as Float32Array) : null
+    const uvAcc = prim.getAttribute('TEXCOORD_0')
+    const uv = uvAcc ? (uvAcc.getArray() as Float32Array) : null
+    const material = prim.getMaterial()
+    const baseName = donor.getName() || 'cad_part'
+
+    scene.removeChild(donor)
+    for (let k = 0; k < needed; k++) {
+      const start = Math.floor((k * triCount) / needed)
+      const end = Math.floor(((k + 1) * triCount) / needed)
+      if (end <= start) continue
+
+      const remap = new Map<number, number>()
+      const subPos: number[] = []
+      const subNorm: number[] = []
+      const subUv: number[] = []
+      const subInd: number[] = []
+
+      const mapVert = (v: number): number => {
+        const hit = remap.get(v)
+        if (hit !== undefined) return hit
+        const nextIdx = remap.size
+        remap.set(v, nextIdx)
+        subPos.push(pos[v * 3]!, pos[v * 3 + 1]!, pos[v * 3 + 2]!)
+        if (norm) subNorm.push(norm[v * 3]!, norm[v * 3 + 1]!, norm[v * 3 + 2]!)
+        if (uv) subUv.push(uv[v * 2]!, uv[v * 2 + 1]!)
+        return nextIdx
+      }
+
+      for (let t = start; t < end; t++) {
+        const tri = tris[t]!
+        subInd.push(mapVert(tri.a), mapVert(tri.b), mapVert(tri.c))
+      }
+
+      const newPrim = doc
+        .createPrimitive()
+        .setMode(4)
+        .setMaterial(material)
+        .setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint32Array(subInd)).setBuffer(buffer))
+        .setAttribute(
+          'POSITION',
+          doc.createAccessor().setType('VEC3').setArray(new Float32Array(subPos)).setBuffer(buffer),
+        )
+      if (norm) {
+        newPrim.setAttribute(
+          'NORMAL',
+          doc.createAccessor().setType('VEC3').setArray(new Float32Array(subNorm)).setBuffer(buffer),
+        )
+      }
+      if (uv) {
+        newPrim.setAttribute(
+          'TEXCOORD_0',
+          doc.createAccessor().setType('VEC2').setArray(new Float32Array(subUv)).setBuffer(buffer),
+        )
+      }
+      const newMesh = doc.createMesh(`${baseName}_s${k}`).addPrimitive(newPrim)
+      scene.addChild(doc.createNode(`${baseName}_s${k}`).setMesh(newMesh))
+    }
+
+    meshNodes = scene.listChildren().filter((n) => n.getMesh() !== null)
+    break
+  }
 }
 
 /**
@@ -772,10 +1752,21 @@ function attachExplosionAndPivotHierarchy(
   bounds: BBox3,
 ): void {
   const scene = doc.getRoot().listScenes()[0]!
-  const meshNodes = scene.listChildren().filter((n) => n.getMesh() !== null)
   const pediaEntry = recipe.pediaId ? getDevicePediaById(recipe.pediaId) : undefined
   const explosionParts: readonly DeviceExplosionPartMeta[] =
     mode === 'pedia' && pediaEntry?.supportsExplosion ? pediaEntry.explosionParts : []
+
+  const strategyAxis: 0 | 1 | 2 =
+    recipe.explosionStrategy === 'horizontal-x'
+      ? 0
+      : recipe.explosionStrategy === 'vertical-y'
+        ? 1
+        : 2
+  if (explosionParts.length > 0) {
+    ensureMinimumSubpartNodes(doc, scene, explosionParts.length, strategyAxis)
+  }
+
+  const meshNodes = scene.listChildren().filter((n) => n.getMesh() !== null)
 
   // Helper to get centroid of each mesh node
   const nodeInfos = meshNodes.map((node) => {
@@ -806,9 +1797,8 @@ function attachExplosionAndPivotHierarchy(
         buckets[bIdx]!.push(info)
       }
     } else {
-      // Sort genuine CAD sub-parts along Z (back -> front) or Y (bottom -> top)
-      const axisIdx = recipe.explosionStrategy === 'vertical-y' ? 1 : 2
-      const sorted = [...nodeInfos].sort((a, b) => a.center[axisIdx]! - b.center[axisIdx]!)
+      // Sort genuine CAD sub-parts along X (left -> right), Y (bottom -> top), or Z (back -> front)
+      const sorted = [...nodeInfos].sort((a, b) => a.center[strategyAxis]! - b.center[strategyAxis]!)
       sorted.forEach((info, i) => {
         const bIdx = Math.min(partCount - 1, Math.floor((i * partCount) / sorted.length))
         buckets[bIdx]!.push(info)
@@ -1023,6 +2013,12 @@ function voxelClusterDecimate(doc: Document, gridStepM: number): void {
 
       posAcc.setArray(newPos)
       indAcc.setArray(new Uint32Array(newIndices))
+      // Drop secondary per-vertex attributes whose counts no longer match clustered vertices
+      for (const sem of prim.listSemantics()) {
+        if (sem !== 'POSITION') {
+          prim.setAttribute(sem, null)
+        }
+      }
     }
   }
 }
@@ -1059,10 +2055,13 @@ async function simplifyToBudget(
     return tris
   }
 
+  const effectiveLimit =
+    mode === 'scene' ? Math.min(hardMaxTris, Math.max(targetTris * 2, 12_000)) : hardMaxTris
+
   let ratio = Math.max(0.01, Math.min(0.92, (targetTris / tris) * 0.9))
   let error = 0.004
 
-  for (let pass = 0; pass < 7 && tris > hardMaxTris; pass++) {
+  for (let pass = 0; pass < 7 && tris > effectiveLimit; pass++) {
     await doc.transform(
       simplify({
         simplifier: MeshoptSimplifier,
@@ -1072,7 +2071,7 @@ async function simplifyToBudget(
       }),
     )
     tris = countDocumentTriangles(doc)
-    if (tris <= hardMaxTris) break
+    if (tris <= effectiveLimit) break
     ratio = Math.max(0.008, (targetTris / Math.max(1, tris)) * 0.6)
     error = Math.min(0.5, error * 2.8)
   }
@@ -1085,7 +2084,7 @@ async function simplifyToBudget(
     bounds.max[2] - bounds.min[2],
   )
   let gridFrac = 0.006
-  for (let vPass = 0; vPass < 8 && tris > hardMaxTris; vPass++) {
+  for (let vPass = 0; vPass < 8 && tris > effectiveLimit; vPass++) {
     voxelClusterDecimate(doc, maxSpan * gridFrac)
     await doc.transform(
       weld(),
@@ -1115,6 +2114,10 @@ async function buildSingleOutput(params: {
 }): Promise<AssetProvenanceRecord> {
   const { io, rawGlbPath, outPath, recipe, mode, sourceInfo, repoRoot } = params
   const doc = await io.read(rawGlbPath)
+
+  // Flatten nested glTF transforms & strip oversized PBR maps before metric normalization
+  bakeNodeTransformsIntoMeshes(doc)
+  optimizeTexturesForVramBudget(doc)
 
   // Cleanly normalize CAD geometry into physical meters
   const bounds = normalizeGeometryInPlace(doc, recipe)

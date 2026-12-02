@@ -108,7 +108,7 @@ interface PreparedPediaStageEntry {
   readonly outerLayerMaterials: Set<THREE.Material>
 }
 
-const MAX_PREPARED_STAGES = 14
+const MAX_PREPARED_STAGES = 24
 
 const DEFAULT_AZIMUTH = 0.58
 const DEFAULT_ELEVATION = 0.34
@@ -444,19 +444,29 @@ export function mountDevicePediaViewport(
         pv.node.rotation.z = pv.restRotation.z + actionPhase * 12.0
       } else if (pv.name.includes('HANDLE')) {
         pv.node.rotation.x = pv.restRotation.x + (pulse * 0.65 - 0.2)
+      } else if (pv.name.includes('KNOB') || pv.name.includes('DIAL')) {
+        pv.node.rotation.z = pv.restRotation.z + pulse * 1.15
+      } else if (pv.name.includes('LEVER')) {
+        pv.node.rotation.z = pv.restRotation.z + (pulse * 0.55 - 0.15)
       } else if (pv.name.includes('ARMATURE')) {
         pv.node.position.z = pv.restPosition.z - pulse * 0.012
-      } else if (pv.name.includes('CAP')) {
+      } else if (pv.name.includes('CAP') || pv.name.includes('SWITCH')) {
         pv.node.position.z = pv.restPosition.z - pulse * 0.008
-      } else if (pv.name.includes('BOX_COVER')) {
-        pv.node.position.y = pv.restPosition.y + pulse * 0.042
-        pv.node.rotation.x = pv.restRotation.x - pulse * 0.32
+      } else if (pv.name.includes('BOX_COVER') || pv.name.includes('DOOR')) {
+        pv.node.position.y = pv.restPosition.y + pulse * 0.028
+        pv.node.rotation.x = pv.restRotation.x - pulse * 0.38
       } else if (pv.name.includes('CARRIER')) {
         pv.node.rotation.x = pv.restRotation.x + pulse * 0.52
-      } else if (pv.name.includes('DIAL')) {
-        pv.node.rotation.z = pv.restRotation.z + pulse * 1.15
       } else if (pv.name.includes('KEYPAD')) {
         pv.node.position.z = pv.restPosition.z + pulse * 0.01
+      } else if (pv.name.includes('PISTON')) {
+        pv.node.position.z = pv.restPosition.z + pulse * 0.032
+      } else if (pv.name.includes('SPOOL')) {
+        pv.node.position.x = pv.restPosition.x + (pulse - 0.5) * 0.018
+      } else if (pv.name.includes('PLUNGER') || pv.name.includes('FLOAT')) {
+        pv.node.position.y = pv.restPosition.y + pulse * 0.024
+      } else if (pv.name.includes('JAW')) {
+        pv.node.rotation.z = pv.restRotation.z + pulse * 0.28
       } else {
         pv.node.position.z = pv.restPosition.z - pulse * 0.008
       }

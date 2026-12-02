@@ -151,7 +151,7 @@ interface CachedGlbTemplate {
   readonly byteLength: number
 }
 
-const MAX_CACHED_TEMPLATES = 48
+const MAX_CACHED_TEMPLATES = 72
 const templateCache = new Map<string, CachedGlbTemplate>()
 const inflightLoads = new Map<string, Promise<CachedGlbTemplate>>()
 
@@ -347,12 +347,18 @@ export async function loadGlbAssetWithAnchors(
  * Pre-warms a list of local `.glb` URLs sequentially in background idle time so
  * Meshopt decoding never bursts the main thread while ensuring instant offline switching.
  */
-export async function preloadGlbAssets(urls: readonly string[]): Promise<void> {
+export async function preloadGlbAssets(
+  urls: readonly string[],
+  signal?: AbortSignal,
+): Promise<void> {
   for (const url of urls) {
+    if (signal?.aborted) return
     if (templateCache.has(url) || inflightLoads.has(url)) continue
     try {
-      const buffer = await fetchGlbBytes(url, {})
+      const buffer = await fetchGlbBytes(url, { signal })
+      if (signal?.aborted) return
       const gltf = await parseGlbBuffer(url, buffer)
+      if (signal?.aborted) return
       const triangleCount = countObjectTriangles(gltf.scene)
       touchCacheEntry(url, {
         scene: gltf.scene,
@@ -362,6 +368,7 @@ export async function preloadGlbAssets(urls: readonly string[]): Promise<void> {
     } catch {
       // Non-fatal warmup failure; interactive load will report asset_corrupted cleanly
     }
-    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    if (signal?.aborted) return
+    await new Promise<void>((resolve) => setTimeout(resolve, 4))
   }
 }

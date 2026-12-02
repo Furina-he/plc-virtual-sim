@@ -14,15 +14,70 @@ import {
   type VisualEmitterSnapshot,
 } from './behavior-traits'
 
-export type BenchmarkAutomationSceneId = 'A-01' | 'A-03' | 'A-04' | 'A-06' | 'A-09' | 'A-10'
+import {
+  A02_DEF,
+  A05_DEF,
+  A07_DEF,
+  A11_DEF,
+  A13_DEF,
+  A17_DEF,
+  A18_DEF,
+  A20_DEF,
+} from './scenes-logic-motion'
+import {
+  A08_DEF,
+  A12_DEF,
+  A14_DEF,
+  A15_DEF,
+  A16_DEF,
+  A19_DEF,
+} from './scenes-process-interlock'
+
+export type BenchmarkAutomationSceneId =
+  | 'A-01'
+  | 'A-02'
+  | 'A-03'
+  | 'A-04'
+  | 'A-05'
+  | 'A-06'
+  | 'A-07'
+  | 'A-08'
+  | 'A-09'
+  | 'A-10'
+  | 'A-11'
+  | 'A-12'
+  | 'A-13'
+  | 'A-14'
+  | 'A-15'
+  | 'A-16'
+  | 'A-17'
+  | 'A-18'
+  | 'A-19'
+  | 'A-20'
+
+export type AutomationSceneId = BenchmarkAutomationSceneId
 
 export const BENCHMARK_AUTOMATION_SCENE_IDS: readonly BenchmarkAutomationSceneId[] = [
   'A-01',
+  'A-02',
   'A-03',
   'A-04',
+  'A-05',
   'A-06',
+  'A-07',
+  'A-08',
   'A-09',
   'A-10',
+  'A-11',
+  'A-12',
+  'A-13',
+  'A-14',
+  'A-15',
+  'A-16',
+  'A-17',
+  'A-18',
+  'A-19',
+  'A-20',
 ]
 
 export function isBenchmarkAutomationSceneId(id: string): id is BenchmarkAutomationSceneId {
@@ -70,6 +125,27 @@ export interface AutomationSceneMetrics {
   readonly vfdOutputFreqHz?: number
   readonly vfdTargetFreqHz?: number
   readonly activeSpeedStep?: number
+  readonly quizWinnerSeat?: number
+  readonly armXNorm?: number
+  readonly armZNorm?: number
+  readonly armClamped?: boolean
+  readonly mailSortedCounts?: readonly [number, number, number]
+  readonly platingTankIndex?: number
+  readonly cartStation?: number
+  readonly packedBoxCount?: number
+  readonly itemsInCurrentBox?: number
+  readonly mixColorHex?: string
+  readonly fountainJets?: readonly [number, number, number, number]
+  readonly reactorTempC?: number
+  readonly reactorPressureMpa?: number
+  readonly reactorHeaterPct?: number
+  readonly pipePressureMpa?: number
+  readonly activePumpCount?: number
+  readonly grinderChuckActive?: boolean
+  readonly grinderWheelRunning?: boolean
+  readonly grinderTableNorm?: number
+  readonly elevatorFloor?: number
+  readonly elevatorDoorOpen01?: number
 }
 
 export interface AutomationSceneSnapshot {
@@ -1680,11 +1756,25 @@ export const BENCHMARK_SCENE_REGISTRY: Readonly<
   Record<BenchmarkAutomationSceneId, BenchmarkSceneDefinition>
 > = {
   'A-01': A01_DEF,
+  'A-02': A02_DEF,
   'A-03': A03_DEF,
   'A-04': A04_DEF,
+  'A-05': A05_DEF,
   'A-06': A06_DEF,
+  'A-07': A07_DEF,
+  'A-08': A08_DEF,
   'A-09': A09_DEF,
   'A-10': A10_DEF,
+  'A-11': A11_DEF,
+  'A-12': A12_DEF,
+  'A-13': A13_DEF,
+  'A-14': A14_DEF,
+  'A-15': A15_DEF,
+  'A-16': A16_DEF,
+  'A-17': A17_DEF,
+  'A-18': A18_DEF,
+  'A-19': A19_DEF,
+  'A-20': A20_DEF,
 }
 
 export function getBenchmarkSceneDefinition(

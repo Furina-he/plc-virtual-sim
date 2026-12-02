@@ -33,13 +33,15 @@ describe('training-packs authoritative curriculum catalog', () => {
     expect(ELECTRICAL_LABS[7]?.title).toContain('能耗制动')
   })
 
-  it('contains all 20 automation scenes A-01..A-20 with HMI flags on A-09 and A-10', () => {
+  it('contains all 20 automation scenes A-01..A-20 with HMI flags on A-09, A-10, A-14 and A-15', () => {
     expect(AUTOMATION_SCENES).toHaveLength(20)
     const uniqueIds = new Set(AUTOMATION_SCENES.map((s) => s.id))
     expect(uniqueIds.size).toBe(20)
     expect(AUTOMATION_SCENES.filter((s) => s.includesHmi).map((s) => s.id)).toEqual([
       'A-09',
       'A-10',
+      'A-14',
+      'A-15',
     ])
   })
 

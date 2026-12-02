@@ -363,10 +363,10 @@ describe('3D Device Pedia catalog, degradation & recovery helpers', () => {
       resolvePediaViewMode({ entry: km, modelInstalled: true, loadState: 'ready' }),
     ).toBe('ready')
 
-    const p4Entry = DEVICE_PEDIA_CATALOG.find((e) => !hasInstalledPediaModel(e.id))!
-    expect(resolvePediaModelUrl(p4Entry)).toBeNull()
+    // All 38/38 Pedia models are now installed in production, while the unavailable view guard remains intact
+    expect(DEVICE_PEDIA_CATALOG.every((e) => hasInstalledPediaModel(e.id))).toBe(true)
     expect(
-      resolvePediaViewMode({ entry: p4Entry, modelInstalled: false, loadState: 'idle' }),
+      resolvePediaViewMode({ entry: km, modelInstalled: false, loadState: 'idle' }),
     ).toBe('unavailable')
   })
 })

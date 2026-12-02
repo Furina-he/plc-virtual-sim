@@ -313,22 +313,153 @@ export function DeviceSymbolSvg({ entry, actionActive }: DeviceSymbolSvgProps) {
           </>
         )
 
+      case 'selector-switch-sa':
+      case 'limit-switch-sq':
+        return (
+          <>
+            <line x1="56" y1="60" x2="94" y2="60" stroke="var(--bp-ink)" strokeWidth="2" />
+            <line
+              x1="94"
+              y1="60"
+              x2={actionActive ? 142 : 136}
+              y2={actionActive ? 60 : 40}
+              stroke={strokeActive}
+              strokeWidth="2.4"
+            />
+            <line x1="142" y1="60" x2="180" y2="60" stroke="var(--bp-ink)" strokeWidth="2" />
+            {entry.id === 'limit-switch-sq' ? (
+              <circle cx="115" cy={actionActive ? 45 : 32} r="7" fill={coilFill} stroke={strokeActive} strokeWidth="2" />
+            ) : (
+              <path d="M 105 32 L 125 32 M 115 32 L 115 50" stroke={strokeActive} strokeWidth="2" />
+            )}
+            <text x="115" y="92" textAnchor="middle" className="bp-code">
+              {entry.gbSymbol}
+            </text>
+          </>
+        )
+
+      case 'indicator-lamp':
+      case 'alarm-seg7-beacon':
+        return (
+          <>
+            <line x1="36" y1="60" x2="83" y2="60" stroke="var(--bp-ink)" strokeWidth="2" />
+            <circle cx="115" cy="60" r="28" fill={coilFill} stroke={strokeActive} strokeWidth="2.4" />
+            <line x1="95" y1="40" x2="135" y2="80" stroke={strokeActive} strokeWidth="2" />
+            <line x1="135" y1="40" x2="95" y2="80" stroke={strokeActive} strokeWidth="2" />
+            <line x1="147" y1="60" x2="194" y2="60" stroke="var(--bp-ink)" strokeWidth="2" />
+            <text x="115" y="106" textAnchor="middle" className="bp-code-sm">
+              {entry.gbSymbol} ({actionActive ? 'ON' : 'OFF'})
+            </text>
+          </>
+        )
+
+      case 'transformer-tc':
+      case 'psu-24v':
+        return (
+          <>
+            <circle cx="96" cy="60" r="26" fill={coilFill} stroke={strokeActive} strokeWidth="2.2" />
+            <circle cx="134" cy="60" r="26" fill="none" stroke={strokeActive} strokeWidth="2.2" />
+            <line x1="34" y1="60" x2="70" y2="60" stroke="var(--bp-ink)" strokeWidth="2" />
+            <line x1="160" y1="60" x2="196" y2="60" stroke="var(--bp-ink)" strokeWidth="2" />
+            <text x="40" y="48" className="bp-code-sm">
+              AC IN
+            </text>
+            <text x="164" y="48" className="bp-code-sm">
+              {entry.id === 'psu-24v' ? '24V DC' : 'SEC'}
+            </text>
+            <text x="115" y="104" textAnchor="middle" className="bp-code">
+              {entry.gbSymbol}
+            </text>
+          </>
+        )
+
+      case 'terminal-block-xt':
+        return (
+          <>
+            {[55, 95, 135, 175].map((x, idx) => (
+              <g key={x}>
+                <line x1={x} y1="20" x2={x} y2="52" stroke="var(--bp-ink)" strokeWidth="2" />
+                <circle cx={x} cy="60" r="8" fill={coilFill} stroke={strokeActive} strokeWidth="2.2" />
+                <line x1={x} y1="68" x2={x} y2="100" stroke="var(--bp-ink)" strokeWidth="2" />
+                <text x={x} y="16" textAnchor="middle" className="bp-code-sm">
+                  {idx + 1}
+                </text>
+              </g>
+            ))}
+            <text x="115" y="114" textAnchor="middle" className="bp-code-sm">
+              XT
+            </text>
+          </>
+        )
+
+      case 'motor-brake':
+      case 'motor-dc':
+      case 'motor-stepper':
+        return (
+          <>
+            <line x1="78" y1="14" x2="96" y2="36" stroke="var(--bp-ink)" strokeWidth="2" />
+            <line x1="152" y1="14" x2="134" y2="36" stroke="var(--bp-ink)" strokeWidth="2" />
+            <circle cx="115" cy="64" r="30" fill={coilFill} stroke={strokeActive} strokeWidth="2.4" />
+            <text x="115" y="61" textAnchor="middle" className="bp-code">
+              {entry.gbSymbol}
+            </text>
+            <text x="115" y="79" textAnchor="middle" className="bp-code-sm">
+              {entry.id === 'motor-dc' ? 'DC =' : entry.id === 'motor-stepper' ? 'STEP' : '3~+YB'}
+            </text>
+          </>
+        )
+
+      case 'cylinder-double':
+      case 'valve-5-2':
+      case 'valve-water':
+        return (
+          <>
+            <rect x="64" y="34" width="102" height="44" fill={coilFill} stroke={strokeActive} strokeWidth="2.2" />
+            {entry.id === 'cylinder-double' ? (
+              <>
+                <line x1={actionActive ? 132 : 96} y1="34" x2={actionActive ? 132 : 96} y2="78" stroke={strokeActive} strokeWidth="2.4" />
+                <line x1={actionActive ? 132 : 96} y1="56" x2={actionActive ? 204 : 182} y2="56" stroke={strokeActive} strokeWidth="3" />
+              </>
+            ) : (
+              <>
+                <line x1="115" y1="34" x2="115" y2="78" stroke="var(--bp-ink)" strokeWidth="1.6" />
+                <path d="M 80 68 L 98 44 M 132 44 L 150 68" stroke={strokeActive} strokeWidth="2" />
+              </>
+            )}
+            <text x="115" y="102" textAnchor="middle" className="bp-code">
+              {entry.gbSymbol} ({actionActive ? 'ACT' : 'IDLE'})
+            </text>
+          </>
+        )
+
       default:
         return (
           <>
             <rect
-              x="64"
-              y="26"
-              width="102"
+              x="60"
+              y="24"
+              width="110"
               height="68"
+              rx={entry.family === 'sensors' ? 14 : 2}
               fill={coilFill}
               stroke={strokeActive}
               strokeWidth="2.2"
             />
-            <line x1="26" y1="60" x2="64" y2="60" stroke="var(--bp-ink)" strokeWidth="2" />
-            <line x1="166" y1="60" x2="204" y2="60" stroke="var(--bp-ink)" strokeWidth="2" />
-            <text x="115" y="64" textAnchor="middle" className="bp-code">
+            <line x1="22" y1="58" x2="60" y2="58" stroke="var(--bp-ink)" strokeWidth="2" />
+            <line x1="170" y1="58" x2="208" y2="58" stroke="var(--bp-ink)" strokeWidth="2" />
+            <text x="115" y="56" textAnchor="middle" className="bp-code">
               {entry.gbSymbol}
+            </text>
+            <text x="115" y="75" textAnchor="middle" className="bp-code-sm">
+              {entry.family === 'sensors'
+                ? actionActive
+                  ? 'SIGNAL ON'
+                  : 'SENSING'
+                : entry.family === 'instruments'
+                  ? actionActive
+                    ? 'RUN / READ'
+                    : 'READY'
+                  : entry.typicalModel.split(' ')[0]}
             </text>
           </>
         )

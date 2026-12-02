@@ -65,7 +65,10 @@ export const MOUNTABLE_CABINET_CATALOG: readonly MountableCatalogDevice[] = [
   { catalogId: 'timer-kt', name: '时间继电器 KT', designatorPrefix: 'KT', engineKind: 'TIMER_RELAY', widthM: 0.055 },
   { catalogId: 'thermal-relay-fr', name: '热继电器 FR', designatorPrefix: 'FR', engineKind: 'THERMAL_RELAY', widthM: 0.055 },
   { catalogId: 'push-button-sb', name: '控制按钮 SB', designatorPrefix: 'SB', engineKind: 'PUSH_BUTTON', widthM: 0.04 },
+  { catalogId: 'selector-switch-sa', name: '转换开关 SA', designatorPrefix: 'SA', engineKind: 'SELECTOR_SWITCH', widthM: 0.045 },
+  { catalogId: 'limit-switch-sq', name: '行程开关 SQ', designatorPrefix: 'SQ', engineKind: 'LIMIT_SWITCH', widthM: 0.042 },
   { catalogId: 'indicator-lamp', name: '信号指示灯 HL', designatorPrefix: 'HL', engineKind: 'INDICATOR_LAMP', widthM: 0.035 },
+  { catalogId: 'psu-24v', name: '24V 开关电源 VC', designatorPrefix: 'VC', engineKind: 'DC_POWER_SUPPLY', widthM: 0.068 },
   { catalogId: 'terminal-block-xt', name: '接线端子排 XT', designatorPrefix: 'XT', engineKind: 'TERMINAL_BLOCK', widthM: 0.03 },
   { catalogId: 'resistor-r', name: '限流电阻 R', designatorPrefix: 'R', engineKind: 'RESISTOR', widthM: 0.05 },
   { catalogId: 'vfd-general', name: '通用变频器 VFD', designatorPrefix: 'VFD', engineKind: 'VFD', widthM: 0.11 },
@@ -88,16 +91,19 @@ export function resolveCatalogIdForDevice(spec: CircuitDeviceSpec): string {
     case 'THERMAL_RELAY':
       return 'thermal-relay-fr'
     case 'PUSH_BUTTON':
-    case 'SELECTOR_SWITCH':
-    case 'LIMIT_SWITCH':
       return 'push-button-sb'
+    case 'SELECTOR_SWITCH':
+      return 'selector-switch-sa'
+    case 'LIMIT_SWITCH':
+      return 'limit-switch-sq'
     case 'INDICATOR_LAMP':
       return 'indicator-lamp'
     case 'TRANSFORMER':
       return 'transformer-tc'
     case 'BRIDGE_RECTIFIER':
-    case 'DC_POWER_SUPPLY':
       return 'rectifier-vc'
+    case 'DC_POWER_SUPPLY':
+      return 'psu-24v'
     case 'RESISTOR':
       return 'resistor-r'
     case 'TERMINAL_BLOCK':
@@ -112,7 +118,7 @@ export function resolveCatalogIdForDevice(spec: CircuitDeviceSpec): string {
 export function resolvePediaIdForCatalogId(catalogId: string): string {
   if (catalogId === 'fuse-rt18-1p') return 'fuse-rt18'
   if (catalogId === 'source-pwr') return 'mcb-3p'
-  if (catalogId === 'rectifier-vc') return 'power-24v'
+  if (catalogId === 'rectifier-vc') return 'psu-24v'
   if (catalogId === 'resistor-r') return 'terminal-block-xt'
   return catalogId
 }
@@ -585,10 +591,30 @@ export function buildProjectFromAutomationScene(sceneId: BenchmarkAutomationScen
             parameters: { engineKind: 'MCB_3P' },
           },
           {
+            id: 'vc1',
+            catalogId: 'psu-24v',
+            designator: 'VC1',
+            position: [-0.34, upperRail.y, upperRail.z],
+            rotationY: 0,
+            parameters: { engineKind: 'DC_POWER_SUPPLY' },
+          },
+          ...(sceneId === 'A-15'
+            ? [
+                {
+                  id: 'vfd1',
+                  catalogId: 'vfd-general',
+                  designator: 'VFD1',
+                  position: [-0.18, upperRail.y, upperRail.z] as Vec3,
+                  rotationY: 0,
+                  parameters: { engineKind: 'VFD' },
+                },
+              ]
+            : []),
+          {
             id: 'sb1',
             catalogId: 'push-button-sb',
             designator: 'SB1',
-            position: [-0.36, upperRail.y, upperRail.z],
+            position: [0.34, upperRail.y, upperRail.z],
             rotationY: 0,
             parameters: { engineKind: 'PUSH_BUTTON' },
           },
