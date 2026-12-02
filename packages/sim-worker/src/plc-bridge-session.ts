@@ -274,6 +274,10 @@ export class PlcBridgeSession {
     this.enterEmergencyFreeze('watchdog_timeout_frozen', reason)
   }
 
+  private isEpochActiveAndNotFrozen(expectedEpoch: number): boolean {
+    return this.sessionEpoch === expectedEpoch && this.state !== 'DisconnectedFrozen'
+  }
+
   /**
    * Executes one 0x01 IO_CYCLE_FRAME + 0x02 HMI_REG_DELTA_FRAME roundtrip.
    * Enforces epoch fencing and 3-miss (60ms) watchdog safety freeze.
@@ -302,7 +306,7 @@ export class PlcBridgeSession {
       })
 
       const ioRespBytes = await adapter.exchangeIoCycle(ioReq)
-      if (epoch !== this.sessionEpoch || this.state === 'DisconnectedFrozen') {
+      if (!this.isEpochActiveAndNotFrozen(epoch)) {
         return false // Epoch invalidated or watchdog froze while awaiting -> discard late reply
       }
       if (!ioRespBytes) {
@@ -311,7 +315,7 @@ export class PlcBridgeSession {
       }
 
       const ioResp = decodeIoCycleFrame(ioRespBytes)
-      if (ioResp.sessionEpoch !== this.sessionEpoch || this.state === 'DisconnectedFrozen') {
+      if (ioResp.sessionEpoch !== this.sessionEpoch || !this.isEpochActiveAndNotFrozen(epoch)) {
         return false // Drop stale epoch or post-freeze frame
       }
 
@@ -329,14 +333,14 @@ export class PlcBridgeSession {
           entries: hmiDeltas,
         })
         const hmiRespBytes = await adapter.syncHmiRegisters(hmiReq)
-        if (epoch !== this.sessionEpoch || this.state === 'DisconnectedFrozen') {
+        if (!this.isEpochActiveAndNotFrozen(epoch)) {
           return false
         }
         if (hmiRespBytes) {
           const hmiResp = decodeHmiRegDeltaFrame(hmiRespBytes)
           if (
             hmiResp.sessionEpoch === this.sessionEpoch &&
-            this.state !== 'DisconnectedFrozen' &&
+            this.isEpochActiveAndNotFrozen(epoch) &&
             hmiResp.entries.length > 0
           ) {
             const validEntries = hmiResp.entries.filter(
@@ -350,7 +354,7 @@ export class PlcBridgeSession {
       }
 
       // Final fence right before mutating UPI / kernel state
-      if (epoch !== this.sessionEpoch || this.state === 'DisconnectedFrozen') {
+      if (!this.isEpochActiveAndNotFrozen(epoch)) {
         return false
       }
 
@@ -367,7 +371,7 @@ export class PlcBridgeSession {
       this.notify()
       return true
     } catch (err) {
-      if (epoch === this.sessionEpoch && this.state !== 'DisconnectedFrozen') {
+      if (this.isEpochActiveAndNotFrozen(epoch)) {
         const msg = err instanceof Error ? err.message : String(err)
         if (msg.includes('sidecar_ws_closed') || msg.includes('sidecar_ws_not_open')) {
           this.handleTransportDisconnect(msg)

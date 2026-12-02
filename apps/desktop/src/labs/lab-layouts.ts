@@ -455,7 +455,7 @@ export function buildProjectFromStandardLab(
   // Genuine empty free cabinet: only three-phase power terminal block on DIN rail, zero pre-wired E-01 circuit.
   if (sceneId === 'FREE-CABINET') {
     const devices: CircuitDeviceSpec[] = [
-      { id: 'src', designator: 'PWR', kind: 'SOURCE_3P' },
+      { id: 'src', designator: 'PWR', kind: 'THREE_PHASE_SOURCE' },
     ]
     const components = buildMountedComponentsForDevices(devices)
     const project: PlcProject = {

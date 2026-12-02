@@ -274,12 +274,14 @@ describe('P2b Workbench Closure & SimWorkerClient E2E', () => {
       const bundle = await encryptFaultBundle(secretFaults, 'prof-secret')
 
       // Load circuit while encrypted exam is still locked (0 faults in circuit)
-      await client.loadCircuit({
-        devices: circuitInit.devices,
-        wires: circuitInit.wires,
-        constructionMode: 'fast',
-        encryptedExamLocked: true,
-      })
+      await client.loadCircuit(
+        {
+          devices: circuitInit.devices,
+          wires: circuitInit.wires,
+          constructionMode: 'fast',
+        },
+        true,
+      )
       await client.measureMultimeter('VAC', 'fu2:2', 'src:N')
 
       // Submitting an empty diagnosis while locked MUST NOT score 100 or pass!

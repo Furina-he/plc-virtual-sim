@@ -229,7 +229,7 @@ async function main(): Promise<void> {
       if (!src.zipEntryChain || src.zipEntryChain.length === 0) {
         throw new Error(`Source "${src.key}" has format "zip-step" without zipEntryChain`)
       }
-      let currentBuf = readFileSync(dlPath)
+      let currentBuf: Buffer = readFileSync(dlPath)
       for (const entry of src.zipEntryChain) {
         currentBuf = extractZipEntry(currentBuf, entry)
       }

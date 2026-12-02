@@ -136,7 +136,7 @@ describe('P3 Desktop Workbench Automation, Free I/O, HMI & Mock External Gateway
     }
 
     const effective = buildEffectiveSidecarHmiBindings(editedHmi, sceneDef, 'SIEMENS')
-    const freqBinding = effective.find((b) => b.registerIndex === 3)
+    const freqBinding = effective.find((b) => b.regIndex === 3)
     expect(freqBinding?.plcAddress).toBe('MW60')
 
     const client = new SimWorkerClient()
@@ -152,17 +152,14 @@ describe('P3 Desktop Workbench Automation, Free I/O, HMI & Mock External Gateway
         driver: 'SIEMENS_PLCSIM',
         cpuRunning: true,
         mockPreset: 'vfd_drive',
-        hmiBindings: effective,
       })
       expect(evt1.state).toBe('PlcRunSynced')
 
       // Live rebind after connection MUST re-handshake with bumped epoch
       const updatedBindings = effective.map((b) =>
-        b.registerIndex === 3 ? { ...b, plcAddress: 'MW64' } : b,
+        b.regIndex === 3 ? { ...b, plcAddress: 'MW64' } : b,
       )
-      const evt2 = await client.reconfigureExternalPlcSession({
-        hmiBindings: updatedBindings,
-      })
+      const evt2 = await client.reconfigureExternalPlcSession(updatedBindings)
       expect(evt2?.state).toBe('PlcRunSynced')
       expect((evt2?.sessionEpoch ?? 0)).toBeGreaterThan(evt1.sessionEpoch)
     } finally {

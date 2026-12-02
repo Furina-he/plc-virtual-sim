@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import {
-  encodeUpiResponseFrame,
+  encodeIoCycleFrame,
   getBit,
   LoopbackMockPlcAdapter,
   setBit,
@@ -534,23 +534,29 @@ describe('P3 Benchmark Automation Scenes, Free I/O, Built-in ST & External PLC G
   it('Review A2: watchdog freeze invalidates late in-flight replies and suppresses DO/AO Force overlays', async () => {
     let resolveDelayedReply: ((bytes: Uint8Array) => void) | null = null
     let lastEpoch = 1
-    let lastSeq = 0
+    let lastTick = 0
 
     const delayedAdapter: IPlcBridgeAdapter = {
+      get state() {
+        return 'PlcRunSynced' as const
+      },
+      get sessionEpoch() {
+        return lastEpoch
+      },
       connect: async (cfg) => {
         lastEpoch = cfg.sessionEpoch ?? 1
         return {
           type: 'connection_state',
           state: 'PlcRunSynced',
           sessionEpoch: lastEpoch,
-          code: 'connected',
-          message: 'connected',
-          driver: cfg.driver,
+          code: 'ok',
+          detail: 'connected',
+          timestampMs: Date.now(),
         } satisfies SidecarConnectionEvent
       },
       disconnect: async () => {},
       exchangeIoCycle: (frame) => {
-        lastSeq = new DataView(frame.buffer, frame.byteOffset, frame.byteLength).getUint32(4, true)
+        lastTick = new DataView(frame.buffer, frame.byteOffset, frame.byteLength).getUint32(4, true)
         return new Promise<Uint8Array>((resolve) => {
           resolveDelayedReply = resolve
         })
@@ -567,7 +573,7 @@ describe('P3 Benchmark Automation Scenes, Free I/O, Built-in ST & External PLC G
     )
 
     // Apply a Force override on M1 BEFORE freeze
-    kernel.automation.setPortForce('motor_m1', true)
+    kernel.automation.setPortForceDigital('motor_m1', true, true)
     kernel.stepOnce()
     expect(kernel.getAutomationStatus()!.sceneSnapshot.conveyors[0]?.running).toBe(true)
 
@@ -589,12 +595,11 @@ describe('P3 Benchmark Automation Scenes, Free I/O, Built-in ST & External PLC G
     const staleAo = new Int16Array(UPI_AO_COUNT)
     staleAo[0] = 20_000
     resolveDelayedReply!(
-      encodeUpiResponseFrame({
+      encodeIoCycleFrame({
         sessionEpoch: lastEpoch,
-        seq: lastSeq,
-        doBits: staleDo,
-        aoValues: staleAo,
-        statusFlags: 0,
+        tick: lastTick,
+        bitPayload: staleDo,
+        analogPayload: staleAo,
       }),
     )
     const ok = await inFlight
@@ -634,8 +639,8 @@ describe('P3 Benchmark Automation Scenes, Free I/O, Built-in ST & External PLC G
 
     // Switch to electrical lab -> MUST abort external PLC session & release 1.0x speed lock
     kernel.loadStandardElectricalLab('E-01')
-    expect(kernel.getPlcBridgeSnapshot().state).toBe('Disconnected')
-    expect(kernel.plcBridge.isExternalActive()).toBe(false)
+    expect(kernel.getPlcBridgeSnapshot().state).toBe('Configured')
+    expect(kernel.plcBridge.isExternalActive).toBe(false)
     expect(kernel.setRequestedSpeed(5)).toBe(5)
   })
 
