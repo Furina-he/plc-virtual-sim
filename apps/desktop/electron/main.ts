@@ -402,7 +402,9 @@ function createMainWindow(verifyCoi: boolean): BrowserWindow {
     minWidth: 1280,
     minHeight: 720,
     useContentSize: verifyCoi,
-    show: !verifyCoi,
+    show: true,
+    skipTaskbar: verifyCoi,
+    focusable: !verifyCoi,
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
     titleBarOverlay: {
@@ -419,6 +421,7 @@ function createMainWindow(verifyCoi: boolean): BrowserWindow {
       sandbox: true,
       nodeIntegration: false,
       webSecurity: true,
+      backgroundThrottling: false,
     },
   })
   win.setMenuBarVisibility(false)
@@ -534,23 +537,45 @@ app.whenReady().then(async () => {
             const waitForReady = (targetId, timeoutMs = 4000) =>
               new Promise((resolve, reject) => {
                 const start = performance.now()
-                const poll = () => {
+                let settled = false
+                let observer = null
+                let timer = null
+                const cleanup = () => {
+                  if (observer) observer.disconnect()
+                  if (timer) clearTimeout(timer)
+                }
+                const check = () => {
+                  if (settled) return
                   const root = document.querySelector('[data-surface="pedia"]')
                   if (
                     root &&
                     root.dataset.loadState === 'ready' &&
                     (!targetId || root.dataset.loadedDeviceId === targetId)
                   ) {
+                    settled = true
+                    cleanup()
                     requestAnimationFrame(() => resolve(performance.now() - start))
-                    return
                   }
-                  if (performance.now() - start > timeoutMs) {
-                    reject(new Error('pedia_wait_timeout:' + (targetId || 'initial') + ':' + (root?.dataset.loadState || 'none')))
-                    return
-                  }
-                  requestAnimationFrame(poll)
                 }
-                requestAnimationFrame(poll)
+                observer = new MutationObserver(check)
+                observer.observe(document.body, {
+                  subtree: true,
+                  childList: true,
+                  attributes: true,
+                  attributeFilter: ['data-load-state', 'data-loaded-device-id'],
+                })
+                timer = setTimeout(() => {
+                  if (settled) return
+                  settled = true
+                  cleanup()
+                  const root = document.querySelector('[data-surface="pedia"]')
+                  reject(
+                    new Error(
+                      'pedia_wait_timeout:' + (targetId || 'initial') + ':' + (root?.dataset.loadState || 'none'),
+                    ),
+                  )
+                }, timeoutMs)
+                check()
               })
 
             await waitForReady(null, 5000)
