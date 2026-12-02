@@ -5,8 +5,15 @@ import {
   type ElectricalRuleResult,
   type EncryptedFaultBundle,
   type FaultDecorator,
+  type IoMappingEntry,
   type MotorBridgeMode,
+  type PlcBrand,
+  type PlcDriverKind,
+  type PlcTargetProfile,
+  type SidecarConnectionEvent,
+  type SidecarHandshakeConfig,
   type WireInstance,
+  type WiringMode,
   type WorkbenchElectricalTool,
 } from '@plc-sim/core'
 import type {
@@ -19,7 +26,14 @@ import type {
   TroubleshootingScoreReport,
   VfdParameters,
 } from '@plc-sim/circuit-solver'
-import { SIM_FIXED_DT_MS, SimKernel, type RepairTargetResult } from '@plc-sim/sim-worker'
+import {
+  SIM_FIXED_DT_MS,
+  SimKernel,
+  type BenchmarkAutomationSceneId,
+  type PlcBridgeSessionSnapshot,
+  type RepairTargetResult,
+  type SimSpeedMultiplier,
+} from '@plc-sim/sim-worker'
 import {
   serializeCircuitState,
   type SerializedCircuitSnapshot,
@@ -137,9 +151,12 @@ export class SimWorkerClient {
       wireInstances: engine?.getWires() ?? [],
       switchesPressed: engine?.getSwitchesPressedSnapshot() ?? {},
       audit: this.fallbackKernel.getTroubleshootingAuditSummary(),
+      automation: this.fallbackKernel.getAutomationStatus(),
+      plcBridge: this.fallbackKernel.getPlcBridgeSnapshot(),
       upiHeader: {
         tick: upiSnap.telemetry.tick,
         solverTimeUs: upiSnap.telemetry.solverTimeUs,
+        sidecarRttUs: upiSnap.telemetry.sidecarRttUs,
         simSpeedPermille: upiSnap.telemetry.simSpeedPermille,
         statusFlags: upiSnap.telemetry.statusAndFaultFlags,
       },
@@ -339,6 +356,105 @@ export class SimWorkerClient {
 
   setPaused(paused: boolean): Promise<boolean> {
     return this.rpc({ method: 'setPaused', paused })
+  }
+
+  loadAutomationScene(params: {
+    readonly sceneId: BenchmarkAutomationSceneId
+    readonly brand?: PlcBrand
+    readonly targetProfile?: PlcTargetProfile
+    readonly wiringMode?: WiringMode
+    readonly ioMappings?: readonly IoMappingEntry[]
+    readonly autoStartBuiltinDemo?: boolean
+  }): Promise<{ readonly sceneId: BenchmarkAutomationSceneId; readonly title: string }> {
+    return this.rpc({ method: 'loadAutomationScene', ...params })
+  }
+
+  unloadAutomationScene(): Promise<boolean> {
+    return this.rpc({ method: 'unloadAutomationScene' })
+  }
+
+  setAutomationWiringMode(wiringMode: WiringMode): Promise<WiringMode> {
+    return this.rpc({ method: 'setAutomationWiringMode', wiringMode })
+  }
+
+  setAutomationBrandProfile(params: {
+    readonly brand: PlcBrand
+    readonly targetProfile: PlcTargetProfile
+    readonly regenerateTemplate?: boolean
+    readonly mitsubishiPhysicalInputArea?: 'M' | 'X_EXT'
+  }): Promise<IoMappingEntry[]> {
+    return this.rpc({ method: 'setAutomationBrandProfile', ...params })
+  }
+
+  setAutomationIoMappings(
+    entries: readonly IoMappingEntry[],
+    forceSystemDerived = false,
+  ): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    return this.rpc({ method: 'setAutomationIoMappings', entries, forceSystemDerived })
+  }
+
+  setBuiltinPlcRunning(running: boolean): Promise<boolean> {
+    return this.rpc({ method: 'setBuiltinPlcRunning', running })
+  }
+
+  resetAutomationScene(): Promise<boolean> {
+    return this.rpc({ method: 'resetAutomationScene' })
+  }
+
+  loadCustomStSource(
+    source: string,
+  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+    return this.rpc({ method: 'loadCustomStSource', source })
+  }
+
+  setAutomationOperatorControl(controlId: string, value: number | boolean): Promise<boolean> {
+    return this.rpc({ method: 'setAutomationOperatorControl', controlId, value })
+  }
+
+  setPortForceDigital(portId: string, enabled: boolean, value: boolean): Promise<boolean> {
+    return this.rpc({ method: 'setPortForceDigital', portId, enabled, value })
+  }
+
+  setPortForceAnalog(portId: string, enabled: boolean, rawValue: number): Promise<boolean> {
+    return this.rpc({ method: 'setPortForceAnalog', portId, enabled, rawValue })
+  }
+
+  setHmiRegister(regIndex: number, value: number): Promise<boolean> {
+    return this.rpc({ method: 'setHmiRegister', regIndex, value })
+  }
+
+  setSimSpeed(speed: SimSpeedMultiplier): Promise<SimSpeedMultiplier> {
+    return this.rpc({ method: 'setSimSpeed', speed })
+  }
+
+  connectExternalPlcMock(params: {
+    readonly driver: PlcDriverKind
+    readonly cpuRunning: boolean
+    readonly mockPreset?: 'echo' | 'vfd_drive' | 'multi_speed'
+    readonly regenerateTemplate?: boolean
+  }): Promise<SidecarConnectionEvent> {
+    return this.rpc({ method: 'connectExternalPlcMock', ...params })
+  }
+
+  setMockPlcCpuRunning(running: boolean): Promise<SidecarConnectionEvent | null> {
+    return this.rpc({ method: 'setMockPlcCpuRunning', running })
+  }
+
+  simulateMockPlcCrash(): Promise<PlcBridgeSessionSnapshot> {
+    return this.rpc({ method: 'simulateMockPlcCrash' })
+  }
+
+  connectExternalPlcSidecar(params: {
+    readonly port: number
+    readonly sessionTokenHex: string
+    readonly config: Omit<SidecarHandshakeConfig, 'sessionEpoch'>
+    readonly regenerateTemplate?: boolean
+  }): Promise<SidecarConnectionEvent> {
+    return this.rpc({ method: 'connectExternalPlcSidecar', ...params })
+  }
+
+  disconnectExternalPlc(switchToBuiltin = false): Promise<PlcBridgeSessionSnapshot> {
+    return this.rpc({ method: 'disconnectExternalPlc', switchToBuiltin })
   }
 
   dispose(): void {

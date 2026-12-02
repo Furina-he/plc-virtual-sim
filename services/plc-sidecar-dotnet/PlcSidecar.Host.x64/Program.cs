@@ -4,14 +4,15 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using PlcSidecar.Host.x64;
 using PlcSidecar.Protocol;
 
-// P0 x64 Sidecar host skeleton:
+// P3 x64 Sidecar host:
 // - Binds strictly to 127.0.0.1:0 (dynamic ephemeral port)
 // - Reads 32-byte hex sessionToken from stdin; rejects mismatched WebSocket clients with HTTP 403
-// - Reassembles fragmented WebSocket messages (EndOfMessage) and accepts JSON handshake config updates
+// - Reassembles fragmented WebSocket messages (EndOfMessage) and handles JSON handshake + mock control
+// - Routes S7NetPlus / PLCSIM / IoTClient MC 3E & Modbus TCP / MX Component v5 x64 / LoopbackMockPlcAdapter
 // - Exits cleanly when parent Electron process closes stdin
-// - Links MIT S7netplus & IoTClient packages (live adapters wired in P3; P0 defaults to LoopbackMockPlcAdapter)
 
 var tokenHex = Console.In.ReadLine()?.Trim();
 if (!SessionTokenAuth.IsValidHexFormat(tokenHex))
@@ -20,11 +21,8 @@ if (!SessionTokenAuth.IsValidHexFormat(tokenHex))
     return 1;
 }
 
-// Verify MIT protocol library assemblies are linked cleanly at compile time (used in P3 live drivers)
-_ = typeof(S7.Net.Plc);
-_ = typeof(IoTClient.Clients.PLC.MitsubishiClient);
-
-var driver = new LoopbackMockPlcAdapter();
+var mockMode = HardwareIsolationGuard.IsTestOrMockEnvironment(args);
+using var driver = new X64PlcBridgeRouter(mockMode);
 driver.ConfigureSession(sessionEpoch: 1, cpuRunning: true);
 
 var builder = WebApplication.CreateSlimBuilder(args);
@@ -56,39 +54,69 @@ app.Map("/ws", async context =>
 
     using var ws = await context.WebSockets.AcceptWebSocketAsync();
 
-    while (ws.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
+    try
     {
-        var message = await SidecarWebSocketFraming.ReceiveFullMessageAsync(
-            ws,
-            SidecarWebSocketFraming.DefaultMaxPayloadBytes,
-            context.RequestAborted);
-
-        if (message.MessageType == WebSocketMessageType.Close)
+        while (ws.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
         {
-            await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "closed", CancellationToken.None);
-            break;
-        }
+            var message = await SidecarWebSocketFraming.ReceiveFullMessageAsync(
+                ws,
+                SidecarWebSocketFraming.DefaultMaxPayloadBytes,
+                context.RequestAborted);
 
-        if (message.MessageType == WebSocketMessageType.Text)
-        {
-            var cfg = JsonSerializer.Deserialize<SidecarHandshakeConfig>(message.Payload, SidecarJson.Options);
-            if (cfg is not null)
+            if (message.MessageType == WebSocketMessageType.Close)
             {
-                var evt = driver.ApplyHandshake(cfg);
-                var evtBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(evt, SidecarJson.Options));
-                await ws.SendAsync(evtBytes, WebSocketMessageType.Text, true, context.RequestAborted);
+                driver.FreezeOnDisconnect();
+                await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "closed", CancellationToken.None);
+                break;
             }
-            continue;
-        }
 
-        if (message.MessageType == WebSocketMessageType.Binary)
-        {
-            var reply = driver.HandleBinaryFrame(message.Payload);
-            if (reply is not null)
+            if (message.MessageType == WebSocketMessageType.Text)
             {
-                await ws.SendAsync(reply, WebSocketMessageType.Binary, true, context.RequestAborted);
+                using var doc = JsonDocument.Parse(message.Payload);
+                SidecarConnectionEvent? evt = null;
+                if (doc.RootElement.TryGetProperty("type", out var typeProp) &&
+                    string.Equals(typeProp.GetString(), "mock_control", StringComparison.OrdinalIgnoreCase))
+                {
+                    var ctrl = JsonSerializer.Deserialize<SidecarMockControlCommand>(message.Payload, SidecarJson.Options);
+                    if (ctrl is not null)
+                    {
+                        evt = driver.ApplyMockControl(ctrl);
+                    }
+                }
+                else
+                {
+                    var cfg = JsonSerializer.Deserialize<SidecarHandshakeConfig>(message.Payload, SidecarJson.Options);
+                    if (cfg is not null)
+                    {
+                        evt = driver.ApplyHandshake(cfg);
+                    }
+                }
+
+                if (evt is not null)
+                {
+                    var evtBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(evt, SidecarJson.Options));
+                    await ws.SendAsync(evtBytes, WebSocketMessageType.Text, true, context.RequestAborted);
+                }
+                continue;
+            }
+
+            if (message.MessageType == WebSocketMessageType.Binary)
+            {
+                var reply = driver.HandleBinaryFrame(message.Payload);
+                if (reply is not null)
+                {
+                    await ws.SendAsync(reply, WebSocketMessageType.Binary, true, context.RequestAborted);
+                }
             }
         }
+    }
+    catch (OperationCanceledException)
+    {
+        driver.FreezeOnDisconnect();
+    }
+    catch (WebSocketException)
+    {
+        driver.FreezeOnDisconnect();
     }
 });
 
@@ -96,12 +124,13 @@ await app.StartAsync();
 
 var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses;
 var boundUri = new Uri(addresses!.First());
-Console.Out.WriteLine(JsonSerializer.Serialize(new { port = boundUri.Port, arch = "x64" }));
+Console.Out.WriteLine(JsonSerializer.Serialize(new { port = boundUri.Port, arch = "x64", mockMode }));
 Console.Out.Flush();
 
 _ = Task.Run(() =>
 {
     while (Console.In.ReadLine() is not null) { }
+    driver.FreezeOnDisconnect();
     app.Lifetime.StopApplication();
 });
 

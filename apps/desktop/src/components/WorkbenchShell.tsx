@@ -1,14 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   DEFAULT_CABINET_DIN35_RAILS,
+  resolveDriverIoProfile,
   terminalKey,
   tryPlaceOnDin35Rail,
   type Din35MountedSpan,
+  type HmiProjectData,
+  type IoMappingEntry,
   type MotorBridgeMode,
+  type PlcBrand,
+  type PlcConnectionConfig,
+  type PlcDriverKind,
   type PlcProject,
+  type PlcTargetProfile,
   type WireCrossSectionMm2,
   type WireFerrule,
   type WireInstance,
+  type WiringMode,
 } from '@plc-sim/core'
 import type {
   MultimeterReading,
@@ -23,9 +31,16 @@ import {
   type TrainingRoomViewportHandle,
   type ViewportDeviceVisualState,
 } from '@plc-sim/scene-3d'
+import {
+  getBenchmarkSceneDefinition,
+  isBenchmarkAutomationSceneId,
+  type BenchmarkAutomationSceneId,
+  type SimSpeedMultiplier,
+} from '@plc-sim/sim-worker'
 import { OFFLINE_ENV_HDR_PATH } from '@plc-sim/training-packs'
 import {
   buildMountedComponentForCatalogPlacement,
+  buildProjectFromAutomationScene,
   buildProjectFromStandardLab,
   estimateDeviceWidthM,
   mountedComponentsToDeviceSpecs,
@@ -74,6 +89,8 @@ import {
   IconWrench,
 } from './Icons'
 import { WorkbenchInspectorTabs } from './workbench/WorkbenchInspectorTabs'
+import { IoMappingModal } from './workbench/IoMappingModal'
+import { HmiWorkbenchModal } from './workbench/HmiWorkbenchModal'
 
 interface ClickRipplePoint {
   readonly id: number
@@ -164,6 +181,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const [ripples, setRipples] = useState<ClickRipplePoint[]>([])
   const [webglReady, setWebglReady] = useState(true)
   const [simSnap, setSimSnap] = useState<SerializedCircuitSnapshot | null>(null)
+  const [ioModalOpen, setIoModalOpen] = useState(false)
+  const [hmiModalOpen, setHmiModalOpen] = useState(false)
 
   // Interactive workbench runtime states
   const [wireStartTerm, setWireStartTerm] = useState<{
@@ -330,7 +349,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     viewportRef.current?.setTheme(theme)
   }, [theme])
 
-  // 5. Hydrate SimWorker + 3D cabinet whenever a new lab or saved .plcproj is opened
+  // 5. Hydrate SimWorker + 3D cabinet whenever a new lab, automation scene, or saved .plcproj is opened
   useEffect(() => {
     const sig = `${activeProject.projectId}:${activeProject.sceneId}:${activeFilePath ?? 'draft'}:${activeProject.components.length > 0 ? 'hydrated' : 'empty'}`
     if (loadedProjectSignatureRef.current === sig) return
@@ -338,6 +357,52 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
     const client = simClientRef.current
     if (!client) return
+
+    if (isBenchmarkAutomationSceneId(activeProject.sceneId)) {
+      const sceneId = activeProject.sceneId
+      if (activeProject.components.length === 0) {
+        const built = buildProjectFromAutomationScene(sceneId)
+        loadedProjectSignatureRef.current = `${built.projectId}:${built.sceneId}:draft:hydrated`
+        updateActiveProject(
+          (prev) => ({
+            ...prev,
+            wiringMode: built.wiringMode,
+            components: built.components,
+            wires: built.wires,
+            ioMappings: prev.ioMappings.length > 0 ? prev.ioMappings : built.ioMappings,
+            hmiProject: prev.hmiProject ?? built.hmiProject,
+            plcConfig: prev.plcConfig ?? built.plcConfig,
+          }),
+          false,
+        )
+        void client.loadAutomationScene({
+          sceneId,
+          wiringMode: built.wiringMode,
+          ioMappings: built.ioMappings,
+          autoStartBuiltinDemo: false,
+        })
+      } else {
+        const prof = resolveDriverIoProfile(activeProject.driver)
+        void client.loadAutomationScene({
+          sceneId,
+          brand: prof.brand,
+          targetProfile: prof.targetProfile,
+          wiringMode: activeProject.wiringMode,
+          ioMappings: activeProject.ioMappings,
+          autoStartBuiltinDemo: false,
+        })
+      }
+      return
+    }
+
+    if (activeProject.sceneId.startsWith('A-') && !isBenchmarkAutomationSceneId(activeProject.sceneId)) {
+      setNotice({
+        severity: 'partial',
+        code: 'scene_scheduled_p4',
+        message: `场景 ${activeProject.sceneId} 归属 P4 批次量产；当前可在右侧 PLC 面板一键切换首批 6 个已实装标杆场景（A-01 / A-03 / A-04 / A-06 / A-09 / A-10）。`,
+      })
+      return
+    }
 
     if (activeProject.components.length === 0) {
       const built = buildProjectFromStandardLab(activeProject.sceneId, {
@@ -365,7 +430,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         constructionMode: useWorkbenchStore.getState().constructionMode,
       })
     }
-  }, [activeProject, activeFilePath, updateActiveProject])
+  }, [activeProject, activeFilePath, updateActiveProject, setNotice])
 
   // 6. Sync 3D `.glb` devices & wires whenever mounted components or wire list change
   const effectiveWires = simSnap?.wireInstances ?? activeProject.wires
@@ -423,6 +488,44 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     const overcurrentWireIds = Object.values(simSnap.wires)
       .filter((w) => w.overcurrent)
       .map((w) => w.id)
+
+    // Drive A-09 / A-10 mounted CAD VFD + 3-phase motor rotor angular velocity directly from automation snapshot
+    if (simSnap.automation) {
+      const autoSnap = simSnap.automation.sceneSnapshot
+      const m = autoSnap.metrics
+      if (m.motorRpm !== undefined) {
+        deviceVisuals.m1 = {
+          motorRpm: m.motorRpm,
+          motorDirection: m.motorDirection ?? 0,
+          terminalBoxOpen: motorBoxOpenIds.has('m1'),
+          tripped: autoSnap.safety.activeAlarms.length > 0,
+        }
+      }
+      if (m.vfdOutputFreqHz !== undefined) {
+        deviceVisuals.vfd1 = {
+          energized: true,
+          lampLit: m.vfdOutputFreqHz > 0.2,
+        }
+      }
+      deviceVisuals.hl1 = {
+        lampLit:
+          Boolean(simSnap.automation.doPortValues.lamp_run) ||
+          Boolean(simSnap.automation.doPortValues.lamp_running) ||
+          simSnap.automation.builtinPlcRunning,
+      }
+
+      vp.applyAutomationSnapshot({
+        sceneId: autoSnap.sceneId,
+        emitters: autoSnap.emitters,
+        tanks: autoSnap.tanks,
+        conveyors: autoSnap.conveyors,
+        sensors: autoSnap.sensors,
+        safetyAlarmCount: autoSnap.safety.activeAlarms.length,
+        vehicles: m.vehicles,
+      })
+    } else {
+      vp.applyAutomationSnapshot(null)
+    }
 
     vp.applySimulationSnapshot({
       devices: deviceVisuals,
@@ -832,6 +935,255 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     handleMountDeviceAtPosition,
   ])
 
+  const handleSwitchAutomationScene = useCallback(
+    async (sceneId: BenchmarkAutomationSceneId) => {
+      const built = buildProjectFromAutomationScene(sceneId)
+      loadedProjectSignatureRef.current = `${built.projectId}:${built.sceneId}:draft:hydrated`
+      loadProject(built, null)
+      openDrawerTab('plc')
+      await simClientRef.current?.loadAutomationScene({
+        sceneId,
+        wiringMode: built.wiringMode,
+        ioMappings: built.ioMappings,
+        autoStartBuiltinDemo: false,
+      })
+      setNotice({
+        severity: 'ok',
+        code: 'automation_scene_loaded',
+        message: `已加载 ${sceneId}「${built.name}」，可点击「启动内置示范」或连接外部 PLC 联调。`,
+      })
+    },
+    [loadProject, openDrawerTab, setNotice],
+  )
+
+  const effectivePlcConfig: PlcConnectionConfig = useMemo(
+    () =>
+      activeProject.plcConfig ?? {
+        host: '127.0.0.1',
+        port: 102,
+        rack: 0,
+        slot: 1,
+        logicalStationNumber: 1,
+        plcsimVariant: 'S7_1200_G1_NETTOPLCSIM',
+        mcProtocol: 'MC_3E',
+        cycleIntervalMs: 20,
+      },
+    [activeProject.plcConfig],
+  )
+
+  const handleUpdatePlcConfig = useCallback(
+    (patch: Partial<PlcConnectionConfig>) => {
+      updateActiveProject((prev) => ({
+        ...prev,
+        plcConfig: { ...effectivePlcConfig, ...patch },
+      }))
+    },
+    [effectivePlcConfig, updateActiveProject],
+  )
+
+  const handleSelectDriver = useCallback(
+    (driver: PlcDriverKind) => {
+      updateActiveProject((prev) => ({ ...prev, driver }))
+      const prof = resolveDriverIoProfile(driver)
+      if (prof.isPhysicalPlc) {
+        setNotice({
+          severity: 'partial',
+          code: 'physical_plc_template_hint',
+          message:
+            prof.brand === 'SIEMENS'
+              ? '已选择西门子实体真机驱动：为防止硬件输入扫描清零，请在右侧或 I/O 映射台一键套用免覆盖模板（DI=I10.0+，AI=IW96+ 避开 IW64/IW66）。'
+              : '已选择三菱实体真机驱动：为防止硬件扫描覆盖 X000~X017，建议一键套用 M100+ 或 X100+ 真机模板。',
+        })
+      }
+      if (driver === 'BUILTIN_IEC') {
+        void simClientRef.current?.disconnectExternalPlc(true)
+      }
+    },
+    [updateActiveProject, setNotice],
+  )
+
+  const handleApplyRecommendedTemplate = useCallback(
+    async (
+      brand: PlcBrand,
+      targetProfile: PlcTargetProfile,
+      mitsuArea?: 'M' | 'X_EXT',
+    ) => {
+      const nextMappings = await simClientRef.current?.setAutomationBrandProfile({
+        brand,
+        targetProfile,
+        regenerateTemplate: true,
+        mitsubishiPhysicalInputArea: mitsuArea,
+      })
+      if (nextMappings && nextMappings.length > 0) {
+        updateActiveProject((prev) => ({ ...prev, ioMappings: nextMappings }))
+      }
+      setNotice({
+        severity: 'ok',
+        code: 'io_template_applied',
+        message: `已套用 ${brand === 'SIEMENS' ? '西门子' : '三菱'} ${targetProfile === 'PHYSICAL_PLC' ? '实体真机免覆盖' : '仿真器'} 默认 I/O 模板。`,
+      })
+    },
+    [updateActiveProject, setNotice],
+  )
+
+  const handleConnectMockExternal = useCallback(
+    async (cpuRunning: boolean) => {
+      const driver = activeProject.driver === 'BUILTIN_IEC' ? 'SIEMENS_PLCSIM' : activeProject.driver
+      const mockPreset =
+        activeProject.sceneId === 'A-09'
+          ? 'vfd_drive'
+          : activeProject.sceneId === 'A-10'
+            ? 'multi_speed'
+            : 'echo'
+      const evt = await simClientRef.current?.connectExternalPlcMock({
+        driver,
+        cpuRunning,
+        mockPreset,
+      })
+      if (evt) {
+        setNotice({
+          severity: evt.state === 'PlcRunSynced' ? 'ok' : 'partial',
+          code: evt.code,
+          message:
+            evt.state === 'PlcRunSynced'
+              ? `Mock 外联 Sidecar 同步就绪（${driver} · 20ms 周期 · 倍速锁定 1.0x）。`
+              : `Mock 外联桥接已就绪，但外部 CPU 处于 STOP 态（BridgeReady）。`,
+        })
+      }
+    },
+    [activeProject.driver, activeProject.sceneId, setNotice],
+  )
+
+  const handleConnectSidecar = useCallback(async () => {
+    const api = window.plcDesktop?.sidecar
+    if (!api) {
+      setNotice({
+        severity: 'partial',
+        code: 'sidecar_desktop_only',
+        message: '本地 .NET Sidecar 进程托管需在 Electron 桌面端运行；当前可点击「Mock 环回联调」体验完整 20ms 外联闭环。',
+      })
+      return
+    }
+
+    const driver = activeProject.driver
+    const sceneDef = getBenchmarkSceneDefinition(activeProject.sceneId)
+    const prof = resolveDriverIoProfile(driver)
+    const startRes = await api.start(driver, false)
+    if (!startRes.ok || !startRes.endpoint) {
+      setNotice({
+        severity: 'error',
+        code: startRes.code ?? 'sidecar_start_failed',
+        message: startRes.message ?? '无法启动本地 Sidecar 进程。',
+      })
+      return
+    }
+
+    const ioMappings = (simSnap?.automation?.ioMappings ?? activeProject.ioMappings).map((m) => {
+      const port = sceneDef?.ports.find((p) => p.portId === m.portId)
+      return {
+        portId: m.portId,
+        kind: port?.direction ?? 'DI',
+        upiChannel: port?.upiChannel ?? 0,
+        plcAddress: m.plcAddress,
+      }
+    })
+    const hmiBindings = (sceneDef?.hmiBindings ?? []).map((b) => ({
+      regIndex: b.regIndex,
+      plcAddress: prof.brand === 'MITSUBISHI' ? b.mitsubishiAddress : b.siemensAddress,
+    }))
+
+    const evt = await simClientRef.current?.connectExternalPlcSidecar({
+      port: startRes.endpoint.port,
+      sessionTokenHex: startRes.endpoint.sessionTokenHex,
+      config: {
+        driver,
+        host: effectivePlcConfig.host,
+        port: effectivePlcConfig.port,
+        rack: effectivePlcConfig.rack,
+        slot: effectivePlcConfig.slot,
+        logicalStationNumber: effectivePlcConfig.logicalStationNumber,
+        plcsimVariant: effectivePlcConfig.plcsimVariant,
+        mcProtocol: effectivePlcConfig.mcProtocol,
+        cycleIntervalMs: effectivePlcConfig.cycleIntervalMs ?? 20,
+        ioMappings,
+        hmiBindings,
+      },
+    })
+
+    if (evt?.code === 'mx86_sidecar_required') {
+      // Automatically switch to dedicated 32-bit STA plc-bridge-mx86.exe
+      const mxRes = await api.start(driver, true)
+      if (mxRes.ok && mxRes.endpoint) {
+        await simClientRef.current?.connectExternalPlcSidecar({
+          port: mxRes.endpoint.port,
+          sessionTokenHex: mxRes.endpoint.sessionTokenHex,
+          config: {
+            driver,
+            logicalStationNumber: effectivePlcConfig.logicalStationNumber,
+            cycleIntervalMs: effectivePlcConfig.cycleIntervalMs ?? 20,
+            ioMappings,
+            hmiBindings,
+          },
+        })
+      }
+      return
+    }
+
+    if (evt) {
+      setNotice({
+        severity: evt.state === 'PlcRunSynced' ? 'ok' : evt.state === 'BridgeReady' ? 'partial' : 'error',
+        code: evt.code,
+        message: simSnap?.plcBridge.diagnosticMessage ?? `Sidecar 状态：${evt.state} (${evt.code})`,
+      })
+    }
+  }, [activeProject, effectivePlcConfig, simSnap, setNotice])
+
+  const handleDisconnectToBuiltin = useCallback(async () => {
+    await window.plcDesktop?.sidecar.stop().catch(() => {})
+    await simClientRef.current?.disconnectExternalPlc(true)
+    updateActiveProject((prev) => ({ ...prev, driver: 'BUILTIN_IEC' }))
+    setNotice({
+      severity: 'ok',
+      code: 'switched_to_builtin_plc',
+      message: '已安全断开外部 PLC 并切回内置 IEC 61131-3 教学软 PLC（开放 1x/2x/5x 加速）。',
+    })
+  }, [updateActiveProject, setNotice])
+
+  const handleUpdateIoMappings = useCallback(
+    async (entries: readonly IoMappingEntry[]) => {
+      const res = await simClientRef.current?.setAutomationIoMappings(entries)
+      if (res && !res.ok) {
+        setNotice({ severity: 'error', code: 'io_readonly_mode', message: res.error ?? '当前模式禁止编辑 I/O 表。' })
+        return
+      }
+      updateActiveProject((prev) => ({ ...prev, ioMappings: [...entries] }))
+    },
+    [updateActiveProject, setNotice],
+  )
+
+  const handleChangeWiringMode = useCallback(
+    async (mode: WiringMode) => {
+      await simClientRef.current?.setAutomationWiringMode(mode)
+      updateActiveProject((prev) => ({ ...prev, wiringMode: mode }))
+      setNotice({
+        severity: 'ok',
+        code: 'wiring_mode_changed',
+        message:
+          mode === 'FULL_CABINET_WIRING'
+            ? '已切换至 FULL_CABINET_WIRING 模式：2D I/O 表锁定只读，实时跟随 3D 控制柜导线网表刷新。'
+            : '已切换至 SOFT_IO_MAPPING 模式：可在 2D I/O 映射表自由改绑 PLC 地址。',
+      })
+    },
+    [updateActiveProject, setNotice],
+  )
+
+  const handleChangeHmiProject = useCallback(
+    (next: HmiProjectData) => {
+      updateActiveProject((prev) => ({ ...prev, hmiProject: next }))
+    },
+    [updateActiveProject],
+  )
+
   const handleSwitchLab = useCallback(
     async (sceneId: string, includeWires: boolean) => {
       const built = buildProjectFromStandardLab(sceneId, { includeReferenceWires: includeWires })
@@ -1049,14 +1401,55 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             </button>
           )}
 
+          {isBenchmarkAutomationSceneId(activeProject.sceneId) && (
+            <button
+              type="button"
+              className="tb-btn"
+              onClick={() => setHmiModalOpen(true)}
+              title="打开内置 800×480 虚拟工业触摸屏"
+            >
+              <IconCpu />
+              HMI 屏
+            </button>
+          )}
+
           <button
             type="button"
-            className="tb-btn"
+            className={`tb-btn ${
+              simSnap?.plcBridge.state === 'BridgeReady'
+                ? 'tb-btn-warn'
+                : ''
+            }`}
             onClick={() => openDrawerTab('plc')}
-            title="外部 PLC 通讯与 UPI 实时遥测"
+            title="外部 PLC 通讯中心、自由 I/O 与 UPI 实时遥测"
           >
-            <span className="status-dot" style={{ background: 'var(--signal-ok)' }} />
-            <span className="mono">100Hz</span>
+            <span
+              className="status-dot"
+              style={{
+                background:
+                  simSnap?.plcBridge.state === 'DisconnectedFrozen'
+                    ? 'var(--signal-err)'
+                    : simSnap?.plcBridge.state === 'BridgeReady'
+                      ? 'var(--signal-warn)'
+                      : simSnap?.plcBridge.state === 'PlcRunSynced' ||
+                          simSnap?.automation?.builtinPlcRunning
+                        ? 'var(--signal-ok)'
+                        : 'var(--chrome-bar-muted)',
+              }}
+            />
+            <span className="mono">
+              {simSnap?.plcBridge.driver && simSnap.plcBridge.driver !== 'BUILTIN_IEC'
+                ? simSnap.plcBridge.state === 'PlcRunSynced'
+                  ? `RUN ${(simSnap.plcBridge.lastRttUs / 1000).toFixed(0)}ms`
+                  : simSnap.plcBridge.state === 'BridgeReady'
+                    ? '待 RUN'
+                    : simSnap.plcBridge.state === 'DisconnectedFrozen'
+                      ? '急停冻结'
+                      : '未连接'
+                : simSnap?.automation?.builtinPlcRunning
+                  ? '软PLC RUN'
+                  : '未连接'}
+            </span>
           </button>
 
           <span className="tb-divider" />
@@ -1455,6 +1848,48 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                 onExportEncryptedExam={handleExportEncryptedExam}
                 onOpenPedia={(id) => openPedia(id)}
                 onNotice={setNotice}
+                plcConfig={effectivePlcConfig}
+                onUpdatePlcConfig={handleUpdatePlcConfig}
+                onSelectDriver={handleSelectDriver}
+                onSwitchAutomationScene={(id) => void handleSwitchAutomationScene(id)}
+                onConnectSidecar={handleConnectSidecar}
+                onConnectMockExternal={handleConnectMockExternal}
+                onToggleMockCpuRun={async (running) => {
+                  const evt = await simClientRef.current?.setMockPlcCpuRunning(running)
+                  if (evt) {
+                    setNotice({
+                      severity: running ? 'ok' : 'partial',
+                      code: evt.code,
+                      message: running
+                        ? 'Mock PLC CPU 已切至 RUN（PlcRunSynced），开始 20ms 双向周期同步。'
+                        : 'Mock PLC CPU 已切至 STOP（BridgeReady），输出安全清零待命。',
+                    })
+                  }
+                }}
+                onSimulateExternalCrash={async () => {
+                  await simClientRef.current?.simulateMockPlcCrash()
+                  setNotice({
+                    severity: 'error',
+                    code: 'watchdog_timeout_frozen',
+                    message: '已触发外部 PLC 断线看门狗急停（DisconnectedFrozen），全部 DO/AO 输出已清零！',
+                  })
+                }}
+                onDisconnectToBuiltin={handleDisconnectToBuiltin}
+                onToggleBuiltinRun={(running) =>
+                  void simClientRef.current?.setBuiltinPlcRunning(running)
+                }
+                onResetAutomationScene={() => void simClientRef.current?.resetAutomationScene()}
+                onSetSimSpeed={(sp: SimSpeedMultiplier) => {
+                  void simClientRef.current?.setSimSpeed(sp)
+                }}
+                onSetOperatorControl={(id, val) =>
+                  void simClientRef.current?.setAutomationOperatorControl(id, val)
+                }
+                onApplyRecommendedTemplate={(brand, prof, area) =>
+                  void handleApplyRecommendedTemplate(brand, prof, area)
+                }
+                onOpenIoModal={() => setIoModalOpen(true)}
+                onOpenHmiModal={() => setHmiModalOpen(true)}
               />
             </div>
           </aside>
@@ -1582,6 +2017,34 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           </div>
         </section>
       </div>
+
+      <IoMappingModal
+        open={ioModalOpen}
+        activeProject={activeProject}
+        automation={simSnap?.automation ?? null}
+        onClose={() => setIoModalOpen(false)}
+        onChangeWiringMode={(m) => void handleChangeWiringMode(m)}
+        onUpdateMappings={(entries) => void handleUpdateIoMappings(entries)}
+        onApplyTemplate={(b, p, area) => void handleApplyRecommendedTemplate(b, p, area)}
+        onSetForceDigital={(pid, en, val) =>
+          void simClientRef.current?.setPortForceDigital(pid, en, val)
+        }
+        onSetForceAnalog={(pid, en, raw) =>
+          void simClientRef.current?.setPortForceAnalog(pid, en, raw)
+        }
+        onNotice={(msg, severity = 'ok') =>
+          setNotice({ severity, code: 'io_mapping_notice', message: msg })
+        }
+      />
+
+      <HmiWorkbenchModal
+        open={hmiModalOpen}
+        activeProject={activeProject}
+        automation={simSnap?.automation ?? null}
+        onClose={() => setHmiModalOpen(false)}
+        onChangeHmiProject={handleChangeHmiProject}
+        onWriteRegister={(reg, val) => void simClientRef.current?.setHmiRegister(reg, val)}
+      />
     </div>
   )
 }

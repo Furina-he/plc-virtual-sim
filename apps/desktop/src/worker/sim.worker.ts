@@ -27,9 +27,12 @@ function buildSnapshot(): SerializedCircuitSnapshot {
     wireInstances: engine?.getWires() ?? [],
     switchesPressed: engine?.getSwitchesPressedSnapshot() ?? {},
     audit: kernel.getTroubleshootingAuditSummary(),
+    automation: kernel.getAutomationStatus(),
+    plcBridge: kernel.getPlcBridgeSnapshot(),
     upiHeader: {
       tick: upiSnap.telemetry.tick,
       solverTimeUs: upiSnap.telemetry.solverTimeUs,
+      sidecarRttUs: upiSnap.telemetry.sidecarRttUs,
       simSpeedPermille: upiSnap.telemetry.simSpeedPermille,
       statusFlags: upiSnap.telemetry.statusAndFaultFlags,
     },
@@ -56,9 +59,11 @@ setInterval(() => {
   lastTickMs = now
 
   if (paused) return
-  accumulatorMs += elapsed
+  const effectiveSpeed = kernel.getEffectiveSpeed()
+  accumulatorMs += elapsed * effectiveSpeed
+  const maxSubSteps = effectiveSpeed * 3
   let steps = 0
-  while (accumulatorMs >= SIM_FIXED_DT_MS && steps < 4) {
+  while (accumulatorMs >= SIM_FIXED_DT_MS && steps < maxSubSteps) {
     kernel.stepOnce()
     accumulatorMs -= SIM_FIXED_DT_MS
     steps += 1

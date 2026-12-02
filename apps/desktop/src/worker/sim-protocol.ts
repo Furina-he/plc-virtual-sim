@@ -3,8 +3,14 @@ import type {
   ElectricalRuleResult,
   EncryptedFaultBundle,
   FaultDecorator,
+  IoMappingEntry,
   MotorBridgeMode,
+  PlcBrand,
+  PlcDriverKind,
+  PlcTargetProfile,
+  SidecarHandshakeConfig,
   WireInstance,
+  WiringMode,
   WorkbenchElectricalTool,
 } from '@plc-sim/core'
 import type {
@@ -27,7 +33,14 @@ import type {
   VfdStateSnapshot,
   WireTelemetrySnapshot,
 } from '@plc-sim/circuit-solver'
-import type { RepairTargetResult, TroubleshootingAuditSummary } from '@plc-sim/sim-worker'
+import type {
+  AutomationRuntimeStatus,
+  BenchmarkAutomationSceneId,
+  PlcBridgeSessionSnapshot,
+  RepairTargetResult,
+  SimSpeedMultiplier,
+  TroubleshootingAuditSummary,
+} from '@plc-sim/sim-worker'
 
 export interface SerializedCircuitSnapshot {
   readonly tick: number
@@ -50,9 +63,12 @@ export interface SerializedCircuitSnapshot {
   readonly devices: readonly CircuitDeviceSpec[]
   readonly wireInstances: readonly WireInstance[]
   readonly audit: TroubleshootingAuditSummary
+  readonly automation: AutomationRuntimeStatus | null
+  readonly plcBridge: PlcBridgeSessionSnapshot
   readonly upiHeader: {
     readonly tick: number
     readonly solverTimeUs: number
+    readonly sidecarRttUs: number
     readonly simSpeedPermille: number
     readonly statusFlags: number
   }
@@ -66,12 +82,14 @@ export function serializeCircuitState(params: {
   readonly wireInstances: readonly WireInstance[]
   readonly switchesPressed: Readonly<Record<string, boolean>>
   readonly audit: TroubleshootingAuditSummary
+  readonly automation: AutomationRuntimeStatus | null
+  readonly plcBridge: PlcBridgeSessionSnapshot
   readonly upiHeader: SerializedCircuitSnapshot['upiHeader']
 }): SerializedCircuitSnapshot {
   const { snap } = params
   return {
     tick: snap?.tick ?? params.upiHeader.tick,
-    simTimeSeconds: snap?.simTimeSeconds ?? 0,
+    simTimeSeconds: snap?.simTimeSeconds ?? params.automation?.sceneSnapshot.simTimeSeconds ?? 0,
     solverTimeUs: snap?.solverTimeUs ?? params.upiHeader.solverTimeUs,
     shortCircuitDetected: snap?.shortCircuitDetected ?? false,
     mainPowerEnergized: params.mainPowerEnergized,
@@ -90,6 +108,8 @@ export function serializeCircuitState(params: {
     devices: params.devices,
     wireInstances: params.wireInstances,
     audit: params.audit,
+    automation: params.automation,
+    plcBridge: params.plcBridge,
     upiHeader: params.upiHeader,
   }
 }
@@ -190,6 +210,68 @@ export type SimRpcPayload =
       readonly diagnoses: readonly TroubleshootingDiagnosisItem[]
     }
   | { readonly method: 'setPaused'; readonly paused: boolean }
+  | {
+      readonly method: 'loadAutomationScene'
+      readonly sceneId: BenchmarkAutomationSceneId
+      readonly brand?: PlcBrand
+      readonly targetProfile?: PlcTargetProfile
+      readonly wiringMode?: WiringMode
+      readonly ioMappings?: readonly IoMappingEntry[]
+      readonly autoStartBuiltinDemo?: boolean
+    }
+  | { readonly method: 'unloadAutomationScene' }
+  | { readonly method: 'setAutomationWiringMode'; readonly wiringMode: WiringMode }
+  | {
+      readonly method: 'setAutomationBrandProfile'
+      readonly brand: PlcBrand
+      readonly targetProfile: PlcTargetProfile
+      readonly regenerateTemplate?: boolean
+      readonly mitsubishiPhysicalInputArea?: 'M' | 'X_EXT'
+    }
+  | {
+      readonly method: 'setAutomationIoMappings'
+      readonly entries: readonly IoMappingEntry[]
+      readonly forceSystemDerived?: boolean
+    }
+  | { readonly method: 'setBuiltinPlcRunning'; readonly running: boolean }
+  | { readonly method: 'resetAutomationScene' }
+  | { readonly method: 'loadCustomStSource'; readonly source: string }
+  | {
+      readonly method: 'setAutomationOperatorControl'
+      readonly controlId: string
+      readonly value: number | boolean
+    }
+  | {
+      readonly method: 'setPortForceDigital'
+      readonly portId: string
+      readonly enabled: boolean
+      readonly value: boolean
+    }
+  | {
+      readonly method: 'setPortForceAnalog'
+      readonly portId: string
+      readonly enabled: boolean
+      readonly rawValue: number
+    }
+  | { readonly method: 'setHmiRegister'; readonly regIndex: number; readonly value: number }
+  | { readonly method: 'setSimSpeed'; readonly speed: SimSpeedMultiplier }
+  | {
+      readonly method: 'connectExternalPlcMock'
+      readonly driver: PlcDriverKind
+      readonly cpuRunning: boolean
+      readonly mockPreset?: 'echo' | 'vfd_drive' | 'multi_speed'
+      readonly regenerateTemplate?: boolean
+    }
+  | { readonly method: 'setMockPlcCpuRunning'; readonly running: boolean }
+  | { readonly method: 'simulateMockPlcCrash' }
+  | {
+      readonly method: 'connectExternalPlcSidecar'
+      readonly port: number
+      readonly sessionTokenHex: string
+      readonly config: Omit<SidecarHandshakeConfig, 'sessionEpoch'>
+      readonly regenerateTemplate?: boolean
+    }
+  | { readonly method: 'disconnectExternalPlc'; readonly switchToBuiltin?: boolean }
 
 export type SimRpcRequest = SimRpcPayload & { readonly requestId: number }
 

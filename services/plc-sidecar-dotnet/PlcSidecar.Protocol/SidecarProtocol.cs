@@ -228,10 +228,28 @@ public static class SidecarDiagnosticCodes
     public const string UnauthorizedToken = "unauthorized_token";
     public const string Port102Occupied = "port_102_occupied";
     public const string MxComponentMissing = "mx_component_missing";
+    public const string Mx86SidecarRequired = "mx86_sidecar_required";
+    public const string PlcSimAdvMissing = "plcsim_adv_missing";
+    public const string NetToPlcSimRequired = "nettoplcsim_required";
     public const string PlcCpuStopped = "plc_cpu_stopped";
+    public const string PlcNotReachable = "plc_not_reachable";
+    public const string ConnectionFailed = "connection_failed";
+    public const string DriverNotSupportedOnArch = "driver_not_supported_on_arch";
     public const string WatchdogTimeoutFrozen = "watchdog_timeout_frozen";
     public const string LivePlcHardwareForbiddenInTestMode = "live_plc_hardware_forbidden_in_test_mode";
 }
+
+public sealed record SidecarIoMappingRule(
+    string PortId,
+    string Kind,
+    int UpiChannel,
+    string PlcAddress
+);
+
+public sealed record SidecarHmiBindingRule(
+    ushort RegIndex,
+    string PlcAddress
+);
 
 public sealed record SidecarHandshakeConfig(
     string Driver,
@@ -242,8 +260,47 @@ public sealed record SidecarHandshakeConfig(
     int? Slot = null,
     int? LogicalStationNumber = null,
     int CycleIntervalMs = 20,
-    bool CpuRunning = true
+    bool CpuRunning = true,
+    string? PlcsimVariant = null,
+    string? McProtocol = null,
+    IReadOnlyList<SidecarIoMappingRule>? IoMappings = null,
+    IReadOnlyList<SidecarHmiBindingRule>? HmiBindings = null
 );
+
+public sealed record SidecarMockControlCommand(
+    string Type,
+    bool? CpuRunning = null,
+    string? MockPreset = null,
+    IReadOnlyList<HmiRegDeltaEntry>? HmiWrites = null
+);
+
+public static class PlcDriverKindParser
+{
+    public static bool TryParse(string? raw, out PlcDriverKind kind)
+    {
+        switch (raw?.Trim().ToUpperInvariant())
+        {
+            case "SIEMENS_PLCSIM":
+                kind = PlcDriverKind.SiemensPlcSim;
+                return true;
+            case "SIEMENS_S7_TCP":
+                kind = PlcDriverKind.SiemensS7Tcp;
+                return true;
+            case "MITSUBISHI_GX_SIM2":
+                kind = PlcDriverKind.MitsubishiGxSim2;
+                return true;
+            case "MITSUBISHI_MC_TCP":
+                kind = PlcDriverKind.MitsubishiMcTcp;
+                return true;
+            case "BUILTIN_IEC":
+                kind = PlcDriverKind.BuiltinIec;
+                return true;
+            default:
+                kind = PlcDriverKind.BuiltinIec;
+                return false;
+        }
+    }
+}
 
 public sealed record SidecarConnectionEvent(
     uint SessionEpoch,
@@ -309,6 +366,34 @@ public static class SidecarWebSocketFraming
 
 public static class HardwareIsolationGuard
 {
+    /// <summary>
+    /// Detects test / mock process environments where live TCP 102 / SLMP / host COM
+    /// connections must never be opened.
+    /// </summary>
+    public static bool IsTestOrMockEnvironment(string[]? args = null)
+    {
+        if (args is not null && args.Any(a => string.Equals(a, "--mock", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        var simMode = Environment.GetEnvironmentVariable("PLC_SIM_MODE");
+        if (string.Equals(simMode, "mock", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var nodeEnv = Environment.GetEnvironmentVariable("NODE_ENV");
+        if (string.Equals(nodeEnv, "test", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var dotnetMock = Environment.GetEnvironmentVariable("DOTNET_PLC_MOCK");
+        return string.Equals(dotnetMock, "1", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(dotnetMock, "true", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// Enforces repository safety rule: automated tests must never open live TCP 102/SLMP
     /// sockets or activate host COM drivers (MX Component / S7ProSim).

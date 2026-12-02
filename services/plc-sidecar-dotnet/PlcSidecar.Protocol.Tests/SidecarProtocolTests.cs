@@ -183,6 +183,67 @@ public sealed class SidecarProtocolTests
             HardwareIsolationGuard.EnsureHardwareAllowed(true, PlcDriverKind.MitsubishiMcTcp));
 
         HardwareIsolationGuard.EnsureHardwareAllowed(true, PlcDriverKind.BuiltinIec);
+        Assert.True(HardwareIsolationGuard.IsTestOrMockEnvironment(["--mock"]));
+    }
+
+    [Fact]
+    public void SidecarPlcAddressParser_ValidatesSiemensAndMitsubishiOctalAddressing()
+    {
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Siemens, "%Q2.5", out var q25));
+        Assert.NotNull(q25);
+        Assert.Equal("Q2.5", q25!.Canonical);
+        Assert.Equal(21, q25.FlatBitSlot);
+
+        Assert.False(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Siemens, "I0.8", out _));
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Siemens, "IW96", out var iw96));
+        Assert.Equal("IW96", iw96!.Canonical);
+        Assert.False(iw96.IsBit);
+
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, "X010", out var x010));
+        Assert.Equal("X010", x010!.Canonical);
+        Assert.Equal(8, x010.FlatBitSlot);
+
+        Assert.False(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, "X008", out _));
+        Assert.False(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, "Y019", out _));
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, "D100", out var d100));
+        Assert.Equal(100, d100!.ByteOrIndex);
+    }
+
+    [Fact]
+    public void LoopbackMockPlcAdapter_VfdDrivePreset_DrivesAoAndHmiFeedbackConsistently()
+    {
+        var adapter = new LoopbackMockPlcAdapter();
+        adapter.ApplyHandshake(new SidecarHandshakeConfig("SIEMENS_PLCSIM", SessionEpoch: 4, CpuRunning: true));
+        adapter.ApplyMockControl(new SidecarMockControlCommand("mock_control", MockPreset: "vfd_drive"));
+
+        // HMI commands FWD=1 (reg 0) and target freq = 35.0 Hz (350 in reg 3)
+        var hmiFrame = SidecarFrameCodec.EncodeHmiRegDelta(new HmiRegDeltaFrame(
+            SessionEpoch: 4,
+            Entries:
+            [
+                new HmiRegDeltaEntry(0, 1),
+                new HmiRegDeltaEntry(3, 350),
+            ]));
+        Assert.NotNull(adapter.HandleBinaryFrame(hmiFrame));
+
+        var ioReply = adapter.HandleBinaryFrame(SidecarFrameCodec.EncodeIoCycle(new IoCycleFrame(
+            SessionEpoch: 4,
+            Tick: 10,
+            BitPayload: new byte[SidecarProtocolConstants.BitPayloadBytes],
+            AnalogPayload: new short[SidecarProtocolConstants.AnalogChannelCount])));
+        Assert.NotNull(ioReply);
+        var decodedIo = SidecarFrameCodec.DecodeIoCycle(ioReply!);
+        Assert.Equal(0x05, decodedIo.BitPayload[0]); // DO0=STF, DO2=RUN lamp
+        Assert.InRange(decodedIo.AnalogPayload[0], 19300, 19400); // 35/50 * 27648 = 19354
+
+        // Next HMI poll receives PLC-written actual freq (350), rpm (1015), dir (+1)
+        var feedbackBytes = adapter.HandleBinaryFrame(
+            SidecarFrameCodec.EncodeHmiRegDelta(new HmiRegDeltaFrame(4, [])));
+        Assert.NotNull(feedbackBytes);
+        var decodedFeedback = SidecarFrameCodec.DecodeHmiRegDelta(feedbackBytes!);
+        Assert.Contains(decodedFeedback.Entries, e => e.RegIndex == 10 && e.Value == 350);
+        Assert.Contains(decodedFeedback.Entries, e => e.RegIndex == 11 && e.Value == 1015);
+        Assert.Contains(decodedFeedback.Entries, e => e.RegIndex == 12 && e.Value == 1);
     }
 
     private sealed class FragmentedTestWebSocket(IReadOnlyList<(byte[] Data, bool EndOfMessage)> fragments) : WebSocket

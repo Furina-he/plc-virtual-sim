@@ -25,6 +25,10 @@ import {
 } from '../interaction/keyboard-focus'
 import { createOfflinePmremEnvironment, type OfflinePmremHandle } from '../lighting/offline-pmrem'
 import { loadGlbAssetWithAnchors, type LoadedGlbAsset } from '../loader/glb-loader'
+import {
+  AutomationStageController,
+  type ViewportAutomationSnapshot,
+} from './automation-stage'
 
 export type ViewportTheme = 'light' | 'dark'
 
@@ -121,6 +125,7 @@ export interface TrainingRoomViewportHandle {
   ): Promise<void>
   syncWires(wires: readonly WireInstance[]): void
   applySimulationSnapshot(snapshot: ViewportSimSnapshot): void
+  applyAutomationSnapshot(snapshot: ViewportAutomationSnapshot | null): void
   setProbeMarkers(state: ProbeMarkerState): void
   setDinPlacementPreview(spec: DinPlacementPreviewSpec | null): void
   setHighlightedWire(wireId: string | null): void
@@ -484,6 +489,7 @@ export function mountTrainingRoomViewport(
       syncSceneLayout: async () => {},
       syncWires: () => {},
       applySimulationSnapshot: () => {},
+      applyAutomationSnapshot: () => {},
       setProbeMarkers: () => {},
       setDinPlacementPreview: () => {},
       setHighlightedWire: () => {},
@@ -683,7 +689,8 @@ export function mountTrainingRoomViewport(
   wiresGroup.name = 'CabinetWiresGroup'
   const markersGroup = new THREE.Group()
   markersGroup.name = 'ProbeAndPlacementMarkers'
-  workstationGroup.add(devicesGroup, wiresGroup, markersGroup)
+  const automationStage = new AutomationStageController()
+  workstationGroup.add(devicesGroup, wiresGroup, markersGroup, automationStage.root)
 
   const focusHitTarget = backplane
   scene.add(workstationGroup)
@@ -1509,6 +1516,9 @@ export function mountTrainingRoomViewport(
       rebuildWireMeshes(wires)
     },
     applySimulationSnapshot,
+    applyAutomationSnapshot: (snap) => {
+      automationStage.applySnapshot(snap)
+    },
     setProbeMarkers: (state) => {
       probeState = state
       updateProbeMarkerMeshes()
@@ -1539,6 +1549,7 @@ export function mountTrainingRoomViewport(
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('wheel', onWheel)
       clearWireMeshes()
+      automationStage.dispose()
       for (const rt of mountedDevices.values()) {
         disposeMountedDevice(rt)
       }

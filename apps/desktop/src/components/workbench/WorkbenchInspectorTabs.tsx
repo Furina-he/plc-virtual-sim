@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react'
 import {
   encryptFaultBundle,
-  UPI_BYTE_LENGTH,
   type FaultDecorator,
   type FaultDecoratorKind,
   type MotorBridgeMode,
+  type PlcBrand,
+  type PlcConnectionConfig,
+  type PlcDriverKind,
   type PlcProject,
   type WireInstance,
 } from '@plc-sim/core'
@@ -16,6 +18,7 @@ import type {
   VfdParameters,
 } from '@plc-sim/circuit-solver'
 import type { KeyboardFocusItem } from '@plc-sim/scene-3d'
+import type { BenchmarkAutomationSceneId, SimSpeedMultiplier } from '@plc-sim/sim-worker'
 import {
   DEVICE_PEDIA_CATALOG,
   DEVICE_PEDIA_FAMILIES,
@@ -33,6 +36,7 @@ import type {
   InlineBannerNotice,
   WorkbenchDrawerTab,
 } from '../../store/workbench-store'
+import { PlcGatewayTab } from './PlcGatewayTab'
 
 const FAULT_KIND_LABELS: Readonly<Record<FaultDecoratorKind, string>> = {
   OPEN_CIRCUIT: '断线 / 开路 (OPEN_CIRCUIT)',
@@ -123,6 +127,27 @@ export interface WorkbenchInspectorTabsProps {
   readonly onExportEncryptedExam: (projectWithBundle: PlcProject) => Promise<void>
   readonly onOpenPedia: (pediaId?: string) => void
   readonly onNotice: (notice: InlineBannerNotice) => void
+  // P3 PLC Gateway, Free I/O & Built-in HMI callbacks
+  readonly plcConfig: PlcConnectionConfig
+  readonly onUpdatePlcConfig: (patch: Partial<PlcConnectionConfig>) => void
+  readonly onSelectDriver: (driver: PlcDriverKind) => void
+  readonly onSwitchAutomationScene: (sceneId: BenchmarkAutomationSceneId) => void
+  readonly onConnectSidecar: () => Promise<void>
+  readonly onConnectMockExternal: (cpuRunning: boolean) => Promise<void>
+  readonly onToggleMockCpuRun: (running: boolean) => Promise<void>
+  readonly onSimulateExternalCrash: () => Promise<void>
+  readonly onDisconnectToBuiltin: () => Promise<void>
+  readonly onToggleBuiltinRun: (running: boolean) => void
+  readonly onResetAutomationScene: () => void
+  readonly onSetSimSpeed: (speed: SimSpeedMultiplier) => void
+  readonly onSetOperatorControl: (controlId: string, value: number | boolean) => void
+  readonly onApplyRecommendedTemplate: (
+    brand: PlcBrand,
+    profile: 'SIMULATOR' | 'PHYSICAL_PLC',
+    mitsuArea?: 'M' | 'X_EXT',
+  ) => void
+  readonly onOpenIoModal: () => void
+  readonly onOpenHmiModal: () => void
 }
 
 export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
@@ -1169,32 +1194,27 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
     )
   }
 
-  // PLC tab
+  // PLC tab (P3 Gateway, Free I/O, Built-in Soft PLC & HMI launcher)
   return (
-    <>
-      <div className="drawer-section">
-        <h3 className="panel-heading">PLC 通信与 UPI 实时遥测</h3>
-        <dl className="kv-list">
-          <dt>连接状态</dt>
-          <dd>本地 100Hz 求解运行中（外联网关待 P3）</dd>
-          <dt>默认驱动</dt>
-          <dd className="mono">{activeProject.driver}</dd>
-          <dt>过程映像</dt>
-          <dd className="mono">{UPI_BYTE_LENGTH} B · SeqLock</dd>
-          <dt>实时步进</dt>
-          <dd className="mono tabular">Tick #{simSnap?.upiHeader.tick ?? 0}</dd>
-          <dt>求解耗时</dt>
-          <dd className="mono tabular">{Math.round(simSnap?.upiHeader.solverTimeUs ?? 0)} µs</dd>
-          <dt>外联倍速</dt>
-          <dd className="mono">
-            {((simSnap?.upiHeader.simSpeedPermille ?? 1000) / 1000).toFixed(1)}x
-          </dd>
-        </dl>
-      </div>
-      <div className="standby-row">
-        <span>外部 PLC 网关</span>
-        <span>待机（P3 阶段接入）</span>
-      </div>
-    </>
+    <PlcGatewayTab
+      activeProject={activeProject}
+      simSnap={simSnap}
+      plcConfig={props.plcConfig}
+      onUpdatePlcConfig={props.onUpdatePlcConfig}
+      onSelectDriver={props.onSelectDriver}
+      onSwitchAutomationScene={props.onSwitchAutomationScene}
+      onConnectSidecar={props.onConnectSidecar}
+      onConnectMockExternal={props.onConnectMockExternal}
+      onToggleMockCpuRun={props.onToggleMockCpuRun}
+      onSimulateExternalCrash={props.onSimulateExternalCrash}
+      onDisconnectToBuiltin={props.onDisconnectToBuiltin}
+      onToggleBuiltinRun={props.onToggleBuiltinRun}
+      onResetAutomationScene={props.onResetAutomationScene}
+      onSetSimSpeed={props.onSetSimSpeed}
+      onSetOperatorControl={props.onSetOperatorControl}
+      onApplyRecommendedTemplate={props.onApplyRecommendedTemplate}
+      onOpenIoModal={props.onOpenIoModal}
+      onOpenHmiModal={props.onOpenHmiModal}
+    />
   )
 }

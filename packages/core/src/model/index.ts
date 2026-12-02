@@ -138,6 +138,87 @@ export const MountedComponentSchema = z.object({
 })
 export type MountedComponent = z.infer<typeof MountedComponentSchema>
 
+export const HmiWidgetKindSchema = z.enum([
+  'momentary_button',
+  'toggle_switch',
+  'multi_state_lamp',
+  'numeric_input',
+  'numeric_display',
+  'slider',
+  'selector_knob',
+  'analog_gauge',
+  'level_bar',
+  'pipe_flow',
+  'text_label',
+  'trend_chart',
+  'alarm_banner',
+  'screen_switch_button',
+  'group_frame',
+])
+export type HmiWidgetKindModel = z.infer<typeof HmiWidgetKindSchema>
+
+export const HmiLampStateSchema = z.object({
+  value: z.number().int(),
+  label: z.string(),
+  color: z.string(),
+})
+
+export const HmiSelectorOptionSchema = z.object({
+  value: z.number().int(),
+  label: z.string(),
+})
+
+export const HmiWidgetConfigSchema = z.object({
+  id: z.string().min(1),
+  kind: HmiWidgetKindSchema,
+  label: z.string(),
+  x: z.number(),
+  y: z.number(),
+  width: z.number().positive(),
+  height: z.number().positive(),
+  hmiRegisterIndex: z.number().int().min(0).max(287),
+  targetPlcAddress: z.string().optional(),
+  unit: z.string().optional(),
+  min: z.number().optional(),
+  max: z.number().optional(),
+  step: z.number().positive().optional(),
+  scale: z.number().positive().optional(),
+  targetScreenId: z.string().optional(),
+  activeColor: z.string().optional(),
+  lampStates: z.array(HmiLampStateSchema).optional(),
+  selectorOptions: z.array(HmiSelectorOptionSchema).optional(),
+  alarmCodeLabels: z.record(z.string(), z.string()).optional(),
+})
+export type HmiWidgetConfig = z.infer<typeof HmiWidgetConfigSchema>
+
+export const HmiScreenConfigSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  widgets: z.array(HmiWidgetConfigSchema),
+})
+export type HmiScreenConfig = z.infer<typeof HmiScreenConfigSchema>
+
+export const HmiProjectDataSchema = z.object({
+  canvasWidth: z.number().int().positive().default(800),
+  canvasHeight: z.number().int().positive().default(480),
+  activeScreenId: z.string().min(1),
+  screens: z.array(HmiScreenConfigSchema).min(1),
+})
+export type HmiProjectData = z.infer<typeof HmiProjectDataSchema>
+
+export const PlcConnectionConfigSchema = z.object({
+  host: z.string().optional(),
+  port: z.number().int().positive().max(65535).optional(),
+  rack: z.number().int().min(0).max(7).optional(),
+  slot: z.number().int().min(0).max(31).optional(),
+  logicalStationNumber: z.number().int().min(0).max(1023).optional(),
+  plcsimVariant: z.enum(['S7_1500_ADV', 'S7_1200_G1_NETTOPLCSIM']).optional(),
+  mcProtocol: z.enum(['MC_3E', 'MODBUS_TCP']).optional(),
+  mitsubishiPhysicalInputArea: z.enum(['M', 'X_EXT']).optional(),
+  cycleIntervalMs: z.number().int().min(10).max(500).default(20),
+})
+export type PlcConnectionConfig = z.infer<typeof PlcConnectionConfigSchema>
+
 export const PlcProjectSchema = z.object({
   schemaVersion: z.literal(CURRENT_PLCPROJ_SCHEMA_VERSION),
   projectId: z.string().min(1),
@@ -150,6 +231,8 @@ export const PlcProjectSchema = z.object({
   ioMappings: z.array(IoMappingEntrySchema),
   faults: z.array(FaultDecoratorSchema).default([]),
   encryptedFaults: EncryptedFaultBundleSchema.optional(),
+  hmiProject: HmiProjectDataSchema.optional(),
+  plcConfig: PlcConnectionConfigSchema.optional(),
 })
 export type PlcProject = z.infer<typeof PlcProjectSchema>
 

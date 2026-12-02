@@ -141,6 +141,18 @@ export function parsePlcAddress(
           message: `西门子字地址 "${area}${byteOffset}" 为奇数字节偏移，存在地址重叠与对齐风险，建议使用偶数偏移`,
         })
       }
+      if (
+        options?.targetProfile === 'PHYSICAL_PLC' &&
+        area === 'IW' &&
+        byteOffset >= 64 &&
+        byteOffset <= 67
+      ) {
+        warnings.push({
+          code: 'physical_onboard_input_overwrite_risk',
+          message:
+            '实体 S7-1200 CPU 板载模拟量输入默认占用 IW64/IW66，扫描周期初会被硬件覆盖，建议将虚拟模拟量输入偏移至 IW96+',
+        })
+      }
       return {
         ok: true,
         address: {
@@ -306,9 +318,10 @@ export interface TemplateGenerationOptions {
 }
 
 /**
- * Generates simulator or physical-PLC default I/O templates per ADR-000 R-01:
+ * Generates simulator or physical-PLC default I/O templates per ADR-000 R-01 & pitfalls.md:
  * - Siemens SIMULATOR: DI=I0.0+, DO=Q0.0+, AI=IW64+, AO=QW80+
- * - Siemens PHYSICAL_PLC: DI=I10.0+ (avoids onboard scan overwrite), DO=Q0.0+
+ * - Siemens PHYSICAL_PLC: DI=I10.0+ (avoids onboard I0.0..I1.7 overwrite), DO=Q0.0+,
+ *   AI=IW96+ (avoids S7-1200 onboard IW64/IW66 overwrite), AO=QW80+
  * - Mitsubishi SIMULATOR: DI=X000+ (octal), DO=Y000+ (octal), AI=D100+, AO=D200+
  * - Mitsubishi PHYSICAL_PLC: DI=M100+ (or X100+ octal when X_EXT selected), DO=Y000+ (octal)
  */
@@ -339,7 +352,8 @@ export function generateDefaultIoTemplate(
         plcAddress = `Q${byte}.${bit}`
         doIdx += 1
       } else if (port.kind === 'AI') {
-        plcAddress = `IW${64 + aiIdx * 2}`
+        const startAiByte = targetProfile === 'PHYSICAL_PLC' ? 96 : 64
+        plcAddress = `IW${startAiByte + aiIdx * 2}`
         aiIdx += 1
       } else {
         plcAddress = `QW${80 + aoIdx * 2}`
@@ -428,4 +442,299 @@ export function detectIoMappingConflicts(
     }
   }
   return conflicts
+}
+
+export interface DriverIoProfile {
+  readonly brand: PlcBrand
+  readonly targetProfile: PlcTargetProfile
+  readonly isExternal: boolean
+  readonly isPhysicalPlc: boolean
+}
+
+export function resolveDriverIoProfile(
+  driver:
+    | 'SIEMENS_PLCSIM'
+    | 'SIEMENS_S7_TCP'
+    | 'MITSUBISHI_GX_SIM2'
+    | 'MITSUBISHI_MC_TCP'
+    | 'BUILTIN_IEC',
+  preferredBrand: PlcBrand = 'SIEMENS',
+): DriverIoProfile {
+  switch (driver) {
+    case 'SIEMENS_PLCSIM':
+      return { brand: 'SIEMENS', targetProfile: 'SIMULATOR', isExternal: true, isPhysicalPlc: false }
+    case 'SIEMENS_S7_TCP':
+      return { brand: 'SIEMENS', targetProfile: 'PHYSICAL_PLC', isExternal: true, isPhysicalPlc: true }
+    case 'MITSUBISHI_GX_SIM2':
+      return { brand: 'MITSUBISHI', targetProfile: 'SIMULATOR', isExternal: true, isPhysicalPlc: false }
+    case 'MITSUBISHI_MC_TCP':
+      return { brand: 'MITSUBISHI', targetProfile: 'PHYSICAL_PLC', isExternal: true, isPhysicalPlc: true }
+    case 'BUILTIN_IEC':
+      return { brand: preferredBrand, targetProfile: 'SIMULATOR', isExternal: false, isPhysicalPlc: false }
+  }
+}
+
+/**
+ * Resolves a parsed PLC bit address to a deterministic 0..255 bit slot inside the 32B UPI
+ * DI/DO payload so free rebinding (e.g. Q0.0 -> Q2.5, I0.0 -> I10.0, X000 -> M100) maps
+ * 1:1 with the PLC address space without colliding with unrelated addresses.
+ */
+export function resolvePlcAddressBitSlot(parsed: ParsedPlcAddress): number | null {
+  if (parsed.dataType !== 'BIT' || parsed.flatBitOffset === undefined) {
+    return null
+  }
+  if (parsed.flatBitOffset < 0 || parsed.flatBitOffset >= 256) {
+    return null
+  }
+  return parsed.flatBitOffset
+}
+
+/**
+ * Resolves a parsed PLC word address to a deterministic 0..63 analog slot inside the 128B UPI
+ * AI/AO payload.
+ */
+export function resolvePlcAddressAnalogSlot(
+  parsed: ParsedPlcAddress,
+  direction: 'AI' | 'AO',
+): number | null {
+  if (parsed.dataType !== 'WORD') return null
+  if (parsed.brand === 'SIEMENS') {
+    if (direction === 'AI' && parsed.area === 'IW') {
+      if (parsed.byteOrIndex >= 64) {
+        const slot = Math.floor((parsed.byteOrIndex - 64) / 2)
+        return slot >= 0 && slot < 64 ? slot : null
+      }
+      const slot = Math.floor(parsed.byteOrIndex / 2)
+      return slot >= 0 && slot < 64 ? slot : null
+    }
+    if (direction === 'AO' && parsed.area === 'QW') {
+      if (parsed.byteOrIndex >= 80) {
+        const slot = Math.floor((parsed.byteOrIndex - 80) / 2)
+        return slot >= 0 && slot < 64 ? slot : null
+      }
+      const slot = Math.floor(parsed.byteOrIndex / 2)
+      return slot >= 0 && slot < 64 ? slot : null
+    }
+    if (parsed.area === 'MW' || parsed.area === 'DBW') {
+      const slot = Math.floor(parsed.byteOrIndex / 2)
+      return slot >= 0 && slot < 64 ? slot : null
+    }
+    return null
+  }
+
+  // MITSUBISHI D registers
+  if (parsed.area === 'D') {
+    if (direction === 'AI' && parsed.byteOrIndex >= 100 && parsed.byteOrIndex < 164) {
+      return parsed.byteOrIndex - 100
+    }
+    if (direction === 'AO' && parsed.byteOrIndex >= 200 && parsed.byteOrIndex < 264) {
+      return parsed.byteOrIndex - 200
+    }
+    return parsed.byteOrIndex >= 0 && parsed.byteOrIndex < 64 ? parsed.byteOrIndex : null
+  }
+  return null
+}
+
+export interface CabinetWireEndpointLike {
+  readonly id: string
+  readonly fromComponentId: string
+  readonly fromTerminalId: string
+  readonly toComponentId: string
+  readonly toTerminalId: string
+}
+
+export interface CabinetComponentLike {
+  readonly id: string
+  readonly catalogId: string
+  readonly designator: string
+}
+
+export interface DerivedCabinetIoRow {
+  readonly wireId: string
+  readonly portId: string
+  readonly label: string
+  readonly direction: Exclude<SignalKind, 'HMI_REG'>
+  readonly plcComponentId: string
+  readonly plcTerminalId: string
+  readonly plcAddress: string
+  readonly fieldComponentId: string
+  readonly fieldTerminalId: string
+}
+
+function isPlcModuleComponent(comp: CabinetComponentLike | undefined, compId: string): boolean {
+  if (comp) {
+    const cid = comp.catalogId.toLowerCase()
+    const des = comp.designator.toUpperCase()
+    if (cid.includes('plc') || cid.includes('s7-') || cid.includes('fx3u') || des.startsWith('PLC')) {
+      return true
+    }
+  }
+  return /^plc/i.test(compId)
+}
+
+function inferDirectionFromTerminal(
+  termId: string,
+  brand: PlcBrand,
+): { readonly direction: Exclude<SignalKind, 'HMI_REG'>; readonly plcAddress: string } | null {
+  const cleaned = termId.replace(/^TERM__/i, '').replace(/_/g, '.').trim().toUpperCase()
+  const parsed = parsePlcAddress(brand, cleaned)
+  if (parsed.ok) {
+    const area = parsed.address.area
+    if (area === 'I' || area === 'X') {
+      return { direction: 'DI', plcAddress: parsed.address.canonical }
+    }
+    if (area === 'Q' || area === 'Y') {
+      return { direction: 'DO', plcAddress: parsed.address.canonical }
+    }
+    if (area === 'IW') {
+      return { direction: 'AI', plcAddress: parsed.address.canonical }
+    }
+    if (area === 'QW') {
+      return { direction: 'AO', plcAddress: parsed.address.canonical }
+    }
+  }
+
+  // Fallback for generic PLC terminal names like DI0, DO1, AI0, AO0
+  const generic = /^(DI|DO|AI|AO)(\d+)$/.exec(cleaned)
+  if (generic) {
+    const dir = generic[1] as Exclude<SignalKind, 'HMI_REG'>
+    const idx = Number.parseInt(generic[2]!, 10)
+    if (brand === 'SIEMENS') {
+      if (dir === 'DI') return { direction: 'DI', plcAddress: `I${Math.floor(idx / 8)}.${idx % 8}` }
+      if (dir === 'DO') return { direction: 'DO', plcAddress: `Q${Math.floor(idx / 8)}.${idx % 8}` }
+      if (dir === 'AI') return { direction: 'AI', plcAddress: `IW${64 + idx * 2}` }
+      return { direction: 'AO', plcAddress: `QW${80 + idx * 2}` }
+    }
+    if (dir === 'DI') return { direction: 'DI', plcAddress: formatMitsubishiOctal('X', idx) }
+    if (dir === 'DO') return { direction: 'DO', plcAddress: formatMitsubishiOctal('Y', idx) }
+    if (dir === 'AI') return { direction: 'AI', plcAddress: `D${100 + idx}` }
+    return { direction: 'AO', plcAddress: `D${200 + idx}` }
+  }
+  return null
+}
+
+/**
+ * Single source of truth for `FULL_CABINET_WIRING` mode (`F-402` / `AC-6`):
+ * derives a read-only 2D I/O mapping view strictly from 3D cabinet wires connected to
+ * virtual PLC module terminals. Adding or removing 3D wires automatically updates this view.
+ */
+export function deriveCabinetIoMappings(params: {
+  readonly wires: readonly CabinetWireEndpointLike[]
+  readonly components: readonly CabinetComponentLike[]
+  readonly brand: PlcBrand
+}): DerivedCabinetIoRow[] {
+  const byId = new Map(params.components.map((c) => [c.id, c]))
+  const rows: DerivedCabinetIoRow[] = []
+
+  for (const w of params.wires) {
+    const fromComp = byId.get(w.fromComponentId)
+    const toComp = byId.get(w.toComponentId)
+    const fromIsPlc = isPlcModuleComponent(fromComp, w.fromComponentId)
+    const toIsPlc = isPlcModuleComponent(toComp, w.toComponentId)
+
+    let plcCompId: string
+    let plcTermId: string
+    let fieldCompId: string
+    let fieldTermId: string
+
+    if (fromIsPlc && !toIsPlc) {
+      plcCompId = w.fromComponentId
+      plcTermId = w.fromTerminalId
+      fieldCompId = w.toComponentId
+      fieldTermId = w.toTerminalId
+    } else if (toIsPlc && !fromIsPlc) {
+      plcCompId = w.toComponentId
+      plcTermId = w.toTerminalId
+      fieldCompId = w.fromComponentId
+      fieldTermId = w.fromTerminalId
+    } else {
+      // Also allow wires whose terminal itself explicitly encodes a PLC I/O address
+      const fromInferred = inferDirectionFromTerminal(w.fromTerminalId, params.brand)
+      const toInferred = inferDirectionFromTerminal(w.toTerminalId, params.brand)
+      if (fromInferred && !toInferred) {
+        plcCompId = w.fromComponentId
+        plcTermId = w.fromTerminalId
+        fieldCompId = w.toComponentId
+        fieldTermId = w.toTerminalId
+      } else if (toInferred && !fromInferred) {
+        plcCompId = w.toComponentId
+        plcTermId = w.toTerminalId
+        fieldCompId = w.fromComponentId
+        fieldTermId = w.fromTerminalId
+      } else {
+        continue
+      }
+    }
+
+    const inferred = inferDirectionFromTerminal(plcTermId, params.brand)
+    if (!inferred) continue
+
+    const fieldComp = byId.get(fieldCompId)
+    const fieldDes = fieldComp?.designator ?? fieldCompId.toUpperCase()
+    rows.push({
+      wireId: w.id,
+      portId: `${fieldCompId}:${fieldTermId}`,
+      label: `${fieldDes}:${fieldTermId}`,
+      direction: inferred.direction,
+      plcComponentId: plcCompId,
+      plcTerminalId: plcTermId,
+      plcAddress: inferred.plcAddress,
+      fieldComponentId: fieldCompId,
+      fieldTerminalId: fieldTermId,
+    })
+  }
+
+  return rows.sort((a, b) => a.plcAddress.localeCompare(b.plcAddress))
+}
+
+export interface IoExportRow {
+  readonly portId: string
+  readonly label: string
+  readonly direction: Exclude<SignalKind, 'HMI_REG'>
+  readonly plcAddress: string
+  readonly upiChannel?: number
+  readonly comment?: string
+}
+
+function escapeCsvCell(value: string): string {
+  if (/[",\r\n]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`
+  }
+  return value
+}
+
+export function exportIoMappingsToCsv(rows: readonly IoExportRow[]): string {
+  const header = ['PortID', 'SignalLabel', 'Direction', 'PlcAddress', 'UpiChannel', 'Comment']
+  const lines = [header.join(',')]
+  for (const r of rows) {
+    lines.push(
+      [
+        escapeCsvCell(r.portId),
+        escapeCsvCell(r.label),
+        r.direction,
+        escapeCsvCell(r.plcAddress),
+        r.upiChannel !== undefined ? String(r.upiChannel) : '',
+        escapeCsvCell(r.comment ?? ''),
+      ].join(','),
+    )
+  }
+  return lines.join('\n')
+}
+
+export function exportIoMappingsToMarkdown(
+  rows: readonly IoExportRow[],
+  meta: { readonly sceneId: string; readonly title: string; readonly brand: PlcBrand },
+): string {
+  const lines = [
+    `# ${meta.sceneId} ${meta.title} — I/O 分配表 (${meta.brand === 'SIEMENS' ? '西门子 S7' : '三菱 FX/MC'})`,
+    '',
+    '| 端口 ID | 信号名称 | 方向 | PLC 地址 | UPI 通道 | 备注 |',
+    '| :--- | :--- | :---: | :---: | :---: | :--- |',
+  ]
+  for (const r of rows) {
+    lines.push(
+      `| \`${r.portId}\` | ${r.label} | ${r.direction} | \`${r.plcAddress}\` | ${r.upiChannel ?? '-'} | ${r.comment ?? ''} |`,
+    )
+  }
+  return lines.join('\n')
 }

@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  deriveCabinetIoMappings,
   detectIoMappingConflicts,
+  exportIoMappingsToCsv,
+  exportIoMappingsToMarkdown,
   generateDefaultIoTemplate,
   parsePlcAddress,
+  resolveDriverIoProfile,
+  resolvePlcAddressBitSlot,
 } from './address-parser'
 
 describe('Cross-brand PLC address parser & templates', () => {
@@ -102,6 +107,9 @@ describe('Cross-brand PLC address parser & templates', () => {
     expect(siemensPhys[0]?.plcAddress).toBe('I10.0')
     expect(siemensPhys[8]?.plcAddress).toBe('I11.0')
     expect(siemensPhys[10]?.plcAddress).toBe('Q0.0')
+    // Must avoid S7-1200 onboard IW64/IW66 analog inputs
+    expect(siemensPhys[11]?.plcAddress).toBe('IW96')
+    expect(siemensPhys[12]?.plcAddress).toBe('QW80')
 
     const mitsuSim = generateDefaultIoTemplate('MITSUBISHI', 'SIMULATOR', ports)
     expect(mitsuSim[7]?.plcAddress).toBe('X007')
@@ -154,5 +162,64 @@ describe('Cross-brand PLC address parser & templates', () => {
     expect(mitsuConflicts).toHaveLength(1)
     expect(mitsuConflicts[0]?.plcAddress).toBe('X000')
     expect(mitsuConflicts[0]?.kind).toBe('duplicate_input_binding')
+  })
+
+  it('warns on Siemens physical PLC onboard IW64/IW66, derives cabinet read-only mappings, and exports CSV/Markdown', () => {
+    const warnIw64 = parsePlcAddress('SIEMENS', 'IW64', { targetProfile: 'PHYSICAL_PLC' })
+    expect(warnIw64.ok).toBe(true)
+    if (warnIw64.ok) {
+      expect(
+        warnIw64.address.warnings.some((w) => w.code === 'physical_onboard_input_overwrite_risk'),
+      ).toBe(true)
+    }
+
+    const okIw96 = parsePlcAddress('SIEMENS', 'IW96', { targetProfile: 'PHYSICAL_PLC' })
+    expect(okIw96.ok).toBe(true)
+    if (okIw96.ok) {
+      expect(okIw96.address.warnings).toHaveLength(0)
+    }
+
+    expect(resolveDriverIoProfile('SIEMENS_S7_TCP')).toMatchObject({
+      brand: 'SIEMENS',
+      targetProfile: 'PHYSICAL_PLC',
+      isPhysicalPlc: true,
+    })
+    expect(resolveDriverIoProfile('MITSUBISHI_MC_TCP')).toMatchObject({
+      brand: 'MITSUBISHI',
+      targetProfile: 'PHYSICAL_PLC',
+      isPhysicalPlc: true,
+    })
+
+    const q25 = parsePlcAddress('SIEMENS', 'Q2.5')
+    expect(q25.ok && resolvePlcAddressBitSlot(q25.address)).toBe(2 * 8 + 5)
+
+    const derived = deriveCabinetIoMappings({
+      brand: 'SIEMENS',
+      components: [
+        { id: 'plc1', catalogId: 'plc-s7-1200', designator: 'PLC1' },
+        { id: 'sb1', catalogId: 'push-button-sb', designator: 'SB1' },
+        { id: 'km1', catalogId: 'contactor-ac', designator: 'KM1' },
+      ],
+      wires: [
+        { id: 'w1', fromComponentId: 'sb1', fromTerminalId: '3', toComponentId: 'plc1', toTerminalId: 'I0.0' },
+        { id: 'w2', fromComponentId: 'plc1', fromTerminalId: 'Q0.0', toComponentId: 'km1', toTerminalId: 'A1' },
+      ],
+    })
+    expect(derived).toHaveLength(2)
+    expect(derived.map((r) => [r.direction, r.plcAddress])).toEqual([
+      ['DI', 'I0.0'],
+      ['DO', 'Q0.0'],
+    ])
+
+    const csv = exportIoMappingsToCsv(derived)
+    expect(csv).toContain('PortID,SignalLabel,Direction,PlcAddress')
+    expect(csv).toContain('I0.0')
+    const md = exportIoMappingsToMarkdown(derived, {
+      sceneId: 'A-06',
+      title: '四节传送带控制实训',
+      brand: 'SIEMENS',
+    })
+    expect(md).toContain('# A-06 四节传送带控制实训')
+    expect(md).toContain('`Q0.0`')
   })
 })

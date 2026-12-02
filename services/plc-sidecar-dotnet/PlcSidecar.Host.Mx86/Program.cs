@@ -5,10 +5,11 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using PlcSidecar.Host.Mx86;
 using PlcSidecar.Protocol;
 
-// P0 32-bit (x86) STA Sidecar host skeleton dedicated to isolating 32-bit MX Component v4 COM calls.
-// Zero proprietary Mitsubishi DLLs are bundled; host COM activation occurs dynamically in P3 only when present.
+// P3 32-bit (x86) STA Sidecar host dedicated to isolating 32-bit MX Component v4 COM calls.
+// Zero proprietary Mitsubishi DLLs are bundled; host COM activation occurs dynamically on the STA worker.
 
 var tokenHex = Console.In.ReadLine()?.Trim();
 if (!SessionTokenAuth.IsValidHexFormat(tokenHex))
@@ -17,9 +18,14 @@ if (!SessionTokenAuth.IsValidHexFormat(tokenHex))
     return 1;
 }
 
+var mockMode = HardwareIsolationGuard.IsTestOrMockEnvironment(args);
 using var staDispatcher = new StaSingleThreadDispatcher();
-var driver = new LoopbackMockPlcAdapter();
-driver.ConfigureSession(sessionEpoch: 1, cpuRunning: true);
+using var driver = new MxComponentV4StaDriver(mockMode);
+await staDispatcher.InvokeAsync(() =>
+{
+    driver.ConfigureSession(sessionEpoch: 1, cpuRunning: true);
+    return true;
+});
 
 var builder = WebApplication.CreateSlimBuilder(args);
 builder.Logging.ClearProviders();
@@ -50,40 +56,74 @@ app.Map("/ws", async context =>
 
     using var ws = await context.WebSockets.AcceptWebSocketAsync();
 
-    while (ws.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
+    try
     {
-        var message = await SidecarWebSocketFraming.ReceiveFullMessageAsync(
-            ws,
-            SidecarWebSocketFraming.DefaultMaxPayloadBytes,
-            context.RequestAborted);
-
-        if (message.MessageType == WebSocketMessageType.Close)
+        while (ws.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
         {
-            await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "closed", CancellationToken.None);
-            break;
-        }
+            var message = await SidecarWebSocketFraming.ReceiveFullMessageAsync(
+                ws,
+                SidecarWebSocketFraming.DefaultMaxPayloadBytes,
+                context.RequestAborted);
 
-        if (message.MessageType == WebSocketMessageType.Text)
-        {
-            var cfg = JsonSerializer.Deserialize<SidecarHandshakeConfig>(message.Payload, SidecarJson.Options);
-            if (cfg is not null)
+            if (message.MessageType == WebSocketMessageType.Close)
             {
-                var evt = await staDispatcher.InvokeAsync(() => driver.ApplyHandshake(cfg));
-                var evtBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(evt, SidecarJson.Options));
-                await ws.SendAsync(evtBytes, WebSocketMessageType.Text, true, context.RequestAborted);
+                await staDispatcher.InvokeAsync(() =>
+                {
+                    driver.FreezeOnDisconnect();
+                    return true;
+                });
+                await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "closed", CancellationToken.None);
+                break;
             }
-            continue;
-        }
 
-        if (message.MessageType == WebSocketMessageType.Binary)
-        {
-            var payload = message.Payload;
-            var reply = await staDispatcher.InvokeAsync(() => driver.HandleBinaryFrame(payload));
-            if (reply is not null)
+            if (message.MessageType == WebSocketMessageType.Text)
             {
-                await ws.SendAsync(reply, WebSocketMessageType.Binary, true, context.RequestAborted);
+                using var doc = JsonDocument.Parse(message.Payload);
+                SidecarConnectionEvent? evt = null;
+                if (doc.RootElement.TryGetProperty("type", out var typeProp) &&
+                    string.Equals(typeProp.GetString(), "mock_control", StringComparison.OrdinalIgnoreCase))
+                {
+                    var ctrl = JsonSerializer.Deserialize<SidecarMockControlCommand>(message.Payload, SidecarJson.Options);
+                    if (ctrl is not null)
+                    {
+                        evt = await staDispatcher.InvokeAsync(() => driver.ApplyMockControl(ctrl));
+                    }
+                }
+                else
+                {
+                    var cfg = JsonSerializer.Deserialize<SidecarHandshakeConfig>(message.Payload, SidecarJson.Options);
+                    if (cfg is not null)
+                    {
+                        evt = await staDispatcher.InvokeAsync(() => driver.ApplyHandshake(cfg));
+                    }
+                }
+
+                if (evt is not null)
+                {
+                    var evtBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(evt, SidecarJson.Options));
+                    await ws.SendAsync(evtBytes, WebSocketMessageType.Text, true, context.RequestAborted);
+                }
+                continue;
+            }
+
+            if (message.MessageType == WebSocketMessageType.Binary)
+            {
+                var payload = message.Payload;
+                var reply = await staDispatcher.InvokeAsync(() => driver.HandleBinaryFrame(payload));
+                if (reply is not null)
+                {
+                    await ws.SendAsync(reply, WebSocketMessageType.Binary, true, context.RequestAborted);
+                }
             }
         }
+    }
+    catch (OperationCanceledException)
+    {
+        await staDispatcher.InvokeAsync(() => { driver.FreezeOnDisconnect(); return true; });
+    }
+    catch (WebSocketException)
+    {
+        await staDispatcher.InvokeAsync(() => { driver.FreezeOnDisconnect(); return true; });
     }
 });
 
@@ -91,12 +131,13 @@ await app.StartAsync();
 
 var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses;
 var boundUri = new Uri(addresses!.First());
-Console.Out.WriteLine(JsonSerializer.Serialize(new { port = boundUri.Port, arch = "mx86" }));
+Console.Out.WriteLine(JsonSerializer.Serialize(new { port = boundUri.Port, arch = "mx86", mockMode }));
 Console.Out.Flush();
 
 _ = Task.Run(() =>
 {
     while (Console.In.ReadLine() is not null) { }
+    _ = staDispatcher.InvokeAsync(() => { driver.FreezeOnDisconnect(); return true; });
     app.Lifetime.StopApplication();
 });
 

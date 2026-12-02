@@ -2634,3 +2634,236 @@ input {
   font-size: 11.5px;
   color: var(--text-primary);
 }
+
+/* ============================================================================
+   P3 PLC Gateway, Free I/O Mapping Workbench & Built-in 800x480 HMI Modals
+   ============================================================================ */
+
+.plc-state-strip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.plc-state-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-muted);
+}
+
+.plc-state-ok {
+  background: var(--signal-ok-bg);
+  border-color: var(--signal-ok-border);
+  color: var(--signal-ok-text);
+}
+
+.plc-state-ok .plc-state-dot {
+  background: var(--signal-ok);
+}
+
+.plc-state-warn {
+  background: var(--signal-warn-bg);
+  border-color: var(--signal-warn-border);
+  color: var(--signal-warn-text);
+}
+
+.plc-state-warn .plc-state-dot {
+  background: var(--signal-warn);
+}
+
+.plc-state-err {
+  background: var(--signal-err-bg);
+  border-color: var(--signal-err-border);
+  color: var(--signal-err-text);
+}
+
+.plc-state-err .plc-state-dot {
+  background: var(--signal-err);
+}
+
+.plc-template-alert {
+  padding: 7px 9px;
+  border-radius: 2px;
+  border: 1px solid var(--signal-warn-border);
+  background: var(--signal-warn-bg);
+  color: var(--signal-warn-text);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.plc-alarm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.plc-alarm-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 2px;
+  border: 1px solid var(--signal-err-border);
+  background: var(--signal-err-bg);
+  color: var(--signal-err-text);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.plc-st-code {
+  margin: 0;
+  padding: 7px 8px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: pre;
+}
+
+.wb-modal-backdrop {
+  position: fixed;
+  inset: 40px 0 0 0;
+  z-index: 40;
+  background: rgba(10, 25, 36, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.wb-modal-shell {
+  display: flex;
+  flex-direction: column;
+  width: min(1160px, 100%);
+  max-height: 100%;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+}
+
+.wb-modal-io {
+  height: min(620px, 100%);
+}
+
+.wb-modal-hmi {
+  width: min(1220px, 100%);
+  height: min(640px, 100%);
+}
+
+.wb-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+  flex-shrink: 0;
+}
+
+.wb-modal-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.wb-modal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-inspector);
+  flex-shrink: 0;
+}
+
+.wb-modal-body {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.wb-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-subtle);
+  flex-shrink: 0;
+}
+
+.io-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.io-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  text-align: left;
+  padding: 6px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.io-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.io-row-conflict td {
+  background: var(--signal-warn-bg);
+}
+
+.io-input-error {
+  border-color: var(--signal-err) !important;
+  background: var(--signal-err-bg) !important;
+  color: var(--signal-err-text) !important;
+}
+
+.io-input-warn {
+  border-color: var(--signal-warn) !important;
+  background: var(--signal-warn-bg) !important;
+}
+
+.io-addr-readonly {
+  background: var(--bg-subtle) !important;
+  color: var(--text-secondary) !important;
+  cursor: not-allowed;
+}
+
+.io-msg-err {
+  font-size: 11px;
+  color: var(--signal-err-text);
+}
+
+.io-msg-warn {
+  font-size: 11px;
+  color: var(--signal-warn-text);
+}

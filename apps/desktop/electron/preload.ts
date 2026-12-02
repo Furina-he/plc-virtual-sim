@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { PlcProject } from '@plc-sim/core'
+import type { PlcDriverKind, PlcProject } from '@plc-sim/core'
 
 export interface RecorderAppendResult {
   ok: boolean
@@ -36,6 +36,17 @@ export interface ProjectOpenIpcResult {
   error?: string
 }
 
+export interface SidecarStartIpcResult {
+  ok: boolean
+  endpoint?: {
+    port: number
+    sessionTokenHex: string
+    arch: 'x64' | 'mx86' | 'mock'
+  }
+  code?: string
+  message?: string
+}
+
 export interface DesktopBridgeApi {
   getRuntimeInfo(): Promise<{
     mode: 'mock' | 'standard'
@@ -43,6 +54,14 @@ export interface DesktopBridgeApi {
     sidecarState: { running: boolean; port: number | null; arch: 'x64' | 'mx86' | 'mock' }
   }>
   setTitleBarTheme(theme: 'light' | 'dark'): Promise<{ ok: boolean }>
+  sidecar: {
+    start(driver: PlcDriverKind, preferMx86?: boolean): Promise<SidecarStartIpcResult>
+    stop(): Promise<{
+      ok: boolean
+      status: { running: boolean; port: number | null; arch: 'x64' | 'mx86' | 'mock' }
+    }>
+    status(): Promise<{ running: boolean; port: number | null; arch: 'x64' | 'mx86' | 'mock' }>
+  }
   recorder: {
     start(projectName: string): Promise<{ sessionId: string }>
     appendChunk(sessionId: string, chunk: Uint8Array): Promise<RecorderAppendResult>
@@ -62,6 +81,11 @@ export interface DesktopBridgeApi {
 const bridge: DesktopBridgeApi = {
   getRuntimeInfo: () => ipcRenderer.invoke('sim:getRuntimeInfo'),
   setTitleBarTheme: (theme) => ipcRenderer.invoke('window:setTitleBarTheme', theme),
+  sidecar: {
+    start: (driver, preferMx86) => ipcRenderer.invoke('sidecar:start', { driver, preferMx86 }),
+    stop: () => ipcRenderer.invoke('sidecar:stop'),
+    status: () => ipcRenderer.invoke('sidecar:status'),
+  },
   recorder: {
     start: (projectName) => ipcRenderer.invoke('recorder:start', { projectName }),
     appendChunk: (sessionId, chunk) =>

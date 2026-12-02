@@ -18,7 +18,7 @@ public sealed class LoopbackMockPlcAdapter : IPlcBridgeDriver
 {
     private readonly short[] _hmiRegisters = new short[SidecarProtocolConstants.HmiRegisterCount];
     private readonly HashSet<ushort> _dirtyPlcHmiIndices = [];
-    private readonly Func<byte[], short[], short[], (byte[] DoBits, short[] AoValues)> _logic;
+    private Func<byte[], short[], short[], (byte[] DoBits, short[] AoValues)> _logic;
     private bool _cpuRunning;
 
     public PlcConnectionState State { get; private set; } = PlcConnectionState.Configured;
@@ -27,7 +27,87 @@ public sealed class LoopbackMockPlcAdapter : IPlcBridgeDriver
     public LoopbackMockPlcAdapter(
         Func<byte[], short[], short[], (byte[] DoBits, short[] AoValues)>? logic = null)
     {
-        _logic = logic ?? ((di, ai, _) => ((byte[])di.Clone(), (short[])ai.Clone()));
+        _logic = logic ?? DefaultEchoLogic;
+    }
+
+    private static (byte[] DoBits, short[] AoValues) DefaultEchoLogic(byte[] di, short[] ai, short[] _)
+    {
+        return ((byte[])di.Clone(), (short[])ai.Clone());
+    }
+
+    public SidecarConnectionEvent ApplyMockControl(SidecarMockControlCommand command)
+    {
+        if (command.CpuRunning.HasValue)
+        {
+            SetCpuRunning(command.CpuRunning.Value);
+        }
+
+        if (command.HmiWrites is not null)
+        {
+            foreach (var entry in command.HmiWrites)
+            {
+                if (entry.RegIndex < SidecarProtocolConstants.HmiRegisterCount)
+                {
+                    WriteHmiRegisterFromPlc(entry.RegIndex, entry.Value);
+                }
+            }
+        }
+
+        if (string.Equals(command.MockPreset, "vfd_drive", StringComparison.OrdinalIgnoreCase))
+        {
+            _logic = RunMockVfdDriveLogic;
+        }
+        else if (string.Equals(command.MockPreset, "echo", StringComparison.OrdinalIgnoreCase))
+        {
+            _logic = DefaultEchoLogic;
+        }
+
+        return new SidecarConnectionEvent(
+            SessionEpoch,
+            State,
+            _cpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped);
+    }
+
+    private (byte[] DoBits, short[] AoValues) RunMockVfdDriveLogic(byte[] di, short[] _, short[] hmi)
+    {
+        var doBits = new byte[SidecarProtocolConstants.BitPayloadBytes];
+        var aoValues = new short[SidecarProtocolConstants.AnalogChannelCount];
+
+        var estop = (di[0] & 0x01) != 0;
+        var fwd = hmi[0] != 0 && !estop;
+        var rev = hmi[1] != 0 && !fwd && !estop;
+        var stop = hmi[2] != 0 || estop;
+        var targetFreqTenthHz = Math.Clamp((int)hmi[3], 0, 500);
+
+        if (stop || (!fwd && !rev))
+        {
+            SetFeedback(10, 0);
+            SetFeedback(11, 0);
+            SetFeedback(12, 0);
+            return (doBits, aoValues);
+        }
+
+        if (fwd) doBits[0] |= 0x01; // DO0 = vfd_stf
+        if (rev) doBits[0] |= 0x02; // DO1 = vfd_str
+        doBits[0] |= 0x04; // DO2 = lamp_run
+
+        var normalized = targetFreqTenthHz / 500.0;
+        aoValues[0] = (short)Math.Clamp((int)Math.Round(normalized * 27_648.0), 0, 27_648);
+
+        var rpm = (short)Math.Round((targetFreqTenthHz / 10.0) * 29.0);
+        SetFeedback(10, (short)targetFreqTenthHz);
+        SetFeedback(11, rpm);
+        SetFeedback(12, (short)(fwd ? 1 : -1));
+        return (doBits, aoValues);
+    }
+
+    private void SetFeedback(ushort regIndex, short value)
+    {
+        if (_hmiRegisters[regIndex] != value)
+        {
+            _hmiRegisters[regIndex] = value;
+            _dirtyPlcHmiIndices.Add(regIndex);
+        }
     }
 
     public void ConfigureSession(uint sessionEpoch, bool cpuRunning)

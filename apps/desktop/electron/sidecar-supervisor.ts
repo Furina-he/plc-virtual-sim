@@ -1,8 +1,42 @@
 import { randomBytes } from 'node:crypto'
 import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import type { PlcDriverKind } from '@plc-sim/core'
 
 export type SidecarArch = 'x64' | 'mx86'
+
+export function selectSidecarArchForDriver(
+  driver: PlcDriverKind,
+  preferMx86 = false,
+): SidecarArch {
+  if (driver === 'MITSUBISHI_GX_SIM2' && preferMx86) {
+    return 'mx86'
+  }
+  return 'x64'
+}
+
+export function resolveSidecarExecutablePath(
+  arch: SidecarArch,
+  searchRoots: readonly string[] = [],
+): string | null {
+  const exeName = arch === 'mx86' ? 'plc-bridge-mx86.exe' : 'plc-bridge-x64.exe'
+  const projName = arch === 'mx86' ? 'PlcSidecar.Host.Mx86' : 'PlcSidecar.Host.x64'
+  const candidates: string[] = []
+  for (const root of searchRoots) {
+    candidates.push(
+      resolve(root, 'sidecar', exeName),
+      resolve(root, 'resources', 'sidecar', exeName),
+      resolve(root, 'services', 'plc-sidecar-dotnet', projName, 'bin', 'Release', 'net10.0', exeName),
+      resolve(root, 'services', 'plc-sidecar-dotnet', projName, 'bin', 'Debug', 'net10.0', exeName),
+    )
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  return null
+}
 
 export interface SidecarSupervisorOptions {
   testMode?: boolean
@@ -49,7 +83,11 @@ export class SidecarSupervisor {
     }
   }
 
-  async start(executablePath: string, arch: SidecarArch): Promise<SidecarReadyEndpoint> {
+  async start(
+    executablePath: string,
+    arch: SidecarArch,
+    extraArgs: readonly string[] = [],
+  ): Promise<SidecarReadyEndpoint> {
     if (this.testMode) {
       throw new Error('live_sidecar_forbidden_in_test_mode')
     }
@@ -57,7 +95,7 @@ export class SidecarSupervisor {
     await this.stopAll()
 
     const sessionTokenHex = randomBytes(32).toString('hex')
-    const proc = spawn(executablePath, [], {
+    const proc = spawn(executablePath, [...extraArgs], {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })

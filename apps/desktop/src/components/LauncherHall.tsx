@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { UPI_BYTE_LENGTH } from '@plc-sim/core'
+import { isBenchmarkAutomationSceneId } from '@plc-sim/sim-worker'
 import {
   AUTOMATION_SCENES,
   DEVICE_PEDIA_CATALOG,
@@ -545,6 +546,12 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                     <dd>{activeScene.hasAnalog ? '含 AI / AO 连续量' : '纯开关量 DI / DO'}</dd>
                     <dt>支持控制器</dt>
                     <dd>内置软 PLC / 西门子 / 三菱</dd>
+                    <dt>实装状态</dt>
+                    <dd>
+                      {isBenchmarkAutomationSceneId(activeScene.id)
+                        ? '已实装标杆（含内置 ST 示范）'
+                        : '规划中（P4 批次量产）'}
+                    </dd>
                   </dl>
                 </div>
 

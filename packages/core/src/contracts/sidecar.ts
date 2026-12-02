@@ -45,9 +45,27 @@ export type SidecarDiagnosticCode =
   | 'unauthorized_token'
   | 'port_102_occupied'
   | 'mx_component_missing'
+  | 'mx86_sidecar_required'
+  | 'plcsim_adv_missing'
+  | 'nettoplcsim_required'
   | 'plc_cpu_stopped'
+  | 'plc_not_reachable'
+  | 'connection_failed'
+  | 'driver_not_supported_on_arch'
   | 'watchdog_timeout_frozen'
   | 'live_plc_hardware_forbidden_in_test_mode'
+
+export interface SidecarIoMappingRule {
+  readonly portId: string
+  readonly kind: 'DI' | 'DO' | 'AI' | 'AO'
+  readonly upiChannel: number
+  readonly plcAddress: string
+}
+
+export interface SidecarHmiBindingRule {
+  readonly regIndex: number
+  readonly plcAddress: string
+}
 
 export interface SidecarHandshakeConfig {
   readonly driver: PlcDriverKind
@@ -58,6 +76,11 @@ export interface SidecarHandshakeConfig {
   readonly slot?: number
   readonly logicalStationNumber?: number
   readonly cycleIntervalMs: number
+  readonly cpuRunning?: boolean
+  readonly plcsimVariant?: 'S7_1500_ADV' | 'S7_1200_G1_NETTOPLCSIM'
+  readonly mcProtocol?: 'MC_3E' | 'MODBUS_TCP'
+  readonly ioMappings?: readonly SidecarIoMappingRule[]
+  readonly hmiBindings?: readonly SidecarHmiBindingRule[]
 }
 
 export interface SidecarConnectionEvent {
@@ -66,6 +89,43 @@ export interface SidecarConnectionEvent {
   readonly code: SidecarDiagnosticCode
   readonly detail?: string
   readonly requiresAdminForPortRelease?: boolean
+}
+
+export function formatSidecarDiagnostic(event: {
+  readonly code: SidecarDiagnosticCode
+  readonly detail?: string
+  readonly requiresAdminForPortRelease?: boolean
+}): string {
+  switch (event.code) {
+    case 'ok':
+      return 'PLC 桥接同步正常（RUN 态周期交换中）'
+    case 'plc_cpu_stopped':
+      return '桥接已就绪，但外部 PLC CPU 处于 STOP 态——请在博途 / GX Works2 中将 CPU 拨至 RUN。'
+    case 'port_102_occupied':
+      return event.requiresAdminForPortRelease
+        ? 'TCP 102 端口已被西门子 S7DOS 服务占用；当前为普通学生账户无权停服，请联系机房管理员使用预装 NetToPLCSim 桥接服务，或改用内置教学软 PLC。'
+        : 'TCP 102 端口已被占用（常见于 S7DOS 服务），请先以管理员身份在 NetToPLCSim 中释放端口 102 后点击重连。'
+    case 'mx_component_missing':
+      return '未检测到宿主机安装三菱 MX Component（v4 32位 / v5 64位），请先安装官方驱动或切换内置教学软 PLC。'
+    case 'mx86_sidecar_required':
+      return '检测到宿主机仅安装 32 位 MX Component v4，系统将自动切换至独立 x86 STA 桥接进程（plc-bridge-mx86.exe）。'
+    case 'plcsim_adv_missing':
+      return '未检测到 PLCSIM Advanced 运行时 API；经典 S7-1200 (G1) 请切换「标准 S7-PLCSIM + NetToPLCSim」通道。'
+    case 'nettoplcsim_required':
+      return '请先启动本地 NetToPLCSim 并将仿真器映射至 127.0.0.1:102，并确保博途硬件组态中板载 DI 的 Process image 设为 None。'
+    case 'plc_not_reachable':
+      return `无法连接到目标 PLC 地址${event.detail ? `（${event.detail}）` : ''}，请检查网线、子网掩码、PUT/GET 权限与防火墙设置。`
+    case 'watchdog_timeout_frozen':
+      return '外部 PLC 连续 3 周期（60ms）无响应，已自动进入 DisconnectedFrozen 安全急停态并清零全部 DO/AO 输出。'
+    case 'unauthorized_token':
+      return '本地 Sidecar 会话令牌校验失败（HTTP 403），请重启桥接会话。'
+    case 'driver_not_supported_on_arch':
+      return `当前 Sidecar 架构不支持所选驱动${event.detail ? `（${event.detail}）` : ''}。`
+    case 'live_plc_hardware_forbidden_in_test_mode':
+      return '当前处于自动化测试 / Mock 隔离模式，禁止直连局域网实体 PLC 或宿主机 COM 组件。'
+    case 'connection_failed':
+      return `PLC 桥接连接失败${event.detail ? `：${event.detail}` : ''}，请核对通讯参数后重试或切换内置软 PLC。`
+  }
 }
 
 export interface IoCycleFrame {
@@ -347,5 +407,304 @@ export class LoopbackMockPlcAdapter implements IPlcBridgeAdapter {
 
   async disconnect(): Promise<void> {
     this._state = 'DisconnectedFrozen'
+  }
+}
+
+export interface SidecarWebSocketLike {
+  readonly readyState: number
+  binaryType: string
+  onopen: ((ev: unknown) => void) | null
+  onmessage: ((ev: { data: unknown }) => void) | null
+  onerror: ((ev: unknown) => void) | null
+  onclose: ((ev: unknown) => void) | null
+  send(data: string | Uint8Array | ArrayBuffer): void
+  close(code?: number, reason?: string): void
+}
+
+export type SidecarWebSocketFactory = (url: string) => SidecarWebSocketLike
+
+export interface WebSocketPlcBridgeOptions {
+  readonly port: number
+  readonly sessionTokenHex: string
+  readonly host?: string
+  readonly requestTimeoutMs?: number
+  readonly createWebSocket?: SidecarWebSocketFactory
+  readonly onConnectionEvent?: (event: SidecarConnectionEvent) => void
+  readonly onDisconnect?: (reason: string) => void
+}
+
+async function normalizeWsBinaryPayload(data: unknown): Promise<Uint8Array | null> {
+  if (data instanceof Uint8Array) return data
+  if (data instanceof ArrayBuffer) return new Uint8Array(data)
+  if (ArrayBuffer.isView(data)) {
+    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+  }
+  if (typeof Blob !== 'undefined' && data instanceof Blob) {
+    const buf = await data.arrayBuffer()
+    return new Uint8Array(buf)
+  }
+  return null
+}
+
+/**
+ * Real loopback WebSocket adapter (`ws://127.0.0.1:<port>/ws?token=<hex>`) talking to
+ * `.NET 10` `plc-bridge-x64.exe` / `plc-bridge-mx86.exe` (or a loopback mock WebSocket server).
+ * Works in Browser, WebWorker, and Node >=22 without DOM-only imports.
+ */
+export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
+  private readonly url: string
+  private readonly requestTimeoutMs: number
+  private readonly createWebSocket: SidecarWebSocketFactory
+  private readonly onConnectionEvent?: (event: SidecarConnectionEvent) => void
+  private readonly onDisconnect?: (reason: string) => void
+
+  private ws: SidecarWebSocketLike | null = null
+  private _state: PlcConnectionState = 'Configured'
+  private _sessionEpoch = 0
+  private pendingHandshake: {
+    resolve: (evt: SidecarConnectionEvent) => void
+    reject: (err: Error) => void
+    timer: ReturnType<typeof setTimeout>
+  } | null = null
+  private pendingIo: {
+    resolve: (bytes: Uint8Array | null) => void
+    reject: (err: Error) => void
+    timer: ReturnType<typeof setTimeout>
+  } | null = null
+  private pendingHmi: {
+    resolve: (bytes: Uint8Array | null) => void
+    reject: (err: Error) => void
+    timer: ReturnType<typeof setTimeout>
+  } | null = null
+
+  constructor(options: WebSocketPlcBridgeOptions) {
+    if (!isValidSessionTokenHex(options.sessionTokenHex)) {
+      throw new Error('unauthorized_token')
+    }
+    const host = options.host ?? '127.0.0.1'
+    this.url = `ws://${host}:${options.port}/ws?token=${options.sessionTokenHex}`
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 45
+    this.onConnectionEvent = options.onConnectionEvent
+    this.onDisconnect = options.onDisconnect
+    this.createWebSocket =
+      options.createWebSocket ??
+      ((url: string) => {
+        const WsCtor = (globalThis as { WebSocket?: new (u: string) => SidecarWebSocketLike })
+          .WebSocket
+        if (!WsCtor) {
+          throw new Error('websocket_unavailable_in_runtime')
+        }
+        return new WsCtor(url)
+      })
+  }
+
+  get state(): PlcConnectionState {
+    return this._state
+  }
+
+  get sessionEpoch(): number {
+    return this._sessionEpoch
+  }
+
+  private rejectAllPending(reason: string): void {
+    const err = new Error(reason)
+    if (this.pendingHandshake) {
+      clearTimeout(this.pendingHandshake.timer)
+      const p = this.pendingHandshake
+      this.pendingHandshake = null
+      p.reject(err)
+    }
+    if (this.pendingIo) {
+      clearTimeout(this.pendingIo.timer)
+      const p = this.pendingIo
+      this.pendingIo = null
+      p.reject(err)
+    }
+    if (this.pendingHmi) {
+      clearTimeout(this.pendingHmi.timer)
+      const p = this.pendingHmi
+      this.pendingHmi = null
+      p.reject(err)
+    }
+  }
+
+  private openSocket(): Promise<SidecarWebSocketLike> {
+    if (this.ws && this.ws.readyState === 1) {
+      return Promise.resolve(this.ws)
+    }
+    if (this.ws) {
+      try {
+        this.ws.close()
+      } catch {
+        // ignore stale close
+      }
+      this.ws = null
+    }
+
+    return new Promise<SidecarWebSocketLike>((resolve, reject) => {
+      const ws = this.createWebSocket(this.url)
+      ws.binaryType = 'arraybuffer'
+      let opened = false
+
+      const openTimer = setTimeout(() => {
+        if (!opened) {
+          try {
+            ws.close()
+          } catch {
+            // ignore
+          }
+          reject(new Error('sidecar_ws_open_timeout'))
+        }
+      }, Math.max(1500, this.requestTimeoutMs * 20))
+
+      ws.onopen = () => {
+        opened = true
+        clearTimeout(openTimer)
+        this.ws = ws
+        resolve(ws)
+      }
+
+      ws.onerror = () => {
+        if (!opened) {
+          clearTimeout(openTimer)
+          reject(new Error('sidecar_ws_connect_failed'))
+        }
+      }
+
+      ws.onclose = () => {
+        clearTimeout(openTimer)
+        const wasCurrent = this.ws === ws
+        if (wasCurrent) {
+          this.ws = null
+          this._state = 'DisconnectedFrozen'
+          this.rejectAllPending('sidecar_ws_closed')
+          this.onDisconnect?.('sidecar_ws_closed')
+        } else if (!opened) {
+          reject(new Error('sidecar_ws_closed_before_open'))
+        }
+      }
+
+      ws.onmessage = (evt) => {
+        if (typeof evt.data === 'string') {
+          try {
+            const parsed = JSON.parse(evt.data) as SidecarConnectionEvent
+            if (parsed && typeof parsed.state === 'string') {
+              if (parsed.sessionEpoch === this._sessionEpoch || this.pendingHandshake) {
+                this._state = parsed.state
+                this.onConnectionEvent?.(parsed)
+                if (this.pendingHandshake) {
+                  clearTimeout(this.pendingHandshake.timer)
+                  const p = this.pendingHandshake
+                  this.pendingHandshake = null
+                  p.resolve(parsed)
+                }
+              }
+            }
+          } catch {
+            // ignore malformed JSON
+          }
+          return
+        }
+
+        void normalizeWsBinaryPayload(evt.data).then((bytes) => {
+          if (!bytes || bytes.byteLength === 0) return
+          const frameType = bytes[0]
+          if (frameType === SIDECAR_FRAME_IO_CYCLE && this.pendingIo) {
+            clearTimeout(this.pendingIo.timer)
+            const p = this.pendingIo
+            this.pendingIo = null
+            p.resolve(bytes)
+          } else if (frameType === SIDECAR_FRAME_HMI_REG_DELTA && this.pendingHmi) {
+            clearTimeout(this.pendingHmi.timer)
+            const p = this.pendingHmi
+            this.pendingHmi = null
+            p.resolve(bytes)
+          }
+        })
+      }
+    })
+  }
+
+  async connect(config: SidecarHandshakeConfig): Promise<SidecarConnectionEvent> {
+    const ws = await this.openSocket()
+    this._sessionEpoch = config.sessionEpoch
+
+    return new Promise<SidecarConnectionEvent>((resolve, reject) => {
+      if (this.pendingHandshake) {
+        clearTimeout(this.pendingHandshake.timer)
+      }
+      const timer = setTimeout(() => {
+        this.pendingHandshake = null
+        reject(new Error('sidecar_handshake_timeout'))
+      }, Math.max(1500, this.requestTimeoutMs * 20))
+
+      this.pendingHandshake = { resolve, reject, timer }
+      ws.send(JSON.stringify(config))
+    })
+  }
+
+  sendControlMessage(payload: Record<string, unknown>): void {
+    if (this.ws && this.ws.readyState === 1) {
+      this.ws.send(JSON.stringify(payload))
+    }
+  }
+
+  async exchangeIoCycle(frameBytes: Uint8Array): Promise<Uint8Array | null> {
+    const ws = this.ws
+    if (!ws || ws.readyState !== 1) {
+      throw new Error('sidecar_ws_not_open')
+    }
+
+    return new Promise<Uint8Array | null>((resolve, reject) => {
+      if (this.pendingIo) {
+        clearTimeout(this.pendingIo.timer)
+        this.pendingIo.resolve(null)
+      }
+      const timer = setTimeout(() => {
+        this.pendingIo = null
+        reject(new Error('sidecar_io_cycle_timeout'))
+      }, this.requestTimeoutMs)
+
+      this.pendingIo = { resolve, reject, timer }
+      ws.send(frameBytes)
+    })
+  }
+
+  async syncHmiRegisters(frameBytes: Uint8Array): Promise<Uint8Array | null> {
+    const ws = this.ws
+    if (!ws || ws.readyState !== 1) {
+      throw new Error('sidecar_ws_not_open')
+    }
+
+    return new Promise<Uint8Array | null>((resolve, reject) => {
+      if (this.pendingHmi) {
+        clearTimeout(this.pendingHmi.timer)
+        this.pendingHmi.resolve(null)
+      }
+      const timer = setTimeout(() => {
+        this.pendingHmi = null
+        reject(new Error('sidecar_hmi_sync_timeout'))
+      }, this.requestTimeoutMs)
+
+      this.pendingHmi = { resolve, reject, timer }
+      ws.send(frameBytes)
+    })
+  }
+
+  async disconnect(): Promise<void> {
+    this._state = 'DisconnectedFrozen'
+    this.rejectAllPending('sidecar_disconnected_by_client')
+    const ws = this.ws
+    this.ws = null
+    if (ws) {
+      ws.onclose = null
+      ws.onmessage = null
+      ws.onerror = null
+      try {
+        ws.close(1000, 'client_disconnect')
+      } catch {
+        // ignore
+      }
+    }
   }
 }

@@ -1,5 +1,6 @@
 import {
   decryptFaultBundle,
+  resolveDriverIoProfile,
   terminalKey,
   tightenWiresAtTerminal,
   UPI_AI_COUNT,
@@ -16,10 +17,17 @@ import {
   type ElectricalRuleResult,
   type EncryptedFaultBundle,
   type FaultDecorator,
+  type IoMappingEntry,
+  type IPlcBridgeAdapter,
   type MotorBridgeMode,
+  type PlcBrand,
   type PlcConnectionState,
   type PlcDriverKind,
+  type PlcTargetProfile,
+  type SidecarConnectionEvent,
+  type SidecarHandshakeConfig,
   type WireInstance,
+  type WiringMode,
   type WorkbenchElectricalTool,
 } from '@plc-sim/core'
 import {
@@ -35,6 +43,19 @@ import {
   type TroubleshootingDiagnosisItem,
   type TroubleshootingScoreReport,
 } from '@plc-sim/circuit-solver'
+import {
+  AutomationSceneCoordinator,
+  type AutomationRuntimeStatus,
+} from './automation/automation-runner'
+import {
+  type AutomationSceneSnapshot,
+  type BenchmarkAutomationSceneId,
+  type BenchmarkSceneDefinition,
+} from './automation/benchmark-scenes'
+import {
+  PlcBridgeSession,
+  type PlcBridgeSessionSnapshot,
+} from './plc-bridge-session'
 
 export const SIM_FIXED_HZ = 100
 export const SIM_FIXED_DT_MS = 10
@@ -117,8 +138,30 @@ export class SimKernel {
   private removedHealthyComponentIds: string[] = []
   private measuredCircuitRevision: number | null = null
 
+  readonly automation: AutomationSceneCoordinator
+  readonly plcBridge: PlcBridgeSession
+  private lastAutomationSnapshot: AutomationSceneSnapshot | null = null
+
   constructor(buffer?: SharedArrayBuffer) {
     this.upi = new UpiSeqLockBuffer(buffer)
+    this.automation = new AutomationSceneCoordinator(this.upi)
+    this.plcBridge = new PlcBridgeSession({
+      readOutgoingIo: () => {
+        const io = this.automation.readOutgoingPlcInputs()
+        return { diBytes: io.diBytes, aiValues: io.aiValues, tick: this.tick }
+      },
+      applyIncomingIo: (doBytes, aoValues, rttUs, plcRunning) => {
+        this.automation.applyExternalPlcOutputs(doBytes, aoValues)
+        this.recordExternalSyncSuccess(plcRunning, rttUs)
+      },
+      drainOutgoingHmiDeltas: () => this.automation.drainDirtyHmiDeltas(),
+      applyIncomingHmiDeltas: (entries) => this.automation.applyExternalHmiDeltas(entries),
+      onFreezeOutputs: () => {
+        this.connectionState = 'DisconnectedFrozen'
+        this.automation.zeroAllOutputs()
+        this.freezeOutputs()
+      },
+    })
   }
 
   configureDriver(driver: PlcDriverKind, state: PlcConnectionState): void {
@@ -507,6 +550,95 @@ export class SimKernel {
   }
 
   /* ------------------------------------------------------------------------ */
+  /* Automation Scenes, Free I/O, Built-in Soft PLC & External Bridge (P3)    */
+  /* ------------------------------------------------------------------------ */
+
+  loadAutomationScene(
+    sceneId: BenchmarkAutomationSceneId,
+    options: {
+      readonly brand?: PlcBrand
+      readonly targetProfile?: PlcTargetProfile
+      readonly wiringMode?: WiringMode
+      readonly ioMappings?: readonly IoMappingEntry[]
+      readonly autoStartBuiltinDemo?: boolean
+    } = {},
+  ): BenchmarkSceneDefinition {
+    this.plcBridge.bumpEpoch()
+    this.circuitEngine = null
+    this.lastCircuitSnapshot = null
+    const def = this.automation.loadScene(sceneId, options)
+    this.lastAutomationSnapshot = this.automation.getStatus()?.sceneSnapshot ?? null
+    return def
+  }
+
+  unloadAutomationScene(): void {
+    this.automation.unload()
+    this.lastAutomationSnapshot = null
+  }
+
+  getAutomationStatus(): AutomationRuntimeStatus | null {
+    return this.automation.getStatus()
+  }
+
+  getLastAutomationSnapshot(): AutomationSceneSnapshot | null {
+    return this.lastAutomationSnapshot
+  }
+
+  async connectExternalPlc(
+    adapter: IPlcBridgeAdapter,
+    config: Omit<SidecarHandshakeConfig, 'sessionEpoch'>,
+    options?: { readonly autoStartLoop?: boolean; readonly regenerateTemplate?: boolean },
+  ): Promise<SidecarConnectionEvent> {
+    this.driver = config.driver
+    this.missedExternalCycles = 0
+    if (isExternalPlcDriver(config.driver)) {
+      this.automation.setBuiltinPlcRunning(false)
+      const prof = resolveDriverIoProfile(config.driver)
+      this.automation.setBrandAndProfile(
+        prof.brand,
+        prof.targetProfile,
+        Boolean(options?.regenerateTemplate),
+      )
+    }
+    const evt = await this.plcBridge.connect(adapter, config, {
+      autoStartLoop: options?.autoStartLoop,
+    })
+    this.connectionState = evt.state
+    this.upi.writeFrame((w) => {
+      w.setSimSpeedPermille(this.getEffectiveSpeed() * 1000)
+      w.setStatusFlags(this.statusFlags())
+    })
+    return evt
+  }
+
+  async disconnectExternalPlc(switchToBuiltin = false): Promise<void> {
+    await this.plcBridge.disconnect(switchToBuiltin)
+    if (switchToBuiltin) {
+      this.driver = 'BUILTIN_IEC'
+      this.connectionState = 'Configured'
+      this.missedExternalCycles = 0
+    } else {
+      this.connectionState = 'DisconnectedFrozen'
+      this.automation.zeroAllOutputs()
+      this.freezeOutputs()
+    }
+    this.upi.writeFrame((w) => {
+      w.setSimSpeedPermille(this.getEffectiveSpeed() * 1000)
+      w.setStatusFlags(this.statusFlags())
+    })
+  }
+
+  getPlcBridgeSnapshot(): PlcBridgeSessionSnapshot {
+    const bridgeSnap = this.plcBridge.getSnapshot()
+    return {
+      ...bridgeSnap,
+      driver: this.driver,
+      state: this.connectionState,
+      missedCycles: Math.max(bridgeSnap.missedCycles, this.missedExternalCycles),
+    }
+  }
+
+  /* ------------------------------------------------------------------------ */
   /* Watchdog & 100Hz Fixed-Step Advance                                      */
   /* ------------------------------------------------------------------------ */
 
@@ -547,6 +679,15 @@ export class SimKernel {
       }
     }
 
+    if (this.automation.isLoaded) {
+      const t0 = performance.now()
+      const externalActive = isExternalPlcDriver(this.driver)
+      this.lastAutomationSnapshot = this.automation.step(SIM_FIXED_DT_S, this.tick, externalActive)
+      if (solverTimeUs === undefined && !this.circuitEngine) {
+        effectiveSolverUs = Math.round((performance.now() - t0) * 1000)
+      }
+    }
+
     const speedPermille = this.getEffectiveSpeed() * 1000
     const flags = this.statusFlags()
 
@@ -563,7 +704,10 @@ export class SimKernel {
     let flags = 0
     if (isExternalPlcDriver(this.driver)) flags |= UPI_STATUS_EXTERNAL_PLC_LOCKED_1X
     if (this.connectionState === 'DisconnectedFrozen') flags |= UPI_STATUS_DISCONNECTED_FROZEN
-    if (this.lastCircuitSnapshot && hasLiveElectricalAnomaly(this.lastCircuitSnapshot)) {
+    const circuitAnomaly =
+      this.lastCircuitSnapshot !== null && hasLiveElectricalAnomaly(this.lastCircuitSnapshot)
+    const automationAlarm = (this.lastAutomationSnapshot?.safety.activeAlarms.length ?? 0) > 0
+    if (circuitAnomaly || automationAlarm) {
       flags |= UPI_STATUS_LIVE_FAULT_ACTIVE
     }
     return flags
@@ -573,6 +717,7 @@ export class SimKernel {
     const zeroDo = new Uint8Array(UPI_DO_BYTES)
     const zeroAo = new Int16Array(UPI_AO_COUNT)
     const flags = this.statusFlags()
+    this.automation.zeroAllOutputs()
     this.upi.writeFrame((w) => {
       w.writeDoBytes(zeroDo)
       w.writeAoValues(zeroAo)
@@ -583,3 +728,7 @@ export class SimKernel {
 }
 
 export { UPI_AI_COUNT, UPI_AO_COUNT, UPI_DI_BYTES, UPI_DO_BYTES }
+export * from './automation/behavior-traits'
+export * from './automation/benchmark-scenes'
+export * from './automation/automation-runner'
+export * from './plc-bridge-session'

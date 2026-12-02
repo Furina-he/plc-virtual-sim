@@ -1,0 +1,638 @@
+import {
+  applyForceMask,
+  generateDefaultIoTemplate,
+  getBit,
+  parsePlcAddress,
+  resolvePlcAddressAnalogSlot,
+  resolvePlcAddressBitSlot,
+  scaleMitsubishiRawToNormalized,
+  scaleNormalizedToMitsubishiRaw,
+  scaleNormalizedToSiemensRaw,
+  scaleSiemensRawToNormalized,
+  setBit,
+  UPI_AI_COUNT,
+  UPI_AO_COUNT,
+  UPI_DI_BYTES,
+  UPI_DO_BYTES,
+  UPI_HMI_COUNT,
+  type HmiRegisterEntry,
+  type IoMappingEntry,
+  type PlcBrand,
+  type PlcTargetProfile,
+  type SceneSignalPort,
+  type UpiSeqLockBuffer,
+  type WiringMode,
+} from '@plc-sim/core'
+import { SoftPlc, type TagValue } from '@plc-sim/plc-runtime'
+import {
+  getBenchmarkSceneDefinition,
+  type AutomationSceneRuntime,
+  type AutomationSceneSnapshot,
+  type BenchmarkAutomationSceneId,
+  type BenchmarkSceneDefinition,
+} from './benchmark-scenes'
+
+export interface CompiledPortRoute {
+  readonly port: SceneSignalPort
+  readonly plcAddress: string
+  readonly valid: boolean
+  readonly slotIndex: number | null
+}
+
+export interface AnalogForceEntry {
+  readonly enabled: boolean
+  readonly rawValue: number
+}
+
+export interface AutomationRuntimeStatus {
+  readonly sceneId: BenchmarkAutomationSceneId
+  readonly wiringMode: WiringMode
+  readonly brand: PlcBrand
+  readonly targetProfile: PlcTargetProfile
+  readonly builtinPlcRunning: boolean
+  readonly builtinPlcSource: string
+  readonly builtinWatch: Readonly<Record<string, TagValue>>
+  readonly ports: readonly SceneSignalPort[]
+  readonly ioMappings: readonly IoMappingEntry[]
+  readonly sceneSnapshot: AutomationSceneSnapshot
+  readonly diPortValues: Readonly<Record<string, boolean>>
+  readonly doPortValues: Readonly<Record<string, boolean>>
+  readonly aiPortRaw: Readonly<Record<string, number>>
+  readonly aoPortRaw: Readonly<Record<string, number>>
+  readonly forceDiPorts: Readonly<Record<string, { readonly enabled: boolean; readonly value: boolean }>>
+  readonly forceDoPorts: Readonly<Record<string, { readonly enabled: boolean; readonly value: boolean }>>
+  readonly forceAnalogPorts: Readonly<Record<string, AnalogForceEntry>>
+  readonly hmiRegisters: readonly number[]
+}
+
+/**
+ * Coordinates a declarative automation scene (`A-01..A-10`), cross-brand free I/O address
+ * routing (`SOFT_IO_MAPPING` vs read-only `FULL_CABINET_WIRING`), online `Force` overrides
+ * (persisted in `UPI.Force_Masks_Vals`), bidirectional `UPI.HMI_Registers` dirty tracking,
+ * and the built-in IEC 61131-3 ST `SoftPlc` demo runner.
+ */
+export class AutomationSceneCoordinator {
+  readonly upi: UpiSeqLockBuffer
+  private def: BenchmarkSceneDefinition | null = null
+  private runtime: AutomationSceneRuntime | null = null
+  private wiringMode: WiringMode = 'SOFT_IO_MAPPING'
+  private brand: PlcBrand = 'SIEMENS'
+  private targetProfile: PlcTargetProfile = 'SIMULATOR'
+
+  private ioMappings: IoMappingEntry[] = []
+  private routes: CompiledPortRoute[] = []
+  private defaultSlotsByPortId = new Map<string, number>()
+
+  private builtinPlc: SoftPlc | null = null
+  private builtinPlcSource = ''
+  private builtinPlcRunning = false
+  private builtinWatch: Record<string, TagValue> = {}
+
+  private readonly diBytes = new Uint8Array(UPI_DI_BYTES)
+  private readonly doBytes = new Uint8Array(UPI_DO_BYTES)
+  private readonly aiRaw = new Int16Array(UPI_AI_COUNT)
+  private readonly aoRaw = new Int16Array(UPI_AO_COUNT)
+  private readonly hmiRegs = new Int16Array(UPI_HMI_COUNT)
+  private readonly dirtyHmiForExternal = new Set<number>()
+
+  private readonly forceAnalog = new Map<string, AnalogForceEntry>()
+  private lastDiByPort: Record<string, boolean> = {}
+  private lastDoByPort: Record<string, boolean> = {}
+  private lastAiRawByPort: Record<string, number> = {}
+  private lastAoRawByPort: Record<string, number> = {}
+
+  constructor(upi: UpiSeqLockBuffer) {
+    this.upi = upi
+  }
+
+  get isLoaded(): boolean {
+    return this.def !== null && this.runtime !== null
+  }
+
+  get sceneId(): BenchmarkAutomationSceneId | null {
+    return this.def?.id ?? null
+  }
+
+  get definition(): BenchmarkSceneDefinition | null {
+    return this.def
+  }
+
+  loadScene(
+    sceneId: BenchmarkAutomationSceneId,
+    options: {
+      readonly brand?: PlcBrand
+      readonly targetProfile?: PlcTargetProfile
+      readonly wiringMode?: WiringMode
+      readonly ioMappings?: readonly IoMappingEntry[]
+      readonly autoStartBuiltinDemo?: boolean
+    } = {},
+  ): BenchmarkSceneDefinition {
+    const def = getBenchmarkSceneDefinition(sceneId)
+    if (!def) {
+      throw new Error(`unknown_benchmark_scene:${sceneId}`)
+    }
+
+    this.def = def
+    this.runtime = def.createRuntime()
+    this.wiringMode = options.wiringMode ?? 'SOFT_IO_MAPPING'
+    this.brand = options.brand ?? 'SIEMENS'
+    this.targetProfile = options.targetProfile ?? 'SIMULATOR'
+
+    this.diBytes.fill(0)
+    this.doBytes.fill(0)
+    this.aiRaw.fill(0)
+    this.aoRaw.fill(0)
+    this.hmiRegs.fill(0)
+    this.dirtyHmiForExternal.clear()
+    this.forceAnalog.clear()
+    this.lastDiByPort = {}
+    this.lastDoByPort = {}
+    this.lastAiRawByPort = {}
+    this.lastAoRawByPort = {}
+
+    // Reset Force masks in UPI
+    this.upi.writeFrame((w) => {
+      w.writeDiBytes(this.diBytes)
+      w.writeDoBytes(this.doBytes)
+      w.writeAiValues(this.aiRaw)
+      w.writeAoValues(this.aoRaw)
+      for (let i = 0; i < 128; i++) {
+        w.setForceDi(i, false, false)
+        w.setForceDo(i, false, false)
+      }
+      for (let r = 0; r < UPI_HMI_COUNT; r++) {
+        w.setHmiRegister(r, 0)
+      }
+    })
+
+    // Initialize default HMI demo registers for HMI-enabled scenes
+    if (sceneId === 'A-09') {
+      this.setHmiRegister(3, 350, false) // 35.0 Hz default target
+    } else if (sceneId === 'A-10') {
+      this.setHmiRegister(1, 1, false) // Auto multi-speed ladder cycle enabled by default for demo
+    }
+
+    const defaultTemplate = generateDefaultIoTemplate(
+      this.brand,
+      this.targetProfile,
+      def.ports.map((p) => ({ portId: p.portId, kind: p.direction, upiChannel: p.upiChannel })),
+    )
+
+    // Precompute the baseline PLC address slot for each port (used by built-in ST program I/O)
+    this.defaultSlotsByPortId.clear()
+    for (const row of defaultTemplate) {
+      const parsed = parsePlcAddress(this.brand, row.plcAddress)
+      if (parsed.ok) {
+        const slot =
+          row.kind === 'DI' || row.kind === 'DO'
+            ? resolvePlcAddressBitSlot(parsed.address)
+            : resolvePlcAddressAnalogSlot(parsed.address, row.kind)
+        if (slot !== null) {
+          this.defaultSlotsByPortId.set(row.portId, slot)
+        }
+      }
+    }
+
+    const initialMappings: IoMappingEntry[] =
+      options.ioMappings && options.ioMappings.length > 0
+        ? options.ioMappings.map((m) => ({ portId: m.portId, plcAddress: m.plcAddress }))
+        : defaultTemplate.map((t) => ({ portId: t.portId, plcAddress: t.plcAddress }))
+
+    this.setIoMappings(initialMappings, true)
+
+    this.builtinPlcSource = def.demoStSource
+    this.builtinPlc = new SoftPlc(def.demoStSource)
+    this.builtinPlcRunning = Boolean(options.autoStartBuiltinDemo)
+    this.builtinWatch = this.builtinPlc.watch()
+
+    return def
+  }
+
+  unload(): void {
+    this.def = null
+    this.runtime = null
+    this.builtinPlc = null
+    this.builtinPlcRunning = false
+    this.routes = []
+    this.ioMappings = []
+  }
+
+  setWiringMode(mode: WiringMode): void {
+    this.wiringMode = mode
+  }
+
+  setBrandAndProfile(
+    brand: PlcBrand,
+    targetProfile: PlcTargetProfile,
+    regenerateTemplate = false,
+    mitsubishiPhysicalInputArea?: 'M' | 'X_EXT',
+  ): IoMappingEntry[] {
+    this.brand = brand
+    this.targetProfile = targetProfile
+    if (!this.def) return []
+
+    const template = generateDefaultIoTemplate(
+      brand,
+      targetProfile,
+      this.def.ports.map((p) => ({ portId: p.portId, kind: p.direction, upiChannel: p.upiChannel })),
+      { mitsubishiPhysicalInputArea },
+    )
+    this.defaultSlotsByPortId.clear()
+    for (const row of template) {
+      const parsed = parsePlcAddress(brand, row.plcAddress)
+      if (parsed.ok) {
+        const slot =
+          row.kind === 'DI' || row.kind === 'DO'
+            ? resolvePlcAddressBitSlot(parsed.address)
+            : resolvePlcAddressAnalogSlot(parsed.address, row.kind)
+        if (slot !== null) {
+          this.defaultSlotsByPortId.set(row.portId, slot)
+        }
+      }
+    }
+
+    if (regenerateTemplate) {
+      const next = template.map((t) => ({ portId: t.portId, plcAddress: t.plcAddress }))
+      this.setIoMappings(next, true)
+    } else {
+      this.recompileRoutes()
+    }
+    return [...this.ioMappings]
+  }
+
+  /**
+   * Updates the free I/O mapping table. Enforces the single-source-of-truth invariant:
+   * in `FULL_CABINET_WIRING` mode, manual table writes are rejected unless `forceSystemDerived`
+   * is true (derived directly from 3D cabinet wires).
+   */
+  setIoMappings(
+    entries: readonly IoMappingEntry[],
+    forceSystemDerived = false,
+  ): { readonly ok: boolean; readonly error?: string } {
+    if (this.wiringMode === 'FULL_CABINET_WIRING' && !forceSystemDerived) {
+      return {
+        ok: false,
+        error: 'FULL_CABINET_WIRING 模式下 2D I/O 映射表为只读派生视图，请通过三维控制柜接线更改。',
+      }
+    }
+    this.ioMappings = entries.map((e) => ({ portId: e.portId, plcAddress: e.plcAddress.trim() }))
+    this.recompileRoutes()
+    return { ok: true }
+  }
+
+  getIoMappings(): readonly IoMappingEntry[] {
+    return this.ioMappings
+  }
+
+  private recompileRoutes(): void {
+    if (!this.def) {
+      this.routes = []
+      return
+    }
+    const byPort = new Map(this.ioMappings.map((m) => [m.portId, m.plcAddress]))
+    this.routes = this.def.ports.map((port) => {
+      const addr = byPort.get(port.portId) ?? ''
+      const parsed = parsePlcAddress(this.brand, addr, { targetProfile: this.targetProfile })
+      if (!parsed.ok) {
+        return { port, plcAddress: addr, valid: false, slotIndex: null }
+      }
+      const slotIndex =
+        port.direction === 'DI' || port.direction === 'DO'
+          ? resolvePlcAddressBitSlot(parsed.address)
+          : resolvePlcAddressAnalogSlot(parsed.address, port.direction)
+      return {
+        port,
+        plcAddress: parsed.address.canonical,
+        valid: slotIndex !== null,
+        slotIndex,
+      }
+    })
+  }
+
+  setBuiltinPlcRunning(running: boolean): void {
+    this.builtinPlcRunning = running
+    if (!running) {
+      this.doBytes.fill(0)
+      this.aoRaw.fill(0)
+      this.upi.writeFrame((w) => {
+        w.writeDoBytes(this.doBytes)
+        w.writeAoValues(this.aoRaw)
+      })
+    }
+  }
+
+  resetSceneAndBuiltinPlc(): void {
+    if (!this.def || !this.runtime) return
+    this.runtime.reset()
+    this.builtinPlc = new SoftPlc(this.builtinPlcSource || this.def.demoStSource)
+    this.builtinWatch = this.builtinPlc.watch()
+    this.doBytes.fill(0)
+    this.aoRaw.fill(0)
+    if (this.def.id === 'A-09') {
+      this.setHmiRegister(0, 0, false)
+      this.setHmiRegister(1, 0, false)
+      this.setHmiRegister(2, 0, false)
+      this.setHmiRegister(3, 350, false)
+    } else if (this.def.id === 'A-10') {
+      this.setHmiRegister(0, 0, false)
+      this.setHmiRegister(1, 1, false)
+    }
+  }
+
+  loadCustomStSource(source: string): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+    try {
+      const compiled = new SoftPlc(source)
+      this.builtinPlc = compiled
+      this.builtinPlcSource = source
+      this.builtinWatch = compiled.watch()
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  setOperatorControl(controlId: string, value: number | boolean): void {
+    this.runtime?.setOperatorControl(controlId, value)
+  }
+
+  setPortForceDigital(portId: string, enabled: boolean, value: boolean): boolean {
+    const route = this.routes.find((r) => r.port.portId === portId)
+    if (!route || route.slotIndex === null || route.slotIndex >= 128) return false
+    const slot = route.slotIndex
+    this.upi.writeFrame((w) => {
+      if (route.port.direction === 'DI') {
+        w.setForceDi(slot, enabled, value)
+      } else if (route.port.direction === 'DO') {
+        w.setForceDo(slot, enabled, value)
+      }
+    })
+    return true
+  }
+
+  setPortForceAnalog(portId: string, enabled: boolean, rawValue: number): void {
+    if (!enabled) {
+      this.forceAnalog.delete(portId)
+    } else {
+      this.forceAnalog.set(portId, { enabled: true, rawValue: Math.round(rawValue) })
+    }
+  }
+
+  setHmiRegister(regIndex: number, value: number, markDirtyForExternal = true): void {
+    if (regIndex < 0 || regIndex >= UPI_HMI_COUNT) return
+    const int16Val = Math.max(-32768, Math.min(32767, Math.round(value)))
+    this.hmiRegs[regIndex] = int16Val
+    if (markDirtyForExternal) {
+      this.dirtyHmiForExternal.add(regIndex)
+    }
+    this.upi.writeFrame((w) => {
+      w.setHmiRegister(regIndex, int16Val)
+    })
+  }
+
+  drainDirtyHmiDeltas(): HmiRegisterEntry[] {
+    if (this.dirtyHmiForExternal.size === 0) return []
+    const entries: HmiRegisterEntry[] = Array.from(this.dirtyHmiForExternal)
+      .sort((a, b) => a - b)
+      .map((regIndex) => ({ regIndex, value: this.hmiRegs[regIndex] ?? 0 }))
+    this.dirtyHmiForExternal.clear()
+    return entries
+  }
+
+  applyExternalHmiDeltas(entries: readonly HmiRegisterEntry[]): void {
+    if (entries.length === 0) return
+    this.upi.writeFrame((w) => {
+      for (const e of entries) {
+        if (e.regIndex >= 0 && e.regIndex < UPI_HMI_COUNT) {
+          this.hmiRegs[e.regIndex] = e.value
+          w.setHmiRegister(e.regIndex, e.value)
+        }
+      }
+    })
+  }
+
+  /**
+   * Direct PLC address-space write (for external Sidecar replies or headless AC-2 verification).
+   */
+  applyExternalPlcOutputs(doBytes: Uint8Array, aoValues: Int16Array): void {
+    this.doBytes.set(doBytes.subarray(0, UPI_DO_BYTES))
+    this.aoRaw.set(aoValues.subarray(0, UPI_AO_COUNT))
+    this.upi.writeFrame((w) => {
+      w.writeDoBytes(this.doBytes)
+      w.writeAoValues(this.aoRaw)
+    })
+  }
+
+  zeroAllOutputs(): void {
+    this.doBytes.fill(0)
+    this.aoRaw.fill(0)
+    this.upi.writeFrame((w) => {
+      w.writeDoBytes(this.doBytes)
+      w.writeAoValues(this.aoRaw)
+    })
+  }
+
+  readOutgoingPlcInputs(): { readonly diBytes: Uint8Array; readonly aiValues: Int16Array } {
+    const upiSnap = this.upi.readSnapshot()
+    const effectiveDi = applyForceMask(this.diBytes, upiSnap.forceDiMask, upiSnap.forceDiVal)
+    return {
+      diBytes: effectiveDi,
+      aiValues: new Int16Array(this.aiRaw),
+    }
+  }
+
+  private scaleNormToRaw(norm: number): number {
+    return this.brand === 'MITSUBISHI'
+      ? scaleNormalizedToMitsubishiRaw(norm)
+      : scaleNormalizedToSiemensRaw(norm)
+  }
+
+  private scaleRawToNorm(raw: number): number {
+    return this.brand === 'MITSUBISHI'
+      ? scaleMitsubishiRawToNormalized(raw)
+      : scaleSiemensRawToNormalized(raw)
+  }
+
+  /**
+   * Runs one fixed-step 100Hz simulation cycle:
+   *  1. Apply Force masks on DO/AO and dispatch bound PLC outputs into scene traits
+   *  2. Advance physical scene traits (ConveyorBelt, FluidThermalTank, VisualEmitter, SafetyRuleMonitor...)
+   *  3. Encode sensor DI/AI back into PLC address slots (with Force masks) and update UPI
+   *  4. If in BUILTIN_IEC mode and demo running, execute one IEC 61131-3 ST scan on the PLC address space
+   */
+  step(dt: number, tick: number, externalDriverActive: boolean): AutomationSceneSnapshot | null {
+    if (!this.def || !this.runtime) return null
+
+    const upiSnap = this.upi.readSnapshot()
+    const effectiveDoBytes = applyForceMask(this.doBytes, upiSnap.forceDoMask, upiSnap.forceDoVal)
+
+    // 1. Read bound PLC outputs for each scene DO/AO port
+    const doValues: Record<string, boolean> = {}
+    const aoNormalized: Record<string, number> = {}
+
+    for (const route of this.routes) {
+      if (route.port.direction === 'DO') {
+        const bit = route.valid && route.slotIndex !== null ? getBit(effectiveDoBytes, route.slotIndex) : false
+        doValues[route.port.portId] = bit
+        this.lastDoByPort[route.port.portId] = bit
+      } else if (route.port.direction === 'AO') {
+        const forced = this.forceAnalog.get(route.port.portId)
+        const raw = forced?.enabled
+          ? forced.rawValue
+          : route.valid && route.slotIndex !== null
+            ? (this.aoRaw[route.slotIndex] ?? 0)
+            : 0
+        this.lastAoRawByPort[route.port.portId] = raw
+        aoNormalized[route.port.portId] = this.scaleRawToNorm(raw)
+      }
+    }
+
+    // 2. Step physical scene traits
+    const sceneOut = this.runtime.step(dt, tick, {
+      doValues,
+      aoNormalized,
+      hmiRegisters: this.hmiRegs,
+    })
+
+    // 3. Encode scene sensor DI/AI into bound PLC address slots
+    this.diBytes.fill(0)
+    this.aiRaw.fill(0)
+    for (const route of this.routes) {
+      if (route.port.direction === 'DI') {
+        const rawVal = Boolean(sceneOut.diValues[route.port.portId])
+        if (route.valid && route.slotIndex !== null) {
+          setBit(this.diBytes, route.slotIndex, rawVal)
+        }
+        this.lastDiByPort[route.port.portId] = rawVal
+      } else if (route.port.direction === 'AI') {
+        const forced = this.forceAnalog.get(route.port.portId)
+        const norm = sceneOut.aiNormalized[route.port.portId] ?? 0
+        const raw = forced?.enabled ? forced.rawValue : this.scaleNormToRaw(norm)
+        if (route.valid && route.slotIndex !== null) {
+          this.aiRaw[route.slotIndex] = raw
+        }
+        this.lastAiRawByPort[route.port.portId] = raw
+      }
+    }
+
+    // Apply DI Force masks for effective sensor observation
+    const effectiveDiBytes = applyForceMask(this.diBytes, upiSnap.forceDiMask, upiSnap.forceDiVal)
+    for (const route of this.routes) {
+      if (route.port.direction === 'DI' && route.valid && route.slotIndex !== null) {
+        this.lastDiByPort[route.port.portId] = getBit(effectiveDiBytes, route.slotIndex)
+      }
+    }
+
+    // Apply physical feedback registers to HMI (in external mode, only write if external PLC hasn't owned feedback or keep in sync)
+    if (sceneOut.hmiFeedbackWrites && !externalDriverActive) {
+      for (const fb of sceneOut.hmiFeedbackWrites) {
+        if (fb.regIndex >= 0 && fb.regIndex < UPI_HMI_COUNT) {
+          this.hmiRegs[fb.regIndex] = Math.max(-32768, Math.min(32767, Math.round(fb.value)))
+        }
+      }
+    }
+
+    // 4. Built-in IEC 61131-3 ST scan (operates strictly on baseline PLC address slots, so rebinding is honored!)
+    if (!externalDriverActive && this.builtinPlcRunning && this.builtinPlc) {
+      const stInputs: Record<string, TagValue> = {}
+      for (const [varName, src] of Object.entries(this.def.demoStInputMap)) {
+        if (src.kind === 'HMI') {
+          stInputs[varName] = this.hmiRegs[src.regIndex] ?? 0
+        } else {
+          const port = this.def.ports.find((p) => p.portId === src.portId)
+          const baselineSlot = this.defaultSlotsByPortId.get(src.portId)
+          if (port?.direction === 'DI') {
+            stInputs[varName] =
+              baselineSlot !== undefined ? getBit(effectiveDiBytes, baselineSlot) : false
+          } else if (port?.direction === 'AI') {
+            stInputs[varName] = baselineSlot !== undefined ? (this.aiRaw[baselineSlot] ?? 0) : 0
+          }
+        }
+      }
+
+      const scanOut = this.builtinPlc.step(stInputs, dt)
+      this.builtinWatch = scanOut.watch
+
+      this.doBytes.fill(0)
+      this.aoRaw.fill(0)
+      for (const [varName, dst] of Object.entries(this.def.demoStOutputMap)) {
+        const val = scanOut.v[varName]
+        if (val === undefined) continue
+        if (dst.kind === 'HMI') {
+          if (dst.regIndex >= 0 && dst.regIndex < UPI_HMI_COUNT) {
+            this.hmiRegs[dst.regIndex] = Number(val) | 0
+          }
+        } else {
+          const port = this.def.ports.find((p) => p.portId === dst.portId)
+          const baselineSlot = this.defaultSlotsByPortId.get(dst.portId)
+          if (port?.direction === 'DO' && baselineSlot !== undefined) {
+            setBit(this.doBytes, baselineSlot, Boolean(val))
+          } else if (port?.direction === 'AO' && baselineSlot !== undefined) {
+            this.aoRaw[baselineSlot] = Math.max(-32768, Math.min(32767, Math.round(Number(val) || 0)))
+          }
+        }
+      }
+    }
+
+    // Publish full UPI frame atomically
+    this.upi.writeFrame((w) => {
+      w.writeDiBytes(effectiveDiBytes)
+      w.writeDoBytes(this.doBytes)
+      w.writeAiValues(this.aiRaw)
+      w.writeAoValues(this.aoRaw)
+      for (let i = 0; i < UPI_HMI_COUNT; i++) {
+        w.setHmiRegister(i, this.hmiRegs[i] ?? 0)
+      }
+    })
+
+    return this.runtime.snapshot()
+  }
+
+  getStatus(): AutomationRuntimeStatus | null {
+    if (!this.def || !this.runtime) return null
+    const upiSnap = this.upi.readSnapshot()
+    const forceDiPorts: Record<string, { readonly enabled: boolean; readonly value: boolean }> = {}
+    const forceDoPorts: Record<string, { readonly enabled: boolean; readonly value: boolean }> = {}
+
+    for (const route of this.routes) {
+      if (route.slotIndex !== null && route.slotIndex < 128) {
+        if (route.port.direction === 'DI') {
+          forceDiPorts[route.port.portId] = {
+            enabled: getBit(upiSnap.forceDiMask, route.slotIndex),
+            value: getBit(upiSnap.forceDiVal, route.slotIndex),
+          }
+        } else if (route.port.direction === 'DO') {
+          forceDoPorts[route.port.portId] = {
+            enabled: getBit(upiSnap.forceDoMask, route.slotIndex),
+            value: getBit(upiSnap.forceDoVal, route.slotIndex),
+          }
+        }
+      }
+    }
+
+    const forceAnalogPorts: Record<string, AnalogForceEntry> = {}
+    for (const [k, v] of this.forceAnalog.entries()) {
+      forceAnalogPorts[k] = { ...v }
+    }
+
+    return {
+      sceneId: this.def.id,
+      wiringMode: this.wiringMode,
+      brand: this.brand,
+      targetProfile: this.targetProfile,
+      builtinPlcRunning: this.builtinPlcRunning,
+      builtinPlcSource: this.builtinPlcSource,
+      builtinWatch: { ...this.builtinWatch },
+      ports: this.def.ports,
+      ioMappings: [...this.ioMappings],
+      sceneSnapshot: this.runtime.snapshot(),
+      diPortValues: { ...this.lastDiByPort },
+      doPortValues: { ...this.lastDoByPort },
+      aiPortRaw: { ...this.lastAiRawByPort },
+      aoPortRaw: { ...this.lastAoRawByPort },
+      forceDiPorts,
+      forceDoPorts,
+      forceAnalogPorts,
+      hmiRegisters: Array.from(this.hmiRegs),
+    }
+  }
+}

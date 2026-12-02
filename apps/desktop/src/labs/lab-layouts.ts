@@ -1,6 +1,7 @@
 import {
   CURRENT_PLCPROJ_SCHEMA_VERSION,
   DEFAULT_CABINET_DIN35_RAILS,
+  generateDefaultIoTemplate,
   snapXToDin35Grid,
   type MountedComponent,
   type MotorBridgeMode,
@@ -17,7 +18,13 @@ import {
   type StandardElectricalLabId,
   type VfdParameters,
 } from '@plc-sim/circuit-solver'
+import { createDefaultHmiProjectForScene } from '@plc-sim/hmi-studio'
 import type { WorkbenchMountedVisual } from '@plc-sim/scene-3d'
+import {
+  getBenchmarkSceneDefinition,
+  isBenchmarkAutomationSceneId,
+  type BenchmarkAutomationSceneId,
+} from '@plc-sim/sim-worker'
 import {
   ELECTRICAL_LABS,
   resolveCabinetGlbPathForEngineKind,
@@ -451,6 +458,115 @@ export function buildProjectFromStandardLab(
     },
   }
 }
+
+export function buildProjectFromAutomationScene(sceneId: BenchmarkAutomationSceneId): PlcProject {
+  const def = getBenchmarkSceneDefinition(sceneId)!
+  const defaultMappings = generateDefaultIoTemplate(
+    'SIEMENS',
+    'SIMULATOR',
+    def.ports.map((p) => ({ portId: p.portId, kind: p.direction, upiChannel: p.upiChannel })),
+  ).map((m) => ({ portId: m.portId, plcAddress: m.plcAddress }))
+
+  // Mount real ready-made CAD `.glb` cabinet hardware appropriate for each automation scene
+  const upperRail = DEFAULT_CABINET_DIN35_RAILS[0]!
+  const components: MountedComponent[] =
+    sceneId === 'A-09' || sceneId === 'A-10'
+      ? [
+          {
+            id: 'qf1',
+            catalogId: 'mcb-3p',
+            designator: 'QF1',
+            position: [-0.28, upperRail.y, upperRail.z],
+            rotationY: 0,
+            parameters: { engineKind: 'MCB_3P' },
+          },
+          {
+            id: 'vfd1',
+            catalogId: 'vfd-general',
+            designator: 'VFD1',
+            position: [-0.08, upperRail.y, upperRail.z],
+            rotationY: 0,
+            parameters: { engineKind: 'VFD' },
+          },
+          {
+            id: 'hl1',
+            catalogId: 'indicator-lamp',
+            designator: 'HL1',
+            position: [0.14, upperRail.y, upperRail.z],
+            rotationY: 0,
+            parameters: { engineKind: 'INDICATOR_LAMP' },
+          },
+          {
+            id: 'sb0',
+            catalogId: 'push-button-sb',
+            designator: 'SB0',
+            position: [0.24, upperRail.y, upperRail.z],
+            rotationY: 0,
+            parameters: { engineKind: 'PUSH_BUTTON' },
+          },
+          {
+            id: 'm1',
+            catalogId: 'motor-3ph',
+            designator: 'M1',
+            position: [0, 0.85, -1.78],
+            rotationY: Math.PI / 2,
+            motorBridge: 'Y',
+            parameters: { engineKind: 'MOTOR_3P' },
+          },
+        ]
+      : [
+          {
+            id: 'qf1',
+            catalogId: 'mcb-3p',
+            designator: 'QF1',
+            position: [-0.46, upperRail.y, upperRail.z],
+            rotationY: 0,
+            parameters: { engineKind: 'MCB_3P' },
+          },
+          {
+            id: 'sb1',
+            catalogId: 'push-button-sb',
+            designator: 'SB1',
+            position: [-0.36, upperRail.y, upperRail.z],
+            rotationY: 0,
+            parameters: { engineKind: 'PUSH_BUTTON' },
+          },
+          {
+            id: 'hl1',
+            catalogId: 'indicator-lamp',
+            designator: 'HL1',
+            position: [0.46, upperRail.y, upperRail.z],
+            rotationY: 0,
+            parameters: { engineKind: 'INDICATOR_LAMP' },
+          },
+        ]
+
+  return {
+    schemaVersion: CURRENT_PLCPROJ_SCHEMA_VERSION,
+    projectId: `proj-${sceneId.toLowerCase()}`,
+    name: def.title,
+    sceneId,
+    wiringMode: 'SOFT_IO_MAPPING',
+    driver: 'BUILTIN_IEC',
+    components,
+    wires: [],
+    ioMappings: defaultMappings,
+    faults: [],
+    hmiProject: createDefaultHmiProjectForScene(sceneId),
+    plcConfig: {
+      host: '127.0.0.1',
+      port: 102,
+      rack: 0,
+      slot: 1,
+      logicalStationNumber: 1,
+      plcsimVariant: 'S7_1200_G1_NETTOPLCSIM',
+      mcProtocol: 'MC_3E',
+      cycleIntervalMs: 20,
+    },
+  }
+}
+
+export { isBenchmarkAutomationSceneId }
 
 export function buildMountedComponentForCatalogPlacement(params: {
   readonly item: MountableCatalogDevice

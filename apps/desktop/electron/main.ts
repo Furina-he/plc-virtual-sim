@@ -9,7 +9,12 @@ import {
   type RecorderChunkHeader,
   type RecorderSessionHandle,
 } from './recorder-writer'
-import { SidecarSupervisor } from './sidecar-supervisor'
+import {
+  resolveSidecarExecutablePath,
+  selectSidecarArchForDriver,
+  SidecarSupervisor,
+  type SidecarArch,
+} from './sidecar-supervisor'
 
 export const APP_SCHEME = 'app'
 export const APP_HOST = 'plc-sim'
@@ -171,6 +176,55 @@ function registerIpcHandlers(): void {
     origin: APP_ORIGIN,
     sidecarState: sidecarSupervisor.getStatus(),
   }))
+
+  ipcMain.handle(
+    'sidecar:start',
+    async (
+      _evt,
+      payload: {
+        driver: 'SIEMENS_PLCSIM' | 'SIEMENS_S7_TCP' | 'MITSUBISHI_GX_SIM2' | 'MITSUBISHI_MC_TCP' | 'BUILTIN_IEC'
+        preferMx86?: boolean
+      },
+    ) => {
+      if (process.env.PLC_SIM_MODE === 'mock' || process.env.NODE_ENV === 'test') {
+        return {
+          ok: false as const,
+          code: 'live_plc_hardware_forbidden_in_test_mode' as const,
+          message: '当前为 Mock 隔离模式，请使用内置 Loopback Mock 适配器进行闭环联调。',
+        }
+      }
+      const arch: SidecarArch = selectSidecarArchForDriver(payload.driver, payload.preferMx86)
+      const exePath = resolveSidecarExecutablePath(arch, [
+        process.resourcesPath,
+        resolve(__dirname, '../../../..'),
+        process.cwd(),
+      ])
+      if (!exePath) {
+        return {
+          ok: false as const,
+          code: 'sidecar_binary_missing' as const,
+          message: `未找到本地 Sidecar 可执行文件（${arch}），可先构建 .NET 10 Sidecar 或使用内置软 PLC / Mock 环回联调。`,
+        }
+      }
+      try {
+        const endpoint = await sidecarSupervisor.start(exePath, arch)
+        return { ok: true as const, endpoint }
+      } catch (err) {
+        return {
+          ok: false as const,
+          code: 'sidecar_start_failed' as const,
+          message: err instanceof Error ? err.message : String(err),
+        }
+      }
+    },
+  )
+
+  ipcMain.handle('sidecar:stop', async () => {
+    await sidecarSupervisor.stopAll()
+    return { ok: true as const, status: sidecarSupervisor.getStatus() }
+  })
+
+  ipcMain.handle('sidecar:status', () => sidecarSupervisor.getStatus())
 
   ipcMain.handle('window:setTitleBarTheme', (_evt, theme: 'light' | 'dark') => {
     if (!mainWindow || mainWindow.isDestroyed()) return { ok: false }
