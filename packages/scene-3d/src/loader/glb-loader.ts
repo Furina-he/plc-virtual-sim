@@ -344,13 +344,24 @@ export async function loadGlbAssetWithAnchors(
 }
 
 /**
- * Pre-warms a list of local `.glb` URLs in background idle time for instant offline switching.
+ * Pre-warms a list of local `.glb` URLs sequentially in background idle time so
+ * Meshopt decoding never bursts the main thread while ensuring instant offline switching.
  */
 export async function preloadGlbAssets(urls: readonly string[]): Promise<void> {
-  await Promise.allSettled(
-    urls.map(async (url) => {
-      const loaded = await loadGlbAssetWithAnchors(url)
-      loaded.dispose()
-    }),
-  )
+  for (const url of urls) {
+    if (templateCache.has(url) || inflightLoads.has(url)) continue
+    try {
+      const buffer = await fetchGlbBytes(url, {})
+      const gltf = await parseGlbBuffer(url, buffer)
+      const triangleCount = countObjectTriangles(gltf.scene)
+      touchCacheEntry(url, {
+        scene: gltf.scene,
+        triangleCount,
+        byteLength: buffer.byteLength,
+      })
+    } catch {
+      // Non-fatal warmup failure; interactive load will report asset_corrupted cleanly
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  }
 }

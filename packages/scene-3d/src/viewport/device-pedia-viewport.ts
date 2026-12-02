@@ -96,6 +96,20 @@ interface PivotRuntimeEntry {
   readonly restRotation: THREE.Euler
 }
 
+interface PreparedPediaStageEntry {
+  readonly cacheKey: string
+  readonly asset: LoadedGlbAsset
+  readonly wrapper: THREE.Group
+  readonly halfH: number
+  readonly partEntries: PartRuntimeEntry[]
+  readonly pivotEntries: PivotRuntimeEntry[]
+  readonly emitterOrbs: THREE.Mesh[]
+  readonly materialOriginals: Map<THREE.Material, OriginalMaterialState>
+  readonly outerLayerMaterials: Set<THREE.Material>
+}
+
+const MAX_PREPARED_STAGES = 14
+
 const DEFAULT_AZIMUTH = 0.58
 const DEFAULT_ELEVATION = 0.34
 const DEFAULT_DISTANCE = 0.62
@@ -298,6 +312,10 @@ export function mountDevicePediaViewport(
   modelStageGroup.name = 'PediaModelStage'
   scene.add(modelStageGroup)
 
+  const preparedCache = new Map<string, PreparedPediaStageEntry>()
+  let activeStageEntry: PreparedPediaStageEntry | null = null
+  let needsRender = true
+
   const envAbort = new AbortController()
   void createOfflinePmremEnvironment(renderer, {
     hdrUrl: options.envHdrUrl,
@@ -310,6 +328,7 @@ export function mountDevicePediaViewport(
       }
       pmremHandle = env
       scene.environment = env.texture
+      needsRender = true
     })
     .catch(() => {})
 
@@ -340,30 +359,45 @@ export function mountDevicePediaViewport(
       gridLight.visible = true
       gridDark.visible = false
     }
+    needsRender = true
   }
   applyTheme(currentTheme)
 
-  const clearCurrentModelFromScene = (): void => {
-    for (const orb of emitterOrbs) {
+  const disposePreparedEntry = (entry: PreparedPediaStageEntry): void => {
+    for (const orb of entry.emitterOrbs) {
       orb.parent?.remove(orb)
       orb.geometry.dispose()
       if (orb.material instanceof THREE.Material) orb.material.dispose()
     }
+    entry.wrapper.parent?.remove(entry.wrapper)
+    entry.asset.dispose()
+  }
+
+  const clearCurrentModelFromScene = (): void => {
+    if (activeStageEntry) {
+      activeStageEntry.wrapper.visible = false
+      if (!preparedCache.has(activeStageEntry.cacheKey)) {
+        disposePreparedEntry(activeStageEntry)
+      }
+      activeStageEntry = null
+    }
     emitterOrbs = []
     partEntries = []
     pivotEntries = []
-    materialOriginals.clear()
-    outerLayerMaterials.clear()
-
-    while (modelStageGroup.children.length > 0) {
-      modelStageGroup.remove(modelStageGroup.children[0]!)
-    }
-    if (currentAsset) {
-      currentAsset.dispose()
-      currentAsset = null
-    }
+    materialOriginals = new Map()
+    outerLayerMaterials = new Set()
+    currentAsset = null
     currentReq = null
     options.onOverlayUpdate?.([])
+    needsRender = true
+  }
+
+  const disposeAllPreparedStages = (): void => {
+    clearCurrentModelFromScene()
+    for (const entry of preparedCache.values()) {
+      disposePreparedEntry(entry)
+    }
+    preparedCache.clear()
   }
 
   const applyXrayMaterials = (): void => {
@@ -517,12 +551,79 @@ export function mountDevicePediaViewport(
     options.onOverlayUpdate(labels)
   }
 
+  const updateCameraPose = (): void => {
+    const cosE = Math.cos(elevation)
+    camera.position.set(
+      panOffset.x + Math.sin(azimuth) * cosE * distance,
+      panOffset.y + Math.sin(elevation) * distance,
+      panOffset.z + Math.cos(azimuth) * cosE * distance,
+    )
+    camera.lookAt(panOffset)
+  }
+
+  const renderImmediateFrame = (): void => {
+    updateCameraPose()
+    renderer.render(scene, camera)
+    needsRender = false
+    emitProjectedOverlays(performance.now())
+  }
+
+  const activatePreparedStage = (
+    entry: PreparedPediaStageEntry,
+    req: PediaLoadRequest,
+    loadDurationMs: number,
+  ): void => {
+    if (activeStageEntry && activeStageEntry !== entry) {
+      activeStageEntry.wrapper.visible = false
+      if (!preparedCache.has(activeStageEntry.cacheKey)) {
+        disposePreparedEntry(activeStageEntry)
+      }
+    }
+    activeStageEntry = entry
+    entry.wrapper.visible = true
+    currentAsset = entry.asset
+    currentReq = req
+    partEntries = entry.partEntries
+    pivotEntries = entry.pivotEntries
+    emitterOrbs = entry.emitterOrbs
+    materialOriginals = entry.materialOriginals
+    outerLayerMaterials = entry.outerLayerMaterials
+
+    shadowFloor.position.y = -entry.halfH - 0.008
+    gridLight.position.y = -entry.halfH - 0.009
+    gridDark.position.y = -entry.halfH - 0.009
+
+    if (!req.supportsExplosion) {
+      explosionRatio = 0
+    }
+    applyExplosionTransforms()
+    applyXrayMaterials()
+    applyActionKinematics(0)
+    overlayDirty = true
+    // Render the newly mounted model's first frame immediately before declaring ready so
+    // click-to-first-frame metrics measure genuine mount + WebGL draw completion without
+    // incurring a redundant second draw on the next idle animation frame.
+    renderImmediateFrame()
+
+    notifyStatus({
+      state: 'ready',
+      deviceId: req.deviceId,
+      progress: 1,
+      triangleCount: entry.asset.triangleCount,
+      loadDurationMs,
+      actualExplosionPartCount: entry.partEntries.length,
+      terminalAnchorCount: entry.asset.anchors.terminals.size,
+      pivotCount: entry.pivotEntries.length,
+    })
+  }
+
   const resetView = (): void => {
     azimuth = DEFAULT_AZIMUTH
     elevation = DEFAULT_ELEVATION
     distance = DEFAULT_DISTANCE
     panOffset.set(0, 0, 0)
     overlayDirty = true
+    needsRender = true
   }
 
   const loadDevice = async (req: PediaLoadRequest): Promise<void> => {
@@ -531,6 +632,28 @@ export function mountDevicePediaViewport(
     activeAbort?.abort()
     const abortCtrl = new AbortController()
     activeAbort = abortCtrl
+
+    const cacheKey = `${req.deviceId}::${req.modelUrl}`
+    if (req.bypassCache) {
+      const stale = preparedCache.get(cacheKey)
+      if (stale) {
+        preparedCache.delete(cacheKey)
+        if (activeStageEntry === stale) {
+          activeStageEntry = null
+        }
+        disposePreparedEntry(stale)
+      }
+    } else {
+      const cached = preparedCache.get(cacheKey)
+      if (cached) {
+        // Touch LRU order and activate mounted GPU stage synchronously
+        preparedCache.delete(cacheKey)
+        preparedCache.set(cacheKey, cached)
+        const t0 = performance.now()
+        activatePreparedStage(cached, req, performance.now() - t0)
+        return
+      }
+    }
 
     notifyStatus({
       state: 'loading',
@@ -568,9 +691,8 @@ export function mountDevicePediaViewport(
         return
       }
 
-      clearCurrentModelFromScene()
-      currentAsset = loaded
-      currentReq = req
+      const entryMaterialOriginals = new Map<THREE.Material, OriginalMaterialState>()
+      const entryOuterLayerMaterials = new Set<THREE.Material>()
 
       // Enable shadows & record original material settings
       const maxPartDepth = req.explosionParts.reduce((m, p) => Math.max(m, p.depth), 0)
@@ -584,8 +706,8 @@ export function mountDevicePediaViewport(
               ? [obj.material]
               : []
           for (const mat of mats) {
-            if (!materialOriginals.has(mat)) {
-              materialOriginals.set(mat, {
+            if (!entryMaterialOriginals.has(mat)) {
+              entryMaterialOriginals.set(mat, {
                 transparent: mat.transparent,
                 opacity: mat.opacity,
                 depthWrite: mat.depthWrite,
@@ -609,13 +731,13 @@ export function mountDevicePediaViewport(
               : obj.material
                 ? [obj.material]
                 : []
-            for (const mat of mats) outerLayerMaterials.add(mat)
+            for (const mat of mats) entryOuterLayerMaterials.add(mat)
           })
         }
       }
-      if (outerLayerMaterials.size === 0) {
-        for (const mat of materialOriginals.keys()) {
-          outerLayerMaterials.add(mat)
+      if (entryOuterLayerMaterials.size === 0) {
+        for (const mat of entryMaterialOriginals.keys()) {
+          entryOuterLayerMaterials.add(mat)
         }
       }
 
@@ -634,14 +756,10 @@ export function mountDevicePediaViewport(
       wrapper.add(loaded.root)
       modelStageGroup.add(wrapper)
 
-      // Position shadow floor just beneath normalized model bottom
       const halfH = (size.y * displayScale) / 2
-      shadowFloor.position.y = -halfH - 0.008
-      gridLight.position.y = -halfH - 0.009
-      gridDark.position.y = -halfH - 0.009
 
       // Index PART__L* explosion entries
-      partEntries = []
+      const entryPartEntries: PartRuntimeEntry[] = []
       for (const spec of req.explosionParts) {
         const node = loaded.anchors.parts.get(spec.nodeName)
         if (!node) continue
@@ -650,7 +768,7 @@ export function mountDevicePediaViewport(
           ? node.getWorldPosition(new THREE.Vector3())
           : partBox.getCenter(new THREE.Vector3())
         const localCenter = node.worldToLocal(worldCenter.clone())
-        partEntries.push({
+        entryPartEntries.push({
           spec,
           node,
           restPosition: node.position.clone(),
@@ -659,9 +777,9 @@ export function mountDevicePediaViewport(
       }
 
       // Index PIVOT__* entries
-      pivotEntries = []
+      const entryPivotEntries: PivotRuntimeEntry[] = []
       for (const [name, node] of loaded.anchors.pivots.entries()) {
-        pivotEntries.push({
+        entryPivotEntries.push({
           name,
           node,
           restPosition: node.position.clone(),
@@ -670,7 +788,7 @@ export function mountDevicePediaViewport(
       }
 
       // Attach visual emitter orbs on EMIT__* anchors for action preview
-      emitterOrbs = []
+      const entryEmitterOrbs: THREE.Mesh[] = []
       for (const [, emitNode] of loaded.anchors.emitters.entries()) {
         const orb = new THREE.Mesh(
           new THREE.SphereGeometry(0.0055, 16, 12),
@@ -682,31 +800,36 @@ export function mountDevicePediaViewport(
         )
         orb.visible = actionPreviewActive
         emitNode.add(orb)
-        emitterOrbs.push(orb)
+        entryEmitterOrbs.push(orb)
       }
 
-      // Apply current UI states cleanly to newly loaded model
-      if (!req.supportsExplosion) {
-        explosionRatio = 0
+      const preparedEntry: PreparedPediaStageEntry = {
+        cacheKey,
+        asset: loaded,
+        wrapper,
+        halfH,
+        partEntries: entryPartEntries,
+        pivotEntries: entryPivotEntries,
+        emitterOrbs: entryEmitterOrbs,
+        materialOriginals: entryMaterialOriginals,
+        outerLayerMaterials: entryOuterLayerMaterials,
       }
-      applyExplosionTransforms()
-      applyXrayMaterials()
-      applyActionKinematics(0)
-      overlayDirty = true
-      // Render the newly mounted model's first frame before declaring ready so click-to-first-frame
-      // latency metrics measure genuine GLB decode + scene mount + WebGL draw completion.
-      renderer.render(scene, camera)
 
-      notifyStatus({
-        state: 'ready',
-        deviceId: req.deviceId,
-        progress: 1,
-        triangleCount: loaded.triangleCount,
-        loadDurationMs: loaded.loadDurationMs,
-        actualExplosionPartCount: partEntries.length,
-        terminalAnchorCount: loaded.anchors.terminals.size,
-        pivotCount: pivotEntries.length,
-      })
+      if (!req.bypassCache) {
+        preparedCache.set(cacheKey, preparedEntry)
+        if (preparedCache.size > MAX_PREPARED_STAGES) {
+          const oldestKey = preparedCache.keys().next().value
+          if (oldestKey !== undefined && oldestKey !== cacheKey) {
+            const oldest = preparedCache.get(oldestKey)
+            preparedCache.delete(oldestKey)
+            if (oldest && oldest !== activeStageEntry) {
+              disposePreparedEntry(oldest)
+            }
+          }
+        }
+      }
+
+      activatePreparedStage(preparedEntry, req, loaded.loadDurationMs)
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         return
@@ -768,6 +891,7 @@ export function mountDevicePediaViewport(
       panOffset.clampLength(0, 0.35)
     }
     overlayDirty = true
+    needsRender = true
   }
 
   const onPointerUp = (): void => {
@@ -778,6 +902,7 @@ export function mountDevicePediaViewport(
     evt.preventDefault()
     distance = clamp(distance + Math.sign(evt.deltaY) * 0.055, MIN_DISTANCE, MAX_DISTANCE)
     overlayDirty = true
+    needsRender = true
   }
 
   const onDoubleClick = (): void => {
@@ -808,6 +933,7 @@ export function mountDevicePediaViewport(
     camera.updateProjectionMatrix()
     renderer.setSize(w, h)
     overlayDirty = true
+    needsRender = true
   })
   resizeObserver.observe(container)
 
@@ -821,18 +947,17 @@ export function mountDevicePediaViewport(
     if (actionPreviewActive) {
       applyActionKinematics(dtSec)
       overlayDirty = true
+      needsRender = true
     }
 
-    const cosE = Math.cos(elevation)
-    camera.position.set(
-      panOffset.x + Math.sin(azimuth) * cosE * distance,
-      panOffset.y + Math.sin(elevation) * distance,
-      panOffset.z + Math.cos(azimuth) * cosE * distance,
-    )
-    camera.lookAt(panOffset)
-
-    renderer.render(scene, camera)
-    emitProjectedOverlays(nowMs)
+    if (needsRender) {
+      updateCameraPose()
+      renderer.render(scene, camera)
+      needsRender = false
+    }
+    if (overlayDirty) {
+      emitProjectedOverlays(nowMs)
+    }
     rafId = requestAnimationFrame(animate)
   }
 
@@ -860,10 +985,12 @@ export function mountDevicePediaViewport(
       explosionRatio = clamp(ratio, 0, 1)
       applyExplosionTransforms()
       overlayDirty = true
+      needsRender = true
     },
     setXray: (enabled) => {
       xrayEnabled = enabled
       applyXrayMaterials()
+      needsRender = true
     },
     setShowTerminals: (enabled) => {
       showTerminals = enabled
@@ -875,6 +1002,7 @@ export function mountDevicePediaViewport(
         applyActionKinematics(0)
       }
       overlayDirty = true
+      needsRender = true
     },
     setTheme: applyTheme,
     resetView,
@@ -891,7 +1019,7 @@ export function mountDevicePediaViewport(
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('wheel', onWheel)
       renderer.domElement.removeEventListener('dblclick', onDoubleClick)
-      clearCurrentModelFromScene()
+      disposeAllPreparedStages()
       pmremHandle?.dispose()
       shadowFloor.geometry.dispose()
       shadowFloorMat.dispose()
