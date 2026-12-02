@@ -174,8 +174,9 @@ function startLoopbackMockWsSidecar(tokenHex: string, adapter: LoopbackMockPlcAd
 }
 
 describe('P3 Benchmark Automation Scenes, Free I/O, Built-in ST & External PLC Gateway', () => {
-  it('AC-3 (batch 6/20): runs all 6 benchmark scenes with built-in ST demos through >=1 full cycle with zero safety alarms', () => {
-    const stepBudgetByScene: Record<BenchmarkAutomationSceneId, number> = {
+  it('AC-3 (batch 6/20): runs all 6 P3 benchmark scenes with built-in ST demos through >=1 full cycle with zero safety alarms', () => {
+    const p3BatchSceneIds = ['A-01', 'A-03', 'A-04', 'A-06', 'A-09', 'A-10'] as const
+    const stepBudgetByScene: Record<(typeof p3BatchSceneIds)[number], number> = {
       'A-01': 450, // 4.5s -> 0..9..0 complete digit cycle (300ms per digit)
       'A-03': 500, // 5.0s -> EW green/yellow/all-red + NS green/yellow/all-red -> cycle >= 1
       'A-04': 1000, // 10.0s -> genuine full fill-to-S1 + drain-below-S2 cycle
@@ -184,7 +185,7 @@ describe('P3 Benchmark Automation Scenes, Free I/O, Built-in ST & External PLC G
       'A-10': 450, // 4.5s -> demo auto 1->3->5->7->0 ladder multi-speed cycle
     }
 
-    for (const sceneId of BENCHMARK_AUTOMATION_SCENE_IDS) {
+    for (const sceneId of p3BatchSceneIds) {
       const kernel = new SimKernel()
       kernel.loadAutomationScene(sceneId, {
         brand: 'SIEMENS',

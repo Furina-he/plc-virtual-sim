@@ -5,7 +5,7 @@ import {
   BENCHMARK_AUTOMATION_SCENE_IDS,
   getBenchmarkSceneDefinition,
   type BenchmarkAutomationSceneId,
-} from './automation/index'
+} from './index'
 
 function runBuiltinDemoUntilCycles(
   sceneId: BenchmarkAutomationSceneId,
@@ -171,7 +171,8 @@ describe('P4 Full 20/20 Automation Scenes Headless Regression & Safety Interlock
     const u5 = new UpiSeqLockBuffer()
     const c5 = new AutomationSceneCoordinator(u5)
     c5.loadScene('A-05', { autoStartBuiltinDemo: false })
-    c5.setOperatorControl('btn_seat_1', true)
+    c5.setOperatorControl('auto_contestant_sim', false)
+    c5.setOperatorControl('btn_team_1', true)
     const s5 = c5.step(0.01, 1, true)!
     expect(s5.safety.activeAlarms.some((a) => a.ruleId === 'premature_buzz_violation')).toBe(true)
 

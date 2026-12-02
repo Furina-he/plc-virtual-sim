@@ -1140,8 +1140,21 @@ export class AutomationStageController {
     const m = snap.metrics
 
     if ((snap.sceneId === 'A-01' || snap.sceneId === 'A-05') && snap.emitters[0]) {
+      const digitMaskByNum: Record<number, number> = {
+        1: 0b0000110,
+        2: 0b1011011,
+        3: 0b1001111,
+        4: 0b1100110,
+      }
+      const segKeys = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+      const seatDigit = snap.sceneId === 'A-05' ? (m?.quizWinnerSeat ?? 0) : 0
+      const seatMask = digitMaskByNum[seatDigit] ?? 0
       for (const [id, mesh] of this.sevenSegMeshes.entries()) {
-        const lit = Boolean(ch[id])
+        const segIdx = segKeys.indexOf(id)
+        const lit =
+          snap.sceneId === 'A-05'
+            ? segIdx >= 0 && Boolean((seatMask >> segIdx) & 1)
+            : Boolean(ch[id])
         const mat = mesh.material as THREE.MeshStandardMaterial
         mat.color.set(lit ? '#ef4444' : '#2b3945')
         mat.emissive.set(lit ? '#dc2626' : '#000000')
@@ -1149,20 +1162,20 @@ export class AutomationStageController {
       if (snap.sceneId === 'A-05') {
         const seatColors = ['#2563eb', '#16a34a', '#d97706', '#9333ea']
         for (let i = 1; i <= 4; i++) {
-          this.setLedState(`hl_seat_${i}`, Boolean(ch[`hl_seat_${i}`]), seatColors[i - 1]!)
+          this.setLedState(`hl_seat_${i}`, Boolean(ch[`lamp_team_${i}`]), seatColors[i - 1]!)
         }
-        this.setLedState('ha_buzzer', Boolean(ch.ha_buzzer), '#f59e0b')
+        this.setLedState('ha_buzzer', Boolean(ch.buzzer || ch.lamp_foul), ch.lamp_foul ? '#dc2626' : '#f59e0b')
       }
       return
     }
 
     if (snap.sceneId === 'A-02') {
       this.setLedState('km_belt', Boolean(ch.km_belt), '#15803d')
-      this.setLedState('yv_press', Boolean(ch.yv_press), '#f59e0b')
-      this.setLedState('hl_pass', Boolean(ch.hl_pass), '#16a34a')
-      this.setLedState('hl_reject', Boolean(ch.hl_reject), '#dc2626')
+      this.setLedState('yv_press', Boolean(ch.yv_press_down), '#f59e0b')
+      this.setLedState('hl_pass', Boolean(ch.lamp_run), '#16a34a')
+      this.setLedState('hl_reject', Boolean(ch.yv_sort_eject), '#dc2626')
       const pressHead = this.animatedNodes.get('press_head')
-      const pressPos = snap.actuators?.[0]?.normalized01 ?? (ch.yv_press ? 1 : 0)
+      const pressPos = snap.actuators?.[0]?.normalized01 ?? (ch.yv_press_down ? 1 : 0)
       if (pressHead) {
         pressHead.position.y = STAGE_BASE_Y + 0.26 - pressPos * 0.1
       }
@@ -1333,10 +1346,13 @@ export class AutomationStageController {
 
     if (snap.sceneId === 'A-11') {
       const palette = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899']
+      let anyLit = false
       for (let i = 1; i <= 8; i++) {
-        this.setLedState(`hl_spot_${i}`, Boolean(ch[`hl_spot_${i}`]), palette[i - 1]!)
+        const lit = Boolean(ch[`spot_${i}`])
+        if (lit) anyLit = true
+        this.setLedState(`hl_spot_${i}`, lit, palette[i - 1]!)
       }
-      if (ch.km_chase_motor) {
+      if (anyLit) {
         this.stageSpinAngle += 0.08
       }
       const mh1 = this.animatedNodes.get('moving_head_1')
@@ -1483,12 +1499,12 @@ export class AutomationStageController {
     }
 
     if (snap.sceneId === 'A-20') {
-      this.setLedState('km_item_belt', Boolean(ch.km_item_belt), '#16a34a')
+      this.setLedState('km_item_belt', Boolean(ch.km_prod_belt), '#16a34a')
       this.setLedState('km_box_belt', Boolean(ch.km_box_belt), '#0284c7')
-      this.setLedState('yv_sealer', Boolean(ch.yv_sealer), '#f59e0b')
+      this.setLedState('yv_sealer', Boolean(ch.yv_box_stopper || ch.lamp_box_full), '#f59e0b')
       const sealer = this.animatedNodes.get('box_sealer')
       if (sealer) {
-        sealer.position.y = STAGE_BASE_Y + 0.24 - (ch.yv_sealer ? 0.07 : 0)
+        sealer.position.y = STAGE_BASE_Y + 0.24 - (ch.yv_box_stopper ? 0.07 : 0)
       }
       const itemConv = snap.conveyors[0]
       if (itemConv) {
