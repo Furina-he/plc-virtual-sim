@@ -703,7 +703,7 @@ describe('P3 Benchmark Automation Scenes, Free I/O, Built-in ST & External PLC G
     kernel.stepOnce()
 
     const rules = kernel.automation.buildSidecarIoMappingRules()
-    const levelRule = rules.find((r) => r.portId === 'tower_level_ai')
+    const levelRule = rules.find((r) => r.portId === 'ai_tower_level')
     expect(levelRule?.plcAddress).toBe('IW96')
     expect(levelRule?.frameSlot).toBe(16)
 
@@ -738,16 +738,12 @@ describe('P3 Benchmark Automation Scenes, Free I/O, Built-in ST & External PLC G
     const kernel = new SimKernel()
     kernel.loadAutomationScene('A-06', { autoStartBuiltinDemo: false })
 
-    // Run M1 (Q0.0) while downstream M2 (Q0.1) is stopped -> crates reach M1 exit & pile up / spill
-    const doOnlyM1 = new Uint8Array(UPI_DO_BYTES)
-    setBit(doOnlyM1, 0, true)
-    kernel.automation.applyExternalPlcOutputs(doOnlyM1, new Int16Array(UPI_AO_COUNT))
-    for (let i = 0; i < 450; i++) {
-      if (i % 70 === 0) {
-        kernel.automation.setOperatorControl('spawn_crate', true)
-      } else {
-        kernel.automation.setOperatorControl('spawn_crate', false)
-      }
+    // Run M1 (Q0.0) + Feeder (Q0.4) while downstream M2 (Q0.1) is stopped -> crates reach M1 exit & pile up / spill
+    const doOnlyM1AndFeeder = new Uint8Array(UPI_DO_BYTES)
+    setBit(doOnlyM1AndFeeder, 0, true) // motor_m1
+    setBit(doOnlyM1AndFeeder, 4, true) // feeder_run
+    kernel.automation.applyExternalPlcOutputs(doOnlyM1AndFeeder, new Int16Array(UPI_AO_COUNT))
+    for (let i = 0; i < 650; i++) {
       kernel.stepOnce()
     }
 

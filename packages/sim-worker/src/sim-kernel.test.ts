@@ -92,13 +92,18 @@ describe('SimKernel 100Hz invariants', () => {
       (kernel.upi.readSnapshot().telemetry.statusAndFaultFlags & UPI_STATUS_LIVE_FAULT_ACTIVE) !== 0,
     ).toBe(true)
 
-    // Release SB2, power off, tighten km1:A1 using insulated screwdriver, re-energize and start
+    // Release SB2, power off, tighten BOTH ends (km1:A1 and sb2:4) using insulated screwdriver, re-energize and start
     engine.setSwitchPressed('sb2', false)
     engine.setBreakerClosed('qf1', false)
-    const tightenRes = kernel.tightenTerminal('km1', 'A1', 'screwdriver')
-    expect(tightenRes.ok).toBe(true)
-    if (tightenRes.ok) {
-      expect(tightenRes.value.tightenedCount).toBe(1)
+    const tightenEnd1 = kernel.tightenTerminal('km1', 'A1', 'screwdriver')
+    expect(tightenEnd1.ok).toBe(true)
+    if (tightenEnd1.ok) {
+      expect(tightenEnd1.value.tightenedCount).toBe(1)
+    }
+    const tightenEnd2 = kernel.tightenTerminal('sb2', '4', 'screwdriver')
+    expect(tightenEnd2.ok).toBe(true)
+    if (tightenEnd2.ok) {
+      expect(tightenEnd2.value.tightenedCount).toBe(1)
     }
 
     engine.setBreakerClosed('qf1', true)

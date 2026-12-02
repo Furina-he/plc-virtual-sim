@@ -4,13 +4,15 @@ import {
   migratePlcProject,
   type WireInstance,
 } from '@plc-sim/core'
-import { BENCHMARK_AUTOMATION_SCENE_IDS } from '@plc-sim/sim-worker'
+import {
+  BENCHMARK_AUTOMATION_SCENE_IDS,
+  getBenchmarkSceneDefinition,
+} from '@plc-sim/sim-worker'
 import {
   buildEffectiveSidecarHmiBindings,
   buildProjectFromAutomationScene,
   mountedComponentsToViewportVisuals,
 } from './labs/lab-layouts'
-import { getBenchmarkAutomationSceneById } from '@plc-sim/sim-worker'
 import { SimWorkerClient } from './worker/sim-client'
 
 describe('P3 Desktop Workbench Automation, Free I/O, HMI & Mock External Gateway E2E', () => {
@@ -124,7 +126,7 @@ describe('P3 Desktop Workbench Automation, Free I/O, HMI & Mock External Gateway
 
   it('Review A7: propagates user-edited HMI addresses (MW26 -> MW60) into Sidecar handshake and live reconfigure', async () => {
     const project = buildProjectFromAutomationScene('A-09')
-    const sceneDef = getBenchmarkAutomationSceneById('A-09')!
+    const sceneDef = getBenchmarkSceneDefinition('A-09')!
     const editedHmi = {
       ...project.hmiProject!,
       screens: project.hmiProject!.screens.map((sc) => ({
