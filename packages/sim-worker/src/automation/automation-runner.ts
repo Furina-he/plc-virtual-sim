@@ -224,9 +224,10 @@ export class AutomationSceneCoordinator {
   setBrandAndProfile(
     brand: PlcBrand,
     targetProfile: PlcTargetProfile,
-    regenerateTemplate = false,
+    regenerateTemplate?: boolean,
     mitsubishiPhysicalInputArea?: 'M' | 'X_EXT',
   ): IoMappingEntry[] {
+    const brandChanged = this.brand !== brand
     this.brand = brand
     this.targetProfile = targetProfile
     if (!this.def) return []
@@ -251,7 +252,9 @@ export class AutomationSceneCoordinator {
       }
     }
 
-    if (regenerateTemplate) {
+    // Cross-brand switches (Siemens <-> Mitsubishi) MUST re-template because prior-brand addresses are syntactically invalid.
+    const shouldRegenerate = regenerateTemplate ?? brandChanged
+    if (shouldRegenerate) {
       const next = template.map((t) => ({ portId: t.portId, plcAddress: t.plcAddress }))
       this.setIoMappings(next, true)
     } else {

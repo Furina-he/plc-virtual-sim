@@ -26,6 +26,7 @@ import {
  */
 function startLoopbackMockWsSidecar(tokenHex: string, adapter: LoopbackMockPlcAdapter): Promise<{
   readonly port: number
+  readonly killClientsNow: () => void
   readonly closeHard: () => Promise<void>
 }> {
   const sockets = new Set<Duplex>()
@@ -150,11 +151,18 @@ function startLoopbackMockWsSidecar(tokenHex: string, adapter: LoopbackMockPlcAd
       const port = typeof addr === 'object' && addr ? addr.port : 0
       resolve({
         port,
+        killClientsNow: () => {
+          for (const s of sockets) {
+            s.destroy()
+          }
+          sockets.clear()
+        },
         closeHard: async () => {
           for (const s of sockets) {
             s.destroy()
           }
           sockets.clear()
+          server.closeAllConnections?.()
           await new Promise<void>((done) => server.close(() => done()))
         },
       })
@@ -386,7 +394,7 @@ describe('P3 Benchmark Automation Scenes, Free I/O, Built-in ST & External PLC G
 
       // 4. Hard-kill mock sidecar mid-motion -> MUST enter DisconnectedFrozen & zero DO/AO in <= 60ms
       const tKill = performance.now()
-      await sidecar.closeHard()
+      sidecar.killClientsNow()
 
       // Wait briefly for socket close propagation (event-driven, << 60ms)
       await new Promise<void>((resolve) => {

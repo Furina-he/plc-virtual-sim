@@ -597,7 +597,7 @@ export class SimKernel {
       this.automation.setBrandAndProfile(
         prof.brand,
         prof.targetProfile,
-        Boolean(options?.regenerateTemplate),
+        options?.regenerateTemplate,
       )
     }
     const evt = await this.plcBridge.connect(adapter, config, {

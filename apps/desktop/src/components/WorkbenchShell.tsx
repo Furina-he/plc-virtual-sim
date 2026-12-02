@@ -985,6 +985,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     (driver: PlcDriverKind) => {
       updateActiveProject((prev) => ({ ...prev, driver }))
       const prof = resolveDriverIoProfile(driver)
+      void simClientRef.current
+        ?.setAutomationBrandProfile({
+          brand: prof.brand,
+          targetProfile: prof.targetProfile,
+        })
+        .then((nextMappings) => {
+          if (nextMappings && nextMappings.length > 0) {
+            updateActiveProject((prev) => ({ ...prev, ioMappings: nextMappings }), false)
+          }
+        })
       if (prof.isPhysicalPlc) {
         setNotice({
           severity: 'partial',
