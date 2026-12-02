@@ -1,8 +1,13 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, extname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type Document, type Mesh, type Node as GltfNode, NodeIO } from '@gltf-transform/core'
-import { EXTMeshoptCompression, KHRMeshQuantization } from '@gltf-transform/extensions'
+import {
+  EXTMeshoptCompression,
+  KHRMeshQuantization,
+  KHRTextureTransform,
+} from '@gltf-transform/extensions'
 import { MeshoptDecoder } from 'meshoptimizer/decoder'
 import {
   buildStandardElectricalLabNetlist,
@@ -29,6 +34,7 @@ export interface AssetValidationOptions {
   readonly baseDir?: string
   readonly expectedTerminals?: readonly string[]
   readonly expectedExplosionParts?: readonly string[]
+  readonly expectedPivotParentParts?: Readonly<Record<string, string>>
   readonly requireActionAnchor?: boolean
 }
 
@@ -43,7 +49,11 @@ export interface AssetValidationIssue {
     | 'missing_explosion_part'
     | 'empty_explosion_part'
     | 'missing_action_anchor'
+    | 'misplaced_action_pivot'
+    | 'empty_action_pivot'
     | 'missing_provenance_entry'
+    | 'provenance_hash_mismatch'
+    | 'missing_source_manifest_entry'
     | 'scene_budget_exceeded'
   readonly message: string
 }
@@ -239,12 +249,35 @@ export function inferAssetModeFromPath(filePath: string, baseDir?: string): Asse
   return 'cabinet'
 }
 
+export const REQUIRED_BENCHMARK_SCENE_ASSETS: readonly string[] = [
+  'seven-seg-display',
+  'traffic-light',
+  'traffic-intersection',
+  'traffic-car',
+  'traffic-taxi',
+  'water-tower',
+  'water-reservoir',
+  'water-pump',
+  'conveyor-belt',
+  'workpiece-crate',
+]
+
+const EXPECTED_PEDIA_PIVOT_PARENTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'vfd-general': {
+    PIVOT__KEYPAD: 'PART__L3_PU_KEYPAD',
+  },
+  'motor-3ph': {
+    PIVOT__ROTOR: 'PART__L1_ROTOR_SHAFT',
+    PIVOT__BOX_COVER: 'PART__L3_TERMINAL_BOX',
+  },
+}
+
 export function deriveContractExpectationsForAsset(
   filePath: string,
   mode: AssetValidationMode,
 ): Pick<
   AssetValidationOptions,
-  'expectedTerminals' | 'expectedExplosionParts' | 'requireActionAnchor'
+  'expectedTerminals' | 'expectedExplosionParts' | 'expectedPivotParentParts' | 'requireActionAnchor'
 > {
   const stem = basename(filePath)
     .replace(/\.pedia\.glb$/i, '')
@@ -259,6 +292,8 @@ export function deriveContractExpectationsForAsset(
         mode === 'pedia' && pediaEntry.supportsExplosion
           ? pediaEntry.explosionParts.map((p) => p.nodeName)
           : undefined,
+      expectedPivotParentParts:
+        mode === 'pedia' ? EXPECTED_PEDIA_PIVOT_PARENTS[stem] : undefined,
       requireActionAnchor: mode === 'pedia' && pediaEntry.supportsActionPreview,
     }
   }
@@ -271,6 +306,15 @@ export function deriveContractExpectationsForAsset(
   }
 
   return {}
+}
+
+function isDescendantNodeOf(node: GltfNode, ancestor: GltfNode): boolean {
+  let cursor = node.getParentNode()
+  while (cursor) {
+    if (cursor === ancestor) return true
+    cursor = cursor.getParentNode()
+  }
+  return false
 }
 
 export function validateGlbDocument(
@@ -290,6 +334,7 @@ export function validateGlbDocument(
   const parts: string[] = []
   const emitters: string[] = []
   const partNodes = new Map<string, GltfNode>()
+  const pivotNodes = new Map<string, GltfNode>()
   const seenAnchors = new Set<string>()
   const issues: AssetValidationIssue[] = []
 
@@ -314,6 +359,7 @@ export function validateGlbDocument(
       matched = true
     } else if (VALID_PIVOT_RE.test(name)) {
       pivots.push(name)
+      pivotNodes.set(name, node)
       matched = true
     } else if (VALID_PART_RE.test(name)) {
       parts.push(name)
@@ -394,6 +440,37 @@ export function validateGlbDocument(
     })
   }
 
+  if (options.expectedPivotParentParts) {
+    const meshCache = new Map<Mesh, number>()
+    for (const [pivotName, expectedPartName] of Object.entries(options.expectedPivotParentParts)) {
+      const pNode = pivotNodes.get(pivotName)
+      const parentPart = partNodes.get(expectedPartName)
+      if (!pNode) {
+        issues.push({
+          severity: 'error',
+          code: 'missing_action_anchor',
+          message: `Missing expected action pivot "${pivotName}" (expected under "${expectedPartName}")`,
+        })
+        continue
+      }
+      if (!parentPart || !isDescendantNodeOf(pNode, parentPart)) {
+        const actualParent = pNode.getParentNode()?.getName() || '<scene-root>'
+        issues.push({
+          severity: 'error',
+          code: 'misplaced_action_pivot',
+          message: `Action pivot "${pivotName}" is mounted under "${actualParent}" instead of required part "${expectedPartName}"`,
+        })
+      }
+      if (countSubtreeTriangles(pNode, meshCache) <= 0) {
+        issues.push({
+          severity: 'error',
+          code: 'empty_action_pivot',
+          message: `Action pivot "${pivotName}" contains 0 triangles (must wrap moving CAD geometry)`,
+        })
+      }
+    }
+  }
+
   const normalizedPath = filePath.replace(/\\/g, '/').toLowerCase()
   const isFixture = normalizedPath.includes('/fixtures/')
 
@@ -416,7 +493,7 @@ async function getNodeIo(): Promise<NodeIO> {
   if (!sharedNodeIo) {
     await MeshoptDecoder.ready
     sharedNodeIo = new NodeIO()
-      .registerExtensions([EXTMeshoptCompression, KHRMeshQuantization])
+      .registerExtensions([EXTMeshoptCompression, KHRMeshQuantization, KHRTextureTransform])
       .registerDependencies({ 'meshopt.decoder': MeshoptDecoder })
   }
   return sharedNodeIo
@@ -476,6 +553,18 @@ function loadManifest(repoRoot: string): AssetManifest | null {
   return JSON.parse(readFileSync(manifestPath, 'utf-8')) as AssetManifest
 }
 
+interface SourcesManifestEntry {
+  readonly key: string
+  readonly url: string
+  readonly sha256: string
+}
+
+function loadSourcesManifest(repoRoot: string): readonly SourcesManifestEntry[] | null {
+  const sourcesPath = resolve(repoRoot, 'assets-pipeline/sources-manifest.json')
+  if (!existsSync(sourcesPath)) return null
+  return JSON.parse(readFileSync(sourcesPath, 'utf-8')) as SourcesManifestEntry[]
+}
+
 async function runCli(): Promise<void> {
   const args = process.argv.slice(2)
   const scriptDir = resolve(fileURLToPath(import.meta.url), '..')
@@ -506,11 +595,16 @@ async function runCli(): Promise<void> {
   const manifestByOutput = new Map<string, AssetProvenanceRecord>(
     (manifest?.assets ?? []).map((rec) => [rec.outputPath.replace(/\\/g, '/'), rec]),
   )
+  const sourcesManifest = loadSourcesManifest(repoRoot)
+  const sourceByUrlAndSha = new Set(
+    (sourcesManifest ?? []).map((s) => `${s.url}::${s.sha256.toLowerCase()}`),
+  )
 
   let failed = 0
   let productionCount = 0
   let fixtureCount = 0
   const cabinetReportsByStem = new Map<string, AssetValidationReport>()
+  const sceneReportsByStem = new Map<string, AssetValidationReport>()
   let totalProductionVramBytes = 0
 
   for (const { filePath, baseDir, isFixture } of files) {
@@ -526,6 +620,9 @@ async function runCli(): Promise<void> {
       if (report.mode === 'cabinet') {
         const stem = basename(filePath).replace(/\.glb$/i, '')
         cabinetReportsByStem.set(stem, report)
+      } else if (report.mode === 'scene') {
+        const stem = basename(filePath).replace(/\.scene\.glb$/i, '').replace(/\.glb$/i, '')
+        sceneReportsByStem.set(stem, report)
       }
       if (args.length === 0) {
         const prov = manifestByOutput.get(relFromRepo)
@@ -535,6 +632,25 @@ async function runCli(): Promise<void> {
             code: 'missing_provenance_entry',
             message: `Production asset "${relFromRepo}" is missing verified provenance in assets-pipeline/asset-manifest.json`,
           })
+        } else {
+          const actualSha = createHash('sha256').update(readFileSync(filePath)).digest('hex')
+          if (prov.outputSha256 && actualSha !== prov.outputSha256.toLowerCase()) {
+            extraIssues.push({
+              severity: 'error',
+              code: 'provenance_hash_mismatch',
+              message: `Output SHA-256 mismatch for "${relFromRepo}": manifest=${prov.outputSha256}, disk=${actualSha}`,
+            })
+          }
+          if (
+            sourcesManifest &&
+            !sourceByUrlAndSha.has(`${prov.sourceUrl}::${prov.sourceSha256.toLowerCase()}`)
+          ) {
+            extraIssues.push({
+              severity: 'error',
+              code: 'missing_source_manifest_entry',
+              message: `Asset "${relFromRepo}" source (${prov.sourceUrl}) is not registered in reproducible assets-pipeline/sources-manifest.json`,
+            })
+          }
         }
       }
     }
@@ -601,6 +717,20 @@ async function runCli(): Promise<void> {
       }
     }
 
+    if (!sourcesManifest || sourcesManifest.length === 0) {
+      console.error('[FAIL] Reproducible source catalog assets-pipeline/sources-manifest.json is missing or empty.')
+      failed += 1
+    }
+
+    for (const sceneStem of REQUIRED_BENCHMARK_SCENE_ASSETS) {
+      if (!sceneReportsByStem.has(sceneStem)) {
+        console.error(
+          `[FAIL] Benchmark automation scene requires ready-made equipment asset "assets/scenes/${sceneStem}.glb", which is missing.`,
+        )
+        failed += 1
+      }
+    }
+
     const totalVramMiB = totalProductionVramBytes / (1024 * 1024)
     if (totalVramMiB > SCENE_MAX_VRAM_MIB) {
       console.error(
@@ -614,7 +744,7 @@ async function runCli(): Promise<void> {
       existsSync(resolve(repoRoot, entry.pediaGlbPath)),
     ).length
     console.log(
-      `[SUMMARY] production=${productionCount} (pedia=${installedPediaCount}/${DEVICE_PEDIA_CATALOG.length}), fixtures=${fixtureCount} (excluded from production), worstLab=${worstLabId}(${worstLabTris}/${TRIANGLE_BUDGETS.scene} tris), estVram=${totalVramMiB.toFixed(2)}/${SCENE_MAX_VRAM_MIB} MiB`,
+      `[SUMMARY] production=${productionCount} (pedia=${installedPediaCount}/${DEVICE_PEDIA_CATALOG.length}, scenes=${sceneReportsByStem.size}/${REQUIRED_BENCHMARK_SCENE_ASSETS.length}), fixtures=${fixtureCount} (excluded from production), worstLab=${worstLabId}(${worstLabTris}/${TRIANGLE_BUDGETS.scene} tris), estVram=${totalVramMiB.toFixed(2)}/${SCENE_MAX_VRAM_MIB} MiB`,
     )
   }
 

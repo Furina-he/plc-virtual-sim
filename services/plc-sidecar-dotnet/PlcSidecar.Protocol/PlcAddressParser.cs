@@ -162,6 +162,158 @@ public static partial class SidecarPlcAddressParser
         return false;
     }
 
+    /// <summary>
+    /// Exact C# mirror of `packages/core/src/io/address-parser.ts:resolvePlcAddressAnalogSlot`.
+    /// Ensures Siemens physical-PLC offset addresses (e.g., IW96 -> slot 16) and Mitsubishi D
+    /// registers (D100 -> 0, D200 -> 0) address the identical Int16 slot inside the 128B AI/AO payload.
+    /// </summary>
+    public static bool TryResolveAnalogSlot(ParsedPlcAddress parsed, string direction, out int slot)
+    {
+        slot = -1;
+        if (parsed.IsBit) return false;
+        var dir = direction.Trim().ToUpperInvariant();
+
+        if (parsed.Brand == PlcAddressBrand.Siemens)
+        {
+            if (dir == "AI" && parsed.Area == "IW")
+            {
+                var candidate = parsed.ByteOrIndex >= 64
+                    ? (parsed.ByteOrIndex - 64) / 2
+                    : parsed.ByteOrIndex / 2;
+                if (candidate >= 0 && candidate < SidecarProtocolConstants.AnalogChannelCount)
+                {
+                    slot = candidate;
+                    return true;
+                }
+                return false;
+            }
+
+            if (dir == "AO" && parsed.Area == "QW")
+            {
+                var candidate = parsed.ByteOrIndex >= 80
+                    ? (parsed.ByteOrIndex - 80) / 2
+                    : parsed.ByteOrIndex / 2;
+                if (candidate >= 0 && candidate < SidecarProtocolConstants.AnalogChannelCount)
+                {
+                    slot = candidate;
+                    return true;
+                }
+                return false;
+            }
+
+            if (parsed.Area is "MW" or "DBW")
+            {
+                var candidate = parsed.ByteOrIndex / 2;
+                if (candidate >= 0 && candidate < SidecarProtocolConstants.AnalogChannelCount)
+                {
+                    slot = candidate;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // Mitsubishi D registers
+        if (parsed.Area == "D")
+        {
+            if (dir == "AI" && parsed.ByteOrIndex >= 100 && parsed.ByteOrIndex < 164)
+            {
+                slot = parsed.ByteOrIndex - 100;
+                return true;
+            }
+
+            if (dir == "AO" && parsed.ByteOrIndex >= 200 && parsed.ByteOrIndex < 264)
+            {
+                slot = parsed.ByteOrIndex - 200;
+                return true;
+            }
+
+            if (parsed.ByteOrIndex >= 0 && parsed.ByteOrIndex < SidecarProtocolConstants.AnalogChannelCount)
+            {
+                slot = parsed.ByteOrIndex;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Resolves the effective Int16 analog payload slot for a mapping rule, preferring an
+    /// explicit `FrameSlot` when valid and otherwise computing it deterministically from the
+    /// bound PLC address (never blindly falling back to `UpiChannel` for offset addresses like IW96).
+    /// </summary>
+    public static bool TryResolveRuleAnalogSlot(
+        SidecarIoMappingRule rule,
+        ParsedPlcAddress parsed,
+        out int slot)
+    {
+        if (rule.FrameSlot.HasValue &&
+            rule.FrameSlot.Value >= 0 &&
+            rule.FrameSlot.Value < SidecarProtocolConstants.AnalogChannelCount)
+        {
+            slot = rule.FrameSlot.Value;
+            return true;
+        }
+
+        if (TryResolveAnalogSlot(parsed, rule.Kind, out slot))
+        {
+            return true;
+        }
+
+        if (rule.UpiChannel >= 0 && rule.UpiChannel < SidecarProtocolConstants.AnalogChannelCount)
+        {
+            slot = rule.UpiChannel;
+            return true;
+        }
+
+        slot = -1;
+        return false;
+    }
+
+    /// <summary>
+    /// Maps a single parsed Mitsubishi/Modbus PLC address to its exact non-overlapping Modbus TCP
+    /// target address without ever touching unassigned coils or registers.
+    ///  - Y (DO): Coils 0..511 (read-only)
+    ///  - X (DI): Coils 1024..1535 (write-only)
+    ///  - M (DI/DO): Coils 8192+ (Mitsubishi FX5U standard Modbus coil offset)
+    ///  - D (AI/AO/HMI): Holding Registers 0+ (Mitsubishi FX5U standard D0 -> 40001 offset 0)
+    /// </summary>
+    public static bool TryResolveModbusAddress(
+        ParsedPlcAddress parsed,
+        out bool isCoil,
+        out int modbusOffset)
+    {
+        isCoil = parsed.IsBit;
+        modbusOffset = -1;
+
+        if (parsed.Brand == PlcAddressBrand.Mitsubishi)
+        {
+            switch (parsed.Area)
+            {
+                case "Y":
+                    isCoil = true;
+                    modbusOffset = parsed.ByteOrIndex;
+                    return modbusOffset >= 0;
+                case "X":
+                    isCoil = true;
+                    modbusOffset = 1024 + parsed.ByteOrIndex;
+                    return modbusOffset >= 1024;
+                case "M":
+                    isCoil = true;
+                    modbusOffset = 8192 + parsed.ByteOrIndex;
+                    return modbusOffset >= 8192;
+                case "D":
+                    isCoil = false;
+                    modbusOffset = parsed.ByteOrIndex;
+                    return modbusOffset >= 0;
+            }
+        }
+
+        return false;
+    }
+
     public static bool GetBit(byte[] bytes, int bitSlot)
     {
         if (bitSlot < 0 || bitSlot >= bytes.Length * 8) return false;

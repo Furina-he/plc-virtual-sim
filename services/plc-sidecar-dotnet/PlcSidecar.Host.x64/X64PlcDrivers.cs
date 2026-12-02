@@ -20,6 +20,7 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
     private readonly bool _mockMode;
     private readonly LoopbackMockPlcAdapter _mockAdapter = new();
     private readonly Dictionary<ushort, short> _hmiCache = new();
+    private readonly Queue<SidecarConnectionEvent> _pendingStateEvents = new();
 
     private PlcDriverKind _activeDriver = PlcDriverKind.BuiltinIec;
     private SidecarHandshakeConfig? _activeConfig;
@@ -28,9 +29,22 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
     private ModbusTcpClient? _modbusClient;
     private object? _mx64ComObject;
     private Type? _mx64ComType;
+    private int _cyclesSinceCpuPoll;
 
     public PlcConnectionState State { get; private set; } = PlcConnectionState.Configured;
     public uint SessionEpoch { get; private set; }
+
+    public SidecarConnectionEvent? DequeuePendingStateEvent()
+    {
+        return _pendingStateEvents.Count > 0 ? _pendingStateEvents.Dequeue() : null;
+    }
+
+    private void TransitionLiveState(PlcConnectionState nextState, string code, string? detail = null)
+    {
+        if (State == nextState) return;
+        State = nextState;
+        _pendingStateEvents.Enqueue(new SidecarConnectionEvent(SessionEpoch, nextState, code, Detail: detail));
+    }
 
     public X64PlcBridgeRouter(bool mockMode)
     {
@@ -149,11 +163,13 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             }
 
             _s7Client = plc;
-            State = config.CpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
+            _cyclesSinceCpuPoll = 0;
+            var cpuRunning = ProbeSiemensCpuRunning(plc);
+            State = cpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
-                config.CpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
+                cpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
                 Detail: $"S7 TCP {host} (Rack={rack}, Slot={slot})");
         }
         catch (Exception ex)
@@ -246,11 +262,28 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 _mcClient = mc;
             }
 
-            State = config.CpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
+            _cyclesSinceCpuPoll = 0;
+            bool cpuRunning;
+            if (_mcClient is not null)
+            {
+                cpuRunning = ProbeMitsubishiMcCpuRunning(_mcClient);
+            }
+            else if (_modbusClient is not null)
+            {
+                // Standard Modbus TCP has no universal unmapped CPU RUN register; never fabricate RUN
+                // if caller explicitly marked STOP, and avoid touching unassigned coils/registers.
+                cpuRunning = config.CpuRunning == true;
+            }
+            else
+            {
+                cpuRunning = false;
+            }
+
+            State = cpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
-                config.CpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
+                cpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
                 Detail: $"{protocol} {host}:{port}");
         }
         catch (Exception ex)
@@ -330,11 +363,13 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
 
             _mx64ComObject = instance;
             _mx64ComType = comType64;
-            State = config.CpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
+            _cyclesSinceCpuPoll = 0;
+            var cpuRunning = ProbeMxComCpuRunning(instance, comType64);
+            State = cpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
-                config.CpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
+                cpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
                 Detail: $"MX Component v5 x64 Station #{station}");
         }
         catch (Exception ex)
@@ -355,6 +390,47 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         var doBits = new byte[SidecarProtocolConstants.BitPayloadBytes];
         var aoValues = new short[SidecarProtocolConstants.AnalogChannelCount];
 
+        // Periodically poll real PLC CPU RUN/STOP status (every cycle while BridgeReady so RUN
+        // transition is immediate, and every 5 cycles = 100ms while PlcRunSynced).
+        var shouldPollCpu = State == PlcConnectionState.BridgeReady || (++_cyclesSinceCpuPoll >= 5);
+        if (shouldPollCpu)
+        {
+            _cyclesSinceCpuPoll = 0;
+            try
+            {
+                bool? liveRunning = null;
+                if (_s7Client is not null && _s7Client.IsConnected)
+                {
+                    liveRunning = ProbeSiemensCpuRunning(_s7Client);
+                }
+                else if (_mcClient is not null)
+                {
+                    liveRunning = ProbeMitsubishiMcCpuRunning(_mcClient);
+                }
+                else if (_mx64ComObject is not null && _mx64ComType is not null)
+                {
+                    liveRunning = ProbeMxComCpuRunning(_mx64ComObject, _mx64ComType);
+                }
+
+                if (liveRunning.HasValue)
+                {
+                    if (liveRunning.Value)
+                    {
+                        TransitionLiveState(PlcConnectionState.PlcRunSynced, SidecarDiagnosticCodes.Ok);
+                    }
+                    else
+                    {
+                        TransitionLiveState(PlcConnectionState.BridgeReady, SidecarDiagnosticCodes.PlcCpuStopped);
+                    }
+                }
+            }
+            catch
+            {
+                FreezeOnDisconnect();
+                return null;
+            }
+        }
+
         if (State != PlcConnectionState.PlcRunSynced)
         {
             return SidecarFrameCodec.EncodeIoCycle(new IoCycleFrame(SessionEpoch, incoming.Tick, doBits, aoValues));
@@ -373,7 +449,12 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             }
             else if (_modbusClient is not null)
             {
-                SyncModbusIo(_modbusClient, incoming, doBits, aoValues);
+                ModbusMappedIoSynchronizer.Sync(
+                    new IoTModbusTransport(_modbusClient),
+                    incoming,
+                    mappings,
+                    doBits,
+                    aoValues);
             }
             else if (_mx64ComObject is not null && _mx64ComType is not null)
             {
@@ -440,11 +521,9 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         byte[] doBits,
         short[] aoValues)
     {
+        // Strictly obey configured I/O mappings; never touch unmapped PLC bytes/coils.
         if (mappings is null || mappings.Count == 0)
         {
-            plc.WriteBytes(DataType.Input, 0, 0, incoming.BitPayload[..4]);
-            var readDo = plc.ReadBytes(DataType.Output, 0, 0, 4);
-            Array.Copy(readDo, 0, doBits, 0, Math.Min(readDo.Length, doBits.Length));
             return;
         }
 
@@ -483,19 +562,21 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                     SidecarPlcAddressParser.SetBit(doBits, parsed.FlatBitSlot, bVal);
                 }
             }
-            else if (kind == "AI" && !parsed.IsBit && rule.UpiChannel >= 0 && rule.UpiChannel < SidecarProtocolConstants.AnalogChannelCount)
+            else if (kind == "AI" && !parsed.IsBit &&
+                SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aiSlot))
             {
-                var val = incoming.AnalogPayload[rule.UpiChannel];
+                var val = incoming.AnalogPayload[aiSlot];
                 var dataType = parsed.Area == "IW" ? DataType.Input : parsed.Area == "MW" ? DataType.Memory : DataType.DataBlock;
                 plc.Write(dataType, parsed.DbNumber, parsed.ByteOrIndex, val);
             }
-            else if (kind == "AO" && !parsed.IsBit && rule.UpiChannel >= 0 && rule.UpiChannel < SidecarProtocolConstants.AnalogChannelCount)
+            else if (kind == "AO" && !parsed.IsBit &&
+                SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aoSlot))
             {
                 var dataType = parsed.Area == "QW" ? DataType.Output : parsed.Area == "MW" ? DataType.Memory : DataType.DataBlock;
                 var raw = plc.Read(dataType, parsed.DbNumber, parsed.ByteOrIndex, VarType.Int, 1);
                 if (raw is short sVal)
                 {
-                    aoValues[rule.UpiChannel] = sVal;
+                    aoValues[aoSlot] = sVal;
                 }
             }
         }
@@ -531,45 +612,98 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                     SidecarPlcAddressParser.SetBit(doBits, parsed.FlatBitSlot, read.Value);
                 }
             }
-            else if (kind == "AI" && !parsed.IsBit && rule.UpiChannel >= 0 && rule.UpiChannel < SidecarProtocolConstants.AnalogChannelCount)
+            else if (kind == "AI" && !parsed.IsBit &&
+                SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aiSlot))
             {
-                mc.Write(parsed.Canonical, incoming.AnalogPayload[rule.UpiChannel]);
+                mc.Write(parsed.Canonical, incoming.AnalogPayload[aiSlot]);
             }
-            else if (kind == "AO" && !parsed.IsBit && rule.UpiChannel >= 0 && rule.UpiChannel < SidecarProtocolConstants.AnalogChannelCount)
+            else if (kind == "AO" && !parsed.IsBit &&
+                SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aoSlot))
             {
                 var read = mc.ReadInt16(parsed.Canonical);
                 if (read.IsSucceed)
                 {
-                    aoValues[rule.UpiChannel] = read.Value;
+                    aoValues[aoSlot] = read.Value;
                 }
             }
         }
     }
 
-    private static void SyncModbusIo(
-        ModbusTcpClient modbus,
-        IoCycleFrame incoming,
-        byte[] doBits,
-        short[] aoValues)
+    private sealed class IoTModbusTransport(ModbusTcpClient client) : IModbusIoTransport
     {
-        for (var i = 0; i < 16; i++)
+        public void WriteCoil(int address, bool value) => client.Write(address.ToString(), value);
+
+        public bool TryReadCoil(int address, out bool value)
         {
-            modbus.Write(i.ToString(), SidecarPlcAddressParser.GetBit(incoming.BitPayload, i));
-            var coil = modbus.ReadCoil(i.ToString());
-            if (coil.IsSucceed)
-            {
-                SidecarPlcAddressParser.SetBit(doBits, i, coil.Value);
-            }
+            var res = client.ReadCoil(address.ToString());
+            value = res.IsSucceed && res.Value;
+            return res.IsSucceed;
         }
 
-        for (var ch = 0; ch < 4; ch++)
+        public void WriteHoldingRegister(int address, short value) => client.Write(address.ToString(), value);
+
+        public bool TryReadHoldingRegister(int address, out short value)
         {
-            var reg = modbus.ReadInt16((100 + ch).ToString());
-            if (reg.IsSucceed)
-            {
-                aoValues[ch] = reg.Value;
-            }
+            var res = client.ReadInt16(address.ToString());
+            value = res.IsSucceed ? res.Value : (short)0;
+            return res.IsSucceed;
         }
+    }
+
+    private static bool ProbeSiemensCpuRunning(Plc plc)
+    {
+        try
+        {
+            // S7 SZL 0x0424 status byte: 0x08 == RUN, 0x04 == STOP, 0x05 == STARTUP
+            return plc.ReadStatus() == 0x08;
+        }
+        catch
+        {
+            // Never assume RUN when status cannot be positively confirmed
+            return false;
+        }
+    }
+
+    private static bool ProbeMitsubishiMcCpuRunning(MitsubishiClient mc)
+    {
+        try
+        {
+            // FX5U / iQ-F / iQ-R RUN monitor special relay SM400
+            var sm400 = mc.ReadBoolean("SM400");
+            if (sm400.IsSucceed && sm400.Value) return true;
+        }
+        catch { /* fallback to FX3U M8000 */ }
+
+        try
+        {
+            // FX3U / MELSEC-F RUN monitor special relay M8000
+            var m8000 = mc.ReadBoolean("M8000");
+            if (m8000.IsSucceed && m8000.Value) return true;
+        }
+        catch { /* stay safe in BridgeReady */ }
+
+        return false;
+    }
+
+    private static bool ProbeMxComCpuRunning(object comObj, Type comType)
+    {
+        foreach (var dev in new[] { "SM400", "M8000" })
+        {
+            try
+            {
+                var args = new object[] { dev, 0 };
+                var modifiers = new ParameterModifier(2);
+                modifiers[1] = true;
+                var rc = Convert.ToInt32(
+                    comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, comObj, args, [modifiers], null, null) ?? -1);
+                if (rc == 0 && Convert.ToInt32(args[1]) != 0)
+                {
+                    return true;
+                }
+            }
+            catch { /* try fallback device */ }
+        }
+        return false;
     }
 
     private static void SyncMxComIo(
@@ -604,22 +738,24 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 var readVal = Convert.ToInt32(args[1]);
                 SidecarPlcAddressParser.SetBit(doBits, parsed.FlatBitSlot, readVal != 0);
             }
-            else if (kind == "AI" && !parsed.IsBit && rule.UpiChannel >= 0 && rule.UpiChannel < SidecarProtocolConstants.AnalogChannelCount)
+            else if (kind == "AI" && !parsed.IsBit &&
+                SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aiSlot))
             {
                 comType.InvokeMember(
                     "SetDevice",
                     BindingFlags.InvokeMethod,
                     null,
                     comObj,
-                    [parsed.Canonical, (int)incoming.AnalogPayload[rule.UpiChannel]]);
+                    [parsed.Canonical, (int)incoming.AnalogPayload[aiSlot]]);
             }
-            else if (kind == "AO" && !parsed.IsBit && rule.UpiChannel >= 0 && rule.UpiChannel < SidecarProtocolConstants.AnalogChannelCount)
+            else if (kind == "AO" && !parsed.IsBit &&
+                SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aoSlot))
             {
                 var args = new object[] { parsed.Canonical, 0 };
                 var modifiers = new ParameterModifier(2);
                 modifiers[1] = true;
                 comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, comObj, args, [modifiers], null, null);
-                aoValues[rule.UpiChannel] = checked((short)Math.Clamp(Convert.ToInt32(args[1]), short.MinValue, short.MaxValue));
+                aoValues[aoSlot] = checked((short)Math.Clamp(Convert.ToInt32(args[1]), short.MinValue, short.MaxValue));
             }
         }
     }
@@ -638,6 +774,22 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, plcAddress, out var mc) && mc is not null)
         {
             _mcClient.Write(mc.Canonical, value);
+            return;
+        }
+
+        if (_modbusClient is not null &&
+            SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, plcAddress, out var mb) &&
+            mb is not null &&
+            SidecarPlcAddressParser.TryResolveModbusAddress(mb, out var isCoil, out var modbusOffset))
+        {
+            if (isCoil)
+            {
+                if (mb.Area != "Y") _modbusClient.Write(modbusOffset.ToString(), value != 0);
+            }
+            else
+            {
+                _modbusClient.Write(modbusOffset.ToString(), value);
+            }
             return;
         }
 
@@ -663,6 +815,20 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         {
             var res = _mcClient.ReadInt16(mc.Canonical);
             return res.IsSucceed ? res.Value : null;
+        }
+
+        if (_modbusClient is not null &&
+            SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, plcAddress, out var mb) &&
+            mb is not null &&
+            SidecarPlcAddressParser.TryResolveModbusAddress(mb, out var isCoil, out var modbusOffset))
+        {
+            if (isCoil)
+            {
+                var c = _modbusClient.ReadCoil(modbusOffset.ToString());
+                return c.IsSucceed ? (short)(c.Value ? 1 : 0) : null;
+            }
+            var r = _modbusClient.ReadInt16(modbusOffset.ToString());
+            return r.IsSucceed ? r.Value : null;
         }
 
         if (_mx64ComObject is not null && _mx64ComType is not null &&

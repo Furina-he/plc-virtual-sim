@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   DEFAULT_CABINET_DIN35_RAILS,
+  parsePlcAddress,
   resolveDriverIoProfile,
+  resolvePlcAddressAnalogSlot,
+  resolvePlcAddressBitSlot,
   terminalKey,
   tryPlaceOnDin35Rail,
   type Din35MountedSpan,
@@ -39,6 +42,7 @@ import {
 } from '@plc-sim/sim-worker'
 import { OFFLINE_ENV_HDR_PATH } from '@plc-sim/training-packs'
 import {
+  buildEffectiveSidecarHmiBindings,
   buildMountedComponentForCatalogPlacement,
   buildProjectFromAutomationScene,
   buildProjectFromStandardLab,
@@ -208,6 +212,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   const theme = useWorkbenchStore((s) => s.theme)
   const activeProject = useWorkbenchStore((s) => s.activeProject)
+  const projectSessionNonce = useWorkbenchStore((s) => s.projectSessionNonce)
   const activeFilePath = useWorkbenchStore((s) => s.activeFilePath)
   const drawerOpen = useWorkbenchStore((s) => s.drawerOpen)
   const drawerTab = useWorkbenchStore((s) => s.drawerTab)
@@ -258,6 +263,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   // Stable refs for viewport event handlers so Three.js scene never remounts on UI state change
   const handlersRef = useRef({
     onTerminalAction: (_componentId: string, _terminalId: string, _label: string) => {},
+    onWireDirect: (_fromCompId: string, _fromTermId: string, _toCompId: string, _toTermId: string) => {},
     onWireAction: (_wireId: string) => {},
     onComponentAction: (_componentId: string) => {},
     onDinRailPlace: (_pos: [number, number, number]) => {},
@@ -305,8 +311,28 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       onTerminalListChange: setTerminals,
       onKeyboardConfirm: (res) => {
         if (res.type === 'wire_complete' && res.from.terminalId && res.to.terminalId) {
-          handlersRef.current.onTerminalAction(res.from.componentId, res.from.terminalId, res.from.label)
-          handlersRef.current.onTerminalAction(res.to.componentId, res.to.terminalId, res.to.label)
+          handlersRef.current.onWireDirect(
+            res.from.componentId,
+            res.from.terminalId,
+            res.to.componentId,
+            res.to.terminalId,
+          )
+        } else if (res.type === 'tool_apply') {
+          if (res.target.kind === 'terminal' && res.target.terminalId) {
+            handlersRef.current.onTerminalAction(
+              res.target.componentId,
+              res.target.terminalId,
+              res.target.label,
+            )
+          } else if (res.target.kind === 'component') {
+            handlersRef.current.onComponentAction(res.target.componentId)
+          }
+        } else if (res.type === 'wire_start_selected') {
+          setNotice({
+            severity: 'ok',
+            code: 'wire_start_picked',
+            message: `已用键盘选中布线起点 ${res.from.label}，移动焦点至终点后按 Enter 完成接线。`,
+          })
         }
       },
       onTerminalPick: (evt) => {
@@ -344,14 +370,19 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
   }, [setCameraState, setKeyboardFocus, setTerminals])
 
-  // 4. Sync Light/Dark theme to 3D viewport
+  // 4. Sync Light/Dark theme & active keyboard tool mode to 3D viewport
   useEffect(() => {
     viewportRef.current?.setTheme(theme)
   }, [theme])
 
-  // 5. Hydrate SimWorker + 3D cabinet whenever a new lab, automation scene, or saved .plcproj is opened
   useEffect(() => {
-    const sig = `${activeProject.projectId}:${activeProject.sceneId}:${activeFilePath ?? 'draft'}:${activeProject.components.length > 0 ? 'hydrated' : 'empty'}`
+    viewportRef.current?.setKeyboardInteractionMode(activeTool === 'wire' ? 'wire' : 'tool')
+  }, [activeTool])
+
+  // 5. Hydrate SimWorker + 3D cabinet ONLY when a new lab/scene/project session is explicitly loaded
+  // (NEVER re-initialize when saving an active draft to disk for the first time!)
+  useEffect(() => {
+    const sig = `${projectSessionNonce}:${activeProject.projectId}:${activeProject.sceneId}`
     if (loadedProjectSignatureRef.current === sig) return
     loadedProjectSignatureRef.current = sig
 
@@ -360,9 +391,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
     if (isBenchmarkAutomationSceneId(activeProject.sceneId)) {
       const sceneId = activeProject.sceneId
+      const sceneDef = getBenchmarkSceneDefinition(sceneId)
+      const prof = resolveDriverIoProfile(activeProject.driver)
       if (activeProject.components.length === 0) {
         const built = buildProjectFromAutomationScene(sceneId)
-        loadedProjectSignatureRef.current = `${built.projectId}:${built.sceneId}:draft:hydrated`
         updateActiveProject(
           (prev) => ({
             ...prev,
@@ -377,18 +409,25 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         )
         void client.loadAutomationScene({
           sceneId,
+          brand: prof.brand,
+          targetProfile: prof.targetProfile,
           wiringMode: built.wiringMode,
-          ioMappings: built.ioMappings,
+          ioMappings: activeProject.ioMappings.length > 0 ? activeProject.ioMappings : built.ioMappings,
+          cabinetWires: built.wires,
+          cabinetComponents: built.components,
+          hmiBindings: buildEffectiveSidecarHmiBindings(activeProject.hmiProject ?? built.hmiProject, sceneDef, prof.brand),
           autoStartBuiltinDemo: false,
         })
       } else {
-        const prof = resolveDriverIoProfile(activeProject.driver)
         void client.loadAutomationScene({
           sceneId,
           brand: prof.brand,
           targetProfile: prof.targetProfile,
           wiringMode: activeProject.wiringMode,
           ioMappings: activeProject.ioMappings,
+          cabinetWires: activeProject.wires,
+          cabinetComponents: activeProject.components,
+          hmiBindings: buildEffectiveSidecarHmiBindings(activeProject.hmiProject, sceneDef, prof.brand),
           autoStartBuiltinDemo: false,
         })
       }
@@ -406,9 +445,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
     if (activeProject.components.length === 0) {
       const built = buildProjectFromStandardLab(activeProject.sceneId, {
-        includeReferenceWires: true,
+        includeReferenceWires: activeProject.sceneId !== 'FREE-CABINET',
       })
-      loadedProjectSignatureRef.current = `${built.project.projectId}:${built.project.sceneId}:draft:hydrated`
       updateActiveProject(
         (prev) => ({
           ...prev,
@@ -417,20 +455,26 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         }),
         false,
       )
-      void client.loadCircuit({
-        ...built.circuitInit,
-        constructionMode: useWorkbenchStore.getState().constructionMode,
-      })
+      void client.loadCircuit(
+        {
+          ...built.circuitInit,
+          constructionMode: useWorkbenchStore.getState().constructionMode,
+        },
+        Boolean(activeProject.encryptedFaults),
+      )
     } else {
       const devices = mountedComponentsToDeviceSpecs(activeProject.components)
-      void client.loadCircuit({
-        devices,
-        wires: activeProject.wires,
-        faults: activeProject.faults,
-        constructionMode: useWorkbenchStore.getState().constructionMode,
-      })
+      void client.loadCircuit(
+        {
+          devices,
+          wires: activeProject.wires,
+          faults: activeProject.encryptedFaults ? [] : activeProject.faults,
+          constructionMode: useWorkbenchStore.getState().constructionMode,
+        },
+        Boolean(activeProject.encryptedFaults),
+      )
     }
-  }, [activeProject, activeFilePath, updateActiveProject, setNotice])
+  }, [projectSessionNonce, activeProject, updateActiveProject, setNotice])
 
   // 6. Sync 3D `.glb` devices & wires whenever mounted components or wire list change
   const effectiveWires = simSnap?.wireInstances ?? activeProject.wires
@@ -448,6 +492,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   useEffect(() => {
     viewportRef.current?.syncWires(effectiveWires)
   }, [effectiveWires])
+
+  // Keep Worker FULL_CABINET_WIRING topology strictly synchronized with 3D cabinet wires & components
+  useEffect(() => {
+    if (!isBenchmarkAutomationSceneId(activeProject.sceneId)) return
+    void simClientRef.current?.syncCabinetWiringTopology(
+      activeProject.wires,
+      activeProject.components,
+    )
+  }, [activeProject.sceneId, activeProject.wires, activeProject.components])
 
   // 7. Drive 3D device kinematics, lights & wire overcurrent directly from SimWorker snapshots
   useEffect(() => {
@@ -919,6 +972,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   useEffect(() => {
     handlersRef.current = {
       onTerminalAction: (c, t, l) => void handleTerminalAction(c, t, l),
+      onWireDirect: (fc, ft, tc, tt) => void handleAddWireBetween(fc, ft, tc, tt),
       onWireAction: (w) => void handleWireAction(w),
       onComponentAction: (c) => handleComponentAction(c),
       onDinRailPlace: (pos) => {
@@ -929,6 +983,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
   }, [
     handleTerminalAction,
+    handleAddWireBetween,
     handleWireAction,
     handleComponentAction,
     pendingMountDevice,
@@ -938,13 +993,21 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const handleSwitchAutomationScene = useCallback(
     async (sceneId: BenchmarkAutomationSceneId) => {
       const built = buildProjectFromAutomationScene(sceneId)
-      loadedProjectSignatureRef.current = `${built.projectId}:${built.sceneId}:draft:hydrated`
+      const sceneDef = getBenchmarkSceneDefinition(sceneId)
+      const prof = resolveDriverIoProfile(activeProject.driver)
+      const nextNonce = useWorkbenchStore.getState().projectSessionNonce + 1
+      loadedProjectSignatureRef.current = `${nextNonce}:${built.projectId}:${built.sceneId}`
       loadProject(built, null)
       openDrawerTab('plc')
       await simClientRef.current?.loadAutomationScene({
         sceneId,
+        brand: prof.brand,
+        targetProfile: prof.targetProfile,
         wiringMode: built.wiringMode,
         ioMappings: built.ioMappings,
+        cabinetWires: built.wires,
+        cabinetComponents: built.components,
+        hmiBindings: buildEffectiveSidecarHmiBindings(built.hmiProject, sceneDef, prof.brand),
         autoStartBuiltinDemo: false,
       })
       setNotice({
@@ -953,7 +1016,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         message: `已加载 ${sceneId}「${built.name}」，可点击「启动内置示范」或连接外部 PLC 联调。`,
       })
     },
-    [loadProject, openDrawerTab, setNotice],
+    [activeProject.driver, loadProject, openDrawerTab, setNotice],
   )
 
   const effectivePlcConfig: PlcConnectionConfig = useMemo(
@@ -1090,17 +1153,26 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
     const ioMappings = (simSnap?.automation?.ioMappings ?? activeProject.ioMappings).map((m) => {
       const port = sceneDef?.ports.find((p) => p.portId === m.portId)
+      const direction = port?.direction ?? 'DI'
+      const parsed = parsePlcAddress(prof.brand, m.plcAddress, { targetProfile: prof.targetProfile })
+      const frameSlot = parsed.ok
+        ? direction === 'DI' || direction === 'DO'
+          ? (resolvePlcAddressBitSlot(parsed.address) ?? undefined)
+          : (resolvePlcAddressAnalogSlot(parsed.address, direction) ?? undefined)
+        : undefined
       return {
         portId: m.portId,
-        kind: port?.direction ?? 'DI',
+        kind: direction,
         upiChannel: port?.upiChannel ?? 0,
         plcAddress: m.plcAddress,
+        frameSlot,
       }
     })
-    const hmiBindings = (sceneDef?.hmiBindings ?? []).map((b) => ({
-      regIndex: b.regIndex,
-      plcAddress: prof.brand === 'MITSUBISHI' ? b.mitsubishiAddress : b.siemensAddress,
-    }))
+    const hmiBindings = buildEffectiveSidecarHmiBindings(
+      activeProject.hmiProject,
+      sceneDef,
+      prof.brand,
+    )
 
     const evt = await simClientRef.current?.connectExternalPlcSidecar({
       port: startRes.endpoint.port,
@@ -1173,6 +1245,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   const handleChangeWiringMode = useCallback(
     async (mode: WiringMode) => {
+      await simClientRef.current?.syncCabinetWiringTopology(
+        activeProject.wires,
+        activeProject.components,
+      )
       await simClientRef.current?.setAutomationWiringMode(mode)
       updateActiveProject((prev) => ({ ...prev, wiringMode: mode }))
       setNotice({
@@ -1180,24 +1256,32 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         code: 'wiring_mode_changed',
         message:
           mode === 'FULL_CABINET_WIRING'
-            ? '已切换至 FULL_CABINET_WIRING 模式：2D I/O 表锁定只读，实时跟随 3D 控制柜导线网表刷新。'
+            ? '已切换至 FULL_CABINET_WIRING 模式：2D I/O 表锁定只读，内核路由实时跟随 3D 控制柜导线网表重建。'
             : '已切换至 SOFT_IO_MAPPING 模式：可在 2D I/O 映射表自由改绑 PLC 地址。',
       })
     },
-    [updateActiveProject, setNotice],
+    [activeProject.wires, activeProject.components, updateActiveProject, setNotice],
   )
 
   const handleChangeHmiProject = useCallback(
     (next: HmiProjectData) => {
       updateActiveProject((prev) => ({ ...prev, hmiProject: next }))
+      // Push updated user HMI register addresses to an already-connected external PLC Sidecar
+      if (activeProject.driver !== 'BUILTIN_IEC') {
+        const sceneDef = getBenchmarkSceneDefinition(activeProject.sceneId)
+        const prof = resolveDriverIoProfile(activeProject.driver)
+        const hmiBindings = buildEffectiveSidecarHmiBindings(next, sceneDef, prof.brand)
+        void simClientRef.current?.reconfigureExternalPlcSession(hmiBindings)
+      }
     },
-    [updateActiveProject],
+    [activeProject.driver, activeProject.sceneId, updateActiveProject],
   )
 
   const handleSwitchLab = useCallback(
     async (sceneId: string, includeWires: boolean) => {
       const built = buildProjectFromStandardLab(sceneId, { includeReferenceWires: includeWires })
-      loadedProjectSignatureRef.current = `${built.project.projectId}:${built.project.sceneId}:draft:hydrated`
+      const nextNonce = useWorkbenchStore.getState().projectSessionNonce + 1
+      loadedProjectSignatureRef.current = `${nextNonce}:${built.project.projectId}:${built.project.sceneId}`
       loadProject(built.project, null)
       setWireStartTerm(null)
       setRedProbeKey(null)

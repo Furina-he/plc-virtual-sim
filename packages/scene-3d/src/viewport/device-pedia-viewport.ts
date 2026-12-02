@@ -693,6 +693,9 @@ export function mountDevicePediaViewport(
       applyXrayMaterials()
       applyActionKinematics(0)
       overlayDirty = true
+      // Render the newly mounted model's first frame before declaring ready so click-to-first-frame
+      // latency metrics measure genuine GLB decode + scene mount + WebGL draw completion.
+      renderer.render(scene, camera)
 
       notifyStatus({
         state: 'ready',

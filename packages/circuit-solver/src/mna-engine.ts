@@ -1,4 +1,5 @@
 import {
+  isWireFullyTightened,
   isWireOvercurrent,
   terminalKey,
   validateComponentRemoval,
@@ -864,7 +865,7 @@ export class CircuitSimulationEngine {
       return { conductanceS: 1 / r, looseUnfastened: false }
     }
 
-    if (this.constructionMode === 'strict' && !wire.screwTightened) {
+    if (this.constructionMode === 'strict' && !isWireFullyTightened(wire)) {
       return { conductanceS: 1 / LOOSE_TERMINAL_DEFAULT_OHM, looseUnfastened: true }
     }
 

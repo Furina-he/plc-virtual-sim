@@ -959,9 +959,17 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
           <button
             type="button"
             className="btn btn-sm btn-primary"
+            disabled={audit ? !audit.canInjectPracticeFault : Boolean(activeProject.encryptedFaults)}
+            title={
+              audit && !audit.canInjectPracticeFault
+                ? '教师加密考核会话进行中，禁止随机练习覆盖考题或清空违章'
+                : undefined
+            }
             onClick={props.onInjectRandomFault}
           >
-            随机注入 1 处实训隐藏故障
+            {audit && !audit.canInjectPracticeFault
+              ? '教师考核已锁定（禁止练习覆盖）'
+              : '随机注入 1 处实训隐藏故障'}
           </button>
 
           {activeProject.encryptedFaults && (
@@ -1057,9 +1065,14 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
           <button
             type="button"
             className="btn btn-sm btn-primary"
+            disabled={!audit?.canSubmitTicket}
             onClick={() => void handleSubmitTicket()}
           >
-            提交排故工单（Kernel 权威评分）
+            {audit?.examLocked
+              ? '请先输入教师口令解锁考核题包'
+              : !audit?.canSubmitTicket
+                ? '当前无待排查故障（请先注入或解锁）'
+                : '提交排故工单（Kernel 权威评分）'}
           </button>
 
           {scoreReport && (

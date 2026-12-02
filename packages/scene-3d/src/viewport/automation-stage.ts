@@ -1,12 +1,40 @@
 import * as THREE from 'three'
+import {
+  disposeObject3DResources,
+  loadGlbAssetWithAnchors,
+  type LoadedGlbAsset,
+} from '../loader/glb-loader'
+
+export const BENCHMARK_SCENE_GLB_URLS = {
+  sevenSegDisplay: '/assets/scenes/seven-seg-display.glb',
+  trafficLight: '/assets/scenes/traffic-light.glb',
+  trafficIntersection: '/assets/scenes/traffic-intersection.glb',
+  trafficCar: '/assets/scenes/traffic-car.glb',
+  trafficTaxi: '/assets/scenes/traffic-taxi.glb',
+  waterTower: '/assets/scenes/water-tower.glb',
+  waterReservoir: '/assets/scenes/water-reservoir.glb',
+  waterPump: '/assets/scenes/water-pump.glb',
+  conveyorBelt: '/assets/scenes/conveyor-belt.glb',
+  workpieceCrate: '/assets/scenes/workpiece-crate.glb',
+} as const
+
+export interface ViewportSpilledWorkpiece {
+  readonly id: number
+  readonly xOffsetNorm: number
+  readonly yDropM: number
+  readonly zOffsetM: number
+  readonly tiltRad: number
+}
 
 /**
  * Decoupled visual snapshot contract for the 3D automation bench overlay
  * (keeps `@plc-sim/scene-3d` strictly independent of `@plc-sim/sim-worker`).
- * Industrial devices (VFD, 3-phase motor, MCB, lamps, pushbuttons) are ALWAYS loaded
- * from ready-made CAD `.glb` assets via `syncSceneLayout`; this controller exclusively
- * renders runtime dynamic process media (7-segment emissive LEDs, dynamic liquid level
- * columns, traffic signal lights & lane vehicles, conveyor moving workpieces).
+ *
+ * All industrial equipment (7-segment housing, traffic intersection/signals/vehicles,
+ * water tower/reservoir/pump, stepped conveyor belts and workpiece crates) is loaded
+ * strictly from ready-made `.glb` assets under `/assets/scenes/*.glb`; only dynamic
+ * process media (live liquid level columns and emissive LED indicator overlays) are
+ * updated procedurally.
  */
 export interface ViewportAutomationSnapshot {
   readonly sceneId: string
@@ -25,7 +53,10 @@ export interface ViewportAutomationSnapshot {
     readonly running: boolean
     readonly lengthM: number
     readonly itemPositions: readonly number[]
+    readonly piledCount?: number
+    readonly spilledItems?: readonly ViewportSpilledWorkpiece[]
     readonly overflowCount: number
+    readonly jammed?: boolean
   }[]
   readonly sensors: readonly {
     readonly id: string
@@ -43,27 +74,31 @@ export interface ViewportAutomationSnapshot {
 export class AutomationStageController {
   readonly root: THREE.Group
   private activeSceneId: string | null = null
+  private stageGeneration = 0
+  private stageAbort: AbortController | null = null
+  private latestSnapshot: ViewportAutomationSnapshot | null = null
 
-  // A-01 seven segment emissive meshes
+  // Loaded ready-made GLB assets owned by the active scene stage
+  private loadedAssets: LoadedGlbAsset[] = []
+  // Dynamic procedural indicator/fluid overlays disposed separately from GLB template geometries
+  private proceduralMeshes: THREE.Mesh[] = []
+
+  // A-01 seven segment emissive LED bar overlays
   private sevenSegMeshes = new Map<string, THREE.Mesh>()
-  // A-03 traffic signal lamps & vehicles
+  // A-03 traffic signal emissive lamps & ready-made vehicle GLB roots
   private trafficLamps = new Map<string, THREE.Mesh>()
-  private vehicleMeshes = new Map<string, THREE.Mesh>()
-  // A-04 dynamic liquid level columns & probe indicators
+  private vehicleNodes = new Map<string, THREE.Object3D>()
+  // A-04 dynamic liquid level columns & level probe LED indicators
   private poolLiquidMesh: THREE.Mesh | null = null
   private towerLiquidMesh: THREE.Mesh | null = null
   private tankSensorMeshes = new Map<string, THREE.Mesh>()
-  // A-06 4-stage conveyor belt indicators & workpiece pools
+  // A-06 4-stage conveyor belt indicators, workpiece pools, spilled pools & crate GLB template
   private beltStatusMeshes: THREE.Mesh[] = []
   private beltWorkpieceGroups: THREE.Group[] = []
-  // Alarm beacon
+  private beltSpilledGroups: THREE.Group[] = []
+  private crateTemplateAsset: LoadedGlbAsset | null = null
+  // Alarm beacon LED
   private alarmBeacon: THREE.Mesh | null = null
-
-  private readonly matOff = new THREE.MeshStandardMaterial({
-    color: '#2b3945',
-    roughness: 0.7,
-    metalness: 0.1,
-  })
 
   constructor() {
     this.root = new THREE.Group()
@@ -71,252 +106,362 @@ export class AutomationStageController {
     this.root.visible = false
   }
 
-  private clearActiveStage(): void {
-    while (this.root.children.length > 0) {
-      const child = this.root.children[0]!
-      this.root.remove(child)
-      child.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose()
-          if (obj.material !== this.matOff) {
-            if (Array.isArray(obj.material)) {
-              for (const m of obj.material) m.dispose()
-            } else if (obj.material instanceof THREE.Material) {
-              obj.material.dispose()
-            }
-          }
-        }
-      })
+  private clearGroupClones(group: THREE.Group): void {
+    while (group.children.length > 0) {
+      const child = group.children.pop()!
+      disposeObject3DResources(child, { disposeGeometries: false, disposeTextures: false })
     }
+  }
+
+  private clearActiveStage(): void {
+    this.stageGeneration += 1
+    this.stageAbort?.abort()
+    this.stageAbort = null
+
+    for (const g of this.beltWorkpieceGroups) this.clearGroupClones(g)
+    for (const g of this.beltSpilledGroups) this.clearGroupClones(g)
+
+    for (const mesh of this.proceduralMeshes) {
+      mesh.parent?.remove(mesh)
+      mesh.geometry.dispose()
+      if (Array.isArray(mesh.material)) {
+        for (const m of mesh.material) m.dispose()
+      } else if (mesh.material instanceof THREE.Material) {
+        mesh.material.dispose()
+      }
+    }
+    this.proceduralMeshes = []
+
+    for (const asset of this.loadedAssets) {
+      asset.root.parent?.remove(asset.root)
+      asset.dispose()
+    }
+    this.loadedAssets = []
+
+    if (this.crateTemplateAsset) {
+      this.crateTemplateAsset.dispose()
+      this.crateTemplateAsset = null
+    }
+
+    while (this.root.children.length > 0) {
+      this.root.remove(this.root.children[0]!)
+    }
+
     this.sevenSegMeshes.clear()
     this.trafficLamps.clear()
-    this.vehicleMeshes.clear()
+    this.vehicleNodes.clear()
     this.tankSensorMeshes.clear()
     this.beltStatusMeshes = []
     this.beltWorkpieceGroups = []
+    this.beltSpilledGroups = []
     this.poolLiquidMesh = null
     this.towerLiquidMesh = null
     this.alarmBeacon = null
     this.activeSceneId = null
   }
 
+  private registerProceduralMesh(mesh: THREE.Mesh, parent: THREE.Object3D = this.root): THREE.Mesh {
+    this.proceduralMeshes.push(mesh)
+    parent.add(mesh)
+    return mesh
+  }
+
+  private async loadStageGlb(
+    url: string,
+    generation: number,
+    signal: AbortSignal,
+  ): Promise<LoadedGlbAsset | null> {
+    try {
+      const asset = await loadGlbAssetWithAnchors(url, { signal })
+      if (generation !== this.stageGeneration || signal.aborted) {
+        asset.dispose()
+        return null
+      }
+      asset.root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = true
+          obj.receiveShadow = true
+        }
+      })
+      return asset
+    } catch {
+      return null
+    }
+  }
+
+  private cloneCrateInstance(): THREE.Object3D | null {
+    if (!this.crateTemplateAsset) return null
+    const clone = this.crateTemplateAsset.root.clone(true)
+    clone.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material) {
+        obj.material = Array.isArray(obj.material)
+          ? obj.material.map((m) => m.clone())
+          : obj.material.clone()
+      }
+    })
+    return clone
+  }
+
   private buildStageForScene(sceneId: string): void {
     this.clearActiveStage()
     this.activeSceneId = sceneId
+    const gen = this.stageGeneration
+    const abort = new AbortController()
+    this.stageAbort = abort
 
-    // Bench stage platform positioned cleanly on the front workbench surface
     const stageBaseY = 0.855
     const stageCenterZ = -1.76
 
-    const beaconGeo = new THREE.SphereGeometry(0.018, 16, 12)
-    const beaconMat = new THREE.MeshStandardMaterial({
-      color: '#15803d',
-      emissive: '#000000',
-      roughness: 0.35,
-    })
-    this.alarmBeacon = new THREE.Mesh(beaconGeo, beaconMat)
+    // Dynamic safety alarm status LED
+    this.alarmBeacon = this.registerProceduralMesh(
+      new THREE.Mesh(
+        new THREE.SphereGeometry(0.016, 14, 10),
+        new THREE.MeshStandardMaterial({
+          color: '#15803d',
+          emissive: '#000000',
+          roughness: 0.35,
+        }),
+      ),
+    )
     this.alarmBeacon.position.set(0.56, stageBaseY + 0.04, stageCenterZ)
-    this.root.add(this.alarmBeacon)
 
     if (sceneId === 'A-01') {
-      // Seven-segment LED display panel mounted at ergonomic eye angle
-      const panel = new THREE.Mesh(
-        new THREE.BoxGeometry(0.32, 0.42, 0.024),
-        new THREE.MeshStandardMaterial({ color: '#14202b', roughness: 0.65 }),
+      // Ready-made 7-segment display housing GLB + flush emissive LED segment overlays
+      void this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.sevenSegDisplay, gen, abort.signal).then(
+        (housing) => {
+          if (!housing) return
+          this.loadedAssets.push(housing)
+          housing.root.position.set(0, 1.38, -1.96)
+          this.root.add(housing.root)
+        },
       )
-      panel.position.set(0, 1.38, -1.96)
-      this.root.add(panel)
 
       const segSpecs: readonly [string, number, number, number, number][] = [
-        ['a', 0, 0.13, 0.12, 0.022],
-        ['b', 0.068, 0.065, 0.022, 0.11],
-        ['c', 0.068, -0.065, 0.022, 0.11],
-        ['d', 0, -0.13, 0.12, 0.022],
-        ['e', -0.068, -0.065, 0.022, 0.11],
-        ['f', -0.068, 0.065, 0.022, 0.11],
-        ['g', 0, 0, 0.12, 0.022],
-        ['dp', 0.115, -0.13, 0.026, 0.026],
+        ['a', 0, 0.112, 0.095, 0.018],
+        ['b', 0.054, 0.056, 0.018, 0.092],
+        ['c', 0.054, -0.056, 0.018, 0.092],
+        ['d', 0, -0.112, 0.095, 0.018],
+        ['e', -0.054, -0.056, 0.018, 0.092],
+        ['f', -0.054, 0.056, 0.018, 0.092],
+        ['g', 0, 0, 0.095, 0.018],
+        ['dp', 0.092, -0.112, 0.022, 0.022],
       ]
       for (const [id, x, y, w, h] of segSpecs) {
-        const mat = new THREE.MeshStandardMaterial({
-          color: '#2b3945',
-          emissive: '#000000',
-          roughness: 0.3,
-        })
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.012), mat)
-        mesh.position.set(x, 1.38 + y, -1.944)
-        this.root.add(mesh)
+        const mesh = this.registerProceduralMesh(
+          new THREE.Mesh(
+            new THREE.PlaneGeometry(w, h),
+            new THREE.MeshStandardMaterial({
+              color: '#2b3945',
+              emissive: '#000000',
+              roughness: 0.25,
+            }),
+          ),
+        )
+        mesh.position.set(x, 1.38 + y, -1.832)
         this.sevenSegMeshes.set(id, mesh)
       }
       return
     }
 
     if (sceneId === 'A-03') {
-      // Intersection asphalt cross-roads on bench surface
-      const roadMat = new THREE.MeshStandardMaterial({ color: '#263440', roughness: 0.9 })
-      const roadEw = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.008, 0.22), roadMat)
-      roadEw.position.set(0, stageBaseY + 0.004, stageCenterZ)
-      const roadNs = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.008, 0.44), roadMat)
-      roadNs.position.set(0, stageBaseY + 0.005, stageCenterZ)
-      this.root.add(roadEw, roadNs)
+      // Load ready-made 4-way asphalt intersection, 2x traffic signal posts & 4x vehicles
+      const lampPositions: readonly {
+        readonly prefix: 'ew' | 'ns'
+        readonly x: number
+        readonly z: number
+        readonly rotY: number
+      }[] = [
+        { prefix: 'ew', x: -0.22, z: stageCenterZ - 0.16, rotY: 0 },
+        { prefix: 'ns', x: 0.22, z: stageCenterZ - 0.16, rotY: Math.PI },
+      ]
 
-      // EW and NS traffic signal heads
-      const buildSignalPost = (
-        prefix: 'ew' | 'ns',
-        x: number,
-        z: number,
-      ): void => {
-        const post = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.008, 0.008, 0.24, 10),
-          new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.5 }),
-        )
-        post.position.set(x, stageBaseY + 0.12, z)
-        const housing = new THREE.Mesh(
-          new THREE.BoxGeometry(0.044, 0.12, 0.036),
-          new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.6 }),
-        )
-        housing.position.set(x, stageBaseY + 0.25, z)
-        this.root.add(post, housing)
-
+      for (const post of lampPositions) {
         const colors: readonly [string, number][] = [
-          ['red', 0.034],
-          ['yellow', 0],
-          ['green', -0.034],
+          ['red', 0.245],
+          ['yellow', 0.218],
+          ['green', 0.191],
         ]
-        for (const [col, dy] of colors) {
-          const lamp = new THREE.Mesh(
-            new THREE.SphereGeometry(0.013, 12, 10),
-            new THREE.MeshStandardMaterial({ color: '#334155', emissive: '#000000' }),
+        for (const [col, yOff] of colors) {
+          const lamp = this.registerProceduralMesh(
+            new THREE.Mesh(
+              new THREE.SphereGeometry(0.011, 12, 10),
+              new THREE.MeshStandardMaterial({ color: '#334155', emissive: '#000000' }),
+            ),
           )
-          lamp.position.set(x, stageBaseY + 0.25 + dy, z + 0.019)
-          this.root.add(lamp)
-          this.trafficLamps.set(`${prefix}_${col}`, lamp)
+          lamp.position.set(post.x, stageBaseY + yOff, post.z + 0.03)
+          this.trafficLamps.set(`${post.prefix}_${col}`, lamp)
         }
       }
-      buildSignalPost('ew', -0.2, stageCenterZ - 0.14)
-      buildSignalPost('ns', 0.2, stageCenterZ - 0.14)
 
-      const carIds = ['car_ew_1', 'car_ew_2', 'car_ns_1', 'car_ns_2']
-      for (const id of carIds) {
-        const isEw = id.includes('_ew_')
-        const car = new THREE.Mesh(
-          new THREE.BoxGeometry(isEw ? 0.07 : 0.042, 0.032, isEw ? 0.042 : 0.07),
-          new THREE.MeshStandardMaterial({
-            color: isEw ? '#00798c' : '#d97706',
-            roughness: 0.4,
-          }),
-        )
-        car.position.set(0, stageBaseY + 0.026, stageCenterZ)
-        this.root.add(car)
-        this.vehicleMeshes.set(id, car)
-      }
+      void Promise.all([
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.trafficIntersection, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.trafficLight, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.trafficLight, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.trafficCar, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.trafficCar, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.trafficTaxi, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.trafficTaxi, gen, abort.signal),
+      ]).then(([road, sigEw, sigNs, carEw1, carEw2, carNs1, carNs2]) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        if (road) {
+          this.loadedAssets.push(road)
+          road.root.position.set(0, stageBaseY - 0.09, stageCenterZ)
+          this.root.add(road.root)
+        }
+        if (sigEw) {
+          this.loadedAssets.push(sigEw)
+          sigEw.root.position.set(-0.22, stageBaseY, stageCenterZ - 0.16)
+          this.root.add(sigEw.root)
+        }
+        if (sigNs) {
+          this.loadedAssets.push(sigNs)
+          sigNs.root.position.set(0.22, stageBaseY, stageCenterZ - 0.16)
+          sigNs.root.rotation.y = Math.PI
+          this.root.add(sigNs.root)
+        }
+        const pairs: readonly [string, LoadedGlbAsset | null, number][] = [
+          ['car_ew_1', carEw1, Math.PI / 2],
+          ['car_ew_2', carEw2, -Math.PI / 2],
+          ['car_ns_1', carNs1, 0],
+          ['car_ns_2', carNs2, Math.PI],
+        ]
+        for (const [id, asset, rotY] of pairs) {
+          if (!asset) continue
+          this.loadedAssets.push(asset)
+          asset.root.rotation.y = rotY
+          asset.root.position.set(0, stageBaseY + 0.048, stageCenterZ)
+          this.root.add(asset.root)
+          this.vehicleNodes.set(id, asset.root)
+        }
+        if (this.latestSnapshot?.sceneId === 'A-03') {
+          this.applyRuntimeValues(this.latestSnapshot)
+        }
+      })
       return
     }
 
     if (sceneId === 'A-04') {
-      // Dynamic translucent water tanks + live liquid level media (per §4.5 allowed dynamic fluid)
-      const shellMat = new THREE.MeshStandardMaterial({
-        color: '#cbd5e1',
-        transparent: true,
-        opacity: 0.3,
-        roughness: 0.18,
+      // Load ready-made water reservoir, elevated water tower & centrifugal pump GLBs
+      void Promise.all([
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.waterReservoir, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.waterTower, gen, abort.signal),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.waterPump, gen, abort.signal),
+      ]).then(([reservoir, tower, pump]) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        if (reservoir) {
+          this.loadedAssets.push(reservoir)
+          reservoir.root.position.set(-0.28, stageBaseY, stageCenterZ)
+          this.root.add(reservoir.root)
+        }
+        if (tower) {
+          this.loadedAssets.push(tower)
+          tower.root.position.set(0.26, stageBaseY, stageCenterZ)
+          this.root.add(tower.root)
+        }
+        if (pump) {
+          this.loadedAssets.push(pump)
+          pump.root.position.set(-0.01, stageBaseY, stageCenterZ + 0.06)
+          this.root.add(pump.root)
+        }
       })
-      const waterMat = new THREE.MeshStandardMaterial({
+
+      // Dynamic translucent fluid level sight columns (permitted runtime fluid media per AGENTS.md §4)
+      const waterMatPool = new THREE.MeshStandardMaterial({
         color: '#0284c7',
         transparent: true,
-        opacity: 0.78,
-        roughness: 0.2,
+        opacity: 0.82,
+        roughness: 0.18,
       })
-
-      // Ground Pool (left)
-      const poolShell = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.26, 20), shellMat)
-      poolShell.position.set(-0.28, stageBaseY + 0.13, stageCenterZ)
-      const poolLiquid = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.132, 0.24, 20), waterMat.clone())
-      poolLiquid.position.set(-0.28, stageBaseY + 0.01, stageCenterZ)
-      this.poolLiquidMesh = poolLiquid
-      this.root.add(poolShell, poolLiquid)
-
-      // High Water Tower (right, elevated)
-      const stand = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.035, 0.045, 0.22, 12),
-        new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.6 }),
+      const waterMatTower = waterMatPool.clone()
+      this.poolLiquidMesh = this.registerProceduralMesh(
+        new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.2, 16), waterMatPool),
       )
-      stand.position.set(0.26, stageBaseY + 0.11, stageCenterZ)
-      const towerShell = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.34, 20), shellMat)
-      towerShell.position.set(0.26, stageBaseY + 0.39, stageCenterZ)
-      const towerLiquid = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.132, 0.32, 20), waterMat.clone())
-      towerLiquid.position.set(0.26, stageBaseY + 0.23, stageCenterZ)
-      this.towerLiquidMesh = towerLiquid
-      this.root.add(stand, towerShell, towerLiquid)
+      this.poolLiquidMesh.position.set(-0.28, stageBaseY + 0.11, stageCenterZ + 0.14)
+
+      this.towerLiquidMesh = this.registerProceduralMesh(
+        new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.24, 16), waterMatTower),
+      )
+      this.towerLiquidMesh.position.set(0.26, stageBaseY + 0.29, stageCenterZ + 0.17)
 
       const sensorSpecs: readonly [string, number, number][] = [
-        ['sensor_s1_tower_high', 0.42, stageBaseY + 0.51],
-        ['sensor_s2_tower_low', 0.42, stageBaseY + 0.32],
-        ['sensor_s3_pool_high', -0.44, stageBaseY + 0.23],
-        ['sensor_s4_pool_low', -0.44, stageBaseY + 0.07],
+        ['sensor_s1_tower_high', 0.41, stageBaseY + 0.39],
+        ['sensor_s2_tower_low', 0.41, stageBaseY + 0.21],
+        ['sensor_s3_pool_high', -0.43, stageBaseY + 0.21],
+        ['sensor_s4_pool_low', -0.43, stageBaseY + 0.06],
       ]
       for (const [id, x, y] of sensorSpecs) {
-        const dot = new THREE.Mesh(
-          new THREE.SphereGeometry(0.014, 12, 10),
-          new THREE.MeshStandardMaterial({ color: '#64748b', emissive: '#000000' }),
+        const dot = this.registerProceduralMesh(
+          new THREE.Mesh(
+            new THREE.SphereGeometry(0.013, 12, 10),
+            new THREE.MeshStandardMaterial({ color: '#64748b', emissive: '#000000' }),
+          ),
         )
-        dot.position.set(x, y, stageCenterZ)
-        this.root.add(dot)
+        dot.position.set(x, y, stageCenterZ + 0.1)
         this.tankSensorMeshes.set(id, dot)
       }
       return
     }
 
     if (sceneId === 'A-06') {
-      // 4 cascaded stepped conveyor lanes (M1 -> M2 -> M3 -> M4)
+      // 4 cascaded stepped conveyor lanes (M1 -> M2 -> M3 -> M4) using ready-made Kenney GLB models
       const laneWidth = 0.27
       const startX = -0.46
+      const laneCoords: { x: number; y: number }[] = []
       for (let i = 0; i < 4; i++) {
         const x = startX + i * 0.3
-        const y = stageBaseY + 0.16 - i * 0.036
-        const lane = new THREE.Mesh(
-          new THREE.BoxGeometry(laneWidth, 0.024, 0.14),
-          new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.78 }),
+        const y = stageBaseY + 0.12 - i * 0.032
+        laneCoords.push({ x, y })
+
+        const indicator = this.registerProceduralMesh(
+          new THREE.Mesh(
+            new THREE.SphereGeometry(0.012, 12, 10),
+            new THREE.MeshStandardMaterial({ color: '#64748b', emissive: '#000000' }),
+          ),
         )
-        lane.position.set(x, y, stageCenterZ)
-        const indicator = new THREE.Mesh(
-          new THREE.SphereGeometry(0.013, 12, 10),
-          new THREE.MeshStandardMaterial({ color: '#64748b', emissive: '#000000' }),
-        )
-        indicator.position.set(x, y + 0.035, stageCenterZ + 0.08)
-        const wpGroup = new THREE.Group()
-        wpGroup.position.set(x - laneWidth / 2, y + 0.028, stageCenterZ)
-        this.root.add(lane, indicator, wpGroup)
+        indicator.position.set(x, y + 0.072, stageCenterZ + 0.085)
         this.beltStatusMeshes.push(indicator)
+
+        const wpGroup = new THREE.Group()
+        wpGroup.name = `ConveyorWorkpieces_${i}`
+        wpGroup.position.set(x - laneWidth / 2, y + 0.052, stageCenterZ)
+        this.root.add(wpGroup)
         this.beltWorkpieceGroups.push(wpGroup)
+
+        const spillGroup = new THREE.Group()
+        spillGroup.name = `ConveyorSpilled_${i}`
+        spillGroup.position.set(x - laneWidth / 2, y + 0.052, stageCenterZ)
+        this.root.add(spillGroup)
+        this.beltSpilledGroups.push(spillGroup)
       }
-      return
+
+      void Promise.all([
+        ...laneCoords.map(() =>
+          this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.conveyorBelt, gen, abort.signal),
+        ),
+        this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.workpieceCrate, gen, abort.signal),
+      ]).then((results) => {
+        if (gen !== this.stageGeneration || abort.signal.aborted) return
+        const crateAsset = results[4]
+        if (crateAsset) {
+          this.crateTemplateAsset = crateAsset
+        }
+        for (let i = 0; i < 4; i++) {
+          const beltAsset = results[i]
+          const pos = laneCoords[i]!
+          if (beltAsset) {
+            this.loadedAssets.push(beltAsset)
+            beltAsset.root.position.set(pos.x, pos.y, stageCenterZ)
+            this.root.add(beltAsset.root)
+          }
+        }
+        if (this.latestSnapshot?.sceneId === 'A-06') {
+          this.applyRuntimeValues(this.latestSnapshot)
+        }
+      })
     }
   }
 
-  applySnapshot(snap: ViewportAutomationSnapshot | null): void {
-    if (!snap) {
-      this.root.visible = false
-      if (this.activeSceneId !== null) {
-        this.clearActiveStage()
-      }
-      return
-    }
-
-    // A-09 and A-10 are rendered directly through the mounted CAD VFD + 3-phase motor `.glb` assets
-    if (snap.sceneId === 'A-09' || snap.sceneId === 'A-10') {
-      this.root.visible = false
-      if (this.activeSceneId !== null) {
-        this.clearActiveStage()
-      }
-      return
-    }
-
-    this.root.visible = true
-    if (this.activeSceneId !== snap.sceneId) {
-      this.buildStageForScene(snap.sceneId)
-    }
-
+  private applyRuntimeValues(snap: ViewportAutomationSnapshot): void {
     if (this.alarmBeacon && this.alarmBeacon.material instanceof THREE.MeshStandardMaterial) {
       const alarmed = snap.safetyAlarmCount > 0
       this.alarmBeacon.material.color.set(alarmed ? '#dc2626' : '#15803d')
@@ -351,14 +496,14 @@ export class AutomationStageController {
 
       if (snap.vehicles) {
         for (const v of snap.vehicles) {
-          const mesh = this.vehicleMeshes.get(v.id)
-          if (!mesh) continue
+          const node = this.vehicleNodes.get(v.id)
+          if (!node) continue
           if (v.axis === 'EW') {
-            mesh.position.x = v.pos * 0.46
-            mesh.position.z = -1.76 + (v.id.endsWith('1') ? 0.045 : -0.045)
+            node.position.x = v.pos * 0.34
+            node.position.z = -1.76 + (v.id.endsWith('1') ? 0.055 : -0.055)
           } else {
-            mesh.position.x = v.id.endsWith('1') ? 0.045 : -0.045
-            mesh.position.z = -1.76 + v.pos * 0.18
+            node.position.x = v.id.endsWith('1') ? 0.055 : -0.055
+            node.position.z = -1.76 + v.pos * 0.32
           }
         }
       }
@@ -370,12 +515,12 @@ export class AutomationStageController {
       if (pool && this.poolLiquidMesh) {
         const hScale = Math.max(0.02, pool.level01)
         this.poolLiquidMesh.scale.y = hScale
-        this.poolLiquidMesh.position.y = 0.855 + 0.01 + 0.12 * hScale
+        this.poolLiquidMesh.position.y = 0.855 + 0.01 + 0.1 * hScale
       }
       if (tower && this.towerLiquidMesh) {
         const hScale = Math.max(0.02, tower.level01)
         this.towerLiquidMesh.scale.y = hScale
-        this.towerLiquidMesh.position.y = 0.855 + 0.23 + 0.16 * hScale
+        this.towerLiquidMesh.position.y = 0.855 + 0.17 + 0.12 * hScale
       }
       for (const s of snap.sensors) {
         const mesh = this.tankSensorMeshes.get(s.id)
@@ -392,37 +537,88 @@ export class AutomationStageController {
         const ind = this.beltStatusMeshes[i]
         if (ind) {
           const mat = ind.material as THREE.MeshStandardMaterial
-          mat.color.set(conv.overflowCount > 0 ? '#dc2626' : conv.running ? '#15803d' : '#64748b')
-          mat.emissive.set(conv.overflowCount > 0 ? '#991b1b' : conv.running ? '#14532d' : '#000000')
+          const jammedOrOverflow = conv.overflowCount > 0 || Boolean(conv.jammed)
+          mat.color.set(jammedOrOverflow ? '#dc2626' : conv.running ? '#15803d' : '#64748b')
+          mat.emissive.set(jammedOrOverflow ? '#991b1b' : conv.running ? '#14532d' : '#000000')
         }
+
         const wpGroup = this.beltWorkpieceGroups[i]
-        if (wpGroup) {
+        if (wpGroup && this.crateTemplateAsset) {
           while (wpGroup.children.length > conv.itemPositions.length) {
             const extra = wpGroup.children.pop()!
-            if (extra instanceof THREE.Mesh) {
-              extra.geometry.dispose()
-              if (extra.material instanceof THREE.Material) extra.material.dispose()
-            }
+            disposeObject3DResources(extra, { disposeGeometries: false, disposeTextures: false })
           }
           while (wpGroup.children.length < conv.itemPositions.length) {
-            const crate = new THREE.Mesh(
-              new THREE.BoxGeometry(0.044, 0.036, 0.048),
-              new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.55 }),
-            )
+            const crate = this.cloneCrateInstance()
+            if (!crate) break
             wpGroup.add(crate)
           }
-          for (let j = 0; j < conv.itemPositions.length; j++) {
+          const piledCount = conv.piledCount ?? 0
+          const pileStartIdx = Math.max(0, conv.itemPositions.length - piledCount)
+          for (let j = 0; j < wpGroup.children.length; j++) {
             const posNorm = (conv.itemPositions[j] ?? 0) / Math.max(0.1, conv.lengthM)
-            const mesh = wpGroup.children[j]!
-            mesh.position.set(posNorm * 0.25, 0, 0)
+            const obj = wpGroup.children[j]!
+            const isPiled = piledCount > 0 && j >= pileStartIdx
+            const pileRank = isPiled ? j - pileStartIdx : 0
+            obj.position.set(
+              posNorm * 0.25,
+              isPiled ? pileRank * 0.022 : 0,
+              isPiled ? (pileRank % 2 === 0 ? 0.008 : -0.008) : 0,
+            )
+            obj.rotation.set(0, isPiled ? (pileRank % 2 === 0 ? 0.18 : -0.22) : 0, isPiled ? 0.12 : 0)
+          }
+        }
+
+        const spillGroup = this.beltSpilledGroups[i]
+        const spilled = conv.spilledItems ?? []
+        if (spillGroup && this.crateTemplateAsset) {
+          while (spillGroup.children.length > spilled.length) {
+            const extra = spillGroup.children.pop()!
+            disposeObject3DResources(extra, { disposeGeometries: false, disposeTextures: false })
+          }
+          while (spillGroup.children.length < spilled.length) {
+            const crate = this.cloneCrateInstance()
+            if (!crate) break
+            spillGroup.add(crate)
+          }
+          for (let j = 0; j < spillGroup.children.length; j++) {
+            const sp = spilled[j]!
+            const obj = spillGroup.children[j]!
+            obj.position.set(sp.xOffsetNorm * 0.25, sp.yDropM, sp.zOffsetM)
+            obj.rotation.set(sp.tiltRad * 0.5, sp.tiltRad, sp.tiltRad)
           }
         }
       }
     }
   }
 
+  applySnapshot(snap: ViewportAutomationSnapshot | null): void {
+    this.latestSnapshot = snap
+    if (!snap) {
+      this.root.visible = false
+      if (this.activeSceneId !== null) {
+        this.clearActiveStage()
+      }
+      return
+    }
+
+    // A-09 and A-10 are rendered directly through the mounted CAD VFD + 3-phase motor `.glb` assets
+    if (snap.sceneId === 'A-09' || snap.sceneId === 'A-10') {
+      this.root.visible = false
+      if (this.activeSceneId !== null) {
+        this.clearActiveStage()
+      }
+      return
+    }
+
+    this.root.visible = true
+    if (this.activeSceneId !== snap.sceneId) {
+      this.buildStageForScene(snap.sceneId)
+    }
+    this.applyRuntimeValues(snap)
+  }
+
   dispose(): void {
     this.clearActiveStage()
-    this.matOff.dispose()
   }
 }

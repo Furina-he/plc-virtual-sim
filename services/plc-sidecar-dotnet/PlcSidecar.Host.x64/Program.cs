@@ -23,7 +23,7 @@ if (!SessionTokenAuth.IsValidHexFormat(tokenHex))
 
 var mockMode = HardwareIsolationGuard.IsTestOrMockEnvironment(args);
 using var driver = new X64PlcBridgeRouter(mockMode);
-driver.ConfigureSession(sessionEpoch: 1, cpuRunning: true);
+driver.ConfigureSession(sessionEpoch: 1, cpuRunning: false);
 
 var builder = WebApplication.CreateSlimBuilder(args);
 builder.Logging.ClearProviders();
@@ -103,6 +103,11 @@ app.Map("/ws", async context =>
             if (message.MessageType == WebSocketMessageType.Binary)
             {
                 var reply = driver.HandleBinaryFrame(message.Payload);
+                while (driver.DequeuePendingStateEvent() is { } stateEvt)
+                {
+                    var stateBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(stateEvt, SidecarJson.Options));
+                    await ws.SendAsync(stateBytes, WebSocketMessageType.Text, true, context.RequestAborted);
+                }
                 if (reply is not null)
                 {
                     await ws.SendAsync(reply, WebSocketMessageType.Binary, true, context.RequestAborted);

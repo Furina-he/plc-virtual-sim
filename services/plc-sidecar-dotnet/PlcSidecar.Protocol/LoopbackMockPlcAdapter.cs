@@ -7,7 +7,79 @@ public interface IPlcBridgeDriver
     void ConfigureSession(uint sessionEpoch, bool cpuRunning);
     SidecarConnectionEvent ApplyHandshake(SidecarHandshakeConfig config);
     byte[]? HandleBinaryFrame(ReadOnlySpan<byte> frameBytes);
+    SidecarConnectionEvent? DequeuePendingStateEvent() => null;
     void FreezeOnDisconnect();
+}
+
+/// <summary>
+/// Minimal transport interface so mapped-only Modbus TCP synchronization can be unit-tested
+/// with an in-memory spy verifying zero writes to unassigned coils/registers.
+/// </summary>
+public interface IModbusIoTransport
+{
+    void WriteCoil(int address, bool value);
+    bool TryReadCoil(int address, out bool value);
+    void WriteHoldingRegister(int address, short value);
+    bool TryReadHoldingRegister(int address, out short value);
+}
+
+/// <summary>
+/// Executes strictly mapping-scoped Modbus TCP I/O synchronization. Never writes or reads
+/// coils/registers that are not explicitly declared in `mappings`.
+/// </summary>
+public static class ModbusMappedIoSynchronizer
+{
+    public static void Sync(
+        IModbusIoTransport transport,
+        IoCycleFrame incoming,
+        IReadOnlyList<SidecarIoMappingRule>? mappings,
+        byte[] doBits,
+        short[] aoValues)
+    {
+        if (mappings is null || mappings.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var rule in mappings)
+        {
+            if (!SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, rule.PlcAddress, out var parsed) ||
+                parsed is null ||
+                !SidecarPlcAddressParser.TryResolveModbusAddress(parsed, out var isCoil, out var modbusOffset))
+            {
+                continue;
+            }
+
+            var kind = rule.Kind.Trim().ToUpperInvariant();
+            if (kind == "DI" && isCoil)
+            {
+                // Never write to PLC physical output Y coils even if misconfigured as DI
+                if (parsed.Area == "Y") continue;
+                var val = SidecarPlcAddressParser.GetBit(incoming.BitPayload, parsed.FlatBitSlot);
+                transport.WriteCoil(modbusOffset, val);
+            }
+            else if (kind == "DO" && isCoil)
+            {
+                if (transport.TryReadCoil(modbusOffset, out var coilVal))
+                {
+                    SidecarPlcAddressParser.SetBit(doBits, parsed.FlatBitSlot, coilVal);
+                }
+            }
+            else if (kind == "AI" && !isCoil &&
+                SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aiSlot))
+            {
+                transport.WriteHoldingRegister(modbusOffset, incoming.AnalogPayload[aiSlot]);
+            }
+            else if (kind == "AO" && !isCoil &&
+                SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aoSlot))
+            {
+                if (transport.TryReadHoldingRegister(modbusOffset, out var regVal))
+                {
+                    aoValues[aoSlot] = regVal;
+                }
+            }
+        }
+    }
 }
 
 /// <summary>
@@ -119,7 +191,10 @@ public sealed class LoopbackMockPlcAdapter : IPlcBridgeDriver
 
     public SidecarConnectionEvent ApplyHandshake(SidecarHandshakeConfig config)
     {
-        ConfigureSession(config.SessionEpoch, config.CpuRunning);
+        // Honest safe default: when CpuRunning is omitted, start in BridgeReady (STOP)
+        // rather than falsely claiming PlcRunSynced (RUN).
+        var cpuRunning = config.CpuRunning ?? false;
+        ConfigureSession(config.SessionEpoch, cpuRunning);
         return new SidecarConnectionEvent(
             SessionEpoch,
             State,

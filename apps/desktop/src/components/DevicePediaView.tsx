@@ -183,7 +183,13 @@ export function DevicePediaView() {
   }
 
   return (
-    <div className="pedia-root" data-surface="pedia" data-view-mode={viewMode}>
+    <div
+      className="pedia-root"
+      data-surface="pedia"
+      data-view-mode={viewMode}
+      data-load-state={loadStatus.state}
+      data-loaded-device-id={loadStatus.deviceId ?? ''}
+    >
       <header className="chrome-bar">
         <div className="chrome-left">
           <button
@@ -288,6 +294,7 @@ export function DevicePediaView() {
                     type="button"
                     role="option"
                     aria-selected={selected}
+                    data-device-id={entry.id}
                     className={`pedia-catalog-item ${selected ? 'pedia-catalog-item-active' : ''}`}
                     onClick={() => handleSelectDevice(entry)}
                   >

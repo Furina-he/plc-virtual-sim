@@ -1,5 +1,6 @@
 import {
   applyForceMask,
+  deriveCabinetIoMappings,
   generateDefaultIoTemplate,
   getBit,
   parsePlcAddress,
@@ -15,11 +16,14 @@ import {
   UPI_DI_BYTES,
   UPI_DO_BYTES,
   UPI_HMI_COUNT,
+  type CabinetComponentLike,
+  type CabinetWireEndpointLike,
   type HmiRegisterEntry,
   type IoMappingEntry,
   type PlcBrand,
   type PlcTargetProfile,
   type SceneSignalPort,
+  type SidecarIoMappingRule,
   type UpiSeqLockBuffer,
   type WiringMode,
 } from '@plc-sim/core'
@@ -79,9 +83,13 @@ export class AutomationSceneCoordinator {
   private brand: PlcBrand = 'SIEMENS'
   private targetProfile: PlcTargetProfile = 'SIMULATOR'
 
-  private ioMappings: IoMappingEntry[] = []
+  private softIoMappings: IoMappingEntry[] = []
+  private cabinetDerivedIoMappings: IoMappingEntry[] = []
+  private cabinetWires: readonly CabinetWireEndpointLike[] = []
+  private cabinetComponents: readonly CabinetComponentLike[] = []
   private routes: CompiledPortRoute[] = []
   private defaultSlotsByPortId = new Map<string, number>()
+  private emergencyFrozen = false
 
   private builtinPlc: SoftPlc | null = null
   private builtinPlcSource = ''
@@ -124,6 +132,8 @@ export class AutomationSceneCoordinator {
       readonly targetProfile?: PlcTargetProfile
       readonly wiringMode?: WiringMode
       readonly ioMappings?: readonly IoMappingEntry[]
+      readonly cabinetWires?: readonly CabinetWireEndpointLike[]
+      readonly cabinetComponents?: readonly CabinetComponentLike[]
       readonly autoStartBuiltinDemo?: boolean
     } = {},
   ): BenchmarkSceneDefinition {
@@ -137,6 +147,9 @@ export class AutomationSceneCoordinator {
     this.wiringMode = options.wiringMode ?? 'SOFT_IO_MAPPING'
     this.brand = options.brand ?? 'SIEMENS'
     this.targetProfile = options.targetProfile ?? 'SIMULATOR'
+    this.emergencyFrozen = false
+    this.cabinetWires = options.cabinetWires ?? []
+    this.cabinetComponents = options.cabinetComponents ?? []
 
     this.diBytes.fill(0)
     this.doBytes.fill(0)
@@ -193,12 +206,14 @@ export class AutomationSceneCoordinator {
       }
     }
 
-    const initialMappings: IoMappingEntry[] =
+    const initialSoftMappings: IoMappingEntry[] =
       options.ioMappings && options.ioMappings.length > 0
         ? options.ioMappings.map((m) => ({ portId: m.portId, plcAddress: m.plcAddress }))
         : defaultTemplate.map((t) => ({ portId: t.portId, plcAddress: t.plcAddress }))
 
-    this.setIoMappings(initialMappings, true)
+    this.softIoMappings = initialSoftMappings.map((e) => ({ portId: e.portId, plcAddress: e.plcAddress.trim() }))
+    this.rebuildCabinetDerivedMappings()
+    this.recompileRoutes()
 
     this.builtinPlcSource = def.demoStSource
     this.builtinPlc = new SoftPlc(def.demoStSource)
@@ -213,12 +228,94 @@ export class AutomationSceneCoordinator {
     this.runtime = null
     this.builtinPlc = null
     this.builtinPlcRunning = false
+    this.emergencyFrozen = false
     this.routes = []
-    this.ioMappings = []
+    this.softIoMappings = []
+    this.cabinetDerivedIoMappings = []
+    this.cabinetWires = []
+    this.cabinetComponents = []
+  }
+
+  /**
+   * Recomputes the authoritative 3D-wire-derived I/O mapping table used whenever
+   * `wiringMode === 'FULL_CABINET_WIRING'`. If no PLC wires are connected in the 3D cabinet,
+   * `cabinetDerivedIoMappings` is empty and NO scene port can respond to stale soft addresses.
+   */
+  syncCabinetWiringTopology(
+    wires: readonly CabinetWireEndpointLike[],
+    components: readonly CabinetComponentLike[],
+  ): readonly IoMappingEntry[] {
+    this.cabinetWires = wires
+    this.cabinetComponents = components
+    this.rebuildCabinetDerivedMappings()
+    if (this.wiringMode === 'FULL_CABINET_WIRING') {
+      this.recompileRoutes()
+    }
+    return this.getIoMappings()
+  }
+
+  private rebuildCabinetDerivedMappings(): void {
+    if (!this.def) {
+      this.cabinetDerivedIoMappings = []
+      return
+    }
+    const derivedRows = deriveCabinetIoMappings({
+      wires: this.cabinetWires,
+      components: this.cabinetComponents,
+      brand: this.brand,
+    })
+
+    // Map each physical cabinet PLC wire deterministically to a SceneSignalPort:
+    // 1. Exact portId match (if field component/terminal matches a portId)
+    // 2. Same direction + matching default/soft PLC address
+    // 3. First unassigned SceneSignalPort of the same direction
+    const usedPortIds = new Set<string>()
+    const nextDerived: IoMappingEntry[] = []
+    const softByAddr = new Map(
+      this.softIoMappings.map((m) => [m.plcAddress.trim().toUpperCase(), m.portId]),
+    )
+
+    for (const row of derivedRows) {
+      const sameDirPorts = this.def.ports.filter(
+        (p) => p.direction === row.direction && !usedPortIds.has(p.portId),
+      )
+      if (sameDirPorts.length === 0) continue
+
+      const directMatch = sameDirPorts.find(
+        (p) =>
+          p.portId.toLowerCase() === row.fieldComponentId.toLowerCase() ||
+          p.portId.toLowerCase() === `${row.fieldComponentId}_${row.fieldTerminalId}`.toLowerCase(),
+      )
+      const addrPortId = softByAddr.get(row.plcAddress.trim().toUpperCase())
+      const addrMatch = addrPortId ? sameDirPorts.find((p) => p.portId === addrPortId) : undefined
+      const chosen = directMatch ?? addrMatch ?? sameDirPorts[0]!
+      usedPortIds.add(chosen.portId)
+      nextDerived.push({
+        portId: chosen.portId,
+        plcAddress: row.plcAddress,
+      })
+    }
+
+    this.cabinetDerivedIoMappings = nextDerived
   }
 
   setWiringMode(mode: WiringMode): void {
     this.wiringMode = mode
+    if (mode === 'FULL_CABINET_WIRING') {
+      this.rebuildCabinetDerivedMappings()
+    }
+    this.recompileRoutes()
+  }
+
+  setEmergencyFrozen(frozen: boolean): void {
+    this.emergencyFrozen = frozen
+    if (frozen) {
+      this.zeroAllOutputs()
+    }
+  }
+
+  get isEmergencyFrozen(): boolean {
+    return this.emergencyFrozen
   }
 
   setBrandAndProfile(
@@ -255,12 +352,11 @@ export class AutomationSceneCoordinator {
     // Cross-brand switches (Siemens <-> Mitsubishi) MUST re-template because prior-brand addresses are syntactically invalid.
     const shouldRegenerate = regenerateTemplate ?? brandChanged
     if (shouldRegenerate) {
-      const next = template.map((t) => ({ portId: t.portId, plcAddress: t.plcAddress }))
-      this.setIoMappings(next, true)
-    } else {
-      this.recompileRoutes()
+      this.softIoMappings = template.map((t) => ({ portId: t.portId, plcAddress: t.plcAddress }))
     }
-    return [...this.ioMappings]
+    this.rebuildCabinetDerivedMappings()
+    this.recompileRoutes()
+    return [...this.getIoMappings()]
   }
 
   /**
@@ -278,13 +374,37 @@ export class AutomationSceneCoordinator {
         error: 'FULL_CABINET_WIRING 模式下 2D I/O 映射表为只读派生视图，请通过三维控制柜接线更改。',
       }
     }
-    this.ioMappings = entries.map((e) => ({ portId: e.portId, plcAddress: e.plcAddress.trim() }))
+    const normalized = entries.map((e) => ({ portId: e.portId, plcAddress: e.plcAddress.trim() }))
+    if (this.wiringMode === 'FULL_CABINET_WIRING') {
+      this.cabinetDerivedIoMappings = normalized
+    } else {
+      this.softIoMappings = normalized
+    }
     this.recompileRoutes()
     return { ok: true }
   }
 
   getIoMappings(): readonly IoMappingEntry[] {
-    return this.ioMappings
+    return this.wiringMode === 'FULL_CABINET_WIRING'
+      ? this.cabinetDerivedIoMappings
+      : this.softIoMappings
+  }
+
+  /**
+   * Builds Sidecar handshake I/O mapping rules from the currently active routes, carrying
+   * exact resolved `frameSlot` (so offset addresses like Siemens IW96 -> slot 16 align 1:1
+   * with the 128B AI/AO binary frame).
+   */
+  buildSidecarIoMappingRules(): SidecarIoMappingRule[] {
+    return this.routes
+      .filter((r) => r.valid && r.slotIndex !== null && r.plcAddress.length > 0)
+      .map((r) => ({
+        portId: r.port.portId,
+        kind: r.port.direction,
+        upiChannel: r.port.upiChannel,
+        plcAddress: r.plcAddress,
+        frameSlot: r.slotIndex ?? undefined,
+      }))
   }
 
   private recompileRoutes(): void {
@@ -292,7 +412,8 @@ export class AutomationSceneCoordinator {
       this.routes = []
       return
     }
-    const byPort = new Map(this.ioMappings.map((m) => [m.portId, m.plcAddress]))
+    const activeList = this.getIoMappings()
+    const byPort = new Map(activeList.map((m) => [m.portId, m.plcAddress]))
     this.routes = this.def.ports.map((port) => {
       const addr = byPort.get(port.portId) ?? ''
       const parsed = parsePlcAddress(this.brand, addr, { targetProfile: this.targetProfile })
@@ -466,7 +587,11 @@ export class AutomationSceneCoordinator {
     if (!this.def || !this.runtime) return null
 
     const upiSnap = this.upi.readSnapshot()
-    const effectiveDoBytes = applyForceMask(this.doBytes, upiSnap.forceDoMask, upiSnap.forceDoVal)
+    // Emergency freeze invariant (AC-4): while DisconnectedFrozen, suppress ALL digital/analog
+    // DO/AO Force overrides and hold every actuator at 0 so forced conveyors/pumps cannot move.
+    const effectiveDoBytes = this.emergencyFrozen
+      ? new Uint8Array(UPI_DO_BYTES)
+      : applyForceMask(this.doBytes, upiSnap.forceDoMask, upiSnap.forceDoVal)
 
     // 1. Read bound PLC outputs for each scene DO/AO port
     const doValues: Record<string, boolean> = {}
@@ -474,16 +599,21 @@ export class AutomationSceneCoordinator {
 
     for (const route of this.routes) {
       if (route.port.direction === 'DO') {
-        const bit = route.valid && route.slotIndex !== null ? getBit(effectiveDoBytes, route.slotIndex) : false
+        const bit =
+          !this.emergencyFrozen && route.valid && route.slotIndex !== null
+            ? getBit(effectiveDoBytes, route.slotIndex)
+            : false
         doValues[route.port.portId] = bit
         this.lastDoByPort[route.port.portId] = bit
       } else if (route.port.direction === 'AO') {
         const forced = this.forceAnalog.get(route.port.portId)
-        const raw = forced?.enabled
-          ? forced.rawValue
-          : route.valid && route.slotIndex !== null
-            ? (this.aoRaw[route.slotIndex] ?? 0)
-            : 0
+        const raw = this.emergencyFrozen
+          ? 0
+          : forced?.enabled
+            ? forced.rawValue
+            : route.valid && route.slotIndex !== null
+              ? (this.aoRaw[route.slotIndex] ?? 0)
+              : 0
         this.lastAoRawByPort[route.port.portId] = raw
         aoNormalized[route.port.portId] = this.scaleRawToNorm(raw)
       }
@@ -626,7 +756,7 @@ export class AutomationSceneCoordinator {
       builtinPlcSource: this.builtinPlcSource,
       builtinWatch: { ...this.builtinWatch },
       ports: this.def.ports,
-      ioMappings: [...this.ioMappings],
+      ioMappings: [...this.getIoMappings()],
       sceneSnapshot: this.runtime.snapshot(),
       diPortValues: { ...this.lastDiByPort },
       doPortValues: { ...this.lastDoByPort },

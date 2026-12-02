@@ -1,5 +1,6 @@
 import {
   decryptFaultBundle,
+  isWireFullyTightened,
   resolveDriverIoProfile,
   terminalKey,
   tightenWiresAtTerminal,
@@ -13,6 +14,8 @@ import {
   UpiSeqLockBuffer,
   validateAndPrepareWireAddition,
   validateWireRemoval,
+  type CabinetComponentLike,
+  type CabinetWireEndpointLike,
   type ConstructionMode,
   type ElectricalRuleResult,
   type EncryptedFaultBundle,
@@ -26,6 +29,7 @@ import {
   type PlcTargetProfile,
   type SidecarConnectionEvent,
   type SidecarHandshakeConfig,
+  type SidecarHmiBindingRule,
   type WireInstance,
   type WiringMode,
   type WorkbenchElectricalTool,
@@ -86,12 +90,22 @@ export interface SimWatchdogState {
   readonly speedMultiplier: SimSpeedMultiplier
 }
 
+export type ExamSessionMode =
+  | 'none'
+  | 'locked_encrypted_pack'
+  | 'active_teacher_exam'
+  | 'practice'
+
 export interface TroubleshootingAuditSummary {
   readonly hasActiveAssessment: boolean
   readonly totalFaultCount: number
   readonly liveSafetyViolationCount: number
   readonly multimeterFuseBlown: boolean
   readonly hasPostEditMeasurement: boolean
+  readonly examMode: ExamSessionMode
+  readonly examLocked: boolean
+  readonly canSubmitTicket: boolean
+  readonly canInjectPracticeFault: boolean
 }
 
 export interface RepairTargetResult {
@@ -137,6 +151,7 @@ export class SimKernel {
   private liveWiringViolationCount = 0
   private removedHealthyComponentIds: string[] = []
   private measuredCircuitRevision: number | null = null
+  private examMode: ExamSessionMode = 'none'
 
   readonly automation: AutomationSceneCoordinator
   readonly plcBridge: PlcBridgeSession
@@ -151,14 +166,23 @@ export class SimKernel {
         return { diBytes: io.diBytes, aiValues: io.aiValues, tick: this.tick }
       },
       applyIncomingIo: (doBytes, aoValues, rttUs, plcRunning) => {
+        // Hard guard: once frozen, late responses must never re-energize outputs or flip back to RUN.
+        if (this.connectionState === 'DisconnectedFrozen' || this.automation.isEmergencyFrozen) {
+          return
+        }
         this.automation.applyExternalPlcOutputs(doBytes, aoValues)
         this.recordExternalSyncSuccess(plcRunning, rttUs)
       },
       drainOutgoingHmiDeltas: () => this.automation.drainDirtyHmiDeltas(),
-      applyIncomingHmiDeltas: (entries) => this.automation.applyExternalHmiDeltas(entries),
+      applyIncomingHmiDeltas: (entries) => {
+        if (this.connectionState === 'DisconnectedFrozen' || this.automation.isEmergencyFrozen) {
+          return
+        }
+        this.automation.applyExternalHmiDeltas(entries)
+      },
       onFreezeOutputs: () => {
         this.connectionState = 'DisconnectedFrozen'
-        this.automation.zeroAllOutputs()
+        this.automation.setEmergencyFrozen(true)
         this.freezeOutputs()
       },
     })
@@ -169,7 +193,10 @@ export class SimKernel {
     this.connectionState = state
     this.missedExternalCycles = 0
     if (state === 'DisconnectedFrozen') {
+      this.automation.setEmergencyFrozen(true)
       this.freezeOutputs()
+    } else {
+      this.automation.setEmergencyFrozen(false)
     }
   }
 
@@ -195,15 +222,33 @@ export class SimKernel {
   /* Electrical Circuit & Tool Safety Integration (P2a)                       */
   /* ------------------------------------------------------------------------ */
 
-  loadElectricalCircuit(init: CircuitEngineInit): CircuitSimulationEngine {
+  loadElectricalCircuit(
+    init: CircuitEngineInit,
+    options?: { readonly encryptedExamLocked?: boolean },
+  ): CircuitSimulationEngine {
+    // Switching to an electrical lab MUST stop any lingering external PLC gateway session.
+    if (this.driver !== 'BUILTIN_IEC' || this.plcBridge.isExternalActive) {
+      this.plcBridge.abortAndResetToBuiltin()
+      this.driver = 'BUILTIN_IEC'
+      this.connectionState = 'Configured'
+      this.missedExternalCycles = 0
+      this.automation.setEmergencyFrozen(false)
+    }
     this.circuitEngine = new CircuitSimulationEngine(init)
     this.lastCircuitSnapshot = null
-    this.assessmentFaults = (init.faults ?? []).map((fault) => ({ ...fault }))
+    this.assessmentFaults = options?.encryptedExamLocked
+      ? []
+      : (init.faults ?? []).map((fault) => ({ ...fault }))
     this.assessmentDevices = init.devices.map((device) => ({ ...device }))
     this.assessmentConnections = init.wires.map(wireConnection).sort()
     this.liveWiringViolationCount = 0
     this.removedHealthyComponentIds = []
     this.measuredCircuitRevision = null
+    this.examMode = options?.encryptedExamLocked
+      ? 'locked_encrypted_pack'
+      : this.assessmentFaults.length > 0
+        ? 'practice'
+        : 'none'
     return this.circuitEngine
   }
 
@@ -353,16 +398,29 @@ export class SimKernel {
   ): Promise<{ readonly ok: true; readonly faultCount: number } | { readonly ok: false; readonly message: string }> {
     try {
       const decrypted = await decryptFaultBundle(bundle, passphrase)
+      if (decrypted.length === 0) {
+        return { ok: false, message: '加密考核包不包含有效考核故障项。' }
+      }
       this.loadElectricalCircuit({ ...init, faults: decrypted })
+      this.examMode = 'active_teacher_exam'
       return { ok: true, faultCount: decrypted.length }
     } catch {
       return { ok: false, message: '考核口令错误或加密故障包已损坏，无法解锁。' }
     }
   }
 
-  injectPracticeFaults(faults: readonly FaultDecorator[]): { readonly faultCount: number } {
+  injectPracticeFaults(
+    faults: readonly FaultDecorator[],
+  ): { readonly faultCount: number; readonly blockedByExamLock?: boolean; readonly hint?: string } {
     if (!this.circuitEngine) {
       return { faultCount: 0 }
+    }
+    if (this.examMode === 'locked_encrypted_pack' || this.examMode === 'active_teacher_exam') {
+      return {
+        faultCount: this.assessmentFaults.length,
+        blockedByExamLock: true,
+        hint: '当前为教师加密考核会话，禁止注入练习故障覆盖考题或清空安全违章记录。',
+      }
     }
     this.assessmentFaults = faults.map((f) => ({ ...f }))
     this.assessmentDevices = this.circuitEngine.getDevices().map((d) => ({ ...d }))
@@ -370,13 +428,23 @@ export class SimKernel {
     this.liveWiringViolationCount = 0
     this.removedHealthyComponentIds = []
     this.measuredCircuitRevision = null
+    this.examMode = this.assessmentFaults.length > 0 ? 'practice' : 'none'
     this.circuitEngine.setFaults(this.assessmentFaults)
     return { faultCount: this.assessmentFaults.length }
   }
 
-  injectRandomPracticeFault(seed?: number): { readonly faultCount: number; readonly hint: string } {
+  injectRandomPracticeFault(
+    seed?: number,
+  ): { readonly faultCount: number; readonly hint: string; readonly blockedByExamLock?: boolean } {
     if (!this.circuitEngine) {
       return { faultCount: 0, hint: '尚未加载电路。' }
+    }
+    if (this.examMode === 'locked_encrypted_pack' || this.examMode === 'active_teacher_exam') {
+      return {
+        faultCount: this.assessmentFaults.length,
+        blockedByExamLock: true,
+        hint: '当前为教师加密考核会话，禁止注入练习故障覆盖教师考题或清空安全违章记录。',
+      }
     }
     const candidates: FaultDecorator[] = []
     const wires = this.circuitEngine.getWires()
@@ -437,14 +505,21 @@ export class SimKernel {
 
   getTroubleshootingAuditSummary(): TroubleshootingAuditSummary {
     const engine = this.circuitEngine
+    const examLocked = this.examMode === 'locked_encrypted_pack'
+    const hasActiveAssessment = !examLocked && this.assessmentFaults.length > 0
     return {
-      hasActiveAssessment: this.assessmentFaults.length > 0,
-      totalFaultCount: this.assessmentFaults.length,
+      hasActiveAssessment,
+      totalFaultCount: examLocked ? 0 : this.assessmentFaults.length,
       liveSafetyViolationCount:
         this.liveWiringViolationCount + (engine?.getLiveResistanceViolationCount() ?? 0),
       multimeterFuseBlown: engine?.isMultimeterFuseBlown() ?? false,
       hasPostEditMeasurement:
         engine !== null && this.measuredCircuitRevision === engine.getCircuitRevision(),
+      examMode: this.examMode,
+      examLocked,
+      canSubmitTicket: hasActiveAssessment,
+      canInjectPracticeFault:
+        this.examMode !== 'locked_encrypted_pack' && this.examMode !== 'active_teacher_exam',
     }
   }
 
@@ -468,11 +543,12 @@ export class SimKernel {
       terminalId,
       existingWires: this.circuitEngine.getWires(),
       activeTool,
+      circuitEnergized: this.circuitEngine.isMainPowerEnergized(),
     })
     if (res.ok) {
       this.circuitEngine.setWires(res.value.wires)
     }
-    return res
+    return this.auditElectricalRule(res)
   }
 
   measureMultimeter(
@@ -523,7 +599,7 @@ export class SimKernel {
       this.measuredCircuitRevision !== engine.getCircuitRevision() ||
       snapshot.energizedNodeIds.length === 0 || hasLiveElectricalAnomaly(snapshot) ||
       (engine.getConstructionMode() === 'strict' &&
-        engine.getWires().some((wire) => !wire.screwTightened)) ||
+        engine.getWires().some((wire) => !isWireFullyTightened(wire))) ||
       [...snapshot.breakers.values()].some((breaker) => !breaker.closed)) return false
 
     const devices = engine.getDevices()
@@ -560,20 +636,69 @@ export class SimKernel {
       readonly targetProfile?: PlcTargetProfile
       readonly wiringMode?: WiringMode
       readonly ioMappings?: readonly IoMappingEntry[]
+      readonly cabinetWires?: readonly CabinetWireEndpointLike[]
+      readonly cabinetComponents?: readonly CabinetComponentLike[]
+      readonly hmiBindings?: readonly SidecarHmiBindingRule[]
       readonly autoStartBuiltinDemo?: boolean
     } = {},
   ): BenchmarkSceneDefinition {
-    this.plcBridge.bumpEpoch()
+    const hadExternalSession = this.plcBridge.isExternalActive
     this.circuitEngine = null
     this.lastCircuitSnapshot = null
+    this.examMode = 'none'
     const def = this.automation.loadScene(sceneId, options)
     this.lastAutomationSnapshot = this.automation.getStatus()?.sceneSnapshot ?? null
+    if (hadExternalSession) {
+      // Switching automation scenes while connected MUST re-handshake the active Sidecar
+      // with the newly bumped sessionEpoch and the new scene's I/O & HMI tables.
+      void this.reconfigureExternalPlcSession(options.hmiBindings)
+    } else {
+      this.plcBridge.bumpEpoch()
+    }
     return def
   }
 
   unloadAutomationScene(): void {
+    if (this.driver !== 'BUILTIN_IEC' || this.plcBridge.isExternalActive) {
+      this.plcBridge.abortAndResetToBuiltin()
+      this.driver = 'BUILTIN_IEC'
+      this.connectionState = 'Configured'
+      this.missedExternalCycles = 0
+    }
     this.automation.unload()
     this.lastAutomationSnapshot = null
+  }
+
+  syncCabinetWiringTopology(
+    wires: readonly CabinetWireEndpointLike[],
+    components: readonly CabinetComponentLike[],
+  ): readonly IoMappingEntry[] {
+    return this.automation.syncCabinetWiringTopology(wires, components)
+  }
+
+  /**
+   * Re-handshakes an already-connected external PLC Sidecar with the current active I/O
+   * mappings (carrying exact resolved `frameSlot`) and optional updated HMI bindings.
+   */
+  async reconfigureExternalPlcSession(
+    hmiBindings?: readonly SidecarHmiBindingRule[],
+  ): Promise<SidecarConnectionEvent | null> {
+    if (!this.plcBridge.isExternalActive) return null
+    const ioMappings = this.automation.buildSidecarIoMappingRules()
+    const patch: Partial<Omit<SidecarHandshakeConfig, 'sessionEpoch'>> = {
+      ioMappings,
+      ...(hmiBindings !== undefined ? { hmiBindings } : {}),
+    }
+    const evt = await this.plcBridge.reconfigureActiveSession(patch)
+    if (evt) {
+      this.connectionState = evt.state
+      this.automation.setEmergencyFrozen(evt.state === 'DisconnectedFrozen')
+      this.upi.writeFrame((w) => {
+        w.setSimSpeedPermille(this.getEffectiveSpeed() * 1000)
+        w.setStatusFlags(this.statusFlags())
+      })
+    }
+    return evt
   }
 
   getAutomationStatus(): AutomationRuntimeStatus | null {
@@ -591,6 +716,7 @@ export class SimKernel {
   ): Promise<SidecarConnectionEvent> {
     this.driver = config.driver
     this.missedExternalCycles = 0
+    this.automation.setEmergencyFrozen(false)
     if (isExternalPlcDriver(config.driver)) {
       this.automation.setBuiltinPlcRunning(false)
       const prof = resolveDriverIoProfile(config.driver)
@@ -600,10 +726,15 @@ export class SimKernel {
         options?.regenerateTemplate,
       )
     }
-    const evt = await this.plcBridge.connect(adapter, config, {
+    const resolvedConfig: Omit<SidecarHandshakeConfig, 'sessionEpoch'> = {
+      ...config,
+      ioMappings: config.ioMappings ?? this.automation.buildSidecarIoMappingRules(),
+    }
+    const evt = await this.plcBridge.connect(adapter, resolvedConfig, {
       autoStartLoop: options?.autoStartLoop,
     })
     this.connectionState = evt.state
+    this.automation.setEmergencyFrozen(evt.state === 'DisconnectedFrozen')
     this.upi.writeFrame((w) => {
       w.setSimSpeedPermille(this.getEffectiveSpeed() * 1000)
       w.setStatusFlags(this.statusFlags())
@@ -617,9 +748,10 @@ export class SimKernel {
       this.driver = 'BUILTIN_IEC'
       this.connectionState = 'Configured'
       this.missedExternalCycles = 0
+      this.automation.setEmergencyFrozen(false)
     } else {
       this.connectionState = 'DisconnectedFrozen'
-      this.automation.zeroAllOutputs()
+      this.automation.setEmergencyFrozen(true)
       this.freezeOutputs()
     }
     this.upi.writeFrame((w) => {
@@ -651,12 +783,16 @@ export class SimKernel {
     this.missedExternalCycles += 1
     if (this.missedExternalCycles >= 3) {
       this.connectionState = 'DisconnectedFrozen'
+      this.automation.setEmergencyFrozen(true)
       this.freezeOutputs()
     }
     return this.connectionState
   }
 
   recordExternalSyncSuccess(plcRunning: boolean, rttUs: number): void {
+    if (this.connectionState === 'DisconnectedFrozen') {
+      return
+    }
     this.missedExternalCycles = 0
     this.connectionState = plcRunning ? 'PlcRunSynced' : 'BridgeReady'
     this.upi.writeFrame((w) => {

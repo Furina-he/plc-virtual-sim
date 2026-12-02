@@ -474,7 +474,10 @@ app.whenReady().then(async () => {
             const cabinetMcb = await checkGlb('/assets/cabinet/mcb-3p.glb')
             const pediaKm = await checkGlb('/assets/pedia/contactor-ac.pedia.glb')
             const pediaMotor = await checkGlb('/assets/pedia/motor-3ph.pedia.glb')
+            const pediaVfd = await checkGlb('/assets/pedia/vfd-general.pedia.glb')
             const pediaXt = await checkGlb('/assets/pedia/terminal-block-xt.pedia.glb')
+            const sceneConveyor = await checkGlb('/assets/scenes/conveyor-belt.glb')
+            const sceneWaterTower = await checkGlb('/assets/scenes/water-tower.glb')
             const missing404 = await checkGlb('/assets/pedia/does-not-exist-corrupt-test.glb')
             const hdrResp = await fetch('/assets/env/studio_small_09_1k.hdr', { cache: 'force-cache' })
             const hdrBytes = hdrResp.ok ? (await hdrResp.arrayBuffer()).byteLength : 0
@@ -484,6 +487,7 @@ app.whenReady().then(async () => {
             const urls = [
               '/assets/pedia/contactor-ac.pedia.glb',
               '/assets/pedia/motor-3ph.pedia.glb',
+              '/assets/pedia/vfd-general.pedia.glb',
               '/assets/pedia/mcb-3p.pedia.glb',
               '/assets/pedia/terminal-block-xt.pedia.glb',
             ]
@@ -507,29 +511,92 @@ app.whenReady().then(async () => {
               innerWidth: window.innerWidth,
               scrollWidth: document.documentElement.scrollWidth,
               workbenchStageWidth: stageRect ? Math.round(stageRect.width) : 0,
-              assetsOk: cabinetMcb.ok && pediaKm.ok && pediaMotor.ok && pediaXt.ok && hdrBytes > 100000,
+              assetsOk:
+                cabinetMcb.ok &&
+                pediaKm.ok &&
+                pediaMotor.ok &&
+                pediaVfd.ok &&
+                pediaXt.ok &&
+                sceneConveyor.ok &&
+                sceneWaterTower.ok &&
+                hdrBytes > 100000,
               missingGlbHandled404: !missing404.ok && missing404.status === 404,
               p95OfflineFetchMs: Math.round(p95OfflineFetchMs * 10) / 10
             }
           })()
         `)
 
-        // 2. Verify 3D Device Pedia 1280x720 zero-overflow & >= 640px stage gate
+        // 2. Verify 3D Device Pedia 1280x720 zero-overflow, >= 640px stage gate, and REAL
+        // click-to-first-rendered-frame switch latency p95 <= 300ms (feature-device-pedia.md AC-3)
         await mainWindow!.loadURL(`${APP_ORIGIN}/index.html?view=pedia`)
         const pediaProbe = await mainWindow!.webContents.executeJavaScript(`
-          new Promise((resolve) => {
-            requestAnimationFrame(() => requestAnimationFrame(() => {
-              const root = document.querySelector('[data-surface="pedia"]')
-              const stage = document.querySelector('.pedia-stage')
-              const rect = stage ? stage.getBoundingClientRect() : null
-              resolve({
-                pediaMounted: Boolean(root),
-                pediaStageWidth: rect ? Math.round(rect.width) : 0,
-                pediaInnerWidth: window.innerWidth,
-                pediaScrollWidth: document.documentElement.scrollWidth
+          (async () => {
+            const waitForReady = (targetId, timeoutMs = 4000) =>
+              new Promise((resolve, reject) => {
+                const start = performance.now()
+                const poll = () => {
+                  const root = document.querySelector('[data-surface="pedia"]')
+                  if (
+                    root &&
+                    root.dataset.loadState === 'ready' &&
+                    (!targetId || root.dataset.loadedDeviceId === targetId)
+                  ) {
+                    requestAnimationFrame(() => resolve(performance.now() - start))
+                    return
+                  }
+                  if (performance.now() - start > timeoutMs) {
+                    reject(new Error('pedia_wait_timeout:' + (targetId || 'initial') + ':' + (root?.dataset.loadState || 'none')))
+                    return
+                  }
+                  requestAnimationFrame(poll)
+                }
+                requestAnimationFrame(poll)
               })
-            }))
-          })
+
+            await waitForReady(null, 5000)
+            // Let the idle preload settle (120ms timer in DevicePediaView)
+            await new Promise((r) => setTimeout(r, 320))
+
+            const root = document.querySelector('[data-surface="pedia"]')
+            const stage = document.querySelector('.pedia-stage')
+            const rect = stage ? stage.getBoundingClientRect() : null
+
+            const targetIds = [
+              'mcb-3p',
+              'motor-3ph',
+              'vfd-general',
+              'thermal-relay-fr',
+              'timer-kt',
+              'fuse-rt18',
+              'push-button-sb',
+              'contactor-ac',
+            ]
+            const clickToFrameSamples = []
+            for (let i = 0; i < 20; i++) {
+              const id = targetIds[i % targetIds.length]
+              const btn = document.querySelector('.pedia-catalog-item[data-device-id="' + id + '"]')
+              if (!btn) continue
+              const t0 = performance.now()
+              btn.click()
+              await waitForReady(id, 4000)
+              clickToFrameSamples.push(performance.now() - t0)
+            }
+            clickToFrameSamples.sort((a, b) => a - b)
+            const p95Idx = Math.min(
+              clickToFrameSamples.length - 1,
+              Math.ceil(clickToFrameSamples.length * 0.95) - 1,
+            )
+            const p95ClickToFirstFrameMs = clickToFrameSamples.length > 0 ? clickToFrameSamples[p95Idx] : 9999
+
+            return {
+              pediaMounted: Boolean(root),
+              pediaStageWidth: rect ? Math.round(rect.width) : 0,
+              pediaInnerWidth: window.innerWidth,
+              pediaScrollWidth: document.documentElement.scrollWidth,
+              pediaSwitchCount: clickToFrameSamples.length,
+              p95ClickToFirstFrameMs: Math.round(p95ClickToFirstFrameMs * 10) / 10,
+            }
+          })()
         `)
 
         const combined = { ...probe, ...pediaProbe }
@@ -547,7 +614,9 @@ app.whenReady().then(async () => {
           combined.p95OfflineFetchMs <= 300 &&
           combined.pediaMounted === true &&
           combined.pediaStageWidth >= 640 &&
-          combined.pediaScrollWidth <= combined.pediaInnerWidth
+          combined.pediaScrollWidth <= combined.pediaInnerWidth &&
+          combined.pediaSwitchCount >= 8 &&
+          combined.p95ClickToFirstFrameMs <= 300
         app.exit(ok ? 0 : 1)
       } catch (err) {
         process.stderr.write(`VERIFY_COI_ERROR=${String(err)}\n`)

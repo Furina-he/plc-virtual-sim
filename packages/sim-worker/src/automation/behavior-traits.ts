@@ -24,6 +24,15 @@ export interface ConveyorWorkpiece {
   positionM: number
   readonly lengthM: number
   readonly label?: string
+  piled?: boolean
+}
+
+export interface ConveyorSpilledWorkpiece {
+  readonly id: number
+  readonly xOffsetNorm: number
+  readonly yDropM: number
+  readonly zOffsetM: number
+  readonly tiltRad: number
 }
 
 export interface ConveyorBeltSnapshot {
@@ -36,6 +45,8 @@ export interface ConveyorBeltSnapshot {
   readonly lengthM: number
   readonly itemPositions: readonly number[]
   readonly itemCount: number
+  readonly piledCount: number
+  readonly spilledItems: readonly ConveyorSpilledWorkpiece[]
   readonly overflowCount: number
   readonly jammed: boolean
 }
@@ -55,6 +66,7 @@ export class ConveyorBeltTrait {
   overflowCount = 0
   private nextItemId = 1
   readonly items: ConveyorWorkpiece[] = []
+  readonly spilledItems: ConveyorSpilledWorkpiece[] = []
 
   constructor(options: {
     readonly id: string
@@ -76,7 +88,23 @@ export class ConveyorBeltTrait {
     this.jammed = false
     this.overflowCount = 0
     this.items.length = 0
+    this.spilledItems.length = 0
     this.nextItemId = 1
+  }
+
+  private recordSpill(itemId: number): void {
+    const idx = this.spilledItems.length
+    const layer = Math.floor(idx / 3)
+    const slot = idx % 3
+    if (this.spilledItems.length < 12) {
+      this.spilledItems.push({
+        id: itemId,
+        xOffsetNorm: 0.96 + (slot - 1) * 0.08,
+        yDropM: -0.055 + layer * 0.032,
+        zOffsetM: (slot - 1) * 0.052 + (layer % 2 === 0 ? 0.014 : -0.014),
+        tiltRad: (((itemId * 37) % 11) - 5) * 0.08,
+      })
+    }
   }
 
   spawnItem(positionM = 0.08, lengthM = 0.22): boolean {
@@ -84,6 +112,7 @@ export class ConveyorBeltTrait {
     const entryBlocked = this.items.some((it) => Math.abs(it.positionM - positionM) < lengthM * 0.85)
     if (entryBlocked || this.items.length >= this.maxCapacity) {
       this.overflowCount += 1
+      this.recordSpill(this.nextItemId++)
       return false
     }
     this.items.push({ id: this.nextItemId++, positionM, lengthM })
@@ -107,31 +136,61 @@ export class ConveyorBeltTrait {
       const delta = this.speedMps * dt * this.direction
       this.beltOffsetM = (this.beltOffsetM + delta + this.lengthM) % this.lengthM
 
+      // Process front-most items first so trailing boxes physically stack behind a jammed lead box
+      this.items.sort((a, b) => a.positionM - b.positionM)
       for (let i = this.items.length - 1; i >= 0; i--) {
         const item = this.items[i]!
-        item.positionM += delta
-        if (item.positionM >= this.lengthM - 0.05) {
+        const nextPos = item.positionM + delta
+        const ahead = i + 1 < this.items.length ? this.items[i + 1] : null
+        const maxAllowedPos = ahead ? ahead.positionM - item.lengthM * 0.72 : this.lengthM - 0.05
+
+        if (nextPos >= this.lengthM - 0.05) {
           if (downstream) {
             if (!downstream.running || downstream.jammed) {
-              // Upstream running into a stopped/jammed downstream belt -> physical pileup/drop!
-              item.positionM = this.lengthM - 0.05
-              this.overflowCount += 1
-              pileupOccurred = true
-              this.items.splice(i, 1)
+              // Upstream running into a stopped/jammed downstream belt -> physical pileup & spill!
+              // Keep leading crates piled at the transfer lip and spill overflow crates onto the side catch zone
+              // instead of silently deleting workpieces.
+              const piledAtExit = this.items.filter((it) => it.piled).length
+              if (!item.piled && piledAtExit < 2) {
+                item.positionM = Math.max(0.05, this.lengthM - 0.05 - piledAtExit * item.lengthM * 0.65)
+                item.piled = true
+                this.overflowCount += 1
+                pileupOccurred = true
+              } else if (!item.piled) {
+                this.overflowCount += 1
+                pileupOccurred = true
+                this.recordSpill(item.id)
+                this.items.splice(i, 1)
+              } else if (this.items.length >= 2 && piledAtExit >= 2 && i === this.items.length - 1) {
+                this.overflowCount += 1
+                pileupOccurred = true
+                this.recordSpill(item.id)
+                this.items.splice(i, 1)
+              }
             } else {
               const accepted = downstream.spawnItem(0.06, item.lengthM)
               this.items.splice(i, 1)
               if (!accepted) {
                 this.overflowCount += 1
                 pileupOccurred = true
+                this.recordSpill(item.id)
               }
             }
           } else {
             this.items.splice(i, 1)
             dischargedCount += 1
           }
-        } else if (item.positionM < 0) {
+        } else if (nextPos < 0) {
           item.positionM = 0
+        } else if (ahead && nextPos > maxAllowedPos) {
+          item.positionM = Math.max(0, maxAllowedPos)
+          if (ahead.piled) {
+            item.piled = true
+            pileupOccurred = true
+          }
+        } else {
+          item.positionM = nextPos
+          item.piled = false
         }
       }
     }
@@ -144,6 +203,7 @@ export class ConveyorBeltTrait {
   }
 
   snapshot(): ConveyorBeltSnapshot {
+    const piledCount = this.items.filter((it) => it.piled).length
     return {
       kind: 'ConveyorBelt',
       id: this.id,
@@ -154,6 +214,8 @@ export class ConveyorBeltTrait {
       lengthM: this.lengthM,
       itemPositions: this.items.map((it) => Number(it.positionM.toFixed(3))),
       itemCount: this.items.length,
+      piledCount,
+      spilledItems: [...this.spilledItems],
       overflowCount: this.overflowCount,
       jammed: this.jammed,
     }

@@ -1,4 +1,6 @@
 import type {
+  CabinetComponentLike,
+  CabinetWireEndpointLike,
   ConstructionMode,
   ElectricalRuleResult,
   EncryptedFaultBundle,
@@ -9,6 +11,7 @@ import type {
   PlcDriverKind,
   PlcTargetProfile,
   SidecarHandshakeConfig,
+  SidecarHmiBindingRule,
   WireInstance,
   WiringMode,
   WorkbenchElectricalTool,
@@ -121,7 +124,11 @@ export type SimRpcPayload =
       readonly labId: StandardElectricalLabId
       readonly constructionMode: ConstructionMode
     }
-  | { readonly method: 'loadCircuit'; readonly init: CircuitEngineInit }
+  | {
+      readonly method: 'loadCircuit'
+      readonly init: CircuitEngineInit
+      readonly encryptedExamLocked?: boolean
+    }
   | { readonly method: 'setConstructionMode'; readonly mode: ConstructionMode }
   | { readonly method: 'addWire'; readonly wire: WireInstance }
   | {
@@ -217,9 +224,21 @@ export type SimRpcPayload =
       readonly targetProfile?: PlcTargetProfile
       readonly wiringMode?: WiringMode
       readonly ioMappings?: readonly IoMappingEntry[]
+      readonly cabinetWires?: readonly CabinetWireEndpointLike[]
+      readonly cabinetComponents?: readonly CabinetComponentLike[]
+      readonly hmiBindings?: readonly SidecarHmiBindingRule[]
       readonly autoStartBuiltinDemo?: boolean
     }
   | { readonly method: 'unloadAutomationScene' }
+  | {
+      readonly method: 'syncCabinetWiringTopology'
+      readonly wires: readonly CabinetWireEndpointLike[]
+      readonly components: readonly CabinetComponentLike[]
+    }
+  | {
+      readonly method: 'reconfigureExternalPlcSession'
+      readonly hmiBindings?: readonly SidecarHmiBindingRule[]
+    }
   | { readonly method: 'setAutomationWiringMode'; readonly wiringMode: WiringMode }
   | {
       readonly method: 'setAutomationBrandProfile'

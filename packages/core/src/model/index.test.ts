@@ -235,25 +235,52 @@ describe('electrical installation rules, DIN35 snap/collision, and wire duct A* 
     expect(thirdRes.ok).toBe(false)
     if (!thirdRes.ok) expect(thirdRes.code).toBe('terminal_wire_limit_exceeded')
 
-    // Screwdriver tightens terminal
+    // Screwdriver tightens terminal per-endpoint and blocks live tightening
     const wrongToolTighten = tightenWiresAtTerminal({
       componentId: 'km1',
       terminalId: 'A1',
       existingWires: [strictAdd1.value],
       activeTool: 'select',
+      circuitEnergized: false,
     })
     expect(wrongToolTighten.ok).toBe(false)
 
-    const tightened = tightenWiresAtTerminal({
+    const liveTighten = tightenWiresAtTerminal({
       componentId: 'km1',
       terminalId: 'A1',
       existingWires: [strictAdd1.value],
       activeTool: 'screwdriver',
+      circuitEnergized: true,
     })
-    expect(tightened.ok).toBe(true)
-    if (tightened.ok) {
-      expect(tightened.value.tightenedCount).toBe(1)
-      expect(tightened.value.wires[0]?.screwTightened).toBe(true)
+    expect(liveTighten.ok).toBe(false)
+    if (!liveTighten.ok) expect(liveTighten.code).toBe('live_wiring_forbidden')
+
+    const tightenedFrom = tightenWiresAtTerminal({
+      componentId: 'km1',
+      terminalId: 'A1',
+      existingWires: [strictAdd1.value],
+      activeTool: 'screwdriver',
+      circuitEnergized: false,
+    })
+    expect(tightenedFrom.ok).toBe(true)
+    if (tightenedFrom.ok) {
+      expect(tightenedFrom.value.tightenedCount).toBe(1)
+      expect(tightenedFrom.value.wires[0]?.fromScrewTightened).toBe(true)
+      expect(tightenedFrom.value.wires[0]?.toScrewTightened).toBe(false)
+      expect(tightenedFrom.value.wires[0]?.screwTightened).toBe(false)
+
+      const tightenedBoth = tightenWiresAtTerminal({
+        componentId: 'sb2',
+        terminalId: '4',
+        existingWires: tightenedFrom.value.wires,
+        activeTool: 'screwdriver',
+        circuitEnergized: false,
+      })
+      expect(tightenedBoth.ok).toBe(true)
+      if (tightenedBoth.ok) {
+        expect(tightenedBoth.value.tightenedCount).toBe(1)
+        expect(tightenedBoth.value.wires[0]?.screwTightened).toBe(true)
+      }
     }
 
     // Component removal blocked while wires are attached

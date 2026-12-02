@@ -13,13 +13,27 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
     private readonly bool _mockMode;
     private readonly LoopbackMockPlcAdapter _mockAdapter = new();
     private readonly Dictionary<ushort, short> _hmiCache = new();
+    private readonly Queue<SidecarConnectionEvent> _pendingStateEvents = new();
 
     private SidecarHandshakeConfig? _activeConfig;
     private object? _comInstance;
     private Type? _comType;
+    private int _cyclesSinceCpuPoll;
 
     public PlcConnectionState State { get; private set; } = PlcConnectionState.Configured;
     public uint SessionEpoch { get; private set; }
+
+    public SidecarConnectionEvent? DequeuePendingStateEvent()
+    {
+        return _pendingStateEvents.Count > 0 ? _pendingStateEvents.Dequeue() : null;
+    }
+
+    private void TransitionLiveState(PlcConnectionState nextState, string code, string? detail = null)
+    {
+        if (State == nextState) return;
+        State = nextState;
+        _pendingStateEvents.Enqueue(new SidecarConnectionEvent(SessionEpoch, nextState, code, Detail: detail));
+    }
 
     public MxComponentV4StaDriver(bool mockMode)
     {
@@ -134,11 +148,13 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
 
             _comInstance = instance;
             _comType = comType;
-            State = config.CpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
+            _cyclesSinceCpuPoll = 0;
+            var cpuRunning = ProbeMxCpuRunning(instance, comType);
+            State = cpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
-                config.CpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
+                cpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
                 Detail: $"MX Component v4 x86 STA Station #{station}");
         }
         catch (Exception ex)
@@ -183,7 +199,36 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
         var doBits = new byte[SidecarProtocolConstants.BitPayloadBytes];
         var aoValues = new short[SidecarProtocolConstants.AnalogChannelCount];
 
-        if (State != PlcConnectionState.PlcRunSynced || _comInstance is null || _comType is null)
+        if (_comInstance is null || _comType is null)
+        {
+            return SidecarFrameCodec.EncodeIoCycle(new IoCycleFrame(SessionEpoch, incoming.Tick, doBits, aoValues));
+        }
+
+        // Poll actual PLC RUN/STOP status via SM400 / M8000 on STA worker thread
+        var shouldPollCpu = State == PlcConnectionState.BridgeReady || (++_cyclesSinceCpuPoll >= 5);
+        if (shouldPollCpu)
+        {
+            _cyclesSinceCpuPoll = 0;
+            try
+            {
+                var running = ProbeMxCpuRunning(_comInstance, _comType);
+                if (running)
+                {
+                    TransitionLiveState(PlcConnectionState.PlcRunSynced, SidecarDiagnosticCodes.Ok);
+                }
+                else
+                {
+                    TransitionLiveState(PlcConnectionState.BridgeReady, SidecarDiagnosticCodes.PlcCpuStopped);
+                }
+            }
+            catch
+            {
+                FreezeOnDisconnect();
+                return null;
+            }
+        }
+
+        if (State != PlcConnectionState.PlcRunSynced)
         {
             return SidecarFrameCodec.EncodeIoCycle(new IoCycleFrame(SessionEpoch, incoming.Tick, doBits, aoValues));
         }
@@ -214,22 +259,24 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                         _comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, _comInstance, args, [mods], null, null);
                         SidecarPlcAddressParser.SetBit(doBits, parsed.FlatBitSlot, Convert.ToInt32(args[1]) != 0);
                     }
-                    else if (kind == "AI" && !parsed.IsBit && rule.UpiChannel >= 0 && rule.UpiChannel < SidecarProtocolConstants.AnalogChannelCount)
+                    else if (kind == "AI" && !parsed.IsBit &&
+                        SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aiSlot))
                     {
                         _comType.InvokeMember(
                             "SetDevice",
                             BindingFlags.InvokeMethod,
                             null,
                             _comInstance,
-                            [parsed.Canonical, (int)incoming.AnalogPayload[rule.UpiChannel]]);
+                            [parsed.Canonical, (int)incoming.AnalogPayload[aiSlot]]);
                     }
-                    else if (kind == "AO" && !parsed.IsBit && rule.UpiChannel >= 0 && rule.UpiChannel < SidecarProtocolConstants.AnalogChannelCount)
+                    else if (kind == "AO" && !parsed.IsBit &&
+                        SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aoSlot))
                     {
                         var args = new object[] { parsed.Canonical, 0 };
                         var mods = new ParameterModifier(2);
                         mods[1] = true;
                         _comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, _comInstance, args, [mods], null, null);
-                        aoValues[rule.UpiChannel] = checked((short)Math.Clamp(Convert.ToInt32(args[1]), short.MinValue, short.MaxValue));
+                        aoValues[aoSlot] = checked((short)Math.Clamp(Convert.ToInt32(args[1]), short.MinValue, short.MaxValue));
                     }
                 }
             }
@@ -241,6 +288,27 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
         }
 
         return SidecarFrameCodec.EncodeIoCycle(new IoCycleFrame(SessionEpoch, incoming.Tick, doBits, aoValues));
+    }
+
+    private static bool ProbeMxCpuRunning(object comObj, Type comType)
+    {
+        foreach (var dev in new[] { "SM400", "M8000" })
+        {
+            try
+            {
+                var args = new object[] { dev, 0 };
+                var mods = new ParameterModifier(2);
+                mods[1] = true;
+                var rc = Convert.ToInt32(
+                    comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, comObj, args, [mods], null, null) ?? -1);
+                if (rc == 0 && Convert.ToInt32(args[1]) != 0)
+                {
+                    return true;
+                }
+            }
+            catch { /* try next */ }
+        }
+        return false;
     }
 
     private byte[]? HandleStaHmiDelta(HmiRegDeltaFrame incoming)

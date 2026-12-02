@@ -67,6 +67,8 @@ export class PlcBridgeSession {
   private inFlight = false
   private cycleTimer: ReturnType<typeof setInterval> | null = null
   private lastSyncTimeMs = 0
+  private lastHandshakeConfig: Omit<SidecarHandshakeConfig, 'sessionEpoch'> | null = null
+  private lastAutoStartLoop = true
 
   constructor(hooks: PlcBridgeSessionHooks) {
     this.hooks = hooks
@@ -153,6 +155,8 @@ export class PlcBridgeSession {
     const epoch = this.bumpEpoch()
     this.adapter = adapter
     this.driver = config.driver
+    this.lastHandshakeConfig = { ...config }
+    this.lastAutoStartLoop = options?.autoStartLoop !== false
     this.missedCycles = 0
     this.rttSamplesUs.length = 0
     this.lastRttUs = 0
@@ -169,7 +173,7 @@ export class PlcBridgeSession {
         return evt
       }
       this.applyConnectionEvent(evt)
-      if (options?.autoStartLoop !== false && (this.state === 'BridgeReady' || this.state === 'PlcRunSynced')) {
+      if (this.lastAutoStartLoop && (this.state === 'BridgeReady' || this.state === 'PlcRunSynced')) {
         this.startCycleLoop(Math.max(10, config.cycleIntervalMs || 20))
       }
       return evt
@@ -186,6 +190,50 @@ export class PlcBridgeSession {
     }
   }
 
+  /**
+   * Re-handshakes an active external PLC session in place (bumping `sessionEpoch` and sending
+   * updated `ioMappings` / `hmiBindings`) so live I/O rebinds, HMI address changes, or
+   * automation scene switches reach the Sidecar without stale-epoch rejection.
+   */
+  async reconfigureActiveSession(
+    patch: Partial<Omit<SidecarHandshakeConfig, 'sessionEpoch'>>,
+  ): Promise<SidecarConnectionEvent | null> {
+    if (!this.adapter || !this.lastHandshakeConfig || this.driver === 'BUILTIN_IEC') {
+      return null
+    }
+    if (this.state !== 'BridgeReady' && this.state !== 'PlcRunSynced') {
+      return null
+    }
+    const merged: Omit<SidecarHandshakeConfig, 'sessionEpoch'> = {
+      ...this.lastHandshakeConfig,
+      ...patch,
+    }
+    return this.connect(this.adapter, merged, { autoStartLoop: this.lastAutoStartLoop })
+  }
+
+  /**
+   * Synchronously aborts any active cycle loop, invalidates in-flight responses by bumping
+   * `sessionEpoch`, closes the attached adapter in the background, and resets to BUILTIN_IEC.
+   * Used when leaving an automation scene for an electrical lab so stale frames stop immediately.
+   */
+  abortAndResetToBuiltin(): void {
+    this.stopCycleLoop()
+    this.bumpEpoch()
+    this.inFlight = false
+    const prev = this.adapter
+    this.adapter = null
+    this.lastHandshakeConfig = null
+    this.driver = 'BUILTIN_IEC'
+    this.state = 'Configured'
+    this.diagnosticCode = 'ok'
+    this.diagnosticDetail = undefined
+    this.missedCycles = 0
+    if (prev) {
+      void prev.disconnect().catch(() => {})
+    }
+    this.notify()
+  }
+
   applyConnectionEvent(evt: SidecarConnectionEvent): void {
     if (evt.sessionEpoch !== this.sessionEpoch) {
       return // Stale epoch event dropped
@@ -195,9 +243,24 @@ export class PlcBridgeSession {
     this.diagnosticDetail = evt.detail
     this.requiresAdminForPortRelease = Boolean(evt.requiresAdminForPortRelease)
     if (evt.state === 'DisconnectedFrozen') {
-      this.stopCycleLoop()
-      this.hooks.onFreezeOutputs(evt.code)
+      this.enterEmergencyFreeze(evt.code, evt.detail)
+      return
     }
+    this.notify()
+  }
+
+  private enterEmergencyFreeze(code: SidecarDiagnosticCode, detail?: string): void {
+    this.stopCycleLoop()
+    // Bump epoch immediately so ANY in-flight or late-arriving IO/HMI promise is discarded
+    // and can NEVER write stale DO/AO or revert DisconnectedFrozen back to PlcRunSynced.
+    this.bumpEpoch()
+    this.inFlight = false
+    this.state = 'DisconnectedFrozen'
+    this.diagnosticCode = code
+    if (detail !== undefined) {
+      this.diagnosticDetail = detail
+    }
+    this.hooks.onFreezeOutputs(code)
     this.notify()
   }
 
@@ -207,13 +270,8 @@ export class PlcBridgeSession {
    */
   handleTransportDisconnect(reason = 'watchdog_timeout_frozen'): void {
     if (this.driver === 'BUILTIN_IEC') return
-    this.stopCycleLoop()
     this.missedCycles = 3
-    this.state = 'DisconnectedFrozen'
-    this.diagnosticCode = 'watchdog_timeout_frozen'
-    this.diagnosticDetail = reason
-    this.hooks.onFreezeOutputs('watchdog_timeout_frozen')
-    this.notify()
+    this.enterEmergencyFreeze('watchdog_timeout_frozen', reason)
   }
 
   /**
@@ -244,8 +302,8 @@ export class PlcBridgeSession {
       })
 
       const ioRespBytes = await adapter.exchangeIoCycle(ioReq)
-      if (epoch !== this.sessionEpoch) {
-        return false // Epoch changed while awaiting -> discard stale response
+      if (epoch !== this.sessionEpoch || this.state === 'DisconnectedFrozen') {
+        return false // Epoch invalidated or watchdog froze while awaiting -> discard late reply
       }
       if (!ioRespBytes) {
         this.recordMissedCycle('null_io_cycle_response')
@@ -253,8 +311,8 @@ export class PlcBridgeSession {
       }
 
       const ioResp = decodeIoCycleFrame(ioRespBytes)
-      if (ioResp.sessionEpoch !== this.sessionEpoch) {
-        return false // Drop stale epoch frame
+      if (ioResp.sessionEpoch !== this.sessionEpoch || this.state === 'DisconnectedFrozen') {
+        return false // Drop stale epoch or post-freeze frame
       }
 
       // Sync adapter state changes (e.g. CPU switched between STOP <-> RUN)
@@ -271,12 +329,16 @@ export class PlcBridgeSession {
           entries: hmiDeltas,
         })
         const hmiRespBytes = await adapter.syncHmiRegisters(hmiReq)
-        if (epoch !== this.sessionEpoch) {
+        if (epoch !== this.sessionEpoch || this.state === 'DisconnectedFrozen') {
           return false
         }
         if (hmiRespBytes) {
           const hmiResp = decodeHmiRegDeltaFrame(hmiRespBytes)
-          if (hmiResp.sessionEpoch === this.sessionEpoch && hmiResp.entries.length > 0) {
+          if (
+            hmiResp.sessionEpoch === this.sessionEpoch &&
+            this.state !== 'DisconnectedFrozen' &&
+            hmiResp.entries.length > 0
+          ) {
             const validEntries = hmiResp.entries.filter(
               (e) => e.regIndex >= 0 && e.regIndex < UPI_HMI_COUNT,
             )
@@ -285,6 +347,11 @@ export class PlcBridgeSession {
             }
           }
         }
+      }
+
+      // Final fence right before mutating UPI / kernel state
+      if (epoch !== this.sessionEpoch || this.state === 'DisconnectedFrozen') {
+        return false
       }
 
       const rttUs = (performance.now() - t0) * 1000
@@ -300,7 +367,7 @@ export class PlcBridgeSession {
       this.notify()
       return true
     } catch (err) {
-      if (epoch === this.sessionEpoch) {
+      if (epoch === this.sessionEpoch && this.state !== 'DisconnectedFrozen') {
         const msg = err instanceof Error ? err.message : String(err)
         if (msg.includes('sidecar_ws_closed') || msg.includes('sidecar_ws_not_open')) {
           this.handleTransportDisconnect(msg)
@@ -310,7 +377,9 @@ export class PlcBridgeSession {
       }
       return false
     } finally {
-      this.inFlight = false
+      if (epoch === this.sessionEpoch) {
+        this.inFlight = false
+      }
     }
   }
 
@@ -318,10 +387,8 @@ export class PlcBridgeSession {
     this.missedCycles += 1
     this.diagnosticDetail = detail
     if (this.missedCycles >= 3) {
-      this.stopCycleLoop()
-      this.state = 'DisconnectedFrozen'
-      this.diagnosticCode = 'watchdog_timeout_frozen'
-      this.hooks.onFreezeOutputs('watchdog_timeout_frozen')
+      this.enterEmergencyFreeze('watchdog_timeout_frozen', detail)
+      return
     }
     this.notify()
   }

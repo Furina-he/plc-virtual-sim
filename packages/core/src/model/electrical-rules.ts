@@ -96,6 +96,15 @@ export interface AddWireRequest {
  * - In `strict` construction mode, newly terminated wires start with `screwTightened = false`;
  *   in `fast` mode, wires are automatically stripped, crimped, and tightened (`true`).
  */
+export function isWireEndpointTightened(wire: WireInstance, end: 'from' | 'to'): boolean {
+  const flag = end === 'from' ? wire.fromScrewTightened : wire.toScrewTightened
+  return flag ?? wire.screwTightened
+}
+
+export function isWireFullyTightened(wire: WireInstance): boolean {
+  return isWireEndpointTightened(wire, 'from') && isWireEndpointTightened(wire, 'to')
+}
+
 export function validateAndPrepareWireAddition(
   req: AddWireRequest,
 ): ElectricalRuleResult<WireInstance> {
@@ -152,9 +161,12 @@ export function validateAndPrepareWireAddition(
     }
   }
 
+  const autoTightened = req.constructionMode === 'fast'
   const prepared: WireInstance = {
     ...wire,
-    screwTightened: req.constructionMode === 'fast',
+    screwTightened: autoTightened,
+    fromScrewTightened: autoTightened,
+    toScrewTightened: autoTightened,
   }
   return { ok: true, value: prepared }
 }
@@ -191,7 +203,15 @@ export function tightenWiresAtTerminal(params: {
   readonly terminalId: string
   readonly existingWires: readonly WireInstance[]
   readonly activeTool: WorkbenchElectricalTool
+  readonly circuitEnergized?: boolean
 }): ElectricalRuleResult<{ readonly wires: WireInstance[]; readonly tightenedCount: number }> {
+  if (params.circuitEnergized) {
+    return {
+      ok: false,
+      code: 'live_wiring_forbidden',
+      message: '主断路器 QF 合闸带电期间严禁带电紧固端子螺钉，请先拉闸断电。',
+    }
+  }
   if (params.activeTool !== 'screwdriver') {
     return {
       ok: false,
@@ -201,12 +221,25 @@ export function tightenWiresAtTerminal(params: {
   }
   let tightenedCount = 0
   const nextWires = params.existingWires.map((w) => {
-    const matches =
-      (w.fromComponentId === params.componentId && w.fromTerminalId === params.terminalId) ||
-      (w.toComponentId === params.componentId && w.toTerminalId === params.terminalId)
-    if (matches && !w.screwTightened) {
-      tightenedCount += 1
-      return { ...w, screwTightened: true }
+    const matchesFrom = w.fromComponentId === params.componentId && w.fromTerminalId === params.terminalId
+    const matchesTo = w.toComponentId === params.componentId && w.toTerminalId === params.terminalId
+    if (!matchesFrom && !matchesTo) {
+      return w
+    }
+    const prevFrom = isWireEndpointTightened(w, 'from')
+    const prevTo = isWireEndpointTightened(w, 'to')
+    const nextFrom = matchesFrom ? true : prevFrom
+    const nextTo = matchesTo ? true : prevTo
+    const nextBoth = nextFrom && nextTo
+    if (nextFrom !== prevFrom || nextTo !== prevTo || nextBoth !== w.screwTightened) {
+      if (nextFrom !== prevFrom) tightenedCount += 1
+      if (nextTo !== prevTo) tightenedCount += 1
+      return {
+        ...w,
+        fromScrewTightened: nextFrom,
+        toScrewTightened: nextTo,
+        screwTightened: nextBoth,
+      }
     }
     return w
   })

@@ -3,6 +3,7 @@ import { createServer, type Server } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import {
+  encodeUpiResponseFrame,
   getBit,
   LoopbackMockPlcAdapter,
   setBit,
@@ -11,6 +12,8 @@ import {
   UPI_STATUS_DISCONNECTED_FROZEN,
   UPI_STATUS_EXTERNAL_PLC_LOCKED_1X,
   WebSocketPlcBridgeAdapter,
+  type IPlcBridgeAdapter,
+  type SidecarConnectionEvent,
   type SidecarHandshakeConfig,
 } from '@plc-sim/core'
 import {
@@ -175,7 +178,7 @@ describe('P3 Benchmark Automation Scenes, Free I/O, Built-in ST & External PLC G
     const stepBudgetByScene: Record<BenchmarkAutomationSceneId, number> = {
       'A-01': 450, // 4.5s -> 0..9..0 complete digit cycle (300ms per digit)
       'A-03': 500, // 5.0s -> EW green/yellow/all-red + NS green/yellow/all-red -> cycle >= 1
-      'A-04': 600, // 6.0s -> fills tower from 24% to >= 85% (S1) safely without dry run
+      'A-04': 1000, // 10.0s -> genuine full fill-to-S1 + drain-below-S2 cycle
       'A-06': 700, // 7.0s -> reverse startup M4->M1 + feeder -> workpiece delivered off M4
       'A-09': 450, // 4.5s -> demo auto FWD -> stop -> REV complete cycle
       'A-10': 450, // 4.5s -> demo auto 1->3->5->7->0 ladder multi-speed cycle
@@ -526,5 +529,226 @@ describe('P3 Benchmark Automation Scenes, Free I/O, Built-in ST & External PLC G
     expect(snap10.sceneSnapshot.metrics.motorRpm).toBe(Math.round(38 * 29))
     expect(snap10.sceneSnapshot.metrics.activeSpeedStep).toBe(5)
     await k10.disconnectExternalPlc(true)
+  })
+
+  it('Review A2: watchdog freeze invalidates late in-flight replies and suppresses DO/AO Force overlays', async () => {
+    let resolveDelayedReply: ((bytes: Uint8Array) => void) | null = null
+    let lastEpoch = 1
+    let lastSeq = 0
+
+    const delayedAdapter: IPlcBridgeAdapter = {
+      connect: async (cfg) => {
+        lastEpoch = cfg.sessionEpoch ?? 1
+        return {
+          type: 'connection_state',
+          state: 'PlcRunSynced',
+          sessionEpoch: lastEpoch,
+          code: 'connected',
+          message: 'connected',
+          driver: cfg.driver,
+        } satisfies SidecarConnectionEvent
+      },
+      disconnect: async () => {},
+      exchangeIoCycle: (frame) => {
+        lastSeq = new DataView(frame.buffer, frame.byteOffset, frame.byteLength).getUint32(4, true)
+        return new Promise<Uint8Array>((resolve) => {
+          resolveDelayedReply = resolve
+        })
+      },
+      syncHmiRegisters: async () => null,
+    }
+
+    const kernel = new SimKernel()
+    kernel.loadAutomationScene('A-06', { autoStartBuiltinDemo: false })
+    await kernel.connectExternalPlc(
+      delayedAdapter,
+      { driver: 'SIEMENS_PLCSIM', cycleIntervalMs: 20, cpuRunning: true },
+      { autoStartLoop: false },
+    )
+
+    // Apply a Force override on M1 BEFORE freeze
+    kernel.automation.setPortForce('motor_m1', true)
+    kernel.stepOnce()
+    expect(kernel.getAutomationStatus()!.sceneSnapshot.conveyors[0]?.running).toBe(true)
+
+    // Start an in-flight cycle that stalls until after freeze
+    const inFlight = kernel.plcBridge.exchangeCycleOnce(true)
+    expect(resolveDelayedReply).not.toBeNull()
+
+    // Trigger emergency freeze (watchdog / transport drop)
+    kernel.plcBridge.handleTransportDisconnect('watchdog_timeout')
+    expect(kernel.getPlcBridgeSnapshot().state).toBe('DisconnectedFrozen')
+
+    // Even WITH prior Force override active, conveyor MUST stay stopped while frozen
+    kernel.stepOnce()
+    expect(kernel.getAutomationStatus()!.sceneSnapshot.conveyors[0]?.running).toBe(false)
+
+    // Now resolve the stale late reply carrying DO0=1 & AO0=20000 for the old epoch
+    const staleDo = new Uint8Array(UPI_DO_BYTES)
+    setBit(staleDo, 0, true)
+    const staleAo = new Int16Array(UPI_AO_COUNT)
+    staleAo[0] = 20_000
+    resolveDelayedReply!(
+      encodeUpiResponseFrame({
+        sessionEpoch: lastEpoch,
+        seq: lastSeq,
+        doBits: staleDo,
+        aoValues: staleAo,
+        statusFlags: 0,
+      }),
+    )
+    const ok = await inFlight
+    expect(ok).toBe(false)
+
+    // State MUST stay DisconnectedFrozen and outputs MUST remain zeroed
+    expect(kernel.getPlcBridgeSnapshot().state).toBe('DisconnectedFrozen')
+    expect(getBit(kernel.upi.readSnapshot().do, 0)).toBe(false)
+    expect(kernel.upi.readSnapshot().ao[0]).toBe(0)
+    kernel.stepOnce()
+    expect(kernel.getAutomationStatus()!.sceneSnapshot.conveyors[0]?.running).toBe(false)
+
+    await kernel.disconnectExternalPlc(true)
+  })
+
+  it('Review A4: switching automation scenes re-handshakes Sidecar epoch and switching to electrical lab aborts gateway', async () => {
+    const adapter = new LoopbackMockPlcAdapter()
+    adapter.setCpuRunState(true)
+    const kernel = new SimKernel()
+    kernel.loadAutomationScene('A-06', { autoStartBuiltinDemo: false })
+
+    await kernel.connectExternalPlc(
+      adapter,
+      { driver: 'SIEMENS_PLCSIM', cycleIntervalMs: 20, cpuRunning: true },
+      { autoStartLoop: false },
+    )
+    const epoch1 = kernel.getPlcBridgeSnapshot().sessionEpoch
+    expect(await kernel.plcBridge.exchangeCycleOnce(true)).toBe(true)
+
+    // Switch directly to another automation scene and reconfigure active session
+    kernel.loadAutomationScene('A-09', { autoStartBuiltinDemo: false })
+    const reEvt = await kernel.reconfigureExternalPlcSession()
+    expect(reEvt?.state).toBe('PlcRunSynced')
+    expect(kernel.getPlcBridgeSnapshot().sessionEpoch).toBeGreaterThan(epoch1)
+    // New-epoch frame MUST be accepted by Sidecar (not rejected as epoch mismatch)
+    expect(await kernel.plcBridge.exchangeCycleOnce(true)).toBe(true)
+
+    // Switch to electrical lab -> MUST abort external PLC session & release 1.0x speed lock
+    kernel.loadStandardElectricalLab('E-01')
+    expect(kernel.getPlcBridgeSnapshot().state).toBe('Disconnected')
+    expect(kernel.plcBridge.isExternalActive()).toBe(false)
+    expect(kernel.setRequestedSpeed(5)).toBe(5)
+  })
+
+  it('Review A5: FULL_CABINET_WIRING actually rebuilds Worker routing from 3D cabinet wires', () => {
+    const kernel = new SimKernel()
+    kernel.loadAutomationScene('A-06', {
+      brand: 'SIEMENS',
+      wiringMode: 'SOFT_IO_MAPPING',
+      autoStartBuiltinDemo: false,
+    })
+
+    // In SOFT_IO_MAPPING, Q0.0 drives M1
+    const doQ00 = new Uint8Array(UPI_DO_BYTES)
+    setBit(doQ00, 0, true)
+    kernel.automation.applyExternalPlcOutputs(doQ00, new Int16Array(UPI_AO_COUNT))
+    kernel.stepOnce()
+    expect(kernel.getAutomationStatus()!.sceneSnapshot.conveyors[0]?.running).toBe(true)
+
+    // Switch to FULL_CABINET_WIRING with ZERO 3D PLC wires -> Q0.0 MUST NOT drive M1!
+    kernel.automation.setWiringMode('FULL_CABINET_WIRING')
+    kernel.automation.syncCabinetWiringTopology([], [])
+    kernel.automation.applyExternalPlcOutputs(doQ00, new Int16Array(UPI_AO_COUNT))
+    kernel.stepOnce()
+    expect(kernel.getAutomationStatus()!.sceneSnapshot.conveyors[0]?.running).toBe(false)
+
+    // Add a real 3D wire from PLC1:Q0.0 -> motor_m1 -> Q0.0 MUST drive M1 again!
+    kernel.automation.syncCabinetWiringTopology(
+      [
+        {
+          id: 'w_plc_m1',
+          fromComponentId: 'plc1',
+          fromTerminalId: 'Q0.0',
+          toComponentId: 'motor_m1',
+          toTerminalId: 'A1',
+          color: 'CTRL_RED',
+          crossSectionMm2: 1.0,
+          ferrule: 'PIN',
+          screwTightened: true,
+          waypoints: [],
+        },
+      ],
+      [
+        { id: 'plc1', catalogId: 'plc-s7-1214c', designator: 'PLC1' },
+        { id: 'motor_m1', catalogId: 'contactor-ac', designator: 'M1' },
+      ],
+    )
+    kernel.automation.applyExternalPlcOutputs(doQ00, new Int16Array(UPI_AO_COUNT))
+    kernel.stepOnce()
+    expect(kernel.getAutomationStatus()!.sceneSnapshot.conveyors[0]?.running).toBe(true)
+  })
+
+  it('Review A6: Siemens PHYSICAL_PLC template maps A-04 IW96 water level to analog slot 16 and advertises frameSlot=16 to Sidecar', () => {
+    const kernel = new SimKernel()
+    kernel.loadAutomationScene('A-04', {
+      brand: 'SIEMENS',
+      targetProfile: 'PHYSICAL_PLC',
+      wiringMode: 'SOFT_IO_MAPPING',
+      autoStartBuiltinDemo: false,
+    })
+    kernel.stepOnce()
+
+    const rules = kernel.automation.buildSidecarIoMappingRules()
+    const levelRule = rules.find((r) => r.portId === 'tower_level_ai')
+    expect(levelRule?.plcAddress).toBe('IW96')
+    expect(levelRule?.frameSlot).toBe(16)
+
+    const upi = kernel.upi.readSnapshot()
+    expect(upi.ai[16]).toBeGreaterThan(0)
+    expect(upi.ai[0]).toBe(0)
+  })
+
+  it('Review A8: A-04 water tower counts completedCycles strictly on full fill-to-S1 + drain-below-S2 cycle', () => {
+    const kernel = new SimKernel()
+    kernel.loadAutomationScene('A-04', {
+      brand: 'SIEMENS',
+      autoStartBuiltinDemo: true,
+    })
+
+    let sawFirstHigh = false
+    for (let i = 0; i < 950; i++) {
+      kernel.stepOnce()
+      const snap = kernel.getAutomationStatus()!.sceneSnapshot
+      const tower = snap.tanks.find((t) => t.id === 'high_water_tower')!
+      if (!sawFirstHigh && tower.level01 >= 0.85) {
+        sawFirstHigh = true
+        // Reaching S1 high for the first time is only half a cycle -> MUST still be 0!
+        expect(snap.metrics.completedCycles).toBe(0)
+      }
+    }
+    expect(sawFirstHigh).toBe(true)
+    expect(kernel.getAutomationStatus()!.sceneSnapshot.metrics.completedCycles).toBeGreaterThanOrEqual(1)
+  })
+
+  it('Review C2-physics: A-06 downstream blockage physically piles up and spills crates instead of deleting them', () => {
+    const kernel = new SimKernel()
+    kernel.loadAutomationScene('A-06', { autoStartBuiltinDemo: false })
+
+    // Run M1 (Q0.0) while downstream M2 (Q0.1) is stopped -> crates reach M1 exit & pile up / spill
+    const doOnlyM1 = new Uint8Array(UPI_DO_BYTES)
+    setBit(doOnlyM1, 0, true)
+    kernel.automation.applyExternalPlcOutputs(doOnlyM1, new Int16Array(UPI_AO_COUNT))
+    for (let i = 0; i < 450; i++) {
+      if (i % 70 === 0) {
+        kernel.automation.setOperatorControl('spawn_crate', true)
+      } else {
+        kernel.automation.setOperatorControl('spawn_crate', false)
+      }
+      kernel.stepOnce()
+    }
+
+    const m1 = kernel.getAutomationStatus()!.sceneSnapshot.conveyors[0]!
+    expect(m1.overflowCount).toBeGreaterThan(0)
+    expect(m1.piledCount).toBeGreaterThan(0)
+    expect(m1.spilledItems.length).toBeGreaterThan(0)
   })
 })

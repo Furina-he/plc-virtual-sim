@@ -3,7 +3,11 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Document, NodeIO, type Mesh, type Node as GltfNode } from '@gltf-transform/core'
-import { EXTMeshoptCompression, KHRMeshQuantization } from '@gltf-transform/extensions'
+import {
+  EXTMeshoptCompression,
+  KHRMeshQuantization,
+  KHRTextureTransform,
+} from '@gltf-transform/extensions'
 import {
   dedup,
   join,
@@ -39,16 +43,17 @@ interface SourceIndexItem {
   readonly vendor: string
   readonly model: string
   readonly license: string
-  readonly localPath: string
-  readonly bytes: number
   readonly sha256: string
+  readonly localPath?: string
+  readonly bytes?: number
 }
 
-type AxisRotation = 'none' | 'rotY90' | 'rotY-90' | 'rotZ90' | 'rotX90' | 'rotX-90'
+type AxisRotation = 'none' | 'rotY90' | 'rotY-90' | 'rotZ90' | 'rotX90' | 'rotX-90' | 'rotX90Y180'
 
 interface AssetRecipe {
   readonly outputStem: string
   readonly rawKey: string
+  readonly outputCategory?: 'cabinet' | 'scene'
   readonly pediaId?: string
   readonly engineSpec?: CircuitDeviceSpec
   readonly buildPedia: boolean
@@ -59,10 +64,11 @@ interface AssetRecipe {
   readonly rotation?: AxisRotation
   readonly originMode: 'din-back-center' | 'bottom-center' | 'center'
   readonly pivotName?: `PIVOT__${string}`
+  readonly pivotTargetPartNodeName?: string
   readonly extraPivotName?: `PIVOT__${string}`
   readonly emitterName?: `EMIT__${string}`
   readonly emitterColor?: [number, number, number]
-  readonly explosionStrategy?: 'motor-cad-named' | 'depth-z' | 'vertical-y'
+  readonly explosionStrategy?: 'motor-cad-named' | 'vfd-cad-named' | 'depth-z' | 'vertical-y'
   readonly cabinetTargetTris: number
   readonly pediaTargetTris: number
 }
@@ -244,15 +250,16 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     engineSpec: { id: 'vfd1', designator: 'UF1', kind: 'VFD' },
     buildPedia: true,
     dinMounted: true,
-    targetHeightM: 0.145,
-    rotation: 'none',
+    targetHeightM: 0.165,
+    rotation: 'rotX90Y180',
     originMode: 'din-back-center',
     pivotName: 'PIVOT__KEYPAD',
+    pivotTargetPartNodeName: 'PART__L3_PU_KEYPAD',
     emitterName: 'EMIT__STATUS',
     emitterColor: [0.05, 0.78, 0.85],
-    explosionStrategy: 'depth-z',
-    cabinetTargetTris: 2_400,
-    pediaTargetTris: 2_800,
+    explosionStrategy: 'vfd-cad-named',
+    cabinetTargetTris: 2_600,
+    pediaTargetTris: 12_500,
   },
   {
     outputStem: 'motor-3ph',
@@ -308,6 +315,129 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
   },
 ]
 
+const SCENE_RECIPES: readonly AssetRecipe[] = [
+  {
+    outputStem: 'seven-seg-display',
+    rawKey: 'seven-seg-display',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetHeightM: 0.36,
+    rotation: 'none',
+    originMode: 'center',
+    cabinetTargetTris: 1_500,
+    pediaTargetTris: 1_500,
+  },
+  {
+    outputStem: 'traffic-light',
+    rawKey: 'traffic-light',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetHeightM: 0.28,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 1_500,
+    pediaTargetTris: 1_500,
+  },
+  {
+    outputStem: 'traffic-intersection',
+    rawKey: 'traffic-intersection',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetWidthM: 0.74,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 1_500,
+    pediaTargetTris: 1_500,
+  },
+  {
+    outputStem: 'traffic-car',
+    rawKey: 'traffic-car',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.095,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 1_500,
+    pediaTargetTris: 1_500,
+  },
+  {
+    outputStem: 'traffic-taxi',
+    rawKey: 'traffic-taxi',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.095,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 1_500,
+    pediaTargetTris: 1_500,
+  },
+  {
+    outputStem: 'water-tower',
+    rawKey: 'water-tower',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetHeightM: 0.44,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 2_500,
+    pediaTargetTris: 2_500,
+  },
+  {
+    outputStem: 'water-reservoir',
+    rawKey: 'water-reservoir',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetHeightM: 0.24,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 2_000,
+    pediaTargetTris: 2_000,
+  },
+  {
+    outputStem: 'water-pump',
+    rawKey: 'water-pump',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetHeightM: 0.14,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 1_500,
+    pediaTargetTris: 1_500,
+  },
+  {
+    outputStem: 'conveyor-belt',
+    rawKey: 'conveyor-belt',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetWidthM: 0.27,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 1_500,
+    pediaTargetTris: 1_500,
+  },
+  {
+    outputStem: 'workpiece-crate',
+    rawKey: 'workpiece-crate',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.048,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 500,
+    pediaTargetTris: 500,
+  },
+]
+
 function rotatePoint(x: number, y: number, z: number, rot: AxisRotation): [number, number, number] {
   switch (rot) {
     case 'rotY90':
@@ -320,6 +450,8 @@ function rotatePoint(x: number, y: number, z: number, rot: AxisRotation): [numbe
       return [x, -z, y]
     case 'rotX-90':
       return [x, z, -y]
+    case 'rotX90Y180':
+      return [-x, -z, -y]
     case 'none':
     default:
       return [x, y, z]
@@ -607,6 +739,32 @@ function classifyMotorPartBucket(name: string, centroid: [number, number, number
   return 0
 }
 
+function classifyVfdPartBucket(
+  name: string,
+  centroid: [number, number, number],
+  bounds: BBox3,
+): number {
+  const match = /^step_part_(\d+)$/i.exec(name.trim())
+  if (match) {
+    const idx = Number(match[1])
+    // Lenze SMVector Frame G1 STEP assembly sub-parts:
+    // - step_part_10 (rear finned heatsink) & step_part_1 (rear shroud plate) -> Bucket 0
+    if (idx === 10 || idx === 1) return 0
+    // - step_part_8 (main Lenze blue enclosure body) -> Bucket 1
+    if (idx === 8) return 1
+    // - step_part_0, 2, 3..7, 9 (lower hinged terminal guard & wiring conduit bay) -> Bucket 2
+    if (idx === 0 || idx === 2 || (idx >= 3 && idx <= 7) || idx === 9) return 2
+    // - step_part_11..48 (front keypad membrane, LED display surround & EPM fascia) -> Bucket 3
+    if (idx >= 11) return 3
+  }
+  const zNorm = (centroid[2] - bounds.min[2]) / Math.max(1e-6, bounds.max[2] - bounds.min[2])
+  const yNorm = (centroid[1] - bounds.min[1]) / Math.max(1e-6, bounds.max[1] - bounds.min[1])
+  if (zNorm < 0.3) return 0
+  if (zNorm > 0.82) return 3
+  if (yNorm < 0.35) return 2
+  return 1
+}
+
 function attachExplosionAndPivotHierarchy(
   doc: Document,
   recipe: AssetRecipe,
@@ -640,6 +798,11 @@ function attachExplosionAndPivotHierarchy(
     if (recipe.explosionStrategy === 'motor-cad-named' && partCount === 4) {
       for (const info of nodeInfos) {
         const bIdx = classifyMotorPartBucket(info.name, info.center, bounds)
+        buckets[bIdx]!.push(info)
+      }
+    } else if (recipe.explosionStrategy === 'vfd-cad-named' && partCount === 4) {
+      for (const info of nodeInfos) {
+        const bIdx = classifyVfdPartBucket(info.name, info.center, bounds)
         buckets[bIdx]!.push(info)
       }
     } else {
@@ -689,8 +852,11 @@ function attachExplosionAndPivotHierarchy(
         partGroup.addChild(info.node)
       }
 
-      // Attach DIN device action pivot to the moving front/middle real CAD layer
-      if (pivotNode && recipe.outputStem !== 'motor-3ph' && b === Math.min(partCount - 1, 2)) {
+      // Attach DIN/VFD device action pivot strictly to its declared semantic part group
+      const shouldMountPivotHere = recipe.pivotTargetPartNodeName
+        ? partMeta.nodeName === recipe.pivotTargetPartNodeName
+        : b === Math.min(partCount - 1, 2)
+      if (pivotNode && recipe.outputStem !== 'motor-3ph' && shouldMountPivotHere) {
         if (!pivotNode.getParentNode()) {
           // Reparent existing children of this part group under pivotNode so action moves real CAD parts
           const children = [...partGroup.listChildren()]
@@ -719,6 +885,15 @@ function attachExplosionAndPivotHierarchy(
         for (const c of coverParts) {
           scene.removeChild(c.node)
           extraPivotNode.addChild(c.node)
+        }
+      }
+    } else if (pivotNode && recipe.explosionStrategy === 'vfd-cad-named' && nodeInfos.length > 1) {
+      const keypadParts = nodeInfos.filter((i) => classifyVfdPartBucket(i.name, i.center, bounds) === 3)
+      if (keypadParts.length > 0) {
+        scene.addChild(pivotNode)
+        for (const kp of keypadParts) {
+          scene.removeChild(kp.node)
+          pivotNode.addChild(kp.node)
         }
       }
     } else if (pivotNode && nodeInfos.length > 1) {
@@ -857,7 +1032,15 @@ async function simplifyToBudget(
   targetTris: number,
   hardMaxTris: number,
   bounds: BBox3,
+  mode: AssetValidationMode,
 ): Promise<number> {
+  // Low-poly ready-made scene meshes already under budget keep their authored normals & UV seams intact.
+  const initialTris = countDocumentTriangles(doc)
+  if (mode === 'scene' && initialTris <= targetTris) {
+    await doc.transform(dedup())
+    return initialTris
+  }
+
   // Clear raw CAD leaf node names so `join({ keepNamed: true })` merges sibling CAD
   // solids inside each semantic PART__L* / PIVOT__* group while preserving all semantic nodes.
   for (const node of doc.getRoot().listNodes()) {
@@ -942,7 +1125,7 @@ async function buildSingleOutput(params: {
   // Decimate strictly within mode budget while preserving PART__L* and PIVOT__* hierarchy
   const targetTris = mode === 'pedia' ? recipe.pediaTargetTris : recipe.cabinetTargetTris
   const hardMax = TRIANGLE_BUDGETS[mode]
-  await simplifyToBudget(doc, targetTris, hardMax, bounds)
+  await simplifyToBudget(doc, targetTris, hardMax, bounds, mode)
 
   // Prune, quantize & compress geometry first so empty semantic anchors are never stripped
   await doc.transform(
@@ -965,10 +1148,14 @@ async function buildSingleOutput(params: {
   const pediaEntry = recipe.pediaId ? getDevicePediaById(recipe.pediaId) : undefined
   const report = validateGlbDocument(verifyDoc, outPath, {
     mode,
-    expectedTerminals: terminalIds.map((id) => `TERM__${id}`),
+    expectedTerminals: terminalIds.length > 0 ? terminalIds.map((id) => `TERM__${id}`) : undefined,
     expectedExplosionParts:
       mode === 'pedia' && pediaEntry?.supportsExplosion
         ? pediaEntry.explosionParts.map((p) => p.nodeName)
+        : undefined,
+    expectedPivotParentParts:
+      mode === 'pedia' && recipe.pivotName && recipe.pivotTargetPartNodeName
+        ? { [recipe.pivotName]: recipe.pivotTargetPartNodeName }
         : undefined,
     requireActionAnchor: mode === 'pedia' && pediaEntry?.supportsActionPreview === true,
   })
@@ -1004,26 +1191,41 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const rawDirArgIdx = args.indexOf('--raw-dir')
   const sourcesIndexArgIdx = args.indexOf('--sources-index')
+  const onlyArgIdx = args.indexOf('--only')
 
-  if (rawDirArgIdx < 0 || !args[rawDirArgIdx + 1] || sourcesIndexArgIdx < 0 || !args[sourcesIndexArgIdx + 1]) {
-    console.error(
-      'Usage: pnpm --filter @plc-sim/assets-pipeline process -- --raw-dir <dir> --sources-index <sources-index.json>',
-    )
+  const scriptDir = resolve(fileURLToPath(import.meta.url), '..')
+  const repoRoot = resolve(scriptDir, '../..')
+
+  const rawDir =
+    rawDirArgIdx >= 0 && args[rawDirArgIdx + 1]
+      ? resolve(args[rawDirArgIdx + 1]!)
+      : resolve(scriptDir, '../.cache/raw')
+  const sourcesIndexPath =
+    sourcesIndexArgIdx >= 0 && args[sourcesIndexArgIdx + 1]
+      ? resolve(args[sourcesIndexArgIdx + 1]!)
+      : resolve(scriptDir, '../sources-manifest.json')
+  const onlySet =
+    onlyArgIdx >= 0 && args[onlyArgIdx + 1]
+      ? new Set(
+          args[onlyArgIdx + 1]!
+            .split(/[,\s]+/)
+            .map((s) => s.trim())
+            .filter(Boolean),
+        )
+      : null
+
+  if (!existsSync(sourcesIndexPath)) {
+    console.error(`Missing sources manifest at ${sourcesIndexPath}`)
     process.exitCode = 1
     return
   }
-
-  const rawDir = resolve(args[rawDirArgIdx + 1]!)
-  const sourcesIndexPath = resolve(args[sourcesIndexArgIdx + 1]!)
-  const scriptDir = resolve(fileURLToPath(import.meta.url), '..')
-  const repoRoot = resolve(scriptDir, '../..')
 
   await MeshoptDecoder.ready
   await MeshoptEncoder.ready
   await MeshoptSimplifier.ready
 
   const io = new NodeIO()
-    .registerExtensions([EXTMeshoptCompression, KHRMeshQuantization])
+    .registerExtensions([EXTMeshoptCompression, KHRMeshQuantization, KHRTextureTransform])
     .registerDependencies({
       'meshopt.decoder': MeshoptDecoder,
       'meshopt.encoder': MeshoptEncoder,
@@ -1032,42 +1234,94 @@ async function main(): Promise<void> {
   const sourcesList = JSON.parse(readFileSync(sourcesIndexPath, 'utf-8')) as SourceIndexItem[]
   const sourceByKey = new Map(sourcesList.map((s) => [s.key, s]))
 
-  const provenance: AssetProvenanceRecord[] = []
+  const manifestPath = resolve(repoRoot, 'assets-pipeline/asset-manifest.json')
+  const existingManifest = existsSync(manifestPath)
+    ? (JSON.parse(readFileSync(manifestPath, 'utf-8')) as AssetManifest)
+    : null
+  const provenanceByOutput = new Map<string, AssetProvenanceRecord>(
+    onlySet && existingManifest
+      ? existingManifest.assets.map((rec) => [rec.outputPath.replace(/\\/g, '/'), rec])
+      : [],
+  )
 
-  for (const recipe of PRODUCTION_RECIPES) {
+  const allRecipes = [...PRODUCTION_RECIPES, ...SCENE_RECIPES]
+  const selectedRecipes = onlySet
+    ? allRecipes.filter((r) => onlySet.has(r.rawKey) || onlySet.has(r.outputStem))
+    : allRecipes
+
+  if (selectedRecipes.length === 0) {
+    throw new Error(`No recipes matched --only filter: ${onlySet ? [...onlySet].join(',') : '(all)'}`)
+  }
+
+  for (const recipe of selectedRecipes) {
     const rawPath = resolve(rawDir, `${recipe.rawKey}.raw.glb`)
     const sourceInfo = sourceByKey.get(recipe.rawKey)
     if (!existsSync(rawPath) || !sourceInfo) {
       throw new Error(`Missing raw CAD glb or source metadata for key "${recipe.rawKey}"`)
     }
 
-    const cabinetOut = resolve(repoRoot, `assets/cabinet/${recipe.outputStem}.glb`)
-    provenance.push(
-      await buildSingleOutput({
+    if (recipe.outputCategory === 'scene') {
+      const sceneOut = resolve(repoRoot, `assets/scenes/${recipe.outputStem}.glb`)
+      const rec = await buildSingleOutput({
         io,
         rawGlbPath: rawPath,
-        outPath: cabinetOut,
+        outPath: sceneOut,
         recipe,
-        mode: 'cabinet',
+        mode: 'scene',
         sourceInfo,
         repoRoot,
-      }),
-    )
+      })
+      provenanceByOutput.set(rec.outputPath, rec)
+      continue
+    }
+
+    const cabinetOut = resolve(repoRoot, `assets/cabinet/${recipe.outputStem}.glb`)
+    const cabRec = await buildSingleOutput({
+      io,
+      rawGlbPath: rawPath,
+      outPath: cabinetOut,
+      recipe,
+      mode: 'cabinet',
+      sourceInfo,
+      repoRoot,
+    })
+    provenanceByOutput.set(cabRec.outputPath, cabRec)
 
     if (recipe.buildPedia) {
       const pediaOut = resolve(repoRoot, `assets/pedia/${recipe.outputStem}.pedia.glb`)
-      provenance.push(
-        await buildSingleOutput({
-          io,
-          rawGlbPath: rawPath,
-          outPath: pediaOut,
-          recipe,
-          mode: 'pedia',
-          sourceInfo,
-          repoRoot,
-        }),
-      )
+      const pedRec = await buildSingleOutput({
+        io,
+        rawGlbPath: rawPath,
+        outPath: pediaOut,
+        recipe,
+        mode: 'pedia',
+        sourceInfo,
+        repoRoot,
+      })
+      provenanceByOutput.set(pedRec.outputPath, pedRec)
     }
+  }
+
+  // Emit manifest entries in canonical recipe order for deterministic diffs
+  const orderedPaths: string[] = []
+  for (const r of PRODUCTION_RECIPES) {
+    orderedPaths.push(`assets/cabinet/${r.outputStem}.glb`)
+    if (r.buildPedia) orderedPaths.push(`assets/pedia/${r.outputStem}.pedia.glb`)
+  }
+  for (const r of SCENE_RECIPES) {
+    orderedPaths.push(`assets/scenes/${r.outputStem}.glb`)
+  }
+  const provenance: AssetProvenanceRecord[] = []
+  const emitted = new Set<string>()
+  for (const p of orderedPaths) {
+    const rec = provenanceByOutput.get(p)
+    if (rec) {
+      provenance.push(rec)
+      emitted.add(p)
+    }
+  }
+  for (const [p, rec] of provenanceByOutput.entries()) {
+    if (!emitted.has(p)) provenance.push(rec)
   }
 
   const envSrc = sourceByKey.get('env-studio-hdr')
@@ -1094,7 +1348,6 @@ async function main(): Promise<void> {
     assets: provenance,
   }
 
-  const manifestPath = resolve(repoRoot, 'assets-pipeline/asset-manifest.json')
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf-8')
   const totalKb = provenance.reduce(
     (sum, rec) => sum + statSync(resolve(repoRoot, rec.outputPath)).size / 1024,

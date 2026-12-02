@@ -246,6 +246,118 @@ public sealed class SidecarProtocolTests
         Assert.Contains(decodedFeedback.Entries, e => e.RegIndex == 12 && e.Value == 1);
     }
 
+    [Fact]
+    public void HandshakeDefaultCpuRunning_StartsInBridgeReadyNotPlcRunSynced()
+    {
+        var adapter = new LoopbackMockPlcAdapter();
+        var evt = adapter.ApplyHandshake(new SidecarHandshakeConfig(
+            Driver: "SIEMENS_S7_TCP",
+            SessionEpoch: 2));
+
+        Assert.Equal(PlcConnectionState.BridgeReady, evt.State);
+        Assert.Equal(SidecarDiagnosticCodes.PlcCpuStopped, evt.Code);
+    }
+
+    [Fact]
+    public void SidecarPlcAddressParser_ResolvesSiemensPhysicalIw96ToAnalogSlot16()
+    {
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Siemens, "IW96", out var iw96));
+        var rule = new SidecarIoMappingRule("ai_tower_level", "AI", UpiChannel: 0, PlcAddress: "IW96");
+        Assert.True(SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, iw96!, out var slotIw96));
+        Assert.Equal(16, slotIw96);
+
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Siemens, "IW64", out var iw64));
+        Assert.True(SidecarPlcAddressParser.TryResolveAnalogSlot(iw64!, "AI", out var slotIw64));
+        Assert.Equal(0, slotIw64);
+
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Siemens, "QW80", out var qw80));
+        Assert.True(SidecarPlcAddressParser.TryResolveAnalogSlot(qw80!, "AO", out var slotQw80));
+        Assert.Equal(0, slotQw80);
+
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, "D100", out var d100));
+        Assert.True(SidecarPlcAddressParser.TryResolveAnalogSlot(d100!, "AI", out var slotD100));
+        Assert.Equal(0, slotD100);
+    }
+
+    [Fact]
+    public void ModbusMappedIoSynchronizer_TouchesOnlyAssignedAddressesAndNeverWritesUnmappedCoils()
+    {
+        var spy = new SpyModbusTransport();
+        spy.CoilsToRead[0] = true; // Y000 = ON
+        spy.RegistersToRead[200] = 1500; // D200 = 1500
+
+        var di = new byte[SidecarProtocolConstants.BitPayloadBytes];
+        SidecarPlcAddressParser.SetBit(di, 100, true); // M100 = 1
+        var ai = new short[SidecarProtocolConstants.AnalogChannelCount];
+        ai[0] = 2400; // D100 -> slot 0
+
+        var incoming = new IoCycleFrame(1, 1, di, ai);
+        var doBits = new byte[SidecarProtocolConstants.BitPayloadBytes];
+        var aoValues = new short[SidecarProtocolConstants.AnalogChannelCount];
+
+        // Map ONLY 4 explicit points (M100 DI, Y000 DO, D100 AI, D200 AO)
+        var mappings = new List<SidecarIoMappingRule>
+        {
+            new("btn_start", "DI", 0, "M100"),
+            new("pump_motor", "DO", 0, "Y000"),
+            new("ai_level", "AI", 0, "D100"),
+            new("ao_freq", "AO", 0, "D200"),
+        };
+
+        ModbusMappedIoSynchronizer.Sync(spy, incoming, mappings, doBits, aoValues);
+
+        // Strictly ONLY M100 (coil 8192 + 100 = 8292) was written; coils 0..15 were NEVER written!
+        Assert.Single(spy.WrittenCoils);
+        Assert.Equal((8292, true), spy.WrittenCoils[0]);
+        Assert.DoesNotContain(spy.WrittenCoils, w => w.Address >= 0 && w.Address < 16);
+
+        // Strictly ONLY Y000 (coil 0) was read
+        Assert.Single(spy.ReadCoilAddresses);
+        Assert.Equal(0, spy.ReadCoilAddresses[0]);
+        Assert.True(SidecarPlcAddressParser.GetBit(doBits, 0));
+
+        // Strictly ONLY D100 written and D200 read
+        Assert.Single(spy.WrittenRegisters);
+        Assert.Equal((100, (short)2400), spy.WrittenRegisters[0]);
+        Assert.Single(spy.ReadRegisterAddresses);
+        Assert.Equal(200, spy.ReadRegisterAddresses[0]);
+        Assert.Equal((short)1500, aoValues[0]);
+
+        // Empty mapping list MUST perform zero reads and zero writes
+        var emptySpy = new SpyModbusTransport();
+        ModbusMappedIoSynchronizer.Sync(emptySpy, incoming, [], doBits, aoValues);
+        Assert.Empty(emptySpy.WrittenCoils);
+        Assert.Empty(emptySpy.ReadCoilAddresses);
+        Assert.Empty(emptySpy.WrittenRegisters);
+        Assert.Empty(emptySpy.ReadRegisterAddresses);
+    }
+
+    private sealed class SpyModbusTransport : IModbusIoTransport
+    {
+        public List<(int Address, bool Value)> WrittenCoils { get; } = [];
+        public List<int> ReadCoilAddresses { get; } = [];
+        public List<(int Address, short Value)> WrittenRegisters { get; } = [];
+        public List<int> ReadRegisterAddresses { get; } = [];
+        public Dictionary<int, bool> CoilsToRead { get; } = [];
+        public Dictionary<int, short> RegistersToRead { get; } = [];
+
+        public void WriteCoil(int address, bool value) => WrittenCoils.Add((address, value));
+
+        public bool TryReadCoil(int address, out bool value)
+        {
+            ReadCoilAddresses.Add(address);
+            return CoilsToRead.TryGetValue(address, out value);
+        }
+
+        public void WriteHoldingRegister(int address, short value) => WrittenRegisters.Add((address, value));
+
+        public bool TryReadHoldingRegister(int address, out short value)
+        {
+            ReadRegisterAddresses.Add(address);
+            return RegistersToRead.TryGetValue(address, out value);
+        }
+    }
+
     private sealed class FragmentedTestWebSocket(IReadOnlyList<(byte[] Data, bool EndOfMessage)> fragments) : WebSocket
     {
         private int _index;

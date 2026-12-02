@@ -3,8 +3,10 @@ import {
   DEFAULT_CABINET_DIN35_RAILS,
   generateDefaultIoTemplate,
   snapXToDin35Grid,
+  type HmiProjectData,
   type MountedComponent,
   type MotorBridgeMode,
+  type PlcBrand,
   type PlcProject,
   type Vec3,
   type WireInstance,
@@ -415,10 +417,69 @@ export function mountedComponentsToViewportVisuals(
   return out
 }
 
+export function buildEffectiveSidecarHmiBindings(
+  hmiProject: HmiProjectData | undefined,
+  sceneDef: ReturnType<typeof getBenchmarkSceneDefinition>,
+  brand: PlcBrand,
+): { readonly regIndex: number; readonly plcAddress: string }[] {
+  const byReg = new Map<number, string>()
+  for (const preset of sceneDef?.hmiBindings ?? []) {
+    const addr = brand === 'MITSUBISHI' ? preset.mitsubishiAddress : preset.siemensAddress
+    if (addr.trim()) {
+      byReg.set(preset.regIndex, addr.trim())
+    }
+  }
+  if (hmiProject) {
+    for (const screen of hmiProject.screens) {
+      for (const w of screen.widgets) {
+        if (
+          typeof w.hmiRegisterIndex === 'number' &&
+          w.hmiRegisterIndex >= 0 &&
+          typeof w.targetPlcAddress === 'string' &&
+          w.targetPlcAddress.trim().length > 0
+        ) {
+          byReg.set(w.hmiRegisterIndex, w.targetPlcAddress.trim())
+        }
+      }
+    }
+  }
+  return Array.from(byReg.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([regIndex, plcAddress]) => ({ regIndex, plcAddress }))
+}
+
 export function buildProjectFromStandardLab(
   sceneId: string,
   options: { readonly includeReferenceWires?: boolean } = {},
 ): { readonly project: PlcProject; readonly circuitInit: CircuitEngineInit } {
+  // Genuine empty free cabinet: only three-phase power terminal block on DIN rail, zero pre-wired E-01 circuit.
+  if (sceneId === 'FREE-CABINET') {
+    const devices: CircuitDeviceSpec[] = [
+      { id: 'src', designator: 'PWR', kind: 'SOURCE_3P' },
+    ]
+    const components = buildMountedComponentsForDevices(devices)
+    const project: PlcProject = {
+      schemaVersion: CURRENT_PLCPROJ_SCHEMA_VERSION,
+      projectId: 'proj-free-cabinet',
+      name: '自由配电柜装调',
+      sceneId: 'FREE-CABINET',
+      wiringMode: 'FULL_CABINET_WIRING',
+      driver: 'BUILTIN_IEC',
+      components,
+      wires: [],
+      ioMappings: [],
+      faults: [],
+    }
+    return {
+      project,
+      circuitInit: {
+        devices,
+        wires: [],
+        faults: [],
+      },
+    }
+  }
+
   const includeWires = options.includeReferenceWires ?? true
   const tpl =
     sceneId === 'VFD-BENCH'

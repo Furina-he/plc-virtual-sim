@@ -21,6 +21,7 @@ import {
   resolvePediaModelUrl,
   resolvePediaViewMode,
 } from './pedia/pedia-helpers'
+import { useWorkbenchStore } from './store/workbench-store'
 import { SimWorkerClient } from './worker/sim-client'
 
 describe('P2b Workbench Closure & SimWorkerClient E2E', () => {
@@ -114,13 +115,32 @@ describe('P2b Workbench Closure & SimWorkerClient E2E', () => {
       const wrongToolDel = await client.removeWire(targetWire.id, 'select')
       expect(wrongToolDel.ok).toBe(false)
 
-      // Tighten terminal with screwdriver -> screwTightened becomes true
+      // Tighten ONLY one end (km1:A1) with screwdriver -> other end (sb2:4) MUST remain unfastened
       const tightWrong = await client.tightenTerminal('km1', 'A1', 'select')
       expect(tightWrong.ok).toBe(false)
-      const tightOk = await client.tightenTerminal('km1', 'A1', 'screwdriver')
-      expect(tightOk.ok).toBe(true)
-      if (tightOk.ok) {
-        expect(tightOk.value.tightenedCount).toBe(1)
+      const tightEnd1 = await client.tightenTerminal('km1', 'A1', 'screwdriver')
+      expect(tightEnd1.ok).toBe(true)
+      if (tightEnd1.ok) {
+        expect(tightEnd1.value.tightenedCount).toBe(1)
+        const wAfter1 = tightEnd1.value.wires.find((w) => w.id === targetWire.id)
+        expect(wAfter1?.screwTightened).toBe(false)
+      }
+
+      // Live tightening on the remaining end MUST be rejected while QF1 is closed
+      await client.setBreakerClosed('qf1', true)
+      const liveTighten = await client.tightenTerminal('sb2', '4', 'screwdriver')
+      expect(liveTighten.ok).toBe(false)
+      if (!liveTighten.ok) {
+        expect(liveTighten.code).toBe('live_wiring_forbidden')
+      }
+
+      // Power off -> tighten second end (sb2:4) -> now full wire is tightened
+      await client.setBreakerClosed('qf1', false)
+      const tightEnd2 = await client.tightenTerminal('sb2', '4', 'screwdriver')
+      expect(tightEnd2.ok).toBe(true)
+      if (tightEnd2.ok) {
+        const wAfter2 = tightEnd2.value.wires.find((w) => w.id === targetWire.id)
+        expect(wAfter2?.screwTightened).toBe(true)
       }
 
       // Power on & press SB2 -> verify live DMM resistance blows fuse and resets cleanly
@@ -242,6 +262,79 @@ describe('P2b Workbench Closure & SimWorkerClient E2E', () => {
     } finally {
       client.dispose()
     }
+  })
+
+  it('Review B1: locked encrypted exam scores 0 (cannot pass empty) and active teacher exam blocks practice overwrite', async () => {
+    const client = new SimWorkerClient()
+    try {
+      const { circuitInit } = buildProjectFromStandardLab('E-01', { includeReferenceWires: true })
+      const secretFaults: FaultDecorator[] = [
+        { id: 'exam_secret', targetId: 'w_e01_c1', kind: 'OPEN_CIRCUIT' },
+      ]
+      const bundle = await encryptFaultBundle(secretFaults, 'prof-secret')
+
+      // Load circuit while encrypted exam is still locked (0 faults in circuit)
+      await client.loadCircuit({
+        devices: circuitInit.devices,
+        wires: circuitInit.wires,
+        constructionMode: 'fast',
+        encryptedExamLocked: true,
+      })
+      await client.measureMultimeter('VAC', 'fu2:2', 'src:N')
+
+      // Submitting an empty diagnosis while locked MUST NOT score 100 or pass!
+      const lockedReport = await client.submitTroubleshootingTicket([])
+      expect(lockedReport.score).toBe(0)
+      expect(lockedReport.passed).toBe(false)
+      expect(lockedReport.totalFaults).toBe(0)
+
+      // Unlock the teacher exam
+      const unlocked = await client.loadEncryptedExamBundle(
+        { devices: circuitInit.devices, wires: circuitInit.wires, constructionMode: 'fast' },
+        bundle,
+        'prof-secret',
+      )
+      expect(unlocked.ok).toBe(true)
+
+      // Trigger a safety violation, then attempt to overwrite exam with a random practice fault
+      expect((await client.repairFaultTarget('w_e01_c1')).ok).toBe(false)
+      await client.injectRandomPracticeFault()
+
+      // Original teacher exam fault + safety violation penalty MUST still be enforced!
+      await client.setBreakerClosed('qf1', false)
+      const rep = await client.repairFaultTarget('w_e01_c1')
+      expect(rep.ok).toBe(true)
+      if (rep.ok) {
+        expect(rep.value.repairedCount).toBe(1)
+      }
+      await client.setBreakerClosed('qf1', true)
+      await client.measureMultimeter('VAC', 'fu2:2', 'src:N')
+      const finalReport = await client.submitTroubleshootingTicket([
+        { targetId: 'w_e01_c1', kind: 'OPEN_CIRCUIT' },
+      ])
+      expect(finalReport.hitCount).toBe(1)
+      expect(finalReport.safetyViolationPenalty).toBeGreaterThan(0)
+    } finally {
+      client.dispose()
+    }
+  })
+
+  it('Review B4: FREE-CABINET starts empty (not pre-wired E-01) and markSaved does not bump projectSessionNonce', () => {
+    const { project, circuitInit } = buildProjectFromStandardLab('FREE-CABINET', {
+      includeReferenceWires: true,
+    })
+    expect(project.sceneId).toBe('FREE-CABINET')
+    expect(project.wires).toHaveLength(0)
+    expect(project.components).toHaveLength(1)
+    expect(project.components[0]?.catalogId).toBe('source-pwr')
+    expect(circuitInit.wires).toHaveLength(0)
+
+    const store = useWorkbenchStore.getState()
+    store.openScene('E-01')
+    const nonceAfterOpen = useWorkbenchStore.getState().projectSessionNonce
+    useWorkbenchStore.getState().markSaved('D:/temp/first-save.plcproj')
+    expect(useWorkbenchStore.getState().activeFilePath).toBe('D:/temp/first-save.plcproj')
+    expect(useWorkbenchStore.getState().projectSessionNonce).toBe(nonceAfterOpen)
   })
 })
 

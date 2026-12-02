@@ -23,7 +23,7 @@ using var staDispatcher = new StaSingleThreadDispatcher();
 using var driver = new MxComponentV4StaDriver(mockMode);
 await staDispatcher.InvokeAsync(() =>
 {
-    driver.ConfigureSession(sessionEpoch: 1, cpuRunning: true);
+    driver.ConfigureSession(sessionEpoch: 1, cpuRunning: false);
     return true;
 });
 
@@ -109,7 +109,18 @@ app.Map("/ws", async context =>
             if (message.MessageType == WebSocketMessageType.Binary)
             {
                 var payload = message.Payload;
-                var reply = await staDispatcher.InvokeAsync(() => driver.HandleBinaryFrame(payload));
+                var (reply, stateEvents) = await staDispatcher.InvokeAsync(() =>
+                {
+                    var r = driver.HandleBinaryFrame(payload);
+                    var evts = new List<SidecarConnectionEvent>();
+                    while (driver.DequeuePendingStateEvent() is { } e) evts.Add(e);
+                    return (r, evts);
+                });
+                foreach (var stateEvt in stateEvents)
+                {
+                    var stateBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(stateEvt, SidecarJson.Options));
+                    await ws.SendAsync(stateBytes, WebSocketMessageType.Text, true, context.RequestAborted);
+                }
                 if (reply is not null)
                 {
                     await ws.SendAsync(reply, WebSocketMessageType.Binary, true, context.RequestAborted);

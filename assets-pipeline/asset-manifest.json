@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-01T19:12:59.997Z",
+  "generatedAt": "2026-12-02T05:23:05.788Z",
   "environment": {
     "outputPath": "assets/env/studio_small_09_1k.hdr",
     "sourceVendor": "Poly Haven (Sergej Majboroda)",
@@ -273,26 +273,26 @@
       "mode": "cabinet",
       "catalogId": "vfd-general",
       "engineKind": "VFD",
-      "sourceVendor": "Sprecher + Schuh (Rockwell Automation)",
-      "sourceModel": "PF Industrial Motor Drive / Softstarter Controller",
-      "sourceUrl": "https://api.sprecherschuh.com/library/autocad/softstarters/get/PF-201_251a_3D.stp",
-      "license": "Manufacturer Public 3D CAD (Sprecher + Schuh)",
-      "sourceSha256": "d46f86c2d82106262ed8aabfa0387ac3a6cc4c611a1300e4a8832e8368e82d47",
-      "outputSha256": "a818e59d154c3b938d224ce015d57ff471635cb65c9156a85fc344036ade0bde",
-      "triangleCount": 2624
+      "sourceVendor": "Lenze SE",
+      "sourceModel": "SMVector (SMV) Series Frequency Inverter Drive — Frame G1 (2.2 kW Class)",
+      "sourceUrl": "https://download.lenze.com/AKB/German/201700151/smv_cad_3d_step_G1-J1.zip",
+      "license": "Manufacturer Public 3D CAD (Lenze SE)",
+      "sourceSha256": "ae184018f39854fd2bd1d4c529b653951f5fa76b95a68256ea9563a7dd1e3c55",
+      "outputSha256": "e8c8c99541b83eb541ad4f14c492bf041159873ddefd4b4189c9d016bd73d14d",
+      "triangleCount": 1782
     },
     {
       "outputPath": "assets/pedia/vfd-general.pedia.glb",
       "mode": "pedia",
       "catalogId": "vfd-general",
       "engineKind": "VFD",
-      "sourceVendor": "Sprecher + Schuh (Rockwell Automation)",
-      "sourceModel": "PF Industrial Motor Drive / Softstarter Controller",
-      "sourceUrl": "https://api.sprecherschuh.com/library/autocad/softstarters/get/PF-201_251a_3D.stp",
-      "license": "Manufacturer Public 3D CAD (Sprecher + Schuh)",
-      "sourceSha256": "d46f86c2d82106262ed8aabfa0387ac3a6cc4c611a1300e4a8832e8368e82d47",
-      "outputSha256": "38cf318d0ab7ac7ca9390e9385a5dde6ed0fd50a5b15151f87ce684d46eca65c",
-      "triangleCount": 2624
+      "sourceVendor": "Lenze SE",
+      "sourceModel": "SMVector (SMV) Series Frequency Inverter Drive — Frame G1 (2.2 kW Class)",
+      "sourceUrl": "https://download.lenze.com/AKB/German/201700151/smv_cad_3d_step_G1-J1.zip",
+      "license": "Manufacturer Public 3D CAD (Lenze SE)",
+      "sourceSha256": "ae184018f39854fd2bd1d4c529b653951f5fa76b95a68256ea9563a7dd1e3c55",
+      "outputSha256": "7cdff11845a564df2e32a5f62117578723bb787846589e806e1470e132f5b73d",
+      "triangleCount": 11568
     },
     {
       "outputPath": "assets/cabinet/motor-3ph.glb",
@@ -355,6 +355,116 @@
       "sourceSha256": "2b047dfa0579e23d600e7cabe8529a2984891daefbce41c3460296e048f6425e",
       "outputSha256": "b091d9f47d57013c3ad7303b028fde8735bb26680caa126cabc27017783d3151",
       "triangleCount": 2066
+    },
+    {
+      "outputPath": "assets/scenes/seven-seg-display.glb",
+      "mode": "scene",
+      "sourceVendor": "FreeCAD-library Contributors",
+      "sourceModel": "7-Segment LED Numeric Display Housing (Display 7 segmentos)",
+      "sourceUrl": "https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/abe9eaf5243196137c68b25dda740b30dae6a423/Electronics%20Parts/Displays/Display%207%20segmentos/Archivos/Display%207%20segmentos.step",
+      "license": "CC-BY-3.0",
+      "sourceSha256": "4613974608759633c218efa3165986fe9cefe86c613b3ca769684b6af051895d",
+      "outputSha256": "676cc73c14e31a9eeb716bd32c8110aa92591e4344be9310e4a6eadceaecdf89",
+      "triangleCount": 524
+    },
+    {
+      "outputPath": "assets/scenes/traffic-light.glb",
+      "mode": "scene",
+      "sourceVendor": "kayquer / kit-cidade-lowpoly",
+      "sourceModel": "Traffic Signal Post & 3-Aspect Lantern (semaforo.glb)",
+      "sourceUrl": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/mobiliario/semaforo.glb",
+      "license": "CC0-1.0",
+      "sourceSha256": "1a4daab17ac22e9129d712d90531f2e1754c2c324dc91eabaecdf49002d27db0",
+      "outputSha256": "5dd639834c5decc6464c4f5189e21661687c9d69964c6065bc3645577cb19907",
+      "triangleCount": 480
+    },
+    {
+      "outputPath": "assets/scenes/traffic-intersection.glb",
+      "mode": "scene",
+      "sourceVendor": "kayquer / kit-cidade-lowpoly",
+      "sourceModel": "4-Way Asphalt Road Intersection (asfalto_cruzamento.glb)",
+      "sourceUrl": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/ruas/asfalto_cruzamento.glb",
+      "license": "CC0-1.0",
+      "sourceSha256": "74c246b13ad17d9bac21b9e20f380272098f2df27e98ec4ee3437c528f1420be",
+      "outputSha256": "b4ab2fe2f1829231b9550a1bc787509e77843fa756ca1242d08cec1a9e5724d7",
+      "triangleCount": 492
+    },
+    {
+      "outputPath": "assets/scenes/traffic-car.glb",
+      "mode": "scene",
+      "sourceVendor": "kayquer / kit-cidade-lowpoly",
+      "sourceModel": "Passenger Vehicle Low-Poly Mesh (carro.glb)",
+      "sourceUrl": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/veiculos/carro.glb",
+      "license": "CC0-1.0",
+      "sourceSha256": "afa83ecff4816aa555eee328df47047e71816111bcb090a88502152341a481ca",
+      "outputSha256": "cf61ff61d4ebc09efd8710150abd2af5d9cdb76b2f7c627c3e97fa061e0af988",
+      "triangleCount": 464
+    },
+    {
+      "outputPath": "assets/scenes/traffic-taxi.glb",
+      "mode": "scene",
+      "sourceVendor": "kayquer / kit-cidade-lowpoly",
+      "sourceModel": "City Taxi Vehicle Low-Poly Mesh (taxi.glb)",
+      "sourceUrl": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/veiculos/taxi.glb",
+      "license": "CC0-1.0",
+      "sourceSha256": "9f6d0071b80a59fddd2bf38f9ec350b6ad745150136c9c94198c6fcbc4cae708",
+      "outputSha256": "8f6e8bfd2fb1c0a7a16135a47193e72ee80e821cc1b47361b6ead90abd7ea7b6",
+      "triangleCount": 520
+    },
+    {
+      "outputPath": "assets/scenes/water-tower.glb",
+      "mode": "scene",
+      "sourceVendor": "kayquer / kit-cidade-lowpoly",
+      "sourceModel": "Elevated Industrial Water Tower Tank (caixa_dagua.glb)",
+      "sourceUrl": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/agua/caixa_dagua.glb",
+      "license": "CC0-1.0",
+      "sourceSha256": "a86c28dff8e442f3e4f8e91e006f89c48b825dd6c89c028de72eac6bbac914c1",
+      "outputSha256": "e8c05cd1e790f7ba8a2eec4fe327eaef21874a796b2731d28e8c7f8d68cc3282",
+      "triangleCount": 1232
+    },
+    {
+      "outputPath": "assets/scenes/water-reservoir.glb",
+      "mode": "scene",
+      "sourceVendor": "kayquer / kit-cidade-lowpoly",
+      "sourceModel": "Ground Water Reservoir Basin (reservatorio.glb)",
+      "sourceUrl": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/agua/reservatorio.glb",
+      "license": "CC0-1.0",
+      "sourceSha256": "af106c4930f3ff10b2847a6ff21ded1369985d22da902330c8963ca558d2779e",
+      "outputSha256": "7593731e9060be8a6499977bd1ce682125f11ed01c2e06a727669e4454432faa",
+      "triangleCount": 868
+    },
+    {
+      "outputPath": "assets/scenes/water-pump.glb",
+      "mode": "scene",
+      "sourceVendor": "kayquer / kit-cidade-lowpoly",
+      "sourceModel": "Centrifugal Water Transfer Pump (bomba_agua.glb)",
+      "sourceUrl": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/agua/bomba_agua.glb",
+      "license": "CC0-1.0",
+      "sourceSha256": "c830ef52bbb369d79a76d4eb8e3dbc0fcf3ecd8cf5cddad64698b353579b0f28",
+      "outputSha256": "2216d9f1856385b99678499498b9b7333927426121c87fe03d39341dce0cf7b5",
+      "triangleCount": 440
+    },
+    {
+      "outputPath": "assets/scenes/conveyor-belt.glb",
+      "mode": "scene",
+      "sourceVendor": "Kenney (Factory Kit 3.0, mirrored via levinzonr/godot-asset-placer)",
+      "sourceModel": "Industrial Striped Side-Rail Conveyor Belt (conveyor-long-stripe-sides.glb)",
+      "sourceUrl": "https://raw.githubusercontent.com/levinzonr/godot-asset-placer/854c0b8b2ad7cbf1673e25f4d49d100530ff907c/demo/assets/kenney_factory_kit/GLB%20format/conveyor-long-stripe-sides.glb",
+      "license": "CC0-1.0",
+      "sourceSha256": "727a56dfae9a04d12437123b7b051ef76327887f02c837090178b9781fa56534",
+      "outputSha256": "d38fab2f68ce44915c9e6e03b1d9030e11a89d45b1190f4199cc5c96f749c9dc",
+      "triangleCount": 276
+    },
+    {
+      "outputPath": "assets/scenes/workpiece-crate.glb",
+      "mode": "scene",
+      "sourceVendor": "Kenney (Factory Kit 3.0, mirrored via levinzonr/godot-asset-placer)",
+      "sourceModel": "Industrial Material Handling Crate (box-large.glb)",
+      "sourceUrl": "https://raw.githubusercontent.com/levinzonr/godot-asset-placer/854c0b8b2ad7cbf1673e25f4d49d100530ff907c/demo/assets/kenney_factory_kit/GLB%20format/box-large.glb",
+      "license": "CC0-1.0",
+      "sourceSha256": "f5c7a7b4d7ec48c2695dc5241d62a38dbb54b487e6be0f089548582c91bacdfd",
+      "outputSha256": "e21a2bb11c65410c50ebbf8905b5904068565119183ba11e3ba3cd41f3248f13",
+      "triangleCount": 70
     }
   ]
 }

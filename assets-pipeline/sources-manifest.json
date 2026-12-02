@@ -1,0 +1,284 @@
+[
+  {
+    "key": "mcb-3p",
+    "filename": "002145510_3DFile.stp",
+    "format": "step",
+    "url": "https://storage-api-pim.etigroup.eu/product_db/idents/002145510/en-GB/3DFile/002145510_3DFile.stp",
+    "vendor": "ETI Elektroelement d.o.o.",
+    "model": "ETIMAT 6 3p Miniature Circuit Breaker (Code 002145510)",
+    "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
+    "sha256": "4647c3676bfd18a7ffa79a4663253fb8414a36d95cf9e28ce85cbbdc365e4ced"
+  },
+  {
+    "key": "fuse-rt18-3p",
+    "filename": "002540203_3DFile.stp",
+    "format": "step",
+    "url": "https://storage-api-pim.etigroup.eu/product_db/idents/002540203/en-GB/3DFile/002540203_3DFile.stp",
+    "vendor": "ETI Elektroelement d.o.o.",
+    "model": "EFH 10 3p 10x38mm DIN Fuse Disconnector (Code 002540203)",
+    "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
+    "sha256": "9885c72b7061256354e2ad02807ef1b441449240e5c02e9337fb37dc7dece089"
+  },
+  {
+    "key": "fuse-rt18-1p",
+    "filename": "002540201_3DFile.stp",
+    "format": "step",
+    "url": "https://storage-api-pim.etigroup.eu/product_db/idents/002540201/en-GB/3DFile/002540201_3DFile.stp",
+    "vendor": "ETI Elektroelement d.o.o.",
+    "model": "EFH 10 1p 10x38mm DIN Fuse Disconnector (Code 002540201)",
+    "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
+    "sha256": "d9a0fa985b4b1b477ca33f5bee50631a93cd1b43117391144191ec0b08d220fb"
+  },
+  {
+    "key": "contactor-ac-eti",
+    "filename": "004641051_3DFile.stp",
+    "format": "step",
+    "url": "https://storage-api-pim.etigroup.eu/product_db/idents/004641051/en-GB/3DFile/004641051_3DFile.stp",
+    "vendor": "ETI Elektroelement d.o.o.",
+    "model": "ETICON CEC AC Motor Contactor (Code 004641051)",
+    "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
+    "sha256": "cae5bf84aeef7e31393f89e675e82e1b5f98cd09d2d5819361ea81746c5adce8"
+  },
+  {
+    "key": "relay-ka",
+    "filename": "002473062_3DFile.stp",
+    "format": "step",
+    "url": "https://storage-api-pim.etigroup.eu/product_db/idents/002473062/en-GB/3DFile/002473062_3DFile.stp",
+    "vendor": "ETI Elektroelement d.o.o.",
+    "model": "ETIREL RERM3 Industrial Plugin Relay (Code 002473062)",
+    "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
+    "sha256": "d3b8b71523396555ab4808f52b5a6a46c697387ab39e0f171a84bbde102b8617"
+  },
+  {
+    "key": "timer-kt",
+    "filename": "002470003_3DFile.stp",
+    "format": "step",
+    "url": "https://storage-api-pim.etigroup.eu/product_db/idents/002470003/en-GB/3DFile/002470003_3DFile.stp",
+    "vendor": "ETI Elektroelement d.o.o.",
+    "model": "CRM-2H UNI DIN Time Relay (Code 002470003)",
+    "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
+    "sha256": "e7c326cbec9efaf1398b5df478350a9eb8a1ad096bde6f7c7e238994e4f08e2d"
+  },
+  {
+    "key": "thermal-relay-fr",
+    "filename": "004641400_3DFile.stp",
+    "format": "step",
+    "url": "https://storage-api-pim.etigroup.eu/product_db/idents/004641400/en-GB/3DFile/004641400_3DFile.stp",
+    "vendor": "ETI Elektroelement d.o.o.",
+    "model": "ETICON RE17D Thermal Overload Relay (Code 004641400)",
+    "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
+    "sha256": "ec864e3df322a0bb8273c7444412c23c757358f24ff24cf57dee58d342b8cd13"
+  },
+  {
+    "key": "push-button-sb",
+    "filename": "004774073_3DFile.stp",
+    "format": "step",
+    "url": "https://storage-api-pim.etigroup.eu/product_db/idents/004774073/en-GB/3DFile/004774073_3DFile.stp",
+    "vendor": "ETI Elektroelement d.o.o.",
+    "model": "ETISIG NSE-PB2I 22mm Push Button Actuator (Code 004774073)",
+    "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
+    "sha256": "a0f381d013bcdaf10de60cd26e823529c195f3ee308604268796d30838dedbb0"
+  },
+  {
+    "key": "indicator-lamp",
+    "filename": "D7_-P_3d.stp",
+    "format": "step",
+    "url": "https://api.sprecherschuh.com/library/autocad/pilotdevices/get/D7_-P_3d.stp",
+    "vendor": "Sprecher + Schuh (Rockwell Automation)",
+    "model": "D7-P 22mm Panel Pilot Indicator Lamp",
+    "license": "Manufacturer Public 3D CAD (Sprecher + Schuh)",
+    "sha256": "09b4e6b960c7db83fe9725ab924fc7299aa54937afe75b33faed06ea51848210"
+  },
+  {
+    "key": "transformer-tc",
+    "filename": "002411006_3DFile.stp",
+    "format": "step",
+    "url": "https://storage-api-pim.etigroup.eu/product_db/idents/002411006/en-GB/3DFile/002411006_3DFile.stp",
+    "vendor": "ETI Elektroelement d.o.o.",
+    "model": "EVESYS ZT 8/12 DIN Control Transformer (Code 002411006)",
+    "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
+    "sha256": "586f3e92cffa8c38146c126a821f8f75ea214708589153dec58b5deaa4f653e7"
+  },
+  {
+    "key": "terminal-block-xt",
+    "filename": "V7-W4_3d.STP",
+    "format": "step",
+    "url": "https://api.sprecherschuh.com/library/autocad/terminals/get/V7-W4_3d.STP",
+    "vendor": "Sprecher + Schuh (Rockwell Automation)",
+    "model": "V7-W4 DIN35 Screw-Clamp Feed-Through Terminal Block",
+    "license": "Manufacturer Public 3D CAD (Sprecher + Schuh)",
+    "sha256": "bac8b0d526805cbf12be5e131eb43126fcbcb2c612d71e1b2ab75c295fee4161"
+  },
+  {
+    "key": "vfd-general",
+    "filename": "smv_cad_3d_step_G1-J1.zip",
+    "format": "zip-step",
+    "zipEntryChain": ["smv_cad_3d_step_G1.zip", "g1.step"],
+    "url": "https://download.lenze.com/AKB/German/201700151/smv_cad_3d_step_G1-J1.zip",
+    "vendor": "Lenze SE",
+    "model": "SMVector (SMV) Series Frequency Inverter Drive — Frame G1 (2.2 kW Class)",
+    "license": "Manufacturer Public 3D CAD (Lenze SE)",
+    "sha256": "ae184018f39854fd2bd1d4c529b653951f5fa76b95a68256ea9563a7dd1e3c55"
+  },
+  {
+    "key": "motor-3ph",
+    "filename": "CA100L-B3-IC411-2-4-6-8-TB TOP.STEP",
+    "format": "step",
+    "url": "https://configuratorv3.electroadda.com/c/3D_drawings_download/CA100L-B3-IC411-2-4-6-8-TB%20TOP.STEP",
+    "vendor": "Electro Adda S.p.A.",
+    "model": "CA100L B3 IC411 Three-Phase Squirrel-Cage Induction Motor (Top Terminal Box)",
+    "license": "Manufacturer Public 3D CAD (Electro Adda)",
+    "sha256": "9ec5848ef68beede0859629ea739fed8daf46439751b14f89e8319b41adc680c"
+  },
+  {
+    "key": "source-pwr",
+    "filename": "001102304_3DFile.stp",
+    "format": "step",
+    "url": "https://storage-api-pim.etigroup.eu/product_db/idents/001102304/en-GB/3DFile/001102304_3DFile.stp",
+    "vendor": "ETI Elektroelement d.o.o.",
+    "model": "ETIBOX EDB-411 4-Pole DIN35 Power Distribution Block (Code 001102304)",
+    "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
+    "sha256": "4364435583f97966d61067f3747f2067148636a22a6cee5f03266b5073c317d2"
+  },
+  {
+    "key": "rectifier-vc",
+    "filename": "Switching power supply.step",
+    "format": "step",
+    "url": "https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/master/Electrical%20Parts/Power%20Supplies/Switching%20power%20supply/Switching%20power%20supply.step",
+    "vendor": "FreeCAD-library Contributors",
+    "model": "Industrial Rectifier / Switching Power Supply Module",
+    "license": "CC-BY-3.0",
+    "sha256": "62fc3f33f51a56efaef6eee5bc565b77fcf1831a33a36c34c74c3dafddb0e04e"
+  },
+  {
+    "key": "resistor-r",
+    "filename": "Resistencia generica.step",
+    "format": "step",
+    "url": "https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/master/Electronics%20Parts/Resistors/Resistencia%20generica.step",
+    "vendor": "FreeCAD-library Contributors",
+    "model": "Power / Current-Limiting Axial Resistor",
+    "license": "CC-BY-3.0",
+    "sha256": "2b047dfa0579e23d600e7cabe8529a2984891daefbce41c3460296e048f6425e"
+  },
+  {
+    "key": "env-studio-hdr",
+    "filename": "studio_small_09_1k.hdr",
+    "format": "hdr",
+    "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_09_1k.hdr",
+    "vendor": "Poly Haven (Sergej Majboroda)",
+    "model": "studio_small_09 1K HDRI Environment Map",
+    "license": "CC0-1.0",
+    "sha256": "e7cfda5f4e98e623db12b8bfd0184e048488e4855d9c83e2751fb44a32e80c45"
+  },
+  {
+    "key": "seven-seg-display",
+    "filename": "Display 7 segmentos.step",
+    "format": "step",
+    "url": "https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/abe9eaf5243196137c68b25dda740b30dae6a423/Electronics%20Parts/Displays/Display%207%20segmentos/Archivos/Display%207%20segmentos.step",
+    "vendor": "FreeCAD-library Contributors",
+    "model": "7-Segment LED Numeric Display Housing (Display 7 segmentos)",
+    "license": "CC-BY-3.0",
+    "sha256": "4613974608759633c218efa3165986fe9cefe86c613b3ca769684b6af051895d"
+  },
+  {
+    "key": "traffic-light",
+    "filename": "semaforo.glb",
+    "format": "glb",
+    "url": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/mobiliario/semaforo.glb",
+    "vendor": "kayquer / kit-cidade-lowpoly",
+    "model": "Traffic Signal Post & 3-Aspect Lantern (semaforo.glb)",
+    "license": "CC0-1.0",
+    "sha256": "1a4daab17ac22e9129d712d90531f2e1754c2c324dc91eabaecdf49002d27db0"
+  },
+  {
+    "key": "traffic-intersection",
+    "filename": "asfalto_cruzamento.glb",
+    "format": "glb",
+    "url": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/ruas/asfalto_cruzamento.glb",
+    "vendor": "kayquer / kit-cidade-lowpoly",
+    "model": "4-Way Asphalt Road Intersection (asfalto_cruzamento.glb)",
+    "license": "CC0-1.0",
+    "sha256": "74c246b13ad17d9bac21b9e20f380272098f2df27e98ec4ee3437c528f1420be"
+  },
+  {
+    "key": "traffic-car",
+    "filename": "carro.glb",
+    "format": "glb",
+    "url": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/veiculos/carro.glb",
+    "vendor": "kayquer / kit-cidade-lowpoly",
+    "model": "Passenger Vehicle Low-Poly Mesh (carro.glb)",
+    "license": "CC0-1.0",
+    "sha256": "afa83ecff4816aa555eee328df47047e71816111bcb090a88502152341a481ca"
+  },
+  {
+    "key": "traffic-taxi",
+    "filename": "taxi.glb",
+    "format": "glb",
+    "url": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/veiculos/taxi.glb",
+    "vendor": "kayquer / kit-cidade-lowpoly",
+    "model": "City Taxi Vehicle Low-Poly Mesh (taxi.glb)",
+    "license": "CC0-1.0",
+    "sha256": "9f6d0071b80a59fddd2bf38f9ec350b6ad745150136c9c94198c6fcbc4cae708"
+  },
+  {
+    "key": "water-tower",
+    "filename": "caixa_dagua.glb",
+    "format": "glb",
+    "url": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/agua/caixa_dagua.glb",
+    "vendor": "kayquer / kit-cidade-lowpoly",
+    "model": "Elevated Industrial Water Tower Tank (caixa_dagua.glb)",
+    "license": "CC0-1.0",
+    "sha256": "a86c28dff8e442f3e4f8e91e006f89c48b825dd6c89c028de72eac6bbac914c1"
+  },
+  {
+    "key": "water-reservoir",
+    "filename": "reservatorio.glb",
+    "format": "glb",
+    "url": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/agua/reservatorio.glb",
+    "vendor": "kayquer / kit-cidade-lowpoly",
+    "model": "Ground Water Reservoir Basin (reservatorio.glb)",
+    "license": "CC0-1.0",
+    "sha256": "af106c4930f3ff10b2847a6ff21ded1369985d22da902330c8963ca558d2779e"
+  },
+  {
+    "key": "water-pump",
+    "filename": "bomba_agua.glb",
+    "format": "glb",
+    "url": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/agua/bomba_agua.glb",
+    "vendor": "kayquer / kit-cidade-lowpoly",
+    "model": "Centrifugal Water Transfer Pump (bomba_agua.glb)",
+    "license": "CC0-1.0",
+    "sha256": "c830ef52bbb369d79a76d4eb8e3dbc0fcf3ecd8cf5cddad64698b353579b0f28"
+  },
+  {
+    "key": "conveyor-belt",
+    "filename": "conveyor-long-stripe-sides.glb",
+    "format": "glb",
+    "url": "https://raw.githubusercontent.com/levinzonr/godot-asset-placer/854c0b8b2ad7cbf1673e25f4d49d100530ff907c/demo/assets/kenney_factory_kit/GLB%20format/conveyor-long-stripe-sides.glb",
+    "vendor": "Kenney (Factory Kit 3.0, mirrored via levinzonr/godot-asset-placer)",
+    "model": "Industrial Striped Side-Rail Conveyor Belt (conveyor-long-stripe-sides.glb)",
+    "license": "CC0-1.0",
+    "sha256": "727a56dfae9a04d12437123b7b051ef76327887f02c837090178b9781fa56534"
+  },
+  {
+    "key": "workpiece-crate",
+    "filename": "box-large.glb",
+    "format": "glb",
+    "url": "https://raw.githubusercontent.com/levinzonr/godot-asset-placer/854c0b8b2ad7cbf1673e25f4d49d100530ff907c/demo/assets/kenney_factory_kit/GLB%20format/box-large.glb",
+    "vendor": "Kenney (Factory Kit 3.0, mirrored via levinzonr/godot-asset-placer)",
+    "model": "Industrial Material Handling Crate (box-large.glb)",
+    "license": "CC0-1.0",
+    "sha256": "f5c7a7b4d7ec48c2695dc5241d62a38dbb54b487e6be0f089548582c91bacdfd"
+  },
+  {
+    "key": "kenney-factory-colormap",
+    "filename": "colormap.png",
+    "format": "texture",
+    "targetRelativeRawPath": "Textures/colormap.png",
+    "url": "https://raw.githubusercontent.com/levinzonr/godot-asset-placer/854c0b8b2ad7cbf1673e25f4d49d100530ff907c/demo/assets/kenney_factory_kit/GLB%20format/Textures/colormap.png",
+    "vendor": "Kenney (Factory Kit 3.0, mirrored via levinzonr/godot-asset-placer)",
+    "model": "Kenney Factory Kit Shared PBR Colormap Texture",
+    "license": "CC0-1.0",
+    "sha256": "35d7bd6900dde0208429eeaec87fa17fbf024ed59f3f4eab54bc92802eba9dd7"
+  }
+]

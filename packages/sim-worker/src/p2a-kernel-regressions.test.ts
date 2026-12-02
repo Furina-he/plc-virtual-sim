@@ -176,9 +176,24 @@ describe('P2a kernel-owned troubleshooting evidence', () => {
     step(kernel)
     expect(kernel.getLastCircuitSnapshot()?.contactors.get('km1')?.energized).toBe(false)
 
+    // Live screw tightening in strict mode MUST be rejected and audited as a safety violation!
+    const liveTighten = kernel.tightenTerminal('km1', 'A1', 'screwdriver')
+    expect(liveTighten.ok).toBe(false)
+    if (!liveTighten.ok) expect(liveTighten.code).toBe('live_wiring_forbidden')
+    expect(kernel.submitTroubleshootingTicket(answer).safetyViolationPenalty).toBe(20)
+
     engine.setSwitchPressed('sb2', false)
     engine.setBreakerClosed('qf1', false)
+    // Tightening ONLY one end (km1:A1) must NOT clear the loose screw on the other end (sb2:4)!
     expect(kernel.tightenTerminal('km1', 'A1', 'screwdriver').ok).toBe(true)
+    const afterOneEnd = engine.getWires().find((w) => w.id === wireId)!
+    expect(afterOneEnd.toScrewTightened).toBe(true)
+    expect(afterOneEnd.fromScrewTightened).toBe(false)
+    expect(afterOneEnd.screwTightened).toBe(false)
+    // Tightening the remaining end (sb2:4) completes the wire tightening.
+    expect(kernel.tightenTerminal('sb2', '4', 'screwdriver').ok).toBe(true)
+    const afterBothEnds = engine.getWires().find((w) => w.id === wireId)!
+    expect(afterBothEnds.screwTightened).toBe(true)
     engine.setBreakerClosed('qf1', true)
     engine.setSwitchPressed('sb2', true)
     step(kernel)
@@ -194,7 +209,9 @@ describe('P2a kernel-owned troubleshooting evidence', () => {
     const coilVoltage = kernel.measureMultimeter('VAC', 'km1:A1', 'km1:A2').numericValue!
     expect(Math.abs(coilVoltage - 220)).toBeLessThanOrEqual(1)
     const repaired = kernel.submitTroubleshootingTicket(answer)
-    expect(repaired.score, electricalHealthEvidence(kernel)).toBe(100)
+    // Score reflects 100 base minus 20 safety penalty from the intentional live-tighten attempt above
+    expect(repaired.score, electricalHealthEvidence(kernel)).toBe(80)
+    expect(repaired.safetyViolationPenalty).toBe(20)
     expect(repaired.passed).toBe(true)
   })
 
@@ -212,7 +229,9 @@ describe('P2a kernel-owned troubleshooting evidence', () => {
     expect(kernel.removeWire(c3.id, 'cutter').ok).toBe(true)
     expect(kernel.addWire({ ...c4, id: 'repair-dup' }).ok).toBe(true)
     expect(kernel.addWire({ ...c3, id: 'repair-dup' }).ok).toBe(true)
-    const tightened = kernel.tightenTerminal('sb2', '3', 'screwdriver')
+    // Tighten BOTH ends of c3 (sb1:2 and sb2:3) so c3 is fully tightened while c4 remains loose
+    expect(kernel.tightenTerminal(c3.fromComponentId, c3.fromTerminalId, 'screwdriver').ok).toBe(true)
+    const tightened = kernel.tightenTerminal(c3.toComponentId, c3.toTerminalId, 'screwdriver')
     expect(tightened.ok).toBe(true)
     if (tightened.ok) expect(tightened.value.tightenedCount).toBe(1)
     const duplicateWires = engine.getWires().filter((wire) => wire.id === 'repair-dup')
@@ -233,7 +252,9 @@ describe('P2a kernel-owned troubleshooting evidence', () => {
 
     engine.setSwitchPressed('sb2', false)
     engine.setBreakerClosed('qf1', false)
-    expect(kernel.tightenTerminal('km1', 'A1', 'screwdriver').ok).toBe(true)
+    // Tighten both ends of c4 (sb2:4 and km1:A1)
+    expect(kernel.tightenTerminal(c4.fromComponentId, c4.fromTerminalId, 'screwdriver').ok).toBe(true)
+    expect(kernel.tightenTerminal(c4.toComponentId, c4.toTerminalId, 'screwdriver').ok).toBe(true)
     engine.setBreakerClosed('qf1', true)
     engine.setSwitchPressed('sb2', true)
     step(kernel)

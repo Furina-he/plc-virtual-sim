@@ -37,7 +37,24 @@ export function gradeTroubleshootingTicket(
   }
 
   const hitCount = matchedIds.size
-  const hitRate = totalFaults === 0 ? 1 : hitCount / totalFaults
+  // Never award 100 points when no assessment faults are loaded (e.g. locked encrypted pack or empty practice).
+  if (totalFaults === 0) {
+    const misreplacedPenalty =
+      (wrongDiagnosisCount + Math.max(0, submission.misreplacedHealthyCount)) * MISREPLACED_PENALTY_POINTS
+    const safetyViolationPenalty =
+      Math.max(0, submission.liveSafetyViolationCount) * SAFETY_VIOLATION_PENALTY_POINTS
+    return {
+      score: 0,
+      hitCount: 0,
+      totalFaults: 0,
+      hitRate: 0,
+      misreplacedPenalty,
+      safetyViolationPenalty,
+      passed: false,
+    }
+  }
+
+  const hitRate = hitCount / totalFaults
   const basePoints = Math.round(hitRate * (submission.circuitVerifiedHealthy ? 100 : 80))
   const misreplacedPenalty =
     (wrongDiagnosisCount + Math.max(0, submission.misreplacedHealthyCount)) * MISREPLACED_PENALTY_POINTS

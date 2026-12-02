@@ -76,14 +76,16 @@ export async function dispatchSimKernelCommand(
       return { data: { ready: true, sabAttached: Boolean(cmd.sab) }, mutated: true }
     }
     case 'loadLab': {
+      await k.disconnectExternalPlc(true)
       k.unloadAutomationScene()
       k.loadStandardElectricalLab(cmd.labId, { constructionMode: cmd.constructionMode })
       k.stepOnce()
       return { data: { loaded: cmd.labId }, mutated: true }
     }
     case 'loadCircuit': {
+      await k.disconnectExternalPlc(true)
       k.unloadAutomationScene()
-      k.loadElectricalCircuit(cmd.init)
+      k.loadElectricalCircuit(cmd.init, { encryptedExamLocked: cmd.encryptedExamLocked })
       k.stepOnce()
       return { data: { loaded: true }, mutated: true }
     }
@@ -227,17 +229,41 @@ export async function dispatchSimKernelCommand(
         targetProfile: cmd.targetProfile,
         wiringMode: cmd.wiringMode,
         ioMappings: cmd.ioMappings,
+        cabinetWires: cmd.cabinetWires,
+        cabinetComponents: cmd.cabinetComponents,
+        hmiBindings: cmd.hmiBindings,
         autoStartBuiltinDemo: cmd.autoStartBuiltinDemo,
       })
+      if (k.plcBridge.isExternalActive) {
+        await k.reconfigureExternalPlcSession(cmd.hmiBindings)
+      }
       k.stepOnce()
       return { data: { sceneId: def.id, title: def.title }, mutated: true }
     }
     case 'unloadAutomationScene': {
+      await k.disconnectExternalPlc(true)
       k.unloadAutomationScene()
       return { data: true, mutated: true }
     }
+    case 'syncCabinetWiringTopology': {
+      const derived = k.syncCabinetWiringTopology(cmd.wires, cmd.components)
+      if (k.plcBridge.isExternalActive) {
+        await k.reconfigureExternalPlcSession()
+      }
+      k.stepOnce()
+      return { data: derived, mutated: true }
+    }
+    case 'reconfigureExternalPlcSession': {
+      const evt = await k.reconfigureExternalPlcSession(cmd.hmiBindings)
+      k.stepOnce()
+      return { data: evt, mutated: true }
+    }
     case 'setAutomationWiringMode': {
       k.automation.setWiringMode(cmd.wiringMode)
+      if (k.plcBridge.isExternalActive) {
+        await k.reconfigureExternalPlcSession()
+      }
+      k.stepOnce()
       return { data: cmd.wiringMode, mutated: true }
     }
     case 'setAutomationBrandProfile': {
@@ -247,10 +273,17 @@ export async function dispatchSimKernelCommand(
         cmd.regenerateTemplate,
         cmd.mitsubishiPhysicalInputArea,
       )
+      if (k.plcBridge.isExternalActive) {
+        await k.reconfigureExternalPlcSession()
+      }
+      k.stepOnce()
       return { data: mappings, mutated: true }
     }
     case 'setAutomationIoMappings': {
       const res = k.automation.setIoMappings(cmd.entries, cmd.forceSystemDerived)
+      if (res.ok && k.plcBridge.isExternalActive) {
+        await k.reconfigureExternalPlcSession()
+      }
       k.stepOnce()
       return { data: res, mutated: true }
     }

@@ -49,6 +49,7 @@ export interface WorkbenchStoreState {
   theme: ViewportTheme
   selectedPediaId: string
   activeProject: PlcProject
+  projectSessionNonce: number
   activeFilePath: string | null
   dirty: boolean
   drawerOpen: boolean
@@ -183,6 +184,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   theme: boot.theme,
   selectedPediaId: boot.selectedPediaId,
   activeProject: makeDefaultProject(bootLab.id, bootLab.title, 'FULL_CABINET_WIRING'),
+  projectSessionNonce: 1,
   activeFilePath: null,
   dirty: false,
   drawerOpen: boot.drawerOpen,
@@ -232,20 +234,22 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   setSelectedPediaId: (selectedPediaId) => set({ selectedPediaId }),
 
   openScene: (sceneId, name, wiringMode) =>
-    set({
+    set((s) => ({
       surface: sceneId === 'PEDIA-PREVIEW' ? 'pedia' : 'workbench',
       activeProject: makeDefaultProject(sceneId, name, wiringMode),
+      projectSessionNonce: s.projectSessionNonce + 1,
       activeFilePath: null,
       dirty: false,
       drawerOpen: true,
       drawerTab: wiringMode === 'SOFT_IO_MAPPING' ? 'plc' : 'task',
       notice: null,
-    }),
+    })),
 
   loadProject: (project, filePath) =>
-    set({
+    set((s) => ({
       surface: 'workbench',
       activeProject: project,
+      projectSessionNonce: s.projectSessionNonce + 1,
       activeFilePath: filePath,
       dirty: false,
       drawerOpen: true,
@@ -257,7 +261,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
           ? `已加载加密考核工程「${project.name}」，请前往「排故」抽屉输入口令解锁考题`
           : `已加载工程「${project.name}」（schema v${project.schemaVersion}）`,
       },
-    }),
+    })),
 
   updateActiveProject: (updater, markDirty = true) =>
     set((s) => ({

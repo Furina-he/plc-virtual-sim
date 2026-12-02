@@ -60,6 +60,7 @@ export interface SidecarIoMappingRule {
   readonly kind: 'DI' | 'DO' | 'AI' | 'AO'
   readonly upiChannel: number
   readonly plcAddress: string
+  readonly frameSlot?: number
 }
 
 export interface SidecarHmiBindingRule {

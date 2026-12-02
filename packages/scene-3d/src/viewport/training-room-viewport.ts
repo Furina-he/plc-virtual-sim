@@ -22,6 +22,7 @@ import {
   KeyboardFocusRing,
   type KeyboardConfirmResult,
   type KeyboardFocusItem,
+  type KeyboardInteractionMode,
 } from '../interaction/keyboard-focus'
 import { createOfflinePmremEnvironment, type OfflinePmremHandle } from '../lighting/offline-pmrem'
 import { loadGlbAssetWithAnchors, type LoadedGlbAsset } from '../loader/glb-loader'
@@ -31,6 +32,25 @@ import {
 } from './automation-stage'
 
 export type ViewportTheme = 'light' | 'dark'
+
+/**
+ * Computes exact physical 3D rotor angular displacement (radians) for a motor over `dtSec`.
+ * Handles both signed-RPM snapshots (e.g. MNA engine E-05 reverse: rpm < 0, dir = -1)
+ * and unsigned-magnitude snapshots (e.g. A-09/A-10 VFD: rpm >= 0, dir = -1 | 0 | 1)
+ * without double-negating reverse rotation or dividing angular speed by a dampening constant.
+ */
+export function computeMotorRotorDeltaRad(
+  motorRpm: number,
+  motorDirection: -1 | 0 | 1,
+  dtSec: number,
+): number {
+  const speedRpm = Math.abs(motorRpm)
+  const dir = motorDirection !== 0 ? Math.sign(motorDirection) : Math.sign(motorRpm)
+  if (speedRpm <= 1 || dir === 0 || dtSec <= 0) {
+    return 0
+  }
+  return ((speedRpm * 2 * Math.PI) / 60) * dtSec * dir
+}
 
 export interface WorkbenchMountedVisual {
   readonly id: string
@@ -129,6 +149,7 @@ export interface TrainingRoomViewportHandle {
   setProbeMarkers(state: ProbeMarkerState): void
   setDinPlacementPreview(spec: DinPlacementPreviewSpec | null): void
   setHighlightedWire(wireId: string | null): void
+  setKeyboardInteractionMode(mode: KeyboardInteractionMode): void
   setTheme(theme: ViewportTheme): void
   dispose(): void
 }
@@ -373,6 +394,7 @@ export function mountTrainingRoomViewport(
 
   const cameraCtrl = new DualCameraController()
   const focusRing = new KeyboardFocusRing()
+  let keyboardInteractionMode: KeyboardInteractionMode = 'wire'
 
   const syncCameraTelemetry = (): void => {
     options.onCameraChange?.(cameraCtrl.getState())
@@ -460,7 +482,7 @@ export function mountTrainingRoomViewport(
       }
       if (evt.key === 'Enter') {
         evt.preventDefault()
-        const res = focusRing.confirmSelection('wire')
+        const res = focusRing.confirmSelection(keyboardInteractionMode)
         syncFocusTelemetry()
         options.onKeyboardConfirm?.(res)
         return
@@ -493,6 +515,13 @@ export function mountTrainingRoomViewport(
       setProbeMarkers: () => {},
       setDinPlacementPreview: () => {},
       setHighlightedWire: () => {},
+      setKeyboardInteractionMode: (nextMode) => {
+        keyboardInteractionMode = nextMode
+        if (nextMode !== 'wire') {
+          focusRing.cancelPending()
+          syncFocusTelemetry()
+        }
+      },
       setTheme: () => {},
       dispose: () => {
         disposed = true
@@ -1195,9 +1224,7 @@ export function mountTrainingRoomViewport(
         if (pName.includes('ROTOR')) {
           const rpm = st?.motorRpm ?? 0
           const dir = st?.motorDirection ?? 0
-          if (Math.abs(rpm) > 1 && dir !== 0) {
-            rt.rotorAngle += ((rpm * 2 * Math.PI) / 60) * dtSec * dir * 0.25
-          }
+          rt.rotorAngle += computeMotorRotorDeltaRad(rpm, dir, dtSec)
           pNode.rotation.z = rest.rot.z + rt.rotorAngle
         } else if (pName.includes('HANDLE')) {
           const closed = st?.closed ?? false
@@ -1533,6 +1560,13 @@ export function mountTrainingRoomViewport(
     setHighlightedWire: (wireId) => {
       highlightedWireId = wireId
       applySimulationSnapshot(latestSnapshot)
+    },
+    setKeyboardInteractionMode: (nextMode) => {
+      keyboardInteractionMode = nextMode
+      if (nextMode !== 'wire') {
+        focusRing.cancelPending()
+        syncFocusTelemetry()
+      }
     },
     setTheme: applyTheme,
     dispose: () => {

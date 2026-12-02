@@ -6,7 +6,8 @@
   "license": "MIT",
   "scripts": {
     "validate": "tsx scripts/validate-assets.ts",
-    "process": "tsx scripts/process-assets.ts"
+    "process": "tsx scripts/process-assets.ts",
+    "reproduce": "tsx scripts/reproduce-assets.ts"
   },
   "dependencies": {
     "@gltf-transform/core": "^4.5.1",

@@ -243,7 +243,8 @@ public sealed record SidecarIoMappingRule(
     string PortId,
     string Kind,
     int UpiChannel,
-    string PlcAddress
+    string PlcAddress,
+    int? FrameSlot = null
 );
 
 public sealed record SidecarHmiBindingRule(
@@ -260,7 +261,7 @@ public sealed record SidecarHandshakeConfig(
     int? Slot = null,
     int? LogicalStationNumber = null,
     int CycleIntervalMs = 20,
-    bool CpuRunning = true,
+    bool? CpuRunning = null,
     string? PlcsimVariant = null,
     string? McProtocol = null,
     IReadOnlyList<SidecarIoMappingRule>? IoMappings = null,

@@ -6,9 +6,11 @@ import {
 } from '@plc-sim/core'
 import { BENCHMARK_AUTOMATION_SCENE_IDS } from '@plc-sim/sim-worker'
 import {
+  buildEffectiveSidecarHmiBindings,
   buildProjectFromAutomationScene,
   mountedComponentsToViewportVisuals,
 } from './labs/lab-layouts'
+import { getBenchmarkAutomationSceneById } from '@plc-sim/sim-worker'
 import { SimWorkerClient } from './worker/sim-client'
 
 describe('P3 Desktop Workbench Automation, Free I/O, HMI & Mock External Gateway E2E', () => {
@@ -118,5 +120,53 @@ describe('P3 Desktop Workbench Automation, Free I/O, HMI & Mock External Gateway
     const afterRemove = deriveCabinetIoMappings({ wires: [w2], components, brand: 'SIEMENS' })
     expect(afterRemove).toHaveLength(1)
     expect(afterRemove[0]?.plcAddress).toBe('Q0.0')
+  })
+
+  it('Review A7: propagates user-edited HMI addresses (MW26 -> MW60) into Sidecar handshake and live reconfigure', async () => {
+    const project = buildProjectFromAutomationScene('A-09')
+    const sceneDef = getBenchmarkAutomationSceneById('A-09')!
+    const editedHmi = {
+      ...project.hmiProject!,
+      screens: project.hmiProject!.screens.map((sc) => ({
+        ...sc,
+        widgets: sc.widgets.map((w) =>
+          w.targetPlcAddress === 'MW26' ? { ...w, targetPlcAddress: 'MW60' } : w,
+        ),
+      })),
+    }
+
+    const effective = buildEffectiveSidecarHmiBindings(editedHmi, sceneDef, 'SIEMENS')
+    const freqBinding = effective.find((b) => b.registerIndex === 3)
+    expect(freqBinding?.plcAddress).toBe('MW60')
+
+    const client = new SimWorkerClient()
+    try {
+      await client.loadAutomationScene({
+        sceneId: 'A-09',
+        wiringMode: 'SOFT_IO_MAPPING',
+        ioMappings: project.ioMappings,
+        hmiBindings: effective,
+        autoStartBuiltinDemo: false,
+      })
+      const evt1 = await client.connectExternalPlcMock({
+        driver: 'SIEMENS_PLCSIM',
+        cpuRunning: true,
+        mockPreset: 'vfd_drive',
+        hmiBindings: effective,
+      })
+      expect(evt1.state).toBe('PlcRunSynced')
+
+      // Live rebind after connection MUST re-handshake with bumped epoch
+      const updatedBindings = effective.map((b) =>
+        b.registerIndex === 3 ? { ...b, plcAddress: 'MW64' } : b,
+      )
+      const evt2 = await client.reconfigureExternalPlcSession({
+        hmiBindings: updatedBindings,
+      })
+      expect(evt2?.state).toBe('PlcRunSynced')
+      expect((evt2?.sessionEpoch ?? 0)).toBeGreaterThan(evt1.sessionEpoch)
+    } finally {
+      client.dispose()
+    }
   })
 })

@@ -1,6 +1,8 @@
 import {
   UPI_BYTE_LENGTH,
   UpiSeqLockBuffer,
+  type CabinetComponentLike,
+  type CabinetWireEndpointLike,
   type ConstructionMode,
   type ElectricalRuleResult,
   type EncryptedFaultBundle,
@@ -12,6 +14,7 @@ import {
   type PlcTargetProfile,
   type SidecarConnectionEvent,
   type SidecarHandshakeConfig,
+  type SidecarHmiBindingRule,
   type WireInstance,
   type WiringMode,
   type WorkbenchElectricalTool,
@@ -205,8 +208,8 @@ export class SimWorkerClient {
     return this.rpc({ method: 'loadLab', labId, constructionMode })
   }
 
-  loadCircuit(init: CircuitEngineInit): Promise<void> {
-    return this.rpc({ method: 'loadCircuit', init })
+  loadCircuit(init: CircuitEngineInit, encryptedExamLocked?: boolean): Promise<void> {
+    return this.rpc({ method: 'loadCircuit', init, encryptedExamLocked })
   }
 
   setConstructionMode(mode: ConstructionMode): Promise<ConstructionMode> {
@@ -328,11 +331,15 @@ export class SimWorkerClient {
     return this.rpc({ method: 'testVoltageProbe', targetTerminalKey })
   }
 
-  injectRandomPracticeFault(seed?: number): Promise<{ readonly faultCount: number; readonly hint: string }> {
+  injectRandomPracticeFault(
+    seed?: number,
+  ): Promise<{ readonly faultCount: number; readonly hint: string; readonly blockedByExamLock?: boolean }> {
     return this.rpc({ method: 'injectRandomPracticeFault', seed })
   }
 
-  injectPracticeFaults(faults: readonly FaultDecorator[]): Promise<{ readonly faultCount: number }> {
+  injectPracticeFaults(
+    faults: readonly FaultDecorator[],
+  ): Promise<{ readonly faultCount: number; readonly blockedByExamLock?: boolean; readonly hint?: string }> {
     return this.rpc({ method: 'injectPracticeFaults', faults })
   }
 
@@ -364,6 +371,9 @@ export class SimWorkerClient {
     readonly targetProfile?: PlcTargetProfile
     readonly wiringMode?: WiringMode
     readonly ioMappings?: readonly IoMappingEntry[]
+    readonly cabinetWires?: readonly CabinetWireEndpointLike[]
+    readonly cabinetComponents?: readonly CabinetComponentLike[]
+    readonly hmiBindings?: readonly SidecarHmiBindingRule[]
     readonly autoStartBuiltinDemo?: boolean
   }): Promise<{ readonly sceneId: BenchmarkAutomationSceneId; readonly title: string }> {
     return this.rpc({ method: 'loadAutomationScene', ...params })
@@ -371,6 +381,19 @@ export class SimWorkerClient {
 
   unloadAutomationScene(): Promise<boolean> {
     return this.rpc({ method: 'unloadAutomationScene' })
+  }
+
+  syncCabinetWiringTopology(
+    wires: readonly CabinetWireEndpointLike[],
+    components: readonly CabinetComponentLike[],
+  ): Promise<IoMappingEntry[]> {
+    return this.rpc({ method: 'syncCabinetWiringTopology', wires, components })
+  }
+
+  reconfigureExternalPlcSession(
+    hmiBindings?: readonly SidecarHmiBindingRule[],
+  ): Promise<SidecarConnectionEvent | null> {
+    return this.rpc({ method: 'reconfigureExternalPlcSession', hmiBindings })
   }
 
   setAutomationWiringMode(wiringMode: WiringMode): Promise<WiringMode> {

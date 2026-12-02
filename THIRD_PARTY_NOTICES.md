@@ -55,9 +55,9 @@ Bundled offline in `apps/desktop/src/assets/fonts/` for air-gapped Windows train
 
 ---
 
-## Offline 3D Environment Lighting & Industrial CAD Assets (P2b)
+## Offline 3D Environment Lighting & Industrial CAD Assets (P2b / P3)
 
-All production 3D assets under `assets/` are converted strictly from permissive open-licensed assets (`CC0-1.0`, `CC-BY-3.0`) or manufacturer publicly downloadable free 3D STEP CAD libraries. Exact per-file SHA-256 checksums, upstream URLs, and decimation metadata are recorded in `assets-pipeline/asset-manifest.json`. Modifications applied by `assets-pipeline/scripts/process-assets.ts`: STEP tessellation, unit/axis normalization, triangle decimation (`meshoptimizer`), `KHR_mesh_quantization`, `EXT_meshopt_compression`, and semantic anchor attachment (`TERM__*`, `MOUNT__DIN35`, `PIVOT__*`, `PART__L*`, `EMIT__*`).
+All production 3D assets under `assets/` are converted strictly from permissive open-licensed assets (`CC0-1.0`, `CC-BY-3.0`) or manufacturer publicly downloadable free 3D STEP CAD libraries. Every upstream source URL, archive entry path, license, and SHA-256 checksum is registered in `assets-pipeline/sources-manifest.json` and can be reproduced end-to-end via `pnpm --filter @plc-sim/assets-pipeline reproduce` (exact output hashes and triangle counts are recorded in `assets-pipeline/asset-manifest.json`). Modifications applied by `assets-pipeline/scripts/process-assets.ts`: STEP tessellation (via out-of-tree build cache), unit/axis normalization, triangle decimation (`meshoptimizer`), `KHR_mesh_quantization`, `EXT_meshopt_compression`, and semantic anchor attachment (`TERM__*`, `MOUNT__DIN35`, `PIVOT__*`, `PART__L*`, `EMIT__*`).
 
 ### Poly Haven — Offline PMREM Studio HDRI (`CC0-1.0`)
 
@@ -73,7 +73,30 @@ All production 3D assets under `assets/` are converted strictly from permissive 
 - **Converted Assets:**
   - `assets/cabinet/rectifier-vc.glb` — derived from `Electrical Parts/Power Supplies/Switching power supply/Switching power supply.step` (`FreeCAD-library` contributors)
   - `assets/cabinet/resistor-r.glb` — derived from `Electronics Parts/Resistors/Resistencia generica.step` (`FreeCAD-library` contributors)
+  - `assets/scenes/seven-seg-display.glb` — derived from `Electronics Parts/Displays/Display 7 segmentos/Archivos/Display 7 segmentos.step` (`FreeCAD-library` contributors, pinned commit `abe9eaf5243196137c68b25dda740b30dae6a423`)
 - **Attribution Notice:** Derived from `FreeCAD-library` community contributions under `CC-BY-3.0`; no endorsement by the FreeCAD project or contributors is implied.
+
+### kit-cidade-lowpoly (`CC0-1.0`)
+
+- **Upstream Repository:** `https://github.com/kayquer/kit-cidade-lowpoly` (pinned commit `d9de7e25d476d8b8572971840b129c28a68e9cf7`)
+- **License:** CC0 1.0 Universal (Public Domain Dedication)
+- **Converted Benchmark Scene Assets:**
+  - `assets/scenes/traffic-light.glb` (`models/mobiliario/semaforo.glb`)
+  - `assets/scenes/traffic-intersection.glb` (`models/ruas/asfalto_cruzamento.glb`)
+  - `assets/scenes/traffic-car.glb` (`models/veiculos/carro.glb`)
+  - `assets/scenes/traffic-taxi.glb` (`models/veiculos/taxi.glb`)
+  - `assets/scenes/water-tower.glb` (`models/agua/caixa_dagua.glb`)
+  - `assets/scenes/water-reservoir.glb` (`models/agua/reservatorio.glb`)
+  - `assets/scenes/water-pump.glb` (`models/agua/bomba_agua.glb`)
+
+### Kenney — Factory Kit 3.0 (`CC0-1.0`)
+
+- **Author:** Kenney (`https://www.kenney.nl`)
+- **Pinned Mirror:** `https://github.com/levinzonr/godot-asset-placer` (MIT repo, pinned commit `854c0b8b2ad7cbf1673e25f4d49d100530ff907c`, `demo/assets/kenney_factory_kit/License.txt` verifies `CC0-1.0`)
+- **License:** CC0 1.0 Universal (Public Domain Dedication)
+- **Converted Benchmark Scene Assets:**
+  - `assets/scenes/conveyor-belt.glb` (`conveyor-long-stripe-sides.glb` + embedded `Textures/colormap.png`)
+  - `assets/scenes/workpiece-crate.glb` (`box-large.glb` + embedded `Textures/colormap.png`)
 
 ### Manufacturer Public Free 3D Product CAD Models
 
@@ -92,7 +115,8 @@ The following production `.glb` models are converted from official manufacturer 
    - `assets/cabinet/source-pwr.glb` — ETIBOX EDB-411 4-Pole Power Distribution Block (`001102304_3DFile.stp`)
 2. **Electro Adda S.p.A.** (`https://configuratorv3.electroadda.com/c/dir_C.php`)
    - `assets/cabinet/motor-3ph.glb`, `assets/pedia/motor-3ph.pedia.glb` — CA100L B3 IC411 Three-Phase Squirrel-Cage Induction Motor, Top Terminal Box (`CA100L-B3-IC411-2-4-6-8-TB TOP.STEP`)
-3. **Sprecher + Schuh (Rockwell Automation)** (`https://api.sprecherschuh.com/library/autocad/`)
+3. **Lenze SE** (`https://download.lenze.com/AKB/German/201700151/smv_cad_3d_step_G1-J1.zip`)
+   - `assets/cabinet/vfd-general.glb`, `assets/pedia/vfd-general.pedia.glb` — SMVector (SMV) Series Frequency Inverter Drive, Frame G1 (`smv_cad_3d_step_G1.zip -> g1.step`)
+4. **Sprecher + Schuh (Rockwell Automation)** (`https://api.sprecherschuh.com/library/autocad/`)
    - `assets/cabinet/indicator-lamp.glb` — D7-P 22mm Pilot Indicator Lamp (`D7_-P_3d.stp`)
    - `assets/cabinet/terminal-block-xt.glb`, `assets/pedia/terminal-block-xt.pedia.glb` — V7-W4 DIN35 Screw-Clamp Terminal Block (`V7-W4_3d.STP`)
-   - `assets/cabinet/vfd-general.glb`, `assets/pedia/vfd-general.pedia.glb` — PF Industrial Motor Drive Controller (`PF-201_251a_3D.stp`)

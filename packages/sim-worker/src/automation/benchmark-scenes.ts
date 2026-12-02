@@ -759,7 +759,7 @@ const A04_DEF: BenchmarkSceneDefinition = {
     const controls: Record<string, number | boolean> = {
       btn_auto_start: true,
       btn_stop: false,
-      drain_valve_pct: 35,
+      drain_valve_pct: 50,
       force_pool_dry: false,
     }
 
@@ -787,7 +787,7 @@ const A04_DEF: BenchmarkSceneDefinition = {
         reachedHigh = false
         controls.btn_auto_start = true
         controls.btn_stop = false
-        controls.drain_valve_pct = 35
+        controls.drain_valve_pct = 50
         controls.force_pool_dry = false
       },
       setOperatorControl(id, value) {
@@ -843,6 +843,8 @@ const A04_DEF: BenchmarkSceneDefinition = {
           tick,
         })
 
+        // Strict full-cycle counter: requires low (< S2) -> fill to high (>= S1) -> drain back below S2.
+        // Never double-counts half-cycles on first high-level arrival.
         if (!s2Val) {
           if (reachedHigh) {
             completedCycles += 1
@@ -850,11 +852,9 @@ const A04_DEF: BenchmarkSceneDefinition = {
           }
           wasBelowLow = true
         }
-        if (s1Val && wasBelowLow) {
+        if (s1Val && wasBelowLow && !reachedHigh) {
           reachedHigh = true
-          if (completedCycles === 0) {
-            completedCycles = 1
-          }
+          wasBelowLow = false
         }
 
         return {

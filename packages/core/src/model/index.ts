@@ -63,6 +63,8 @@ export const WireInstanceSchema = z.object({
   crossSectionMm2: z.number().positive(),
   ferrule: WireFerruleSchema,
   screwTightened: z.boolean(),
+  fromScrewTightened: z.boolean().optional(),
+  toScrewTightened: z.boolean().optional(),
   labelTube: z.string().max(16).optional(),
   waypoints: z.array(Vec3Schema),
 })

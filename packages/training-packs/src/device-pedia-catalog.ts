@@ -954,9 +954,9 @@ export const DEVICE_PEDIA_CATALOG: readonly DevicePediaEntry[] = [
     family: 'instruments',
     name: '通用工业变频器（含可拆卸 PU 面板）',
     gbSymbol: 'UF',
-    typicalModel: 'FR-E740 / G120C 2.2kW',
+    typicalModel: 'Lenze SMV G1 / 通用 2.2kW 矢量变频器',
     structureDesc:
-      '包含铝合金散热翅片底座、三相整流滤波直流母线电容、IGBT 逆变桥功率模块、强弱电端子排与可拆卸式 PU 数码操作面板。',
+      '基于 Lenze SMVector (SMV) 矢量变频器三维原厂结构：包含后置压铸铝散热器与导轨安装背板、工业防护主壳体与功率腔外壳、下置强弱电端子护盖与进出线仓，以及前部可拆卸操作面板与 LED 状态显示窗。',
     specsTable: [
       { label: '电源与输出', value: '三相 380V 输入 / 0~120Hz 变频输出' },
       { label: '适配电机功率', value: '2.2 kW' },
@@ -982,10 +982,10 @@ export const DEVICE_PEDIA_CATALOG: readonly DevicePediaEntry[] = [
     ],
     supportsExplosion: true,
     explosionParts: [
-      p(0, 'HEATSINK_FAN', '铝合金散热器与冷却风扇', [0, 0, -0.06]),
-      p(1, 'IGBT_BUS', 'IGBT 逆变功率板与直流母线电容', [0, 0, -0.01]),
-      p(2, 'CTRL_BOARD', 'DSP 控制板与强弱电端子排', [0, 0, 0.04]),
-      p(3, 'PU_KEYPAD', '可拆卸 PU 参数操作面板', [0, 0.02, 0.09]),
+      p(0, 'HEATSINK_CHASSIS', '压铸铝散热器与安装背板', [0, 0, -0.06]),
+      p(1, 'DRIVE_HOUSING', '变频器主壳体与功率腔外壳', [0, 0, -0.01]),
+      p(2, 'TERMINAL_BAY', '下置端子护盖与强弱电进出线仓', [0, -0.02, 0.045]),
+      p(3, 'PU_KEYPAD', '前部可拆卸操作面板与 LED 显示窗', [0, 0.015, 0.095]),
     ],
     supportsActionPreview: true,
     actionLabel: '拆卸 PU 面板并预览频率爬坡',

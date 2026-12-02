@@ -146,16 +146,21 @@ describe('P2a troubleshooting grading regressions', () => {
     expect(report.score).toBe(70)
   })
 
-  it('deducts wrong diagnoses on a fault-free circuit and does not give full credit without verification', () => {
+  it('never awards a passing score (0/100) on a zero-fault / locked exam circuit', () => {
     const submission = {
       diagnoses: [{ targetId: 'km1', kind: 'COIL_BURNED' as const }],
       circuitVerifiedHealthy: true,
       misreplacedHealthyCount: 0,
       liveSafetyViolationCount: 0,
     }
-    expect(gradeTroubleshootingTicket([], submission).score).toBe(90)
-    const unverified = gradeTroubleshootingTicket([], { ...submission, diagnoses: [], circuitVerifiedHealthy: false })
-    expect(unverified.score).toBe(80)
-    expect(unverified.passed).toBe(false)
+    const wrongOnEmpty = gradeTroubleshootingTicket([], submission)
+    expect(wrongOnEmpty.score).toBe(0)
+    expect(wrongOnEmpty.hitRate).toBe(0)
+    expect(wrongOnEmpty.passed).toBe(false)
+
+    const emptyOnEmpty = gradeTroubleshootingTicket([], { ...submission, diagnoses: [] })
+    expect(emptyOnEmpty.score).toBe(0)
+    expect(emptyOnEmpty.hitRate).toBe(0)
+    expect(emptyOnEmpty.passed).toBe(false)
   })
 })

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import {
   countDocumentTriangles,
   inferAssetModeFromPath,
+  REQUIRED_BENCHMARK_SCENE_ASSETS,
   validateGlbDocument,
   validateGlbFile,
 } from './validate-assets'
@@ -120,32 +121,98 @@ describe('.glb asset validator', () => {
     expect(missingReport.issues.some((i) => i.code === 'missing_required_anchor')).toBe(true)
   })
 
-  it('validates all 27 real P2b production .glb assets and provenance manifest', async () => {
+  it('rejects misplaced action pivot (e.g. PIVOT__KEYPAD under PART__L2 instead of PART__L3_PU_KEYPAD)', () => {
+    const doc = new Document()
+    const buf = doc.createBuffer()
+    const scene = doc.createScene('Scene')
+    const pos = doc.createAccessor().setType('VEC3').setArray(new Float32Array(9)).setBuffer(buf)
+    const mesh = doc.createMesh('Panel').addPrimitive(doc.createPrimitive().setAttribute('POSITION', pos))
+    const l2 = doc.createNode('PART__L2_TERMINAL_BAY')
+    const l3 = doc.createNode('PART__L3_PU_KEYPAD').setMesh(mesh)
+    const pivot = doc.createNode('PIVOT__KEYPAD').setMesh(mesh)
+    l2.addChild(pivot) // Wrong parent!
+    scene.addChild(l2)
+    scene.addChild(l3)
+
+    const report = validateGlbDocument(doc, 'vfd-general.pedia.glb', {
+      mode: 'pedia',
+      expectedExplosionParts: ['PART__L2_TERMINAL_BAY', 'PART__L3_PU_KEYPAD'],
+      expectedPivotParentParts: { PIVOT__KEYPAD: 'PART__L3_PU_KEYPAD' },
+      requireActionAnchor: true,
+    })
+    expect(report.ok).toBe(false)
+    expect(report.issues.some((i) => i.code === 'misplaced_action_pivot')).toBe(true)
+  })
+
+  it('validates all 37 production .glb assets, Lenze VFD keypad pivot hierarchy, 10 scene GLBs, and reproducible sources manifest', async () => {
     const repoRoot = resolve(import.meta.dirname, '../..')
     const manifestPath = resolve(repoRoot, 'assets-pipeline/asset-manifest.json')
+    const sourcesPath = resolve(repoRoot, 'assets-pipeline/sources-manifest.json')
     expect(existsSync(manifestPath)).toBe(true)
+    expect(existsSync(sourcesPath)).toBe(true)
 
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
-      assets: Array<{ outputPath: string; mode: 'cabinet' | 'pedia'; license: string; sourceUrl: string }>
+      assets: Array<{
+        outputPath: string
+        mode: 'cabinet' | 'pedia' | 'scene'
+        sourceVendor: string
+        sourceModel: string
+        license: string
+        sourceUrl: string
+        sourceSha256: string
+      }>
     }
-    expect(manifest.assets.length).toBeGreaterThanOrEqual(27)
+    const sources = JSON.parse(readFileSync(sourcesPath, 'utf8')) as Array<{
+      key: string
+      url: string
+      sha256: string
+    }>
+    const sourceKeySet = new Set(sources.map((s) => `${s.url}::${s.sha256.toLowerCase()}`))
+    expect(manifest.assets.length).toBeGreaterThanOrEqual(37)
 
     for (const item of manifest.assets) {
       expect(item.license.length).toBeGreaterThan(0)
       expect(item.sourceUrl.startsWith('https://')).toBe(true)
+      expect(
+        sourceKeySet.has(`${item.sourceUrl}::${item.sourceSha256.toLowerCase()}`),
+        `${item.outputPath} source must be registered in sources-manifest.json`,
+      ).toBe(true)
       const absPath = resolve(repoRoot, item.outputPath)
       expect(existsSync(absPath)).toBe(true)
       const report = await validateGlbFile(absPath, {
         mode: item.mode,
-        rootDir: resolve(repoRoot, 'assets'),
+        baseDir: resolve(repoRoot, 'assets'),
       })
       expect(report.ok, `${item.outputPath}: ${JSON.stringify(report.issues)}`).toBe(true)
+    }
+
+    // Verify vfd-general uses authentic Lenze SMVector VFD CAD (NOT softstarter) & PIVOT__KEYPAD under PART__L3_PU_KEYPAD
+    const vfdManifest = manifest.assets.find((a) => a.outputPath === 'assets/pedia/vfd-general.pedia.glb')
+    expect(vfdManifest?.sourceVendor).toContain('Lenze')
+    expect(vfdManifest?.sourceModel).toContain('Frequency Inverter')
+    const vfdReport = await validateGlbFile(
+      resolve(repoRoot, 'assets/pedia/vfd-general.pedia.glb'),
+      { mode: 'pedia', baseDir: resolve(repoRoot, 'assets') },
+    )
+    expect(vfdReport.ok, JSON.stringify(vfdReport.issues)).toBe(true)
+    expect(vfdReport.anchors.parts).toEqual([
+      'PART__L0_HEATSINK_CHASSIS',
+      'PART__L1_DRIVE_HOUSING',
+      'PART__L2_TERMINAL_BAY',
+      'PART__L3_PU_KEYPAD',
+    ])
+    expect(vfdReport.anchors.pivots).toContain('PIVOT__KEYPAD')
+
+    // Verify all 10 ready-made benchmark scene GLB assets exist and pass
+    for (const stem of REQUIRED_BENCHMARK_SCENE_ASSETS) {
+      const scenePath = resolve(repoRoot, `assets/scenes/${stem}.glb`)
+      expect(existsSync(scenePath)).toBe(true)
     }
 
     // Verify motor pedia has real explosion parts + rotor & box cover pivots
     const motorReport = await validateGlbFile(
       resolve(repoRoot, 'assets/pedia/motor-3ph.pedia.glb'),
-      { mode: 'pedia', rootDir: resolve(repoRoot, 'assets') },
+      { mode: 'pedia', baseDir: resolve(repoRoot, 'assets') },
     )
     expect(motorReport.anchors.parts.length).toBe(4)
     expect(motorReport.anchors.pivots).toContain('PIVOT__ROTOR')
@@ -154,7 +221,7 @@ describe('.glb asset validator', () => {
     // Verify integrated non-explodable terminal block stays PART-empty
     const xtReport = await validateGlbFile(
       resolve(repoRoot, 'assets/pedia/terminal-block-xt.pedia.glb'),
-      { mode: 'pedia', rootDir: resolve(repoRoot, 'assets') },
+      { mode: 'pedia', baseDir: resolve(repoRoot, 'assets') },
     )
     expect(xtReport.anchors.parts.length).toBe(0)
   })
