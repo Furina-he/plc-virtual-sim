@@ -1,6 +1,6 @@
 # 当前阶段工作单：P3 `.NET` 虚实 PLC 网关、自由 I/O、内置 HMI 与标杆自动化场景
 
-> 状态：待开始。前置阶段 P2b 已完成，工作单见 [P2b 归档](archive/P2b-assets-and-interactive-workbench.md)。本阶段验收确认后，归档至 `docs/plan/archive/P3-plc-gateway-hmi-and-benchmark-scenes.md`，同步 `docs/plan/ROADMAP.md` 并准备 P4 工作单。
+> 状态：验收通过，待归档。前置阶段 P2b 已完成，工作单见 [P2b 归档](archive/P2b-assets-and-interactive-workbench.md)。本阶段验收确认后，归档至 `docs/plan/archive/P3-plc-gateway-hmi-and-benchmark-scenes.md`，同步 `docs/plan/ROADMAP.md` 并准备 P4 工作单。
 
 ## 1. 阶段目标与边界
 
@@ -43,8 +43,8 @@
 
 ## 4. 客观验收门槛（Acceptance Gates）
 
-- [ ] **跨品牌地址校验与双模板单一事实源（`feature-plc-hmi-and-scenes.md` AC-1 / AC-6）：** 西门子 `I/Q/M/IW/QW/MW` 与三菱纯八进制 `X/Y`、十进制 `M/D` 校验单测 100% 通过；切真机驱动自动提示免硬件扫描覆盖偏移模板（含西门子 AI 避开 `IW64/IW66`）；`FULL_CABINET_WIRING` 下 2D I/O 表锁定只读且跟随 3D 导线刷新。
-- [ ] **自由改绑与 6 个标杆场景内置示范全自动回归（AC-2 / AC-3 首批）：** 在 `A-06` 将 `M1` 从 `Q0.0` 自由改绑至 `Q2.5` 后仅响应 `Q2.5`；无头回归遍历 `A-01`、`A-03`、`A-04`、`A-06`、`A-09`、`A-10` 全部 6 个场景，均在规定步数内走完完整工艺循环且 `SafetyRuleMonitor` 零告警，违规激励（如交通灯同绿、干抽、逆序堆料）可准确触发安全告警。
-- [ ] **Sidecar 同步延迟、三态语义与 `60ms` 断线安全急停（AC-4）：** 本地 Loopback Mock Sidecar 压测下 `0x01 / 0x02` 往返 p95 `<= 25ms`；`BridgeReady`（CPU `STOP`）与 `PlcRunSynced`（`RUN`）状态区分清晰；强制终止 Mock Sidecar 后 `<= 60ms` 内进入 `DisconnectedFrozen` 并清零所有 `DO/AO`，渲染层零未捕获异常。
-- [ ] **15 控件内置 HMI 外联双向同步与 `1.0x` 锁速（AC-5）：** 15 种控件均可在设计态编排并在运行态绑定 `UPI.HMI_Registers`；在 `A-09 / A-10` 连接 Mock Sidecar 时，HMI 修改频率与多段速经 `0x02` 帧在 `<= 25ms` 内送达外部寄存器且反馈转速与 3D 转子一致，外联期间仿真倍速强制锁定 `1.0x`。
-- [ ] **文档治理、资产合规与云端 CI 全绿：** 零商业 DLL 入库、零真机网络/COM 触达；`python scripts/check_docs.py --root . --phase P3 --check-code-refs` 为 `0 FAIL`；GitHub Actions 云端运行 `docs-gate`、`typecheck`、`vitest`、`validate:assets`、`verify:coi` 与 `.NET 10` Sidecar 测试全绿。
+- [x] **跨品牌地址校验与双模板单一事实源（`feature-plc-hmi-and-scenes.md` AC-1 / AC-6）：** 西门子 `I/Q/M/IW/QW/MW` 与三菱纯八进制 `X/Y`、十进制 `M/D` 校验单测 100% 通过；切真机驱动自动提示免硬件扫描覆盖偏移模板（含西门子 AI 避开 `IW64/IW66`）；`FULL_CABINET_WIRING` 下 2D I/O 表锁定只读且跟随 3D 导线刷新。
+- [x] **自由改绑与 6 个标杆场景内置示范全自动回归（AC-2 / AC-3 首批）：** 在 `A-06` 将 `M1` 从 `Q0.0` 自由改绑至 `Q2.5` 后仅响应 `Q2.5`；无头回归遍历 `A-01`、`A-03`、`A-04`、`A-06`、`A-09`、`A-10` 全部 6 个场景，均在规定步数内走完完整工艺循环且 `SafetyRuleMonitor` 零告警，违规激励（如交通灯同绿、干抽、逆序堆料）可准确触发安全告警。
+- [x] **Sidecar 同步延迟、三态语义与 `60ms` 断线安全急停（AC-4）：** 本地 Loopback Mock Sidecar 压测下 `0x01 / 0x02` 往返 p95 `<= 25ms`；`BridgeReady`（CPU `STOP`）与 `PlcRunSynced`（`RUN`）状态区分清晰；强制终止 Mock Sidecar 后 `<= 60ms` 内进入 `DisconnectedFrozen` 并清零所有 `DO/AO`，渲染层零未捕获异常。
+- [x] **15 控件内置 HMI 外联双向同步与 `1.0x` 锁速（AC-5）：** 15 种控件均可在设计态编排并在运行态绑定 `UPI.HMI_Registers`；在 `A-09 / A-10` 连接 Mock Sidecar 时，HMI 修改频率与多段速经 `0x02` 帧在 `<= 25ms` 内送达外部寄存器且反馈转速与 3D 转子一致，外联期间仿真倍速强制锁定 `1.0x`。
+- [x] **文档治理、资产合规与云端 CI 全绿：** 零商业 DLL 入库、零真机网络/COM 触达；`python scripts/check_docs.py --root . --phase P3 --check-code-refs` 为 `0 FAIL`；GitHub Actions 云端运行 `docs-gate`、`typecheck`、`vitest`、`validate:assets`、`verify:coi` 与 `.NET 10` Sidecar 测试全绿。
