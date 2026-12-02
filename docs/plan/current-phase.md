@@ -1,48 +1,50 @@
-# 当前阶段工作单：P2b 现成高精 3D 工业资产管线与拆解、布线、工具、仪表、排故工作台闭环
+# 当前阶段工作单：P3 `.NET` 虚实 PLC 网关、自由 I/O、内置 HMI 与标杆自动化场景
 
-> 状态：验收通过，待归档。前置阶段 P2a 已完成，工作单见 [P2a 归档](archive/P2a-circuit-engine-faults-and-pedia-registry.md)。本阶段验收确认后，归档至 `docs/plan/archive/P2b-assets-and-interactive-workbench.md`，同步 `docs/plan/ROADMAP.md` 并准备下一阶段工作单。
+> 状态：待开始。前置阶段 P2b 已完成，工作单见 [P2b 归档](archive/P2b-assets-and-interactive-workbench.md)。本阶段验收确认后，归档至 `docs/plan/archive/P3-plc-gateway-hmi-and-benchmark-scenes.md`，同步 `docs/plan/ROADMAP.md` 并准备 P4 工作单。
 
 ## 1. 阶段目标与边界
 
-将 P2a 已验收的电工物理内核、施工规则、仪表与可信排故判分接入真实三维资产和桌面交互，完成 `E-01..E-08` 电工工作台及设备认知模块的可操作闭环；建立现成工业模型获取、转换、压缩、语义锚点与许可登记管线，并升级纯离线 `PMREM` 环境光与阴影表现。
+打通三维自动化实训场景与内置软 PLC / `.NET 10` 双 Sidecar 外部 PLC 网关的 `20ms` 周期双向闭环；落地跨品牌自由 I/O 映射工作台（含真机/仿真双地址模板与 `FULL_CABINET_WIRING` 只读派生视图）、内置 `800×480` 15 控件虚拟工业触摸屏（HMI）组态器、6 类标准机电 `BehaviorTrait` 原语，以及首批 **6 个代表性自动化标杆场景**（覆盖逻辑、运动、过程与含 HMI 四大类）。
 
-- 优先贯通 `E-01` 与交流接触器 / 三相电机典型拆解资产，再覆盖全部 `E-01..E-08` 所需运行态器件。首批 `38` 条百科元数据不等于 `38` 个已入库模型；其余模型量产按路线图 P4 推进，不以测试夹具或程序化方块冒充交付资产。
-- 不在本阶段开发外部 PLC 网关、自由 I/O 映射、完整 HMI 组态或 `A-01..A-20` 自动化场景，这些按 P3 / P4 推进；不连接实体 PLC 或激活原厂 COM。
-- 保持电路求解、PLC 周期与物理仿真在独立 `100Hz SimWorker`，渲染层只提交操作命令并消费快照，不复制 MNA、施工互锁或判分逻辑。
+- **测试与合规硬红线：** 严禁将西门子（`S7ONLINE`）或三菱（`MX Component`）私有商业 DLL 打包入库；单元与自动化集成测试一律注入内存态 Mock / Loopback 适配器，严禁连接局域网真实 PLC（TCP 102 / SLMP / Modbus）或激活宿主机真实 COM 组件 / 启停系统服务。
+- **不越界范围：** 剩余 14 个自动化场景量产、剩余 27/38 种百科高精模型入库与全套博途/GX Works2 示范模板工程归属 P4；实训室实体 PLC 真机联调与 NSIS 离线安装包交付归属 P5。
+- **实时性与可信边界：** 外部 PLC 通讯会话驱动、看门狗急停（`60ms` 归零 `DisconnectedFrozen`）、`1.0x` 外联锁速、`Force` 覆盖与场景安全联锁监控均驻留于独立 `SimWorker` / Sidecar，UI 层只发配置与操作命令并消费快照。
 
 ## 2. 开工读取顺序
 
 1. `AGENTS.md` → `docs/plan/ROADMAP.md` → 本工作单 → `DESIGN.md`。
-2. `docs/specs/stack-and-rules.md` → `docs/specs/domain-and-contracts.md` → `docs/specs/feature-device-pedia.md` → `docs/specs/feature-workbench-and-tools.md` → `docs/specs/feature-circuit-and-faults.md`。
-3. 涉及架构取舍时按 `docs/adr/README.md` 读取相关 `Accepted` ADR；先核对当前源码和资产状态，不重做 P2a 已完成的内核与注册表，不采纳历史替代方案。
+2. `docs/specs/domain-and-contracts.md` → `docs/specs/feature-plc-hmi-and-scenes.md` → `docs/specs/stack-and-rules.md` → `docs/lessons/pitfalls.md`。
+3. 先核对现有 `services/plc-sidecar-dotnet/`、`apps/desktop/electron/sidecar-supervisor.ts`、`packages/core/src/io/address-parser.ts`、`packages/plc-runtime/` 与 `packages/hmi-studio/` 脚手架，在既有契约上增量演进，不重复造轮子。
 
 ## 3. 任务清单
 
-1. **现成工业资产来源与入库管线**
-   - 从宽松许可开源资产、允许使用的公开模型库或原厂免费 CAD 获取现成模型，核实来源及许可并登记 `THIRD_PARTY_NOTICES.md`；禁止从零手建或拼凑基础几何体生成工业元器件。
-   - 建立可复验的 CAD / glTF 转换、减面压缩与运行态 / 百科学习态资产处理流程；所有实际交付资产纳入 `assets-pipeline/scripts/validate-assets.ts` 的扫描与校验，不能只验证现有样例夹具。
-   - 端子与锚点依据 `packages/circuit-solver/src/mna-engine.ts` 的 `listDeviceTerminalIds`、`packages/circuit-solver/src/standard-labs.ts` 及 `packages/training-packs/src/device-pedia-catalog.ts` 派生；锚点、面数和显存预算遵循 `domain-and-contracts.md`，不维护重复端子清单。
-2. **离线资产加载与实训台视觉升级**
-   - 扩展 `packages/scene-3d/src/loader/glb-loader.ts` 与 `packages/scene-3d/src/viewport/training-room-viewport.ts`，接入真实模型、离线环境资源、`PMREM` 和阴影；切换模型 / 场景时取消过期加载并释放无用 GPU 资源。
-   - 保持 `DESIGN.md` 的双主题、色彩校准与视口主导布局；工作台器件动作、灯光及电机轴运动由内核快照驱动，不用界面按钮直接伪造得电状态。
-3. **设备认知与拆解百科（`3.2.1 ▲`）**
-   - 复用既有 `38` 条注册表实现分类检索、轨道检视、透视、端子标签、线性爆炸拆解、隔离的动作预览及三页签知识面板，遵循 `feature-device-pedia.md` F-101 / F-102。
-   - `supportsExplosion: true` 的模型必须具备真实现成部件层级，不通过修改元数据逃避拆解验收；已定义为一体式的元件按既有规则降级，缺失模型明确展示不可用，不伪造拆解。覆盖检索空态、加载取消、资产异常与切换恢复。
-4. **三维导轨装配、端子拾取与走槽布线**
-   - 接入既有 DIN 吸附、防重叠、单端子双线限制、线槽寻路和电机连片规则，完成真实 `TERM__*` 拾取、三维导线、端子列表与焦点 HUD 的双向联动。
-   - 复用 `packages/scene-3d/src/camera/dual-camera.ts` 与 `packages/scene-3d/src/interaction/keyboard-focus.ts`，落实 FPS / 工位聚焦切换、键盘接线退路与 `Escape` 恢复；交互行为遵循 `feature-workbench-and-tools.md` F-201 / F-202 及 `feature-circuit-and-faults.md` F-301。
-5. **工具、仪表与电器参数前端闭环（`★4 / ▲5`）**
-   - 落实规范施工 / 高效联调两档，接入剪线、螺丝刀紧固、验电笔与辅材操作；新增规范档导线不得继承 UI 自报的紧固标记，带电拆改及关联导线拆卸保护均由内核裁决。
-   - 接入万用表表笔固定 / 移动、量程切换、钳形表、转速表及 VFD / KT / FR 参数面板，显示内核真实读数、烧表状态与结构化错误；详细规则遵循 F-203、F-303 / F-304。
-6. **故障题包、排故工单与工程往返（`▲8`）**
-   - 接入练习故障、教师加密题包与排故工单；学生只提交诊断列表，答案、违规审计及修复后重测证据留在内核，保持 F-305 的可信边界。
-   - 完成八项标准实训的加载、操作与故障恢复，以及装配、导线、紧固和连片状态的 `.plcproj` 往返；保持现有窗口源隔离、流式录屏及封尾行为不退化。
+1. **`.NET 10` 双 Sidecar 虚实 PLC 网关与 `SimWorker` 闭环（`▲6` / F-401）**
+   - 完善 `services/plc-sidecar-dotnet` 下的 `PlcSidecar.Protocol`、`PlcSidecar.Host.x64`（`S7NetPlus`、`IoTClient` MC 3E / Modbus TCP、`PLCSIM` / `NetToPLCSim`、`MX Component v5 x64` 动态反射探测）与 `PlcSidecar.Host.Mx86`（独立 32 位 `[STAThread]` 串行隔离 `MX Component v4`），严格按 `127.0.0.1:0` + `stdin` 32B `sessionToken` 鉴权握手与 `0x01 IO_CYCLE_FRAME` / `0x02 HMI_REG_DELTA_FRAME` 二进制协议通信。
+   - 在 `apps/desktop/electron/sidecar-supervisor.ts` 与 `packages/sim-worker` / `apps/desktop/src/worker/` 接入 `PlcBridgeSession`：落实 `Configured / BridgeReady / PlcRunSynced / DisconnectedFrozen` 状态机、`sessionEpoch` 过期帧丢弃、连续 3 周期（`60ms`）超时立即清零 `DO/AO` 急停，以及外联驱动激活时强制锁死 `1.0x` 仿真速率。
+   - 提供可离线/云端运行的 Loopback Mock Sidecar 适配器与通讯中心 UI 面板（支持五种驱动配置、中文故障诊断提示与一键切换内置软 PLC）。
+2. **跨品牌自由 I/O 映射工作台与单一事实源（`▲7` / F-402）**
+   - 复用 `packages/core/src/io/address-parser.ts`，实现 `SOFT_IO_MAPPING` 模式下的 2D 自由 I/O 映射面板：支持 `SceneSignalPort` 自由改绑、西门子位地址与奇数字节告警、三菱 FX 纯八进制（`X/Y` 严禁 `8/9`）与十进制（`M/D`）硬校验、重复绑定冲突标黄预警、逐行在线 `Force` 覆盖（写入 `UPI.Force_Masks_Vals`）及 CSV / Markdown 分配表导出。
+   - 落实仿真器模板（`I0.0+ / Q0.0+`、`X000+ / Y000+`）与实体真机免覆盖模板（西门子 DI 默认偏移 `I10.0+`、AI 默认避开 S7-1200 板载 `IW64/IW66`；三菱 DI 默认偏移 `M100+` / `X100+`）自动提示切换。
+   - 落实 `FULL_CABINET_WIRING` 模式下的单一事实源不变量：2D 映射表所有输入框转为只读派生视图，实时跟随三维控制柜导线拓扑刷新，杜绝双源并写。
+3. **内置轻量化工业触摸屏（HMI 组态器，F-403）**
+   - 在 `packages/hmi-studio` 与桌面工作台实现基准 `800×480`、支持设计态拖放编辑与运行态实时操控一键切换的虚拟工业触摸屏（可停靠工作台面板或弹层联动）。
+   - 完整交付 15 种标准组态控件（瞬动按钮、交替开关、多状态指示灯、数值输入框、数值显示框、滑动条、多档位旋钮、圆形指针表盘、容器液位动态柱、管道流动条、文本标签、实时折线趋势图、报警横幅、画面切换键、分组边框），并绑定 `UPI.HMI_Registers` 与外部寄存器（`MW/DB/D`）经 `0x02` 帧双向同步；支持 `.plcproj` 序列化往返。
+4. **6 类标准化机电 `BehaviorTrait` 原语与内置软 PLC 集成**
+   - 实现 `ConveyorBelt`、`LinearActuator`、`ProximitySensor`、`FluidThermalTank`、`VisualEmitter`、`SafetyRuleMonitor` 六类标准化行为算子，并按 `UPI (1024B)` 端口契约与三维视口解耦联动。
+   - 打通 `packages/plc-runtime` 内置 IEC 61131-3（ST/LD）软 PLC 引擎与 `SimWorker` 周期执行（仅 `BUILTIN_IEC` 模式开放 `1x / 2x / 5x` 倍速，支持查看示范源码与在线监控）。
+5. **首批 6 个代表性自动化标杆场景端到端闭环（`3.3(2)` 首批 6/20）**
+   - 基于上述 6 类原语、现成工业资产与内置 HMI 交付首批 6 个覆盖全工艺谱系的标杆场景（每个场景自带可一键运行的内置软 PLC 示范程序、默认双模板 I/O 映射、3D 机构/可视反馈及 `SafetyRuleMonitor` 联锁规则）：
+     1. **`A-01` 数码显示控制实训**（逻辑 / `VisualEmitter` 七段数码管）
+     2. **`A-03` 十字路口交通灯控制实训**（逻辑 / `VisualEmitter` + 车流与绿灯同亮碰撞 `SafetyRuleMonitor`）
+     3. **`A-04` 水塔水位控制实训**（过程 / `FluidThermalTank` + AI 液位与低水位干抽过热告警）
+     4. **`A-06` 四节传送带控制实训**（运动 / `ConveyorBelt` + `ProximitySensor` 逆启顺停防堆积联锁）
+     5. **`A-09` 基于触摸屏的变频器控制电机正反转实训**（含 HMI + 模拟量 `AO` + 变频器闭环）
+     6. **`A-10` 基于触摸屏的变频器多段速控制实训**（含 HMI 趋势图 + `RH/RM/RL` 多段速阶梯曲线）
 
 ## 4. 客观验收门槛（Acceptance Gates）
 
-- [x] **实际资产与来源合规：** 本阶段接入的工业模型均有可核对来源与许可登记，全部交付资产进入校验扫描；运行态、百科态与场景总预算符合 `domain-and-contracts.md` §4，端子和动作锚点符合权威契约，现有测试夹具不计作生产资产。
-- [x] **百科交互与资产异常隔离：** 四大家族 `38` 条元数据与引擎端子一致性回归保持通过；本阶段已接入模型满足 `feature-device-pedia.md` AC-2 ~ AC-4，包括真实拆解层级、纯离线切换 p95 `<= 300ms`、搜索恢复与单模型异常不导致白屏，未入库资产不伪装为可用。
-- [x] **八项电工实训端到端：** `E-01..E-08` 在工作台可加载、接线、操作及读取实际仪表结果，三维动作与内核一致；保持 `feature-circuit-and-faults.md` AC-1 ~ AC-5 的电压、互锁、缺相、参数响应与能耗制动回归，不以硬编码演示替代物理求解。
-- [x] **工具、施工互锁与可信排故：** 在规范档自锁控制回路中故意不紧固 `KM1:A1` 时分压不足无法吸合，任一已接导线未紧固不得健康验收；断电紧固并稳定运行重测后可通过；带电剪线、连片变更及元件拆卸均被内核拒绝且网表不变；烧表审计、错误 / 重复诊断扣分、题包加密及修复后测量证据不能被 UI 绕过。
-- [x] **桌面交互与往返不退化：** 双主题及 `1280×720` 视口无横向溢出、接线区净宽 `>= 640px`，双相机与键盘恢复符合规格；工程装配 / 接线 / 连片往返一致，录屏保持窗口源隔离与流式封尾，Electron COI / SharedArrayBuffer 验证通过。
-- [x] **文档与云端验证：** `python scripts/check_docs.py --root . --phase P2b --check-code-refs` 为 `0 FAIL`；GitHub Actions 执行类型检查、单测、全部实际资产校验、Electron 无头交互 / COI 冒烟与 `.NET` Mock 回归，全绿后方可确认归档。自动验证优先上云，本机仅执行纯文本门禁与按需交互预览。
+- [ ] **跨品牌地址校验与双模板单一事实源（`feature-plc-hmi-and-scenes.md` AC-1 / AC-6）：** 西门子 `I/Q/M/IW/QW/MW` 与三菱纯八进制 `X/Y`、十进制 `M/D` 校验单测 100% 通过；切真机驱动自动提示免硬件扫描覆盖偏移模板（含西门子 AI 避开 `IW64/IW66`）；`FULL_CABINET_WIRING` 下 2D I/O 表锁定只读且跟随 3D 导线刷新。
+- [ ] **自由改绑与 6 个标杆场景内置示范全自动回归（AC-2 / AC-3 首批）：** 在 `A-06` 将 `M1` 从 `Q0.0` 自由改绑至 `Q2.5` 后仅响应 `Q2.5`；无头回归遍历 `A-01`、`A-03`、`A-04`、`A-06`、`A-09`、`A-10` 全部 6 个场景，均在规定步数内走完完整工艺循环且 `SafetyRuleMonitor` 零告警，违规激励（如交通灯同绿、干抽、逆序堆料）可准确触发安全告警。
+- [ ] **Sidecar 同步延迟、三态语义与 `60ms` 断线安全急停（AC-4）：** 本地 Loopback Mock Sidecar 压测下 `0x01 / 0x02` 往返 p95 `<= 25ms`；`BridgeReady`（CPU `STOP`）与 `PlcRunSynced`（`RUN`）状态区分清晰；强制终止 Mock Sidecar 后 `<= 60ms` 内进入 `DisconnectedFrozen` 并清零所有 `DO/AO`，渲染层零未捕获异常。
+- [ ] **15 控件内置 HMI 外联双向同步与 `1.0x` 锁速（AC-5）：** 15 种控件均可在设计态编排并在运行态绑定 `UPI.HMI_Registers`；在 `A-09 / A-10` 连接 Mock Sidecar 时，HMI 修改频率与多段速经 `0x02` 帧在 `<= 25ms` 内送达外部寄存器且反馈转速与 3D 转子一致，外联期间仿真倍速强制锁定 `1.0x`。
+- [ ] **文档治理、资产合规与云端 CI 全绿：** 零商业 DLL 入库、零真机网络/COM 触达；`python scripts/check_docs.py --root . --phase P3 --check-code-refs` 为 `0 FAIL`；GitHub Actions 云端运行 `docs-gate`、`typecheck`、`vitest`、`validate:assets`、`verify:coi` 与 `.NET 10` Sidecar 测试全绿。
