@@ -54,5 +54,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Build & test PlcSidecar.sln (x64, mx86, Protocol)
-        run: dotnet test services/plc-sidecar-dotnet/PlcSidecar.sln --configuration Release
+      - name: Build PlcSidecar.sln (x64, mx86, Protocol, Tests)
+        run: dotnet build services/plc-sidecar-dotnet/PlcSidecar.sln --configuration Release
+      - name: Test PlcSidecar.sln (Protocol & Mock Loopback)
+        run: dotnet test services/plc-sidecar-dotnet/PlcSidecar.sln --configuration Release --no-build
