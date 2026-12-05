@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "@fontsource-variable/noto-sans-sc";
+@import "@fontsource-variable/jetbrains-mono";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));
 @custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
@@ -14,60 +16,12 @@
 @custom-variant data-horizontal (&:where([data-orientation="horizontal"]));
 @custom-variant data-vertical (&:where([data-orientation="vertical"]));
 
-/* Offline self-hosted fonts (SIL OFL 1.1 / MIT — zero external CDN) */
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("../assets/fonts/inter-400.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("../assets/fonts/inter-500.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("../assets/fonts/inter-600.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("../assets/fonts/inter-700.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Hack";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("../assets/fonts/hack-regular.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Hack";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("../assets/fonts/hack-bold.woff2") format("woff2");
-}
-
+/* Offline self-hosted DSEG7 LCD font (SIL OFL 1.1 — zero external CDN) */
 @font-face {
   font-family: "DSEG7 Classic";
   font-style: normal;
   font-weight: 400;
-  font-display: swap;
+  font-display: block;
   src: url("../assets/fonts/dseg7-classic-regular.woff2") format("woff2");
 }
 
@@ -75,7 +29,7 @@
   font-family: "DSEG7 Classic";
   font-style: normal;
   font-weight: 700;
-  font-display: swap;
+  font-display: block;
   src: url("../assets/fonts/dseg7-classic-bold.woff2") format("woff2");
 }
 
@@ -83,42 +37,42 @@
 :root[data-theme="light"] {
   color-scheme: light;
 
-  /* shadcn/ui Nova semantic tokens — Daylight Classroom (neutral chrome, Technical Teal primary) */
-  --radius: 0.25rem;
-  --background: #f1f5f9;
-  --foreground: #0f172a;
-  --card: #ffffff;
-  --card-foreground: #0f172a;
-  --popover: #ffffff;
-  --popover-foreground: #0f172a;
-  --primary: #00798c;
-  --primary-foreground: #ffffff;
-  --secondary: #e8eef4;
-  --secondary-foreground: #1e293b;
-  --muted: #eef2f6;
-  --muted-foreground: #526375;
-  --accent: #e4f2f5;
-  --accent-foreground: #005b69;
-  --destructive: #dc2626;
-  --destructive-foreground: #ffffff;
-  --border: #d4dee7;
-  --input: #c6d3df;
-  --ring: #00798c;
+  /* Zinc OKLCH Daylight Classroom + Deep Teal-Blue Primary (sister-family aligned with `virtual`) */
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.141 0.005 285.823);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.141 0.005 285.823);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.141 0.005 285.823);
+  --primary: oklch(0.50 0.13 220);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.967 0.001 286.375);
+  --secondary-foreground: oklch(0.21 0.006 285.885);
+  --muted: oklch(0.967 0.001 286.375);
+  --muted-foreground: oklch(0.552 0.016 285.938);
+  --accent: oklch(0.967 0.001 286.375);
+  --accent-foreground: oklch(0.21 0.006 285.885);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.92 0.004 286.32);
+  --input: oklch(0.92 0.004 286.32);
+  --ring: oklch(0.50 0.13 220);
 
-  /* Sidebar / Neutral Titlebar surfaces */
-  --sidebar: #f7f9fb;
-  --sidebar-foreground: #0f172a;
-  --sidebar-primary: #00798c;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #e4f2f5;
-  --sidebar-accent-foreground: #005b69;
-  --sidebar-border: #d4dee7;
-  --sidebar-ring: #00798c;
+  /* Sidebar & Neutral Titlebar surfaces */
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.141 0.005 285.823);
+  --sidebar-primary: oklch(0.50 0.13 220);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.967 0.001 286.375);
+  --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
+  --sidebar-border: oklch(0.92 0.004 286.32);
+  --sidebar-ring: oklch(0.50 0.13 220);
 
-  /* Typography families */
-  --font-sans: "Inter", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
-  --font-mono: "Hack", "Consolas", ui-monospace, monospace;
-  --font-lcd: "DSEG7 Classic", "Hack", ui-monospace, monospace;
+  /* Offline Typography Families (SIL OFL 1.1) */
+  --font-sans: "Noto Sans SC Variable", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "Consolas", ui-monospace, monospace;
+  --font-lcd: "DSEG7 Classic", "JetBrains Mono Variable", ui-monospace, monospace;
 
   /* Domain Namespace 1: GB/T 4025/50258 Wire Phase Colors */
   --phase-l1: #eab308;
@@ -129,108 +83,109 @@
   --phase-pe-a: #eab308;
   --phase-pe-b: #16a34a;
   --phase-ctrl-r: #b91c1c;
-  --phase-ctrl-k: #243746;
+  --phase-ctrl-k: #27272a;
   --phase-dc24: #8c5327;
   --phase-dc0: #1d4ed8;
 
   /* Domain Namespace 2: GB/T 4728 Schematic & P&ID Palette */
-  --bp-bg: #ffffff;
-  --bp-grid: #e5edf3;
-  --bp-ink: #1e2f3d;
-  --bp-node: #f8fafc;
-  --bp-coil: #e3f3f6;
-  --bp-accent: #00798c;
-  --bp-warn: #d97706;
-  --bp-live: #15803d;
-  --bp-unwired: #94a3b8;
-  --bp-divider: #b6c5d1;
+  --bp-bg: oklch(1 0 0);
+  --bp-grid: oklch(0.945 0.003 286);
+  --bp-ink: oklch(0.21 0.006 285.885);
+  --bp-node: oklch(0.985 0 0);
+  --bp-coil: oklch(0.95 0.025 220);
+  --bp-accent: oklch(0.50 0.13 220);
+  --bp-warn: oklch(0.666 0.179 58.318);
+  --bp-live: oklch(0.54 0.16 149);
+  --bp-unwired: oklch(0.64 0.01 286);
+  --bp-divider: oklch(0.84 0.005 286);
 
   /* Domain Namespace 3: Digital Multimeter / Clamp / Tacho LCD */
-  --meter-lcd-bg: #0f2933;
-  --meter-lcd-border: #1e4250;
-  --meter-lcd-fg: #a7f3d0;
-  --meter-lcd-muted: #7dd3c0;
+  --meter-lcd-bg: oklch(0.21 0.02 215);
+  --meter-lcd-border: oklch(0.32 0.03 215);
+  --meter-lcd-fg: oklch(0.92 0.08 165);
+  --meter-lcd-muted: oklch(0.80 0.06 185);
 
   /* Domain Namespace 4: Honest Operational Signals */
-  --signal-ok: #15803d;
-  --signal-ok-bg: #dcfce7;
-  --signal-ok-text: #14532d;
-  --signal-ok-border: #86efac;
-  --signal-warn: #d97706;
-  --signal-warn-bg: #fef3c7;
-  --signal-warn-text: #92400e;
-  --signal-warn-border: #f59e0b;
-  --signal-err: #dc2626;
-  --signal-err-bg: #fee2e2;
-  --signal-err-text: #991b1b;
-  --signal-err-border: #f87171;
-  --signal-focus: #d97706;
+  --signal-ok: oklch(0.54 0.16 149);
+  --signal-ok-bg: oklch(0.96 0.03 149);
+  --signal-ok-text: oklch(0.36 0.10 149);
+  --signal-ok-border: oklch(0.82 0.09 149);
+  --signal-warn: oklch(0.666 0.179 58.318);
+  --signal-warn-bg: oklch(0.965 0.04 82);
+  --signal-warn-text: oklch(0.45 0.12 58);
+  --signal-warn-border: oklch(0.82 0.13 72);
+  --signal-err: oklch(0.577 0.245 27.325);
+  --signal-err-bg: oklch(0.96 0.035 22);
+  --signal-err-text: oklch(0.45 0.18 25);
+  --signal-err-border: oklch(0.78 0.14 24);
+  --signal-focus: oklch(0.666 0.179 58.318);
 }
 
 :root[data-theme="dark"],
 .dark {
   color-scheme: dark;
 
-  --background: #0c1218;
-  --foreground: #e6eef5;
-  --card: #131c25;
-  --card-foreground: #e6eef5;
-  --popover: #15202b;
-  --popover-foreground: #e6eef5;
-  --primary: #1496ab;
-  --primary-foreground: #ffffff;
-  --secondary: #1b2835;
-  --secondary-foreground: #dbe7f0;
-  --muted: #17232f;
-  --muted-foreground: #8fa6ba;
-  --accent: #133440;
-  --accent-foreground: #74d9e8;
-  --destructive: #ef4444;
-  --destructive-foreground: #ffffff;
-  --border: #243545;
-  --input: #2c4154;
-  --ring: #1496ab;
+  /* Zinc OKLCH Dark Lab + AA-Calibrated Teal-Cyan Primary (>= 6.5:1 text & >= 7.3:1 button fg) */
+  --background: oklch(0.141 0.005 285.823);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.21 0.006 285.885);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.21 0.006 285.885);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.68 0.13 215);
+  --primary-foreground: oklch(0.141 0.005 285.823);
+  --secondary: oklch(0.274 0.006 286.033);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.274 0.006 286.033);
+  --muted-foreground: oklch(0.705 0.015 286.067);
+  --accent: oklch(0.274 0.006 286.033);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.141 0.005 285.823);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.68 0.13 215);
 
-  --sidebar: #101821;
-  --sidebar-foreground: #e6eef5;
-  --sidebar-primary: #1496ab;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #133440;
-  --sidebar-accent-foreground: #74d9e8;
-  --sidebar-border: #243545;
-  --sidebar-ring: #1496ab;
+  --sidebar: oklch(0.21 0.006 285.885);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.68 0.13 215);
+  --sidebar-primary-foreground: oklch(0.141 0.005 285.823);
+  --sidebar-accent: oklch(0.274 0.006 286.033);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.68 0.13 215);
 
-  --phase-ctrl-k: #cfe0ed;
+  --phase-ctrl-k: #d4d4d8;
 
-  --bp-bg: #0d161f;
-  --bp-grid: #192937;
-  --bp-ink: #cfe0ed;
-  --bp-node: #152330;
-  --bp-coil: #113442;
-  --bp-accent: #4ec4d6;
-  --bp-warn: #f59e0b;
-  --bp-live: #22c55e;
-  --bp-unwired: #64748b;
-  --bp-divider: #354c61;
+  --bp-bg: oklch(0.16 0.006 285.885);
+  --bp-grid: oklch(0.24 0.006 285.885);
+  --bp-ink: oklch(0.90 0.005 286);
+  --bp-node: oklch(0.21 0.006 285.885);
+  --bp-coil: oklch(0.27 0.04 220);
+  --bp-accent: oklch(0.68 0.13 215);
+  --bp-warn: oklch(0.769 0.188 70.08);
+  --bp-live: oklch(0.723 0.219 149.579);
+  --bp-unwired: oklch(0.55 0.01 286);
+  --bp-divider: oklch(0.36 0.008 286);
 
-  --meter-lcd-bg: #071920;
-  --meter-lcd-border: #193744;
-  --meter-lcd-fg: #a7f3d0;
-  --meter-lcd-muted: #7dd3c0;
+  --meter-lcd-bg: oklch(0.16 0.018 215);
+  --meter-lcd-border: oklch(0.29 0.03 215);
+  --meter-lcd-fg: oklch(0.92 0.08 165);
+  --meter-lcd-muted: oklch(0.80 0.06 185);
 
-  --signal-ok: #22c55e;
-  --signal-ok-bg: #0f2e1d;
-  --signal-ok-text: #86efac;
-  --signal-ok-border: #166534;
-  --signal-warn: #f59e0b;
-  --signal-warn-bg: #362409;
-  --signal-warn-text: #fde68a;
-  --signal-warn-border: #b45309;
-  --signal-err: #ef4444;
-  --signal-err-bg: #3a1417;
-  --signal-err-text: #fecaca;
-  --signal-err-border: #b91c1c;
-  --signal-focus: #f59e0b;
+  --signal-ok: oklch(0.723 0.219 149.579);
+  --signal-ok-bg: oklch(0.24 0.05 149);
+  --signal-ok-text: oklch(0.86 0.10 149);
+  --signal-ok-border: oklch(0.42 0.10 149);
+  --signal-warn: oklch(0.769 0.188 70.08);
+  --signal-warn-bg: oklch(0.27 0.055 68);
+  --signal-warn-text: oklch(0.90 0.10 78);
+  --signal-warn-border: oklch(0.52 0.12 65);
+  --signal-err: oklch(0.704 0.191 22.216);
+  --signal-err-bg: oklch(0.25 0.065 22);
+  --signal-err-text: oklch(0.90 0.08 22);
+  --signal-err-border: oklch(0.50 0.14 22);
+  --signal-focus: oklch(0.769 0.188 70.08);
 }
 
 @theme inline {
@@ -266,10 +221,10 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
-  --radius-sm: 3px;
-  --radius-md: 4px;
-  --radius-lg: 4px;
-  --radius-xl: 6px;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
 }
 
 @layer base {
@@ -282,7 +237,7 @@
   }
 
   html[data-font-scale="1.25"] {
-    font-size: 20px;
+    font-size: 125%;
   }
 
   html,
@@ -299,6 +254,11 @@
     -webkit-font-smoothing: antialiased;
     user-select: none;
   }
+
+  body,
+  #root {
+    font-size: 0.875rem;
+  }
 }
 
 /* Electron frameless titlebar drag regions */
@@ -310,7 +270,7 @@
   -webkit-app-region: no-drag;
 }
 
-/* Electron native titleBarOverlay right-side safe zone (146px) */
+/* Electron native titleBarOverlay right-side safe zone (148px) */
 :root[data-desktop-shell="electron"] .app-titlebar-safe-end {
   padding-right: 148px;
 }
@@ -330,13 +290,22 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Diagonal warning stripe for duplicate PLC I/O address conflicts */
+.io-conflict-stripe {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in oklch, var(--signal-warn) 16%, transparent) 0 6px,
+    transparent 6px 12px
+  );
+}
+
 /* GB/T 4025/50258 phase color swatch (1px border prevents light-bg washout) */
 .phase-swatch {
   display: inline-block;
   width: 12px;
   height: 12px;
-  border-radius: 1px;
-  border: 1px solid rgba(15, 23, 42, 0.28);
+  border-radius: 2px;
+  border: 1px solid color-mix(in oklch, var(--foreground) 28%, transparent);
   flex-shrink: 0;
 }
 

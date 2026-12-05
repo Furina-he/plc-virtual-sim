@@ -165,7 +165,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
     return (
       <div className="flex flex-col gap-3 p-3">
         <section className="flex flex-col gap-2">
-          <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
             实时工艺指标与联锁
           </h3>
           <div className="grid grid-cols-2 gap-1.5">
@@ -312,7 +312,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
           <>
             <Separator />
             <section className="flex flex-col gap-2">
-              <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+              <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
                 现场按钮与工况调节
               </h3>
               <Card className="gap-2.5 py-2.5 shadow-none">
@@ -380,7 +380,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
         <Separator />
 
         <section className="flex flex-col gap-2">
-          <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
             内置软 PLC 变量与示范程序
           </h3>
 
@@ -400,7 +400,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                   )}
                   <span>变量监视表</span>
                 </span>
-                <Badge variant="secondary" className="mono h-4.5 px-1.5 text-[10px]">
+                <Badge variant="secondary" className="mono h-4.5 px-1.5 text-xs">
                   {watchEntries.length}
                 </Badge>
               </Button>
@@ -413,7 +413,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                   {watchEntries.map(([name, val]) => (
                     <div
                       key={name}
-                      className="mono flex items-center justify-between px-2 py-1 text-[11px]"
+                      className="mono flex items-center justify-between px-2 py-1 text-xs"
                     >
                       <span className="truncate text-muted-foreground">{name}</span>
                       <span className="font-semibold text-foreground">{String(val)}</span>
@@ -443,7 +443,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
               </Button>
             </CollapsibleTrigger>
             <CollapsibleContent className="pt-1">
-              <pre className="mono max-h-48 overflow-auto rounded-sm border border-border bg-muted/50 p-2 text-[10.5px] leading-relaxed text-foreground">
+              <pre className="mono max-h-48 overflow-auto rounded-sm border border-border bg-muted/50 p-2 text-xs leading-relaxed text-foreground">
                 {automation.builtinPlcSource}
               </pre>
             </CollapsibleContent>
@@ -457,7 +457,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
   return (
     <div className="flex flex-col gap-3 p-3">
       <section className="flex flex-col gap-2">
-        <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
           自动化实训场景（20 项）
         </h3>
 
@@ -469,7 +469,10 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
             }
           }}
         >
-          <SelectTrigger aria-label="切换自动化实训场景" className="h-7.5 w-full text-xs">
+          <SelectTrigger
+            aria-label="切换自动化实训场景"
+            className="h-8 w-full min-w-0 text-xs [&_[data-slot=select-value]]:truncate"
+          >
             <SelectValue placeholder="选择自动化场景..." />
           </SelectTrigger>
           <SelectContent>
@@ -598,7 +601,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
       <Separator />
 
       <section className="flex flex-col gap-2">
-        <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
           虚实 PLC 通讯连接
         </h3>
 
@@ -620,7 +623,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
         </div>
 
         <div className="flex flex-col gap-1">
-          <span className="text-[11px] text-muted-foreground">通讯通道</span>
+          <span className="text-xs text-muted-foreground">通讯通道</span>
           <Select
             value={activeDriver}
             onValueChange={(val) => props.onSelectDriver(val as PlcDriverKind)}
@@ -644,7 +647,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
             data-testid="physical-plc-template-banner"
           >
             <AlertTriangle className="size-3.5 text-[var(--signal-warn)]" />
-            <AlertDescription className="flex flex-col gap-1.5 text-[11px] leading-relaxed text-[var(--signal-warn-text)]">
+            <AlertDescription className="flex flex-col gap-1.5 text-xs leading-relaxed text-[var(--signal-warn-text)]">
               <p>
                 {profile.brand === 'SIEMENS'
                   ? '实体西门子 PLC 会清零板载 I0.0~I1.7 与 IW64/IW66，建议套用免覆盖真机模板（DI=I10.0+，AI=IW96+）。'
@@ -681,7 +684,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
             <CardContent className="flex flex-col gap-2 px-2.5 py-0">
               {activeDriver === 'SIEMENS_PLCSIM' && (
                 <div className="flex flex-col gap-1">
-                  <span className="text-[11px] text-muted-foreground">博途仿真机型通道</span>
+                  <span className="text-xs text-muted-foreground">博途仿真机型通道</span>
                   <Select
                     value={plcConfig.plcsimVariant ?? 'S7_1200_G1_NETTOPLCSIM'}
                     onValueChange={(v) =>
@@ -706,7 +709,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
               )}
               <div className="grid grid-cols-2 gap-1.5">
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px] text-muted-foreground">目标 IP</span>
+                  <span className="text-xs text-muted-foreground">目标 IP</span>
                   <Input
                     type="text"
                     className="mono h-7 px-2 text-xs"
@@ -718,7 +721,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                   />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px] text-muted-foreground">机架 / 槽位</span>
+                  <span className="text-xs text-muted-foreground">机架 / 槽位</span>
                   <Input
                     type="text"
                     className="mono h-7 px-2 text-xs"
@@ -741,7 +744,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
           <Card className="py-2.5 shadow-none">
             <CardContent className="px-2.5 py-0">
               <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-muted-foreground">MX Component 逻辑站号</span>
+                <span className="text-xs text-muted-foreground">MX Component 逻辑站号</span>
                 <Input
                   type="number"
                   min={1}
@@ -761,7 +764,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
           <Card className="gap-2 py-2.5 shadow-none">
             <CardContent className="flex flex-col gap-2 px-2.5 py-0">
               <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-muted-foreground">以太网协议</span>
+                <span className="text-xs text-muted-foreground">以太网协议</span>
                 <Select
                   value={plcConfig.mcProtocol ?? 'MC_3E'}
                   onValueChange={(v) =>
@@ -783,7 +786,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px] text-muted-foreground">PLC IP</span>
+                  <span className="text-xs text-muted-foreground">PLC IP</span>
                   <Input
                     type="text"
                     className="mono h-7 px-2 text-xs"
@@ -792,7 +795,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                   />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px] text-muted-foreground">端口</span>
+                  <span className="text-xs text-muted-foreground">端口</span>
                   <Input
                     type="number"
                     className="mono h-7 px-2 text-xs"
@@ -864,7 +867,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
         )}
 
         {bridge && bridge.diagnosticCode !== 'ok' && (
-          <p className="text-[11px] leading-relaxed text-[var(--signal-warn-text)]">
+          <p className="text-xs leading-relaxed text-[var(--signal-warn-text)]">
             {bridge.diagnosticMessage}
           </p>
         )}
@@ -873,7 +876,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
       <Separator />
 
       <section className="flex flex-col gap-2">
-        <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
           仿真速率与控制方式
         </h3>
 
@@ -900,7 +903,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                       <ToggleGroupItem
                         value={String(sp)}
                         disabled={blocked}
-                        className="mono h-6.5 px-2 text-xs data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
+                        className="mono h-7 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
                       >
                         {sp}x
                       </ToggleGroupItem>
@@ -916,7 +919,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
         </div>
 
         {isExternal && (
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             外联 PLC 期间自动锁定 1.0x 实时速率，防止定时器偏差。
           </p>
         )}

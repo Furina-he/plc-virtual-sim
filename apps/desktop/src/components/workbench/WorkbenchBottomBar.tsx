@@ -55,8 +55,6 @@ export interface WorkbenchBottomBarProps {
   readonly constructionMode: ConstructionMode
   readonly canUndo: boolean
   readonly canRedo: boolean
-  readonly cameraMode: 'fps' | 'focus'
-  readonly activeCameraPreset: CameraPresetId
   readonly onSelectTool: (tool: ActiveWorkbenchTool) => void
   readonly onSelectWirePhase: (phase: WirePhaseCode) => void
   readonly onSelectCrossSection: (size: WireCrossSectionMm2) => void
@@ -68,7 +66,6 @@ export interface WorkbenchBottomBarProps {
   readonly onRedo: () => void
   readonly onSetAutomationControl: (controlId: string, value: number | boolean) => void
   readonly onResetAutomationScene: () => void
-  readonly onSelectCameraPreset: (preset: CameraPresetId) => void
 }
 
 const WIRE_PHASES: readonly { code: WirePhaseCode; label: string; className: string }[] = [
@@ -138,28 +135,21 @@ function ToolIcon({ tool }: { readonly tool: ActiveWorkbenchTool }) {
   }
 }
 
+/**
+ * Floating 3D Viewport Tool Dock (`DESIGN.md` Section 3.2):
+ * Anchored bottom-left so bottom-right stays completely clear for `sonner` Toaster notifications.
+ */
 export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
-  // Single authoritative camera value prevents dual-highlight between Island & FPS Roam
-  const effectiveCameraValue: CameraPresetId =
-    props.cameraMode === 'fps' ? 'fps' : props.activeCameraPreset
-
-  const useIslandCameraSet =
-    props.isAutomationScene &&
-    props.activeProject.sceneId !== 'A-09' &&
-    props.activeProject.sceneId !== 'A-10'
-
   return (
-    <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-10 flex items-end justify-between gap-2">
-      {/* Left / Center Contextual Tool or Automation Dock */}
+    <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-10 flex items-end justify-start gap-2">
       {props.isSoftIoAutomationMode && props.automation && props.activeAutomationDef ? (
         <div
-          className="pointer-events-auto flex max-w-[calc(100%-210px)] flex-wrap items-center gap-2 rounded-sm border border-border bg-card/95 px-2.5 py-1.5 shadow-md"
+          className="pointer-events-auto flex max-w-[calc(100%-16px)] flex-wrap items-center gap-2 rounded-md border border-border bg-card/95 px-2.5 py-1.5 shadow-md"
           role="toolbar"
           aria-label="自动化场景现场操控台"
         >
-          <Badge variant="secondary" className="mono h-5.5 shrink-0 px-1.5 text-[11px]">
-            {props.activeProject.sceneId} ·{' '}
-            {props.automation.sceneSnapshot.metrics.phaseLabel}
+          <Badge variant="secondary" className="mono h-6 shrink-0 rounded-sm px-2 text-xs">
+            {props.activeProject.sceneId} · {props.automation.sceneSnapshot.metrics.phaseLabel}
           </Badge>
 
           <Tooltip>
@@ -171,7 +161,7 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
                 onClick={props.onResetAutomationScene}
                 aria-label="复位工艺场景"
               >
-                <RotateCcw className="size-3" />
+                <RotateCcw className="size-3.5" />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top">复位当前工艺场景</TooltipContent>
@@ -180,7 +170,7 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
           <Separator orientation="vertical" className="h-4" />
 
           {props.activeAutomationDef.operatorControls.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
               {props.activeAutomationDef.operatorControls.slice(0, 4).map((ctrl) => {
                 const val =
                   props.automation!.sceneSnapshot.operatorControls[ctrl.id] ?? ctrl.defaultValue
@@ -200,7 +190,7 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
                         className="w-24"
                         aria-label={ctrl.label}
                       />
-                      <span className="mono tabular w-7 text-right text-[11px] font-semibold">
+                      <span className="mono tabular w-8 text-right text-xs font-semibold">
                         {numVal}
                       </span>
                     </div>
@@ -243,7 +233,7 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
           )}
         </div>
       ) : (
-        <div className="pointer-events-auto flex flex-col items-start gap-1.5">
+        <div className="pointer-events-auto flex max-w-full flex-col items-start gap-1.5">
           {/* Contextual Wire Prep Strip (slides in cleanly when Wire tool is active) */}
           <AnimatePresence>
             {props.showWirePrepStrip && (
@@ -252,7 +242,7 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 6 }}
                 transition={{ duration: 0.15, ease: 'easeOut' }}
-                className="flex flex-wrap items-center gap-1.5 rounded-sm border border-border bg-card/95 px-2 py-1 shadow-md"
+                className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-card/95 px-2.5 py-1.5 shadow-md"
                 role="toolbar"
                 aria-label="导线相色与规格预制"
               >
@@ -288,7 +278,7 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
                     props.onSelectCrossSection(Number(v) as WireCrossSectionMm2)
                   }
                 >
-                  <SelectTrigger aria-label="导线线径" className="mono h-6.5 w-auto min-w-[92px] gap-1 px-2 text-xs">
+                  <SelectTrigger aria-label="导线线径" className="mono h-7 w-auto min-w-[92px] gap-1 px-2 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -304,7 +294,7 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
                   value={props.wireFerrule}
                   onValueChange={(v) => props.onSelectFerrule(v as WireFerrule)}
                 >
-                  <SelectTrigger aria-label="冷压端子规格" className="h-6.5 w-auto min-w-[74px] gap-1 px-2 text-xs">
+                  <SelectTrigger aria-label="冷压端子规格" className="h-7 w-auto min-w-[74px] gap-1 px-2 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -327,7 +317,7 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
                   placeholder="号管"
                   value={props.wireLabelTube}
                   onChange={(e) => props.onChangeLabelTube(e.target.value)}
-                  className="mono h-6.5 w-16 px-1.5 text-xs"
+                  className="mono h-7 w-16 px-1.5 text-xs"
                 />
 
                 {props.constructionMode === 'strict' && (
@@ -338,7 +328,7 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
                         size="xs"
                         variant={props.wirePrepState === 'crimped' ? 'secondary' : 'default'}
                         className={cn(
-                          'h-6.5 px-2 text-[11px]',
+                          'h-7 px-2 text-xs',
                           props.wirePrepState === 'crimped' &&
                             'border border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)] text-[var(--signal-ok-text)]',
                         )}
@@ -356,7 +346,7 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
 
           {/* 5-Tool Dock + Undo/Redo + Construction Mode */}
           <div
-            className="flex items-center gap-1.5 rounded-sm border border-border bg-card/95 px-2 py-1 shadow-md"
+            className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-card/95 px-2 py-1 shadow-md"
             role="toolbar"
             aria-label="电工实训工具栏"
           >
@@ -465,68 +455,6 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
           </div>
         </div>
       )}
-
-      {/* Right Camera Preset Capsule (strictly single-selected ToggleGroup) */}
-      <div
-        className="pointer-events-auto shrink-0 rounded-sm border border-border bg-card/95 p-0.5 shadow-md"
-        aria-label="三维机位切换"
-        data-testid="camera-preset-pill"
-      >
-        <ToggleGroup
-          type="single"
-          variant="default"
-          size="sm"
-          spacing={0}
-          value={effectiveCameraValue}
-          onValueChange={(v) => {
-            if (v) props.onSelectCameraPreset(v as CameraPresetId)
-          }}
-        >
-          {useIslandCameraSet ? (
-            <>
-              <ToggleGroupItem
-                value="island"
-                className="h-7 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-              >
-                岛台
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                value="top"
-                className="h-7 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-              >
-                俯视
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                value="overview"
-                className="h-7 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-              >
-                全景
-              </ToggleGroupItem>
-            </>
-          ) : (
-            <>
-              <ToggleGroupItem
-                value="cabinet"
-                className="h-7 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-              >
-                柜面
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                value="motor"
-                className="h-7 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-              >
-                电机
-              </ToggleGroupItem>
-            </>
-          )}
-          <ToggleGroupItem
-            value="fps"
-            className="h-7 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-          >
-            漫游
-          </ToggleGroupItem>
-        </ToggleGroup>
-      </div>
     </div>
   )
 }

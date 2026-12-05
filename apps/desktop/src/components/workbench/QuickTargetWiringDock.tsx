@@ -91,14 +91,14 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 10 }}
       transition={{ duration: 0.16, ease: 'easeOut' }}
-      className="pointer-events-auto absolute inset-x-3 bottom-14 z-20 mx-auto flex max-w-[600px] flex-col overflow-hidden rounded-sm border border-border bg-popover/95 text-popover-foreground shadow-lg"
+      className="pointer-events-auto absolute inset-x-3 bottom-14 z-20 mx-auto flex max-w-[600px] flex-col overflow-hidden rounded-md border border-border bg-popover/95 text-popover-foreground shadow-lg"
       role="region"
       aria-label="快速选终点接线浮窗"
       data-testid="quick-target-dock"
     >
       {/* Header Row */}
       <div className="flex flex-wrap items-center gap-2 border-b border-border bg-sidebar px-2.5 py-1.5">
-        <Badge variant="default" className="mono h-5.5 shrink-0 gap-1 px-1.5 text-[11px]">
+        <Badge variant="default" className="mono h-6 shrink-0 gap-1 px-2 text-xs">
           <Link2 className="size-3" />
           <span>起点 {props.startTerminal.label} → 选终点</span>
         </Badge>
@@ -110,7 +110,7 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
             placeholder="过滤器件/端子 (如 KM1 / A1)"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            className="h-6.5 bg-background pr-2 pl-6.5 text-xs"
+            className="h-7 bg-background pr-2 pl-7 text-xs"
           />
         </div>
 
@@ -149,8 +149,8 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
       <ScrollArea className="max-h-[208px]">
         <div className="flex flex-col gap-2 p-2.5">
           {recommendedItem && (
-            <div className="flex items-center justify-between gap-2 rounded-sm border border-primary/40 bg-accent/60 px-2.5 py-1.5">
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-accent-foreground">
+            <div className="flex items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1.5">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary">
                 <Sparkles className="size-3.5 text-primary" />
                 <span>引导建议终点</span>
               </span>
@@ -183,7 +183,7 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
                   key={compId}
                   className="grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2 rounded-sm border border-border/70 bg-card px-2 py-1.5"
                 >
-                  <span className="mono pt-0.5 text-[11px] font-bold text-foreground">
+                  <span className="mono pt-0.5 text-xs font-bold text-foreground">
                     {grp.designator}
                   </span>
                   <div className="flex flex-wrap gap-1">
@@ -200,7 +200,7 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
                                 size="xs"
                                 disabled={isFull}
                                 className={cn(
-                                  'mono h-6 gap-1 px-1.5 text-[11px]',
+                                  'mono h-6 gap-1 px-2 text-xs',
                                   isFull && 'opacity-50',
                                 )}
                                 onMouseEnter={() => !isFull && props.onHoverTarget(item.id)}
@@ -212,7 +212,7 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
                               >
                                 <span>{item.terminalId}</span>
                                 {cnt > 0 && (
-                                  <span className="text-[10px] text-muted-foreground">
+                                  <span className="text-xs text-muted-foreground">
                                     {cnt}/2
                                   </span>
                                 )}

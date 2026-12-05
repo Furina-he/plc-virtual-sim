@@ -94,6 +94,7 @@ export default defineConfig({
     },
     build: {
       outDir: resolve(__dirname, 'out/renderer'),
+      assetsInlineLimit: 0,
       rollupOptions: {
         input: resolve(__dirname, 'src/index.html'),
       },

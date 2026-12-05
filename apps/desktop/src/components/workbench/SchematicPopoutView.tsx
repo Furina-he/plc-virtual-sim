@@ -80,7 +80,7 @@ export function SchematicPopoutView() {
         showDisplayToggles={false}
         left={
           <div className="flex min-w-0 items-center gap-2">
-            <Badge variant="default" className="mono h-5 px-1.5 text-[11px]">
+            <Badge variant="default" className="mono h-5 px-1.5 text-xs">
               {synced.sceneId}
             </Badge>
             <span className="truncate text-xs font-semibold">GB/T 4728 交互电气原理图</span>
@@ -125,7 +125,7 @@ export function SchematicPopoutView() {
               </Tooltip>
             </ButtonGroup>
             {synced.statusBanner && (
-              <Badge variant="secondary" className="h-5 truncate text-[11px] font-normal">
+              <Badge variant="secondary" className="h-5 truncate text-xs font-normal">
                 {synced.statusBanner}
               </Badge>
             )}

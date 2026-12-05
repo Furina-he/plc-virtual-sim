@@ -405,7 +405,7 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
             <p className="leading-relaxed">
               自由配电柜无固定标准原理图模板。请先在右侧「装调」面板装配 DIN35 导轨器件，再直接在 3D 配电柜中点选端子接线。
             </p>
-            <div className="mono flex items-center gap-2 text-[11px] font-semibold text-foreground">
+            <div className="mono flex items-center gap-2 text-xs font-semibold text-foreground">
               <span>已装器件 {mountedIdSet?.size ?? 0} 件</span>
               <span>·</span>
               <span>已接导线 {props.wires.length} 根</span>
@@ -443,7 +443,7 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
               <TooltipContent side="bottom">缩小原理图</TooltipContent>
             </Tooltip>
 
-            <Badge variant="secondary" className="mono h-5.5 min-w-11 justify-center px-1 text-[11px]">
+            <Badge variant="secondary" className="mono h-6 min-w-12 justify-center px-1.5 text-xs">
               {Math.round(zoom * 100)}%
             </Badge>
 
@@ -901,7 +901,7 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
       </div>
 
       {!compact && interactive && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-sidebar px-2.5 py-1 text-[11px] text-muted-foreground">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-sidebar px-2.5 py-1 text-xs text-muted-foreground">
           <span className="truncate">{modeHintText}</span>
           <span className="mono tabular shrink-0 text-foreground">
             {matchedCount}/{doc.wires.length}

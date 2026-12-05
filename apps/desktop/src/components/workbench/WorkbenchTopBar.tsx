@@ -15,7 +15,6 @@ import {
   Save,
   Search,
   Square,
-  Tag,
   Trash2,
 } from 'lucide-react'
 import { AppTitleBar } from '@/components/AppTitleBar'
@@ -60,6 +59,9 @@ export interface WorkbenchTopBarProps {
   readonly isExternalPlc: boolean
   readonly electricalEntryMode: ElectricalEntryMode
   readonly layoutPreset: WorkbenchLayoutPreset
+  readonly leftDockOpen: boolean
+  readonly bottomDockOpen: boolean
+  readonly rightDockOpen: boolean
   readonly wireCount: number
   readonly qf1State: { readonly id: string; readonly closed: boolean; readonly tripped: boolean } | null
   readonly automation: AutomationRuntimeStatus | null
@@ -77,6 +79,9 @@ export interface WorkbenchTopBarProps {
   readonly onOpenProjectFile: () => void
   readonly onSaveProjectFile: () => void
   readonly onApplyLayoutPreset: (preset: WorkbenchLayoutPreset) => void
+  readonly onToggleLeftDock: (open: boolean) => void
+  readonly onToggleBottomDock: (open: boolean) => void
+  readonly onToggleRightDock: (open: boolean) => void
   readonly onOpenPopoutSchematic: () => void
   readonly onToggleQf1: (breakerId: string, nextClosed: boolean) => void
   readonly onToggleBuiltinRun: (nextRunning: boolean) => void
@@ -107,7 +112,7 @@ function formatEntryModeTag(mode: ElectricalEntryMode): string {
 
 /**
  * Compact Workbench Titlebar strictly capped at `<= 9` visible primary buttons
- * across both Electrical and Automation modes (`DESIGN.md` Section 1 & R6 Gate 2).
+ * across Electrical (8) and Automation (9) modes including recording state (`DESIGN.md` Section 1).
  */
 export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
@@ -120,7 +125,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
     <AppTitleBar
       left={
         <div className="flex min-w-0 items-center gap-1.5">
-          {/* 1. Back to Launcher — NEVER silently disabled during recording; opens AlertDialog */}
+          {/* 1. Back to Launcher — never silently disabled during recording */}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -139,7 +144,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
             </TooltipContent>
           </Tooltip>
 
-          {/* 2. Project & Mode Switcher Popover (full title visible, no truncation at 1280x720) */}
+          {/* 2. Project & Mode Switcher Popover */}
           <Popover open={projectMenuOpen} onOpenChange={setProjectMenuOpen}>
             <PopoverTrigger asChild>
               <Button
@@ -151,24 +156,24 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
               >
                 <Badge
                   variant="secondary"
-                  className="mono h-4.5 shrink-0 px-1 text-[10.5px] font-bold text-primary"
+                  className="mono h-5 shrink-0 rounded-sm px-1.5 text-xs font-semibold text-primary"
                 >
                   {activeProject.sceneId}
                 </Badge>
                 <span className="truncate text-foreground">{activeProject.name}</span>
                 {!isAutomationScene && (
-                  <Badge variant="outline" className="h-4.5 shrink-0 px-1 text-[10px] font-normal">
+                  <Badge variant="outline" className="h-5 shrink-0 rounded-sm px-1.5 text-xs font-normal">
                     {formatEntryModeTag(props.electricalEntryMode)}
                   </Badge>
                 )}
-                <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="w-72 p-3" align="start" sideOffset={6}>
+            <PopoverContent className="w-76 p-3" align="start" sideOffset={6}>
               <div className="flex flex-col gap-3">
                 {!isAutomationScene && (
                   <div className="flex flex-col gap-1.5">
-                    <p className="text-[11px] font-semibold text-muted-foreground">当前实训模式</p>
+                    <p className="text-xs font-medium text-muted-foreground">当前实训模式</p>
                     <div className="grid grid-cols-2 gap-1.5">
                       {(
                         [
@@ -196,7 +201,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                 )}
 
                 <div className="flex flex-col gap-1.5">
-                  <p className="text-[11px] font-semibold text-muted-foreground">
+                  <p className="text-xs font-medium text-muted-foreground">
                     {isAutomationScene ? '切换自动化场景' : '快速切换电工实训'}
                   </p>
                   {isAutomationScene ? (
@@ -207,7 +212,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                         props.onSwitchAutomationScene(v)
                       }}
                     >
-                      <SelectTrigger className="h-7.5 w-full text-xs">
+                      <SelectTrigger className="h-8 w-full min-w-0 text-xs [&_[data-slot=select-value]]:truncate">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -226,7 +231,10 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                         props.onRequestSwitchElectrical(v, 'guided')
                       }}
                     >
-                      <SelectTrigger aria-label="快速切换电工实训" className="h-7.5 w-full text-xs">
+                      <SelectTrigger
+                        aria-label="快速切换电工实训"
+                        className="h-8 w-full min-w-0 text-xs [&_[data-slot=select-value]]:truncate"
+                      >
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -262,14 +270,14 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                 <Separator />
 
                 <div className="flex flex-col gap-2">
-                  <p className="text-[11px] font-semibold text-muted-foreground">录屏采集设置</p>
+                  <p className="text-xs font-medium text-muted-foreground">录屏采集设置</p>
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="text-muted-foreground">分辨率</span>
                     <Select
                       value={props.recordingPreset}
                       onValueChange={(v) => props.onSetRecordingPreset(v as RecordingPreset)}
                     >
-                      <SelectTrigger className="mono h-6.5 w-32 text-xs">
+                      <SelectTrigger className="mono h-7 w-36 text-xs">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -284,7 +292,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                   </div>
                   <div className="flex items-center justify-between text-xs">
                     <span className="flex items-center gap-1 text-muted-foreground">
-                      <Mic className="size-3" /> 麦克风混音
+                      <Mic className="size-3.5" /> 麦克风混音
                     </span>
                     <Switch checked={props.micEnabled} onCheckedChange={props.onToggleMic} />
                   </div>
@@ -296,7 +304,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                     />
                   </div>
                   {props.recordingBytes > 0 && (
-                    <span className="mono text-[11px] text-muted-foreground">
+                    <span className="mono text-xs text-muted-foreground">
                       上次写入 {(props.recordingBytes / (1024 * 1024)).toFixed(2)} MiB
                     </span>
                   )}
@@ -315,7 +323,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                       props.onOpenProjectFile()
                     }}
                   >
-                    <FolderOpen className="size-3" />
+                    <FolderOpen className="size-3.5" />
                     <span>打开工程</span>
                   </Button>
                   <Button
@@ -328,7 +336,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                       props.onSaveProjectFile()
                     }}
                   >
-                    <Save className="size-3" />
+                    <Save className="size-3.5" />
                     <span>保存工程</span>
                   </Button>
                 </div>
@@ -336,65 +344,115 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
             </PopoverContent>
           </Popover>
 
-          {/* 3. Electrical-only View Menu Dropdown (houses the 4 manual layout overrides + popout) */}
-          {!isAutomationScene && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 shrink-0 gap-1 px-2 text-xs"
-                >
-                  <LayoutGrid className="size-3.5" />
-                  <span>视图</span>
-                  <ChevronDown className="size-3 text-muted-foreground" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-52">
-                <DropdownMenuLabel className="text-xs">工作台布局预设</DropdownMenuLabel>
-                <DropdownMenuRadioGroup
-                  value={props.layoutPreset}
-                  onValueChange={(v) => props.onApplyLayoutPreset(v as WorkbenchLayoutPreset)}
-                >
-                  <DropdownMenuRadioItem value="wiring" className="text-xs">
-                    装调接线视图（向导 + 3D）
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="schematic" className="text-xs">
-                    原理对照视图（宽原理图 + 3D）
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="meter_fault" className="text-xs">
-                    仪表排故视图（3D + 万用表）
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="focus_3d" className="text-xs">
-                    专注 3D 视口（收起双侧栏）
-                  </DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  className="gap-1.5 text-xs"
-                  onClick={props.onOpenPopoutSchematic}
-                >
-                  <ExternalLink className="size-3.5" />
-                  <span>弹出独立原理图对照窗口</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuCheckboxItem
-                  checked={props.micEnabled}
-                  onCheckedChange={props.onToggleMic}
-                  className="text-xs"
-                >
-                  录屏开启麦克风混音
-                </DropdownMenuCheckboxItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+          {/* 3. Unified View Menu Dropdown (4 Stage Presets + 3 Independent Pane Toggles) */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 shrink-0 gap-1 px-2 text-xs"
+                data-testid="topbar-view-menu-btn"
+              >
+                <LayoutGrid className="size-3.5" />
+                <span>视图</span>
+                <ChevronDown className="size-3 text-muted-foreground" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-60">
+              <DropdownMenuLabel className="text-xs">阶段布局预设</DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value={props.layoutPreset}
+                onValueChange={(v) => props.onApplyLayoutPreset(v as WorkbenchLayoutPreset)}
+              >
+                {!isAutomationScene ? (
+                  <>
+                    <DropdownMenuRadioItem value="wiring" className="text-xs">
+                      接线专注（左向导 + 大幅 3D）
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="schematic" className="text-xs">
+                      原理对照（上 3D + 下横幅原理图）
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="meter_fault" className="text-xs">
+                      仪表排故（3D + 横版表 + 右排故）
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="focus_3d" className="text-xs">
+                      专注 3D（收起全部停靠栏）
+                    </DropdownMenuRadioItem>
+                  </>
+                ) : (
+                  <>
+                    <DropdownMenuRadioItem value="meter_fault" className="text-xs">
+                      联调工作台（3D 岛台 + 右联调）
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="schematic" className="text-xs">
+                      I/O 监控对照（上 3D + 下 I/O 条）
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="focus_3d" className="text-xs">
+                      专注 3D 工艺岛台（收起全部停靠栏）
+                    </DropdownMenuRadioItem>
+                  </>
+                )}
+              </DropdownMenuRadioGroup>
+
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-xs">停靠分栏独立开关</DropdownMenuLabel>
+              <DropdownMenuCheckboxItem
+                checked={props.leftDockOpen}
+                onCheckedChange={(v) => props.onToggleLeftDock(Boolean(v))}
+                className="text-xs"
+              >
+                左侧栏（{isAutomationScene ? '联调向导' : '步骤向导'}）
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem
+                checked={props.bottomDockOpen}
+                onCheckedChange={(v) => props.onToggleBottomDock(Boolean(v))}
+                className="text-xs"
+              >
+                底部宽幅坞（{isSoftIoAutomationMode ? '实时 I/O 条' : '原理图 / 横版万用表'}）
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem
+                checked={props.rightDockOpen}
+                onCheckedChange={(v) => props.onToggleRightDock(Boolean(v))}
+                className="text-xs"
+              >
+                右侧检查面板
+              </DropdownMenuCheckboxItem>
+
+              {!isAutomationScene && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    className="gap-1.5 text-xs"
+                    onClick={props.onOpenPopoutSchematic}
+                  >
+                    <ExternalLink className="size-3.5" />
+                    <span>弹出独立原理图对照窗口</span>
+                  </DropdownMenuItem>
+                </>
+              )}
+
+              {isSoftIoAutomationMode && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuCheckboxItem
+                    checked={props.show3dIoTags}
+                    onCheckedChange={() => props.onToggle3dIoTags()}
+                    className="text-xs"
+                  >
+                    显示 3D 设备 I/O 悬浮标签
+                  </DropdownMenuCheckboxItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       }
       right={
         <div className="flex items-center gap-1">
           {isSoftIoAutomationMode && automation ? (
             <>
+              {/* 4. Builtin PLC Run / Pause */}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span className="inline-flex">
@@ -424,20 +482,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                 </TooltipContent>
               </Tooltip>
 
-              <Button
-                type="button"
-                size="sm"
-                variant={props.show3dIoTags ? 'secondary' : 'ghost'}
-                onClick={props.onToggle3dIoTags}
-                className={cn(
-                  'h-7 gap-1 px-2 text-xs',
-                  props.show3dIoTags && 'bg-accent text-accent-foreground',
-                )}
-              >
-                <Tag className="size-3.5" />
-                <span>3D I/O</span>
-              </Button>
-
+              {/* 5. I/O Mapping Modal */}
               <Button
                 type="button"
                 size="sm"
@@ -448,6 +493,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                 I/O 映射
               </Button>
 
+              {/* 6. Built-in 7-inch HMI Modal */}
               <Button
                 type="button"
                 size="sm"
@@ -461,6 +507,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
             </>
           ) : (
             qf1State && (
+              /* 4. Electrical Main Breaker QF1 */
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -471,7 +518,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                     className={cn(
                       'mono h-7 gap-1.5 px-2.5 text-xs',
                       qf1State.closed &&
-                        'border-destructive bg-destructive text-white hover:bg-destructive/90',
+                        'border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90',
                     )}
                     data-testid="topbar-qf1-btn"
                   >
@@ -481,7 +528,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                         qf1State.tripped
                           ? 'bg-[var(--signal-err)]'
                           : qf1State.closed
-                            ? 'bg-white'
+                            ? 'bg-current'
                             : 'bg-muted-foreground/50',
                       )}
                     />
@@ -495,7 +542,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
             )
           )}
 
-          {/* Recording Controls */}
+          {/* 5/7. Recording Controls */}
           {!isRecordingActive && !isFinalizing ? (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -566,7 +613,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
             </DropdownMenu>
           )}
 
-          {/* Command Palette trigger (shown in Electrical mode; accessible via Ctrl+K everywhere) */}
+          {/* 6. Command Palette trigger (Electrical mode; Ctrl+K works everywhere) */}
           {!isSoftIoAutomationMode && (
             <Tooltip>
               <TooltipTrigger asChild>

@@ -38,8 +38,8 @@ export function SystemDiagnosticsModal(props: SystemDiagnosticsModalProps) {
 
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-1.5">
-            <h3 className="text-[11px] font-semibold text-muted-foreground">平台信息</h3>
-            <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-y-1 rounded-sm border border-border bg-muted/30 p-2.5 text-xs">
+            <h3 className="text-xs font-semibold text-muted-foreground">平台信息</h3>
+            <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-y-1 rounded-md border border-border bg-muted/30 p-2.5 text-xs">
               <dt className="text-muted-foreground">软件名称</dt>
               <dd className="text-foreground">电气控制与 PLC 应用技术虚拟仿真教学软件</dd>
               <dt className="text-muted-foreground">运行环境</dt>
@@ -52,10 +52,10 @@ export function SystemDiagnosticsModal(props: SystemDiagnosticsModalProps) {
           <Separator />
 
           <div className="flex flex-col gap-1.5">
-            <h3 className="text-[11px] font-semibold text-muted-foreground">
+            <h3 className="text-xs font-semibold text-muted-foreground">
               核心引擎与内存隔离状态
             </h3>
-            <dl className="grid grid-cols-[104px_minmax(0,1fr)] gap-y-1 rounded-sm border border-border bg-muted/30 p-2.5 text-xs">
+            <dl className="grid grid-cols-[104px_minmax(0,1fr)] gap-y-1 rounded-md border border-border bg-muted/30 p-2.5 text-xs">
               <dt className="text-muted-foreground">跨源隔离 (COI)</dt>
               <dd className="mono text-foreground">
                 {coi ? '已启用 (COOP + COEP)' : '未启用'}
@@ -87,7 +87,7 @@ export function SystemDiagnosticsModal(props: SystemDiagnosticsModalProps) {
           <Separator />
 
           <div className="flex flex-col gap-1">
-            <h3 className="text-[11px] font-semibold text-muted-foreground">
+            <h3 className="text-xs font-semibold text-muted-foreground">
               离线资产与开源许可声明
             </h3>
             <p className="text-xs leading-relaxed text-muted-foreground">

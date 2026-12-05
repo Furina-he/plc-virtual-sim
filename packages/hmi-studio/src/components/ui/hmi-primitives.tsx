@@ -16,8 +16,9 @@ const BUTTON_BASE: React.CSSProperties = {
   alignItems: 'center',
   justifyContent: 'center',
   gap: '4px',
-  borderRadius: '4px',
-  fontFamily: "var(--font-sans, 'Inter', 'Microsoft YaHei UI', sans-serif)",
+  borderRadius: 'var(--radius-sm, 6px)',
+  fontFamily:
+    "var(--font-sans, 'Noto Sans SC Variable', 'Noto Sans SC', 'Microsoft YaHei UI', sans-serif)",
   fontSize: '12px',
   fontWeight: 500,
   whiteSpace: 'nowrap',
@@ -30,28 +31,28 @@ export const HmiButton = React.forwardRef<HTMLButtonElement, HmiButtonProps>(
     const variantStyle: React.CSSProperties =
       variant === 'primary'
         ? {
-            border: '1px solid var(--primary, #00798c)',
-            background: 'var(--primary, #00798c)',
-            color: 'var(--primary-foreground, #ffffff)',
+            border: '1px solid var(--primary, #007296)',
+            background: 'var(--primary, #007296)',
+            color: 'var(--primary-foreground, #fafafa)',
             fontWeight: 600,
           }
         : variant === 'danger'
           ? {
               border: '1px solid var(--destructive, #dc2626)',
               background: 'var(--destructive, #dc2626)',
-              color: 'var(--destructive-foreground, #ffffff)',
+              color: 'var(--destructive-foreground, #fafafa)',
               fontWeight: 600,
             }
           : variant === 'ghost'
             ? {
                 border: '1px solid transparent',
                 background: 'transparent',
-                color: 'var(--foreground, #0f172a)',
+                color: 'var(--foreground, #09090b)',
               }
             : {
-                border: '1px solid var(--border, #d4dee7)',
+                border: '1px solid var(--border, #e4e4e7)',
                 background: 'var(--card, #ffffff)',
-                color: 'var(--foreground, #0f172a)',
+                color: 'var(--foreground, #09090b)',
               }
 
     const sizeStyle: React.CSSProperties =
@@ -102,9 +103,9 @@ export function HmiToggleGroup({
         alignItems: 'center',
         padding: '2px',
         gap: '2px',
-        borderRadius: '4px',
-        background: 'var(--background, #f1f5f9)',
-        border: '1px solid var(--border, #d4dee7)',
+        borderRadius: 'var(--radius-sm, 6px)',
+        background: 'var(--background, #ffffff)',
+        border: '1px solid var(--border, #e4e4e7)',
       }}
     >
       {children}
@@ -127,8 +128,8 @@ export function HmiToggleGroupItem({ value, active, children }: HmiToggleGroupIt
         height: '24px',
         padding: '0 10px',
         border: 'none',
-        background: active ? 'var(--primary, #00798c)' : 'transparent',
-        color: active ? 'var(--primary-foreground, #ffffff)' : 'var(--muted-foreground, #526375)',
+        background: active ? 'var(--primary, #007296)' : 'transparent',
+        color: active ? 'var(--primary-foreground, #fafafa)' : 'var(--muted-foreground, #71717a)',
         fontWeight: active ? 600 : 500,
       }}
     >
@@ -150,12 +151,12 @@ export function HmiCheckbox({ checked, onCheckedChange, ariaLabel }: HmiCheckbox
       onCheckedChange={(v) => onCheckedChange(Boolean(v))}
       aria-label={ariaLabel}
       style={{
-        width: '15px',
-        height: '15px',
-        borderRadius: '3px',
-        border: `1px solid ${checked ? 'var(--primary, #00798c)' : 'var(--input, #c6d3df)'}`,
-        background: checked ? 'var(--primary, #00798c)' : 'var(--card, #ffffff)',
-        color: 'var(--primary-foreground, #ffffff)',
+        width: '16px',
+        height: '16px',
+        borderRadius: '4px',
+        border: `1px solid ${checked ? 'var(--primary, #007296)' : 'var(--input, #e4e4e7)'}`,
+        background: checked ? 'var(--primary, #007296)' : 'var(--card, #ffffff)',
+        color: 'var(--primary-foreground, #fafafa)',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -164,7 +165,7 @@ export function HmiCheckbox({ checked, onCheckedChange, ariaLabel }: HmiCheckbox
         flexShrink: 0,
       }}
     >
-      <CheckboxPrimitive.Indicator style={{ fontSize: '10px', lineHeight: 1, fontWeight: 700 }}>
+      <CheckboxPrimitive.Indicator style={{ fontSize: '12px', lineHeight: 1, fontWeight: 700 }}>
         ✓
       </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>
@@ -197,13 +198,14 @@ export function HmiSelect({
         aria-label={ariaLabel}
         style={{
           width: '100%',
-          height: '26px',
+          height: '28px',
           padding: '0 8px',
-          borderRadius: '4px',
-          border: '1px solid var(--input, #c6d3df)',
+          borderRadius: 'var(--radius-sm, 6px)',
+          border: '1px solid var(--input, #e4e4e7)',
           background: 'var(--card, #ffffff)',
-          color: 'var(--foreground, #0f172a)',
-          fontFamily: "var(--font-sans, 'Inter', 'Microsoft YaHei UI', sans-serif)",
+          color: 'var(--foreground, #09090b)',
+          fontFamily:
+            "var(--font-sans, 'Noto Sans SC Variable', 'Noto Sans SC', 'Microsoft YaHei UI', sans-serif)",
           fontSize: '12px',
           display: 'inline-flex',
           alignItems: 'center',
@@ -214,7 +216,7 @@ export function HmiSelect({
         }}
       >
         <SelectPrimitive.Value placeholder={placeholder} />
-        <SelectPrimitive.Icon style={{ fontSize: '10px', color: 'var(--muted-foreground, #526375)' }}>
+        <SelectPrimitive.Icon style={{ fontSize: '12px', color: 'var(--muted-foreground, #71717a)' }}>
           ▾
         </SelectPrimitive.Icon>
       </SelectPrimitive.Trigger>
@@ -227,11 +229,11 @@ export function HmiSelect({
             minWidth: 'var(--radix-select-trigger-width)',
             maxHeight: '200px',
             overflowY: 'auto',
-            borderRadius: '4px',
-            border: '1px solid var(--border, #d4dee7)',
+            borderRadius: 'var(--radius-md, 8px)',
+            border: '1px solid var(--border, #e4e4e7)',
             background: 'var(--popover, #ffffff)',
-            color: 'var(--popover-foreground, #0f172a)',
-            boxShadow: '0 6px 18px rgba(15, 23, 42, 0.14)',
+            color: 'var(--popover-foreground, #09090b)',
+            boxShadow: '0 6px 18px rgba(9, 9, 11, 0.14)',
             padding: '3px',
           }}
         >
@@ -243,17 +245,17 @@ export function HmiSelect({
                 style={{
                   fontSize: '12px',
                   padding: '5px 8px',
-                  borderRadius: '3px',
+                  borderRadius: '4px',
                   cursor: 'pointer',
                   outline: 'none',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  background: opt.value === value ? 'var(--accent, #e4f2f5)' : 'transparent',
+                  background: opt.value === value ? 'var(--accent, #f4f4f5)' : 'transparent',
                   color:
                     opt.value === value
-                      ? 'var(--accent-foreground, #005b69)'
-                      : 'var(--popover-foreground, #0f172a)',
+                      ? 'var(--accent-foreground, #18181b)'
+                      : 'var(--popover-foreground, #09090b)',
                 }}
               >
                 <SelectPrimitive.ItemText>{opt.label}</SelectPrimitive.ItemText>
@@ -315,8 +317,8 @@ export function HmiSlider({
           flexGrow: 1,
           height: '5px',
           borderRadius: '999px',
-          background: 'var(--muted, #eef2f6)',
-          border: '1px solid var(--border, #d4dee7)',
+          background: 'var(--muted, #f4f4f5)',
+          border: '1px solid var(--border, #e4e4e7)',
           overflow: 'hidden',
         }}
       >
@@ -324,7 +326,7 @@ export function HmiSlider({
           style={{
             position: 'absolute',
             height: '100%',
-            background: 'var(--primary, #00798c)',
+            background: 'var(--primary, #007296)',
           }}
         />
       </SliderPrimitive.Track>
@@ -335,7 +337,7 @@ export function HmiSlider({
           height: '13px',
           borderRadius: '50%',
           background: 'var(--card, #ffffff)',
-          border: '2px solid var(--primary, #00798c)',
+          border: '2px solid var(--primary, #007296)',
           outline: 'none',
         }}
       />

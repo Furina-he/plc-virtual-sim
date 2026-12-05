@@ -7,7 +7,7 @@ import {
   resetTopologyHistory,
   useTopologyHistoryStore,
 } from './store/topology-history'
-import { useWorkbenchStore } from './store/workbench-store'
+import { resolveInitialBootParams, useWorkbenchStore } from './store/workbench-store'
 
 describe('Phase R6 review regressions (P1/P2)', () => {
   it('P1-3: topology history snapshots capture and restore electricalEntryMode across same-scene mode switches', () => {
@@ -32,30 +32,79 @@ describe('Phase R6 review regressions (P1/P2)', () => {
     expect(useTopologyHistoryStore.getState().wires.length).toBe(demo.wires.length)
   })
 
-  it('P1-5: opening right meter drawer while wide left schematic is open resolves in favor of meter on 1280px viewports', () => {
+  it('P1-5 / R7c: wide schematic and horizontal meter live in bottom dock while preserving >= 640px 3D stage at 1280px', () => {
     const store = useWorkbenchStore.getState()
     const origWindow = globalThis.window
     vi.stubGlobal('window', { innerWidth: 1280 })
 
     try {
-      store.openLeftDockTab('schematic')
+      // Default wiring preset keeps bottom dock collapsed so 3D canvas has full vertical height
+      store.applyLayoutPreset('wiring')
+      expect(useWorkbenchStore.getState().bottomDockOpen).toBe(false)
       expect(useWorkbenchStore.getState().leftDockOpen).toBe(true)
-      expect(useWorkbenchStore.getState().leftDockTab).toBe('schematic')
 
-      // Pressing M opens meter on right — must NOT be immediately collapsed back to 0px!
+      // Opening schematic routes to bottom wide dock (never squashing horizontal 3D stage)
+      store.openLeftDockTab('schematic')
+      expect(useWorkbenchStore.getState().bottomDockOpen).toBe(true)
+      expect(useWorkbenchStore.getState().bottomDockTab).toBe('schematic')
+
+      // Opening meter on right stays open alongside 240px left guide (1280 - 240 - 268 = 772px >= 640px)
       store.openDrawerTab('meter')
       expect(useWorkbenchStore.getState().drawerOpen).toBe(true)
       expect(useWorkbenchStore.getState().drawerTab).toBe('meter')
-      expect(useWorkbenchStore.getState().leftDockOpen).toBe(false)
 
-      // Opening wide schematic again resolves in favor of schematic while protecting >= 640px stage
-      store.openLeftDockTab('schematic')
-      expect(useWorkbenchStore.getState().leftDockOpen).toBe(true)
-      expect(useWorkbenchStore.getState().leftDockTab).toBe('schematic')
+      // Switching bottom dock to horizontal meter or PLC live I/O strip updates bottomDockTab cleanly
+      store.openBottomDockTab('meter')
+      expect(useWorkbenchStore.getState().bottomDockOpen).toBe(true)
+      expect(useWorkbenchStore.getState().bottomDockTab).toBe('meter')
+
+      store.openBottomDockTab('plc_io')
+      expect(useWorkbenchStore.getState().bottomDockOpen).toBe(true)
+      expect(useWorkbenchStore.getState().bottomDockTab).toBe('plc_io')
+
+      // Focus-3D preset collapses left, bottom, and right panes cleanly
+      store.applyLayoutPreset('focus_3d')
+      expect(useWorkbenchStore.getState().leftDockOpen).toBe(false)
+      expect(useWorkbenchStore.getState().bottomDockOpen).toBe(false)
       expect(useWorkbenchStore.getState().drawerOpen).toBe(false)
     } finally {
       vi.stubGlobal('window', origWindow)
     }
+  })
+
+  it('R7b / R7c: persists per-scene launcher progress summaries and parses ?bottom= boot parameters', () => {
+    const bootDefault = resolveInitialBootParams('?view=workbench&scene=E-01')
+    expect(bootDefault.bottomDockOpen).toBe(false)
+    expect(bootDefault.bottomDockTab).toBe('schematic')
+
+    const bootMeter = resolveInitialBootParams('?view=workbench&scene=E-01&bottom=meter&fontScale=1.25&theme=dark')
+    expect(bootMeter.bottomDockOpen).toBe(true)
+    expect(bootMeter.bottomDockTab).toBe('meter')
+    expect(bootMeter.fontScale).toBe('1.25')
+    expect(bootMeter.theme).toBe('dark')
+
+    const bootPlc = resolveInitialBootParams('?view=workbench&scene=A-09&bottom=plc_io')
+    expect(bootPlc.bottomDockOpen).toBe(true)
+    expect(bootPlc.bottomDockTab).toBe('plc_io')
+    expect(bootPlc.resolvedScene.isAutomation).toBe(true)
+
+    const store = useWorkbenchStore.getState()
+    store.saveRecentSession({
+      sceneId: 'E-03',
+      title: '三相异步电动机星三角降压启动',
+      wiringMode: 'FULL_CABINET_WIRING',
+      entryMode: 'guided',
+      wireCount: 8,
+      completedSteps: 3,
+      totalSteps: 6,
+      updatedAtIso: new Date().toISOString(),
+      filePath: null,
+    })
+    const summary = useWorkbenchStore.getState().sceneProgressById['E-03']
+    expect(summary).toBeDefined()
+    expect(summary?.completedSteps).toBe(3)
+    expect(summary?.totalSteps).toBe(6)
+    expect(summary?.wireCount).toBe(8)
   })
 
   it('P1-1: canceling recording save dialog preserves recording in paused state and returns saved=false without discarding', async () => {

@@ -5,7 +5,16 @@ import {
   type WireInstance,
 } from '@plc-sim/core'
 import type { KeyboardFocusItem, TerminalHoverInfo } from '@plc-sim/scene-3d'
-import { PanelLeft, PanelRight, X } from 'lucide-react'
+import {
+  Cpu,
+  Network,
+  PanelLeft,
+  PanelRight,
+  RotateCcw,
+  Tag,
+  X,
+  Zap,
+} from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -18,13 +27,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Separator } from '@/components/ui/separator'
 import { Slider } from '@/components/ui/slider'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { GuidedNextWireHint } from '@/guidance/guidance-engine'
 import { cn } from '@/lib/utils'
 import type { ActiveWorkbenchTool, WorkbenchDrawerTab } from '@/store/workbench-store'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 import { QuickTargetWiringDock } from './QuickTargetWiringDock'
+import type { CameraPresetId } from './WorkbenchBottomBar'
 
 export interface Resolved3dIoTag {
   readonly key: string
@@ -50,11 +62,18 @@ export interface WorkbenchStageOverlaysProps {
   readonly isAutomationScene: boolean
   readonly isSoftIoAutomationMode: boolean
   readonly leftDockOpen: boolean
+  readonly bottomDockOpen: boolean
   readonly drawerOpen: boolean
   readonly drawerTab: WorkbenchDrawerTab
   readonly activeTool: ActiveWorkbenchTool
   readonly webglReady: boolean
   readonly stageBounds: { readonly width: number; readonly height: number }
+  readonly cameraMode: 'fps' | 'focus'
+  readonly activeCameraPreset: CameraPresetId
+  readonly showCurrentFlow: boolean
+  readonly show3dIoTags: boolean
+  readonly miniStepBadge: string
+  readonly miniStepTitle: string
   readonly hoverTerm: TerminalHoverInfo | null
   readonly resolved3dIoTags: readonly Resolved3dIoTag[]
   readonly tuningDeviceId: string | null
@@ -75,6 +94,11 @@ export interface WorkbenchStageOverlaysProps {
   readonly tubeEditDraft: string
   readonly onOpenLeftDock: () => void
   readonly onOpenRightDock: () => void
+  readonly onToggleBottomDock: () => void
+  readonly onSelectCameraPreset: (preset: CameraPresetId) => void
+  readonly onResetCameraView: () => void
+  readonly onToggleCurrentFlow: () => void
+  readonly onToggle3dIoTags: () => void
   readonly onToggle3dIoTagForce: (
     portId: string,
     label: string,
@@ -126,8 +150,10 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 /**
- * Central 3D viewport overlays (`DESIGN.md` Principles 1, 5, 8).
- * All transient notifications route through Sonner bottom-right; overlays use shadcn/ui + Motion.
+ * Central 3D viewport overlays (`ADR-008` / `DESIGN.md` Section 3.2):
+ * - Single-row compact top viewport control bar (strictly no second-line overflow)
+ * - Mini "Current Step" capsule on top-left when left guide dock is collapsed
+ * - Edge-clamped 3D I/O tags, terminal tooltip, in-place tuning popover & quick-target dock
  */
 export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
   const { activeProject, simSnap, tuningDeviceId, selectedWireObj, stageBounds } = props
@@ -138,39 +164,236 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
   const maxX = Math.max(320, stageBounds.width)
   const maxY = Math.max(240, stageBounds.height)
 
+  const effectiveCameraValue: CameraPresetId =
+    props.cameraMode === 'fps' ? 'fps' : props.activeCameraPreset
+
+  const useIslandCameraSet =
+    props.isAutomationScene &&
+    props.activeProject.sceneId !== 'A-09' &&
+    props.activeProject.sceneId !== 'A-10'
+
   return (
     <>
-      {/* Side dock quick-expand triggers when collapsed */}
-      {!props.leftDockOpen && (
-        <Button
-          type="button"
-          variant="secondary"
-          size="xs"
-          onClick={props.onOpenLeftDock}
-          className="absolute top-2.5 left-2.5 z-10 h-7 gap-1 border border-border bg-card/90 shadow-sm"
-        >
-          <PanelLeft className="size-3.5" />
-          <span>{props.isAutomationScene ? '向导' : '向导/图'}</span>
-        </Button>
-      )}
+      {/* Top Single-Row Overlay Row: Left Mini Step Capsule + Right Single-Row 3D Control Strip */}
+      <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-10 flex items-center justify-between gap-2">
+        {/* Top-Left: Mini "Current Step" Capsule when Left Guide Dock is collapsed */}
+        <div className="flex min-w-0 items-center gap-1.5">
+          {!props.leftDockOpen && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  onClick={props.onOpenLeftDock}
+                  data-testid="stage-mini-step-capsule"
+                  className="pointer-events-auto h-7 max-w-[270px] gap-1.5 rounded-md border border-border bg-card/95 px-2 text-xs shadow-sm hover:bg-card"
+                >
+                  <PanelLeft className="size-3.5 shrink-0 text-primary" />
+                  <span className="shrink-0 font-semibold text-primary">
+                    {props.miniStepBadge}
+                  </span>
+                  <span className="mono truncate font-medium text-foreground">
+                    {props.miniStepTitle}
+                  </span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">展开左侧步骤向导面板</TooltipContent>
+            </Tooltip>
+          )}
+        </div>
 
-      {!props.drawerOpen && (
-        <Button
-          type="button"
-          variant="secondary"
-          size="xs"
-          onClick={props.onOpenRightDock}
-          className="absolute top-2.5 right-2.5 z-10 h-7 gap-1 border border-border bg-card/90 shadow-sm"
+        {/* Top-Right: Single-Row Compact 3D Viewport Control Strip (strictly flex-nowrap, zero 2nd row!) */}
+        <div
+          data-testid="stage-top-toolbar"
+          className="pointer-events-auto flex shrink-0 flex-nowrap items-center gap-1 rounded-md border border-border bg-card/95 px-1.5 py-1 shadow-sm"
+          role="toolbar"
+          aria-label="三维视口控制条"
         >
-          <PanelRight className="size-3.5" />
-          <span>面板</span>
-        </Button>
-      )}
+          <div data-testid="camera-preset-pill" aria-label="三维机位切换">
+            <ToggleGroup
+              type="single"
+              variant="default"
+              size="sm"
+              spacing={0}
+              value={effectiveCameraValue}
+              onValueChange={(v) => {
+                if (v) props.onSelectCameraPreset(v as CameraPresetId)
+              }}
+            >
+              {useIslandCameraSet ? (
+                <>
+                  <ToggleGroupItem
+                    value="island"
+                    className="h-6 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  >
+                    岛台
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="top"
+                    className="h-6 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  >
+                    俯视
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="overview"
+                    className="h-6 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  >
+                    全景
+                  </ToggleGroupItem>
+                </>
+              ) : (
+                <>
+                  <ToggleGroupItem
+                    value="cabinet"
+                    className="h-6 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  >
+                    柜面
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="motor"
+                    className="h-6 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  >
+                    电机
+                  </ToggleGroupItem>
+                </>
+              )}
+              <ToggleGroupItem
+                value="fps"
+                className="h-6 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+              >
+                漫游
+              </ToggleGroupItem>
+            </ToggleGroup>
+          </div>
+
+          <Separator orientation="vertical" className="h-4" />
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                onClick={props.onResetCameraView}
+                aria-label="复位工位视角"
+              >
+                <RotateCcw className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">复位默认工位视角</TooltipContent>
+          </Tooltip>
+
+          {props.isSoftIoAutomationMode ? (
+            <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={props.show3dIoTags ? 'secondary' : 'ghost'}
+                    onClick={props.onToggle3dIoTags}
+                    className={cn(
+                      'h-6 gap-1 px-2 text-xs',
+                      props.show3dIoTags && 'bg-primary/12 text-primary',
+                    )}
+                  >
+                    <Tag className="size-3.5" />
+                    <span>3D I/O</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">开关三维设备实时 I/O 悬浮标签</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={props.bottomDockOpen ? 'secondary' : 'ghost'}
+                    onClick={props.onToggleBottomDock}
+                    className={cn(
+                      'h-6 gap-1 px-2 text-xs',
+                      props.bottomDockOpen && 'bg-primary/12 text-primary',
+                    )}
+                  >
+                    <Cpu className="size-3.5" />
+                    <span>I/O 监控</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">展开或折叠底部实时 I/O 监控条</TooltipContent>
+              </Tooltip>
+            </>
+          ) : (
+            <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={props.showCurrentFlow ? 'secondary' : 'ghost'}
+                    onClick={props.onToggleCurrentFlow}
+                    className={cn(
+                      'h-6 gap-1 px-2 text-xs',
+                      props.showCurrentFlow && 'bg-primary/12 text-primary',
+                    )}
+                  >
+                    <Zap className="size-3.5" />
+                    <span>电流透视</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">高亮带电导线与得电回路</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={props.bottomDockOpen ? 'secondary' : 'ghost'}
+                    onClick={props.onToggleBottomDock}
+                    data-testid="stage-toggle-schematic-btn"
+                    className={cn(
+                      'h-6 gap-1 px-2 text-xs',
+                      props.bottomDockOpen && 'bg-primary/12 text-primary',
+                    )}
+                  >
+                    <Network className="size-3.5" />
+                    <span>原理图</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">展开或折叠底部横幅 GB/T 4728 原理图与横版仪表</TooltipContent>
+              </Tooltip>
+            </>
+          )}
+
+          {!props.drawerOpen && (
+            <>
+              <Separator orientation="vertical" className="h-4" />
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={props.onOpenRightDock}
+                    className="h-6 gap-1 px-2 text-xs"
+                  >
+                    <PanelRight className="size-3.5" />
+                    <span>面板</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">展开右侧检查面板</TooltipContent>
+              </Tooltip>
+            </>
+          )}
+        </div>
+      </div>
 
       {!props.webglReady && (
         <Badge
           variant="secondary"
-          className="pointer-events-none absolute top-2.5 left-1/2 z-10 -translate-x-1/2 border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]"
+          className="pointer-events-none absolute top-12 left-1/2 z-10 -translate-x-1/2 rounded-sm border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-xs text-[var(--signal-warn-text)]"
         >
           无头兼容预览（未启用硬件 3D）
         </Badge>
@@ -180,31 +403,31 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
       {props.hoverTerm && (
         <div
           className={cn(
-            'pointer-events-none absolute z-20 flex flex-col gap-0.5 rounded-sm border px-2 py-1 text-xs shadow-md',
+            'pointer-events-none absolute z-20 flex flex-col gap-0.5 rounded-md border px-2.5 py-1.5 text-xs shadow-md',
             props.hoverTerm.hasUnfastenedWire
               ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]'
               : 'border-border bg-popover/95 text-popover-foreground',
           )}
           style={{
             left: `${clamp(Math.round(props.hoverTerm.screenX + 14), 10, maxX - 180)}px`,
-            top: `${clamp(Math.round(props.hoverTerm.screenY - 12), 10, maxY - 84)}px`,
+            top: `${clamp(Math.round(props.hoverTerm.screenY - 12), 46, maxY - 84)}px`,
           }}
           role="tooltip"
         >
-          <div className="mono flex items-center gap-2 text-[11px]">
+          <div className="mono flex items-center gap-2 text-xs">
             <strong>
               {props.hoverTerm.designator} · {props.hoverTerm.terminalId}
             </strong>
             <span className="text-muted-foreground">已接 {props.hoverTerm.wireCount}/2</span>
           </div>
           {props.hoverTerm.hasUnfastenedWire ? (
-            <span className="text-[11px] font-semibold">未紧固 · 按 E 键快捷拧紧</span>
+            <span className="text-xs font-semibold">未紧固 · 按 E 键快捷拧紧</span>
           ) : props.activeTool === 'wire' ? (
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {props.wireStartTerm ? '点击完成接线' : '点击设为布线起点'}
             </span>
           ) : props.drawerTab === 'meter' ? (
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               左键红笔(+) · Shift+左键黑笔(COM)
             </span>
           ) : null}
@@ -219,7 +442,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
         >
           {props.resolved3dIoTags.map((tag) => {
             const clampedX = clamp(Math.round(tag.screenX), 76, maxX - 88)
-            const clampedY = clamp(Math.round(tag.screenY), 44, maxY - 68)
+            const clampedY = clamp(Math.round(tag.screenY), 48, maxY - 68)
             return (
               <Tooltip key={tag.key}>
                 <TooltipTrigger asChild>
@@ -229,12 +452,12 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
                     variant="secondary"
                     style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
                     className={cn(
-                      'mono pointer-events-auto absolute h-6 -translate-x-1/2 -translate-y-1/2 gap-1.5 border px-2 text-[11px] shadow-sm',
+                      'mono pointer-events-auto absolute h-6 -translate-x-1/2 -translate-y-1/2 gap-1.5 rounded-sm border px-2 text-xs shadow-sm',
                       tag.forced
                         ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]'
                         : tag.active
                           ? 'border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)] text-[var(--signal-ok-text)]'
-                          : 'border-border bg-card/90 text-foreground',
+                          : 'border-border bg-card/95 text-foreground',
                     )}
                     onClick={() => {
                       if (tag.direction === 'DI' || tag.direction === 'DO') {
@@ -259,7 +482,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
                     <span className="max-w-[78px] truncate font-sans font-normal">{tag.label}</span>
                     {tag.analogText && <span className="font-semibold">{tag.analogText}</span>}
                     {tag.forced && (
-                      <Badge variant="outline" className="h-4 px-1 text-[9px]">
+                      <Badge variant="outline" className="h-4 px-1 text-xs">
                         强
                       </Badge>
                     )}
@@ -284,7 +507,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: -6 }}
             transition={{ duration: 0.15, ease: 'easeOut' }}
-            className="pointer-events-auto absolute top-11 right-3 z-20 w-60"
+            className="pointer-events-auto absolute top-12 right-3 z-20 w-64"
             role="region"
             aria-label="就地参数整定"
           >
@@ -310,7 +533,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
                 {tuningTimer && (
                   <>
                     <div className="flex flex-col gap-1">
-                      <span className="text-[11px] text-muted-foreground">延时模式</span>
+                      <span className="text-xs text-muted-foreground">延时模式</span>
                       <Select
                         value={tuningTimer.mode}
                         onValueChange={(v) =>
@@ -436,7 +659,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
         )}
       </AnimatePresence>
 
-      {/* Recording Click Ripples (driven by Motion, zero CSS @keyframes) */}
+      {/* Recording Click Ripples */}
       {props.ripples.map((r) => (
         <motion.span
           key={r.id}
@@ -474,11 +697,11 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
             transition={{ duration: 0.15, ease: 'easeOut' }}
-            className="pointer-events-auto absolute bottom-14 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-sm border border-border bg-popover/95 px-2.5 py-1.5 shadow-lg"
+            className="pointer-events-auto absolute bottom-14 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-md border border-border bg-popover/95 px-2.5 py-1.5 shadow-lg"
             role="toolbar"
             aria-label="导线快捷操作栏"
           >
-            <Badge variant="secondary" className="mono h-6 px-1.5 text-[11px]">
+            <Badge variant="secondary" className="mono h-6 rounded-sm px-2 text-xs">
               {activeProject.components.find((c) => c.id === selectedWireObj.fromComponentId)
                 ?.designator ?? selectedWireObj.fromComponentId.toUpperCase()}
               :{selectedWireObj.fromTerminalId} →{' '}
@@ -516,7 +739,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
                     props.onUpdateSelectedWire(selectedWireObj.id, { color: v as WireColor })
                   }
                 >
-                  <SelectTrigger aria-label="修改导线相色" className="h-6.5 w-[74px] px-1.5 text-xs">
+                  <SelectTrigger aria-label="修改导线相色" className="h-7 w-[78px] px-1.5 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -552,7 +775,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
                       labelTube: props.tubeEditDraft.trim() || undefined,
                     })
                   }
-                  className="mono h-6.5 w-16 px-1.5 text-xs"
+                  className="mono h-7 w-16 px-1.5 text-xs"
                 />
 
                 {!isWireFullyTightened(selectedWireObj) && (

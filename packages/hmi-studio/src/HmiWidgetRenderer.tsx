@@ -44,7 +44,8 @@ export function HmiWidgetRenderer({
     width: '100%',
     height: '100%',
     boxSizing: 'border-box',
-    fontFamily: "var(--font-sans, 'Inter', 'Microsoft YaHei UI', sans-serif)",
+    fontFamily:
+      "var(--font-sans, 'Noto Sans SC Variable', 'Noto Sans SC', 'Microsoft YaHei UI', sans-serif)",
     userSelect: 'none',
   }
 
@@ -54,17 +55,17 @@ export function HmiWidgetRenderer({
         <div
           style={{
             ...baseBox,
-            border: '1px solid var(--input, #c6d3df)',
-            borderRadius: '4px',
-            background: 'color-mix(in srgb, var(--muted, #eef2f6) 65%, transparent)',
+            border: '1px solid var(--input, #e4e4e7)',
+            borderRadius: 'var(--radius-sm, 6px)',
+            background: 'color-mix(in srgb, var(--muted, #f4f4f5) 65%, transparent)',
             padding: '4px 8px',
           }}
         >
           <span
             style={{
-              fontSize: '11px',
+              fontSize: '12px',
               fontWeight: 700,
-              color: 'var(--muted-foreground, #526375)',
+              color: 'var(--muted-foreground, #71717a)',
             }}
           >
             {widget.label}
@@ -82,7 +83,7 @@ export function HmiWidgetRenderer({
             alignItems: 'center',
             fontSize: '13px',
             fontWeight: 700,
-            color: 'var(--foreground, #0f172a)',
+            color: 'var(--foreground, #09090b)',
             padding: '0 4px',
             whiteSpace: 'nowrap',
             overflow: 'hidden',
@@ -97,7 +98,7 @@ export function HmiWidgetRenderer({
     case 'momentary_button': {
       const active = pressed || rawValue !== 0
       const bg = active
-        ? (widget.activeColor ?? 'var(--primary, #00798c)')
+        ? (widget.activeColor ?? 'var(--primary, #007296)')
         : 'var(--card, #ffffff)'
       return (
         <HmiButton
@@ -124,11 +125,11 @@ export function HmiWidgetRenderer({
             alignItems: 'center',
             justifyContent: 'center',
             padding: '0 6px',
-            borderRadius: '4px',
-            border: `1px solid ${active ? bg : 'var(--input, #c6d3df)'}`,
+            borderRadius: 'var(--radius-sm, 6px)',
+            border: `1px solid ${active ? bg : 'var(--input, #e4e4e7)'}`,
             background: bg,
-            color: active ? 'var(--primary-foreground, #ffffff)' : 'var(--foreground, #0f172a)',
-            fontSize: '11.5px',
+            color: active ? 'var(--primary-foreground, #fafafa)' : 'var(--foreground, #09090b)',
+            fontSize: '12px',
             lineHeight: 1.15,
             fontWeight: 600,
             whiteSpace: 'nowrap',
@@ -145,7 +146,7 @@ export function HmiWidgetRenderer({
 
     case 'toggle_switch': {
       const isOn = rawValue !== 0
-      const onColor = widget.activeColor ?? 'var(--primary, #00798c)'
+      const onColor = widget.activeColor ?? 'var(--primary, #007296)'
       return (
         <HmiButton
           disabled={!interactive}
@@ -162,11 +163,11 @@ export function HmiWidgetRenderer({
             justifyContent: 'space-between',
             gap: '6px',
             padding: '0 8px',
-            borderRadius: '4px',
-            border: `1px solid ${isOn ? onColor : 'var(--input, #c6d3df)'}`,
+            borderRadius: 'var(--radius-sm, 6px)',
+            border: `1px solid ${isOn ? onColor : 'var(--input, #e4e4e7)'}`,
             background: isOn ? onColor : 'var(--card, #ffffff)',
-            color: isOn ? 'var(--primary-foreground, #ffffff)' : 'var(--foreground, #0f172a)',
-            fontSize: '11.5px',
+            color: isOn ? 'var(--primary-foreground, #fafafa)' : 'var(--foreground, #09090b)',
+            fontSize: '12px',
             lineHeight: 1.15,
             fontWeight: 600,
             opacity: 1,
@@ -178,13 +179,14 @@ export function HmiWidgetRenderer({
           </span>
           <span
             style={{
-              fontFamily: "var(--font-mono, 'Hack', Consolas, monospace)",
-              fontSize: '10.5px',
+              fontFamily:
+                "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
+              fontSize: '12px',
               padding: '1px 5px',
-              borderRadius: '2px',
+              borderRadius: '4px',
               flexShrink: 0,
-              background: isOn ? 'rgba(255,255,255,0.22)' : 'var(--muted, #eef2f6)',
-              color: isOn ? '#ffffff' : 'var(--muted-foreground, #526375)',
+              background: isOn ? 'rgba(255,255,255,0.22)' : 'var(--muted, #f4f4f5)',
+              color: isOn ? 'var(--primary-foreground, #fafafa)' : 'var(--muted-foreground, #71717a)',
             }}
           >
             {isOn ? 'ON' : 'OFF'}
@@ -195,7 +197,7 @@ export function HmiWidgetRenderer({
 
     case 'multi_state_lamp': {
       const states = widget.lampStates ?? [
-        { value: 0, label: '灭 / 待机', color: '#607486' },
+        { value: 0, label: '灭 / 待机', color: '#71717a' },
         { value: 1, label: '运行', color: '#15803d' },
       ]
       const matched = states.find((s) => s.value === rawValue) ?? states[0]!
@@ -207,8 +209,8 @@ export function HmiWidgetRenderer({
             alignItems: 'center',
             gap: '8px',
             padding: '0 8px',
-            borderRadius: '4px',
-            border: '1px solid var(--input, #c6d3df)',
+            borderRadius: 'var(--radius-sm, 6px)',
+            border: '1px solid var(--input, #e4e4e7)',
             background: 'var(--card, #ffffff)',
           }}
         >
@@ -219,14 +221,15 @@ export function HmiWidgetRenderer({
               borderRadius: '50%',
               flexShrink: 0,
               background: matched.color,
-              border: '1px solid rgba(15, 23, 42, 0.28)',
+              border: '1px solid rgba(9, 9, 11, 0.28)',
             }}
           />
           <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '1px' }}>
             <span
               style={{
-                fontSize: '10.5px',
-                color: 'var(--muted-foreground, #526375)',
+                fontSize: '12px',
+                lineHeight: 1.15,
+                color: 'var(--muted-foreground, #71717a)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -236,9 +239,10 @@ export function HmiWidgetRenderer({
             </span>
             <span
               style={{
-                fontSize: '11.5px',
+                fontSize: '12px',
+                lineHeight: 1.15,
                 fontWeight: 700,
-                color: 'var(--foreground, #0f172a)',
+                color: 'var(--foreground, #09090b)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -259,17 +263,19 @@ export function HmiWidgetRenderer({
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
-            padding: '5px 8px',
-            borderRadius: '4px',
-            background: 'var(--meter-lcd-bg, #0f2933)',
-            border: '1px solid var(--meter-lcd-border, #1e4250)',
+            padding: '2px 6px',
+            overflow: 'hidden',
+            borderRadius: 'var(--radius-sm, 6px)',
+            background: 'var(--meter-lcd-bg, #18181b)',
+            border: '1px solid var(--meter-lcd-border, #3f3f46)',
             color: 'var(--meter-lcd-fg, #a7f3d0)',
           }}
         >
           <span
             style={{
-              fontSize: '10.5px',
-              color: 'var(--meter-lcd-muted, #7dd3c0)',
+              fontSize: '12px',
+              lineHeight: 1.15,
+              color: 'var(--meter-lcd-muted, #6ee7b7)',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -288,7 +294,8 @@ export function HmiWidgetRenderer({
           >
             <span
               style={{
-                fontFamily: "var(--font-lcd, var(--font-mono, 'Hack', monospace))",
+                fontFamily:
+                  "var(--font-lcd, var(--font-mono, 'JetBrains Mono Variable', monospace))",
                 fontSize: '17px',
                 fontWeight: 700,
                 letterSpacing: '0.03em',
@@ -297,7 +304,13 @@ export function HmiWidgetRenderer({
               {formatScaledValue(rawValue, scale)}
             </span>
             {unit && (
-              <span style={{ fontFamily: "var(--font-mono, 'Hack', monospace)", fontSize: '11px' }}>
+              <span
+                style={{
+                  fontFamily:
+                    "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', monospace)",
+                  fontSize: '12px',
+                }}
+              >
                 {unit}
               </span>
             )}
@@ -333,16 +346,18 @@ export function HmiWidgetRenderer({
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
-            padding: '4px 7px',
-            borderRadius: '4px',
+            padding: '2px 6px',
+            overflow: 'hidden',
+            borderRadius: 'var(--radius-sm, 6px)',
             background: 'var(--card, #ffffff)',
-            border: `1px solid ${inputError ? 'var(--signal-err, #dc2626)' : 'var(--input, #c6d3df)'}`,
+            border: `1px solid ${inputError ? 'var(--signal-err, #dc2626)' : 'var(--input, #e4e4e7)'}`,
           }}
         >
           <span
             style={{
-              fontSize: '10.5px',
-              color: 'var(--muted-foreground, #526375)',
+              fontSize: '12px',
+              lineHeight: 1.15,
+              color: 'var(--muted-foreground, #71717a)',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -376,22 +391,24 @@ export function HmiWidgetRenderer({
               onBlur={(e) => commit(e.target.value)}
               style={{
                 width: '100%',
-                height: '22px',
-                border: '1px solid var(--border, #d4dee7)',
-                borderRadius: '3px',
+                height: '20px',
+                border: '1px solid var(--border, #e4e4e7)',
+                borderRadius: '4px',
                 padding: '0 4px',
-                fontFamily: "var(--font-mono, 'Hack', Consolas, monospace)",
+                fontFamily:
+                  "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
                 fontSize: '12px',
-                background: 'var(--muted, #eef2f6)',
-                color: 'var(--foreground, #0f172a)',
+                background: 'var(--muted, #f4f4f5)',
+                color: 'var(--foreground, #09090b)',
               }}
             />
             {unit && (
               <span
                 style={{
-                  fontSize: '11px',
-                  fontFamily: "var(--font-mono, 'Hack', Consolas, monospace)",
-                  color: 'var(--muted-foreground, #526375)',
+                  fontSize: '12px',
+                  fontFamily:
+                    "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
+                  color: 'var(--muted-foreground, #71717a)',
                   flexShrink: 0,
                 }}
               >
@@ -412,15 +429,15 @@ export function HmiWidgetRenderer({
             flexDirection: 'column',
             justifyContent: 'space-between',
             padding: '5px 8px',
-            borderRadius: '4px',
+            borderRadius: 'var(--radius-sm, 6px)',
             background: 'var(--card, #ffffff)',
-            border: '1px solid var(--input, #c6d3df)',
+            border: '1px solid var(--input, #e4e4e7)',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', gap: '4px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', gap: '4px' }}>
             <span
               style={{
-                color: 'var(--muted-foreground, #526375)',
+                color: 'var(--muted-foreground, #71717a)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -430,9 +447,10 @@ export function HmiWidgetRenderer({
             </span>
             <span
               style={{
-                fontFamily: "var(--font-mono, 'Hack', Consolas, monospace)",
+                fontFamily:
+                  "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
                 fontWeight: 700,
-                color: 'var(--accent-foreground, #005b69)',
+                color: 'var(--primary, #007296)',
                 flexShrink: 0,
               }}
             >
@@ -467,18 +485,19 @@ export function HmiWidgetRenderer({
             flexDirection: 'column',
             justifyContent: 'space-between',
             padding: '5px 8px',
-            borderRadius: '4px',
+            borderRadius: 'var(--radius-sm, 6px)',
             background: 'var(--card, #ffffff)',
-            border: '1px solid var(--input, #c6d3df)',
+            border: '1px solid var(--input, #e4e4e7)',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
-            <span style={{ color: 'var(--muted-foreground, #526375)' }}>{widget.label}</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+            <span style={{ color: 'var(--muted-foreground, #71717a)' }}>{widget.label}</span>
             <span
               style={{
-                fontFamily: "var(--font-mono, 'Hack', Consolas, monospace)",
+                fontFamily:
+                  "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
                 fontWeight: 700,
-                color: 'var(--foreground, #0f172a)',
+                color: 'var(--foreground, #09090b)',
               }}
             >
               #{rawValue}
@@ -496,15 +515,15 @@ export function HmiWidgetRenderer({
                   style={{
                     flex: '1 1 0',
                     minWidth: '30px',
-                    height: '22px',
+                    height: '24px',
                     padding: '0 4px',
-                    borderRadius: '3px',
-                    border: `1px solid ${selected ? 'var(--primary, #00798c)' : 'var(--border, #d4dee7)'}`,
-                    background: selected ? 'var(--primary, #00798c)' : 'var(--muted, #eef2f6)',
+                    borderRadius: '4px',
+                    border: `1px solid ${selected ? 'var(--primary, #007296)' : 'var(--border, #e4e4e7)'}`,
+                    background: selected ? 'var(--primary, #007296)' : 'var(--muted, #f4f4f5)',
                     color: selected
-                      ? 'var(--primary-foreground, #ffffff)'
-                      : 'var(--foreground, #0f172a)',
-                    fontSize: '11px',
+                      ? 'var(--primary-foreground, #fafafa)'
+                      : 'var(--foreground, #09090b)',
+                    fontSize: '12px',
                     fontWeight: selected ? 700 : 500,
                     opacity: 1,
                     cursor: interactive ? 'pointer' : 'grab',
@@ -539,16 +558,16 @@ export function HmiWidgetRenderer({
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '5px 6px',
-            borderRadius: '4px',
+            borderRadius: 'var(--radius-sm, 6px)',
             background: 'var(--card, #ffffff)',
-            border: '1px solid var(--input, #c6d3df)',
+            border: '1px solid var(--input, #e4e4e7)',
           }}
         >
           <span
             style={{
-              fontSize: '10.5px',
+              fontSize: '12px',
               fontWeight: 600,
-              color: 'var(--muted-foreground, #526375)',
+              color: 'var(--muted-foreground, #71717a)',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -562,14 +581,14 @@ export function HmiWidgetRenderer({
               cx={cx}
               cy={cy}
               r={r}
-              fill="var(--muted, #eef2f6)"
-              stroke="var(--input, #c6d3df)"
+              fill="var(--muted, #f4f4f5)"
+              stroke="var(--input, #e4e4e7)"
               strokeWidth="2"
             />
             <path
               d="M 27 83 A 42 42 0 1 1 93 83"
               fill="none"
-              stroke="var(--border, #d4dee7)"
+              stroke="var(--border, #e4e4e7)"
               strokeWidth="5"
               strokeLinecap="round"
             />
@@ -578,19 +597,19 @@ export function HmiWidgetRenderer({
               y1={cy}
               x2={nx}
               y2={ny}
-              stroke="var(--primary, #00798c)"
+              stroke="var(--primary, #007296)"
               strokeWidth="2.5"
               strokeLinecap="round"
             />
-            <circle cx={cx} cy={cy} r="4" fill="var(--foreground, #0f172a)" />
+            <circle cx={cx} cy={cy} r="4" fill="var(--foreground, #09090b)" />
             <text
               x={cx}
               y={94}
               textAnchor="middle"
               fontSize="12"
               fontWeight="700"
-              fontFamily="var(--font-mono, 'Hack', Consolas, monospace)"
-              fill="var(--foreground, #0f172a)"
+              fontFamily="var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)"
+              fill="var(--foreground, #09090b)"
             >
               {formatScaledValue(rawValue, scale)} {unit}
             </text>
@@ -611,15 +630,15 @@ export function HmiWidgetRenderer({
             flexDirection: 'column',
             gap: '4px',
             padding: '6px 8px',
-            borderRadius: '4px',
+            borderRadius: 'var(--radius-sm, 6px)',
             background: 'var(--card, #ffffff)',
-            border: '1px solid var(--input, #c6d3df)',
+            border: '1px solid var(--input, #e4e4e7)',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', gap: '4px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', gap: '4px' }}>
             <span
               style={{
-                color: 'var(--muted-foreground, #526375)',
+                color: 'var(--muted-foreground, #71717a)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -629,9 +648,10 @@ export function HmiWidgetRenderer({
             </span>
             <span
               style={{
-                fontFamily: "var(--font-mono, 'Hack', Consolas, monospace)",
+                fontFamily:
+                  "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
                 fontWeight: 700,
-                color: 'var(--foreground, #0f172a)',
+                color: 'var(--foreground, #09090b)',
                 flexShrink: 0,
               }}
             >
@@ -643,9 +663,9 @@ export function HmiWidgetRenderer({
             style={{
               flex: 1,
               position: 'relative',
-              background: 'var(--muted, #eef2f6)',
-              border: '1px solid var(--border, #d4dee7)',
-              borderRadius: '2px',
+              background: 'var(--muted, #f4f4f5)',
+              border: '1px solid var(--border, #e4e4e7)',
+              borderRadius: '4px',
               overflow: 'hidden',
             }}
           >
@@ -658,7 +678,7 @@ export function HmiWidgetRenderer({
                       top: 0,
                       bottom: 0,
                       width: `${pct}%`,
-                      background: 'var(--primary, #00798c)',
+                      background: 'var(--primary, #007296)',
                     }
                   : {
                       position: 'absolute',
@@ -666,7 +686,7 @@ export function HmiWidgetRenderer({
                       right: 0,
                       bottom: 0,
                       height: `${pct}%`,
-                      background: 'var(--primary, #00798c)',
+                      background: 'var(--primary, #007296)',
                     }
               }
             />
@@ -686,16 +706,16 @@ export function HmiWidgetRenderer({
             justifyContent: 'space-between',
             gap: '8px',
             padding: '0 8px',
-            borderRadius: '4px',
+            borderRadius: 'var(--radius-sm, 6px)',
             background: 'var(--card, #ffffff)',
-            border: `1px solid ${flowing ? 'var(--primary, #00798c)' : 'var(--input, #c6d3df)'}`,
+            border: `1px solid ${flowing ? 'var(--primary, #007296)' : 'var(--input, #e4e4e7)'}`,
           }}
         >
           <span
             style={{
-              fontSize: '11px',
+              fontSize: '12px',
               fontWeight: 600,
-              color: 'var(--muted-foreground, #526375)',
+              color: 'var(--muted-foreground, #71717a)',
               whiteSpace: 'nowrap',
             }}
           >
@@ -708,8 +728,8 @@ export function HmiWidgetRenderer({
               width="120"
               height="12"
               rx="2"
-              fill={flowing ? 'var(--accent, #e4f2f5)' : 'var(--muted, #eef2f6)'}
-              stroke={flowing ? 'var(--primary, #00798c)' : 'var(--input, #c6d3df)'}
+              fill={flowing ? 'var(--accent, #f4f4f5)' : 'var(--muted, #f4f4f5)'}
+              stroke={flowing ? 'var(--primary, #007296)' : 'var(--input, #e4e4e7)'}
               strokeWidth="1.2"
             />
             {[16, 44, 72, 100].map((x) => (
@@ -717,7 +737,7 @@ export function HmiWidgetRenderer({
                 key={x}
                 d={`M ${x} 6 L ${x + 7} 9 L ${x} 12`}
                 fill="none"
-                stroke={flowing ? 'var(--primary, #00798c)' : 'var(--muted-foreground, #526375)'}
+                stroke={flowing ? 'var(--primary, #007296)' : 'var(--muted-foreground, #71717a)'}
                 strokeWidth="1.6"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -726,12 +746,13 @@ export function HmiWidgetRenderer({
           </svg>
           <span
             style={{
-              fontFamily: "var(--font-mono, 'Hack', Consolas, monospace)",
-              fontSize: '11px',
+              fontFamily:
+                "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
+              fontSize: '12px',
               whiteSpace: 'nowrap',
               color: flowing
-                ? 'var(--accent-foreground, #005b69)'
-                : 'var(--muted-foreground, #526375)',
+                ? 'var(--primary, #007296)'
+                : 'var(--muted-foreground, #71717a)',
             }}
           >
             {flowing ? '运行流' : '静止'}
@@ -760,16 +781,16 @@ export function HmiWidgetRenderer({
             display: 'flex',
             flexDirection: 'column',
             padding: '5px 8px',
-            borderRadius: '4px',
+            borderRadius: 'var(--radius-sm, 6px)',
             background: 'var(--bp-bg, #ffffff)',
-            border: '1px solid var(--input, #c6d3df)',
+            border: '1px solid var(--input, #e4e4e7)',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', gap: '4px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', gap: '4px' }}>
             <span
               style={{
                 fontWeight: 600,
-                color: 'var(--muted-foreground, #526375)',
+                color: 'var(--muted-foreground, #71717a)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -779,9 +800,10 @@ export function HmiWidgetRenderer({
             </span>
             <span
               style={{
-                fontFamily: "var(--font-mono, 'Hack', Consolas, monospace)",
+                fontFamily:
+                  "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
                 fontWeight: 700,
-                color: 'var(--accent-foreground, #005b69)',
+                color: 'var(--primary, #007296)',
                 flexShrink: 0,
               }}
             >
@@ -796,7 +818,7 @@ export function HmiWidgetRenderer({
                 y1={y}
                 x2="290"
                 y2={y}
-                stroke="var(--bp-grid, #e5edf3)"
+                stroke="var(--bp-grid, #e4e4e7)"
                 strokeWidth="1"
               />
             ))}
@@ -806,12 +828,12 @@ export function HmiWidgetRenderer({
               width="280"
               height="78"
               fill="none"
-              stroke="var(--border, #d4dee7)"
+              stroke="var(--border, #e4e4e7)"
               strokeWidth="1"
             />
             <polyline
               fill="none"
-              stroke="var(--primary, #00798c)"
+              stroke="var(--primary, #007296)"
               strokeWidth="2"
               strokeLinejoin="round"
               points={polylinePoints}
@@ -838,14 +860,14 @@ export function HmiWidgetRenderer({
             alignItems: 'center',
             gap: '8px',
             padding: '0 10px',
-            borderRadius: '4px',
-            border: `1px solid ${hasAlarm ? 'var(--signal-err-border, #f87171)' : 'var(--border, #d4dee7)'}`,
+            borderRadius: 'var(--radius-sm, 6px)',
+            border: `1px solid ${hasAlarm ? 'var(--signal-err-border, #f87171)' : 'var(--border, #e4e4e7)'}`,
             background: hasAlarm
               ? 'var(--signal-err-bg, #fee2e2)'
-              : 'var(--muted, #eef2f6)',
+              : 'var(--muted, #f4f4f5)',
             color: hasAlarm
               ? 'var(--signal-err-text, #991b1b)'
-              : 'var(--muted-foreground, #526375)',
+              : 'var(--muted-foreground, #71717a)',
             fontSize: '12px',
             fontWeight: hasAlarm ? 700 : 500,
           }}
@@ -882,11 +904,11 @@ export function HmiWidgetRenderer({
             alignItems: 'center',
             justifyContent: 'center',
             padding: '0 6px',
-            borderRadius: '4px',
-            border: '1px solid var(--primary, #00798c)',
-            background: 'var(--accent, #e4f2f5)',
-            color: 'var(--accent-foreground, #005b69)',
-            fontSize: '11.5px',
+            borderRadius: 'var(--radius-sm, 6px)',
+            border: '1px solid var(--primary, #007296)',
+            background: 'color-mix(in oklch, var(--primary, #007296) 10%, var(--card, #ffffff))',
+            color: 'var(--primary, #007296)',
+            fontSize: '12px',
             lineHeight: 1.15,
             fontWeight: 600,
             whiteSpace: 'nowrap',

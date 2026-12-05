@@ -48,10 +48,10 @@ THE SOFTWARE.
 
 ## Self-Hosted Technical Typography Assets
 
-Bundled offline in `apps/desktop/src/assets/fonts/` for air-gapped Windows training labs:
+Bundled offline in `apps/desktop` (via `@fontsource-variable/*` and `apps/desktop/src/assets/fonts/`) for air-gapped Windows training labs:
 
-- **Inter** (via `@fontsource/inter@5.3.0`, `https://rsms.me/inter/`, bundled as `inter-{400,500,600,700}.woff2`) — SIL Open Font License 1.1 (`SIL OFL 1.1`)
-- **Hack** (`https://github.com/source-foundry/Hack`) — MIT License (with Bitstream Vera permissive notice)
+- **Noto Sans SC Variable** (via `@fontsource-variable/noto-sans-sc@5.3.1`, `https://github.com/notofonts/noto-cjk`) — SIL Open Font License 1.1 (`SIL OFL 1.1`)
+- **JetBrains Mono Variable** (via `@fontsource-variable/jetbrains-mono@5.3.0`, `https://github.com/JetBrains/JetBrainsMono`) — SIL Open Font License 1.1 (`SIL OFL 1.1`)
 - **DSEG7 Classic** (via `dseg@0.46.0`, `https://github.com/keshikan/DSEG`, bundled as `dseg7-classic-regular.woff2` / `dseg7-classic-bold.woff2`) — SIL Open Font License 1.1 (`SIL OFL 1.1`)
 
 ---

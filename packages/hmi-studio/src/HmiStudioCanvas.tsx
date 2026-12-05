@@ -84,7 +84,7 @@ function DraggablePaletteItem({
       {...listeners}
     >
       <span style={{ fontSize: '12px', fontWeight: 600 }}>{item.name}</span>
-      <span style={{ fontSize: '11px', color: 'var(--muted-foreground, #526375)' }}>
+      <span style={{ fontSize: '12px', lineHeight: 1.35, color: 'var(--muted-foreground, #71717a)' }}>
         {item.description}
       </span>
     </HmiButton>
@@ -438,26 +438,27 @@ export function HmiStudioCanvas({
     display: 'flex',
     flexDirection: 'column',
     gap: '3px',
-    fontSize: '11px',
-    color: 'var(--muted-foreground, #526375)',
+    fontSize: '12px',
+    color: 'var(--muted-foreground, #71717a)',
   }
 
   const fieldInputStyle: React.CSSProperties = {
     width: '100%',
-    height: '26px',
-    padding: '0 7px',
-    borderRadius: '4px',
-    border: '1px solid var(--input, #c6d3df)',
+    height: '28px',
+    padding: '0 8px',
+    borderRadius: 'var(--radius-sm, 6px)',
+    border: '1px solid var(--input, #e4e4e7)',
     background: 'var(--card, #ffffff)',
-    color: 'var(--foreground, #0f172a)',
-    fontFamily: "var(--font-sans, 'Inter', 'Microsoft YaHei UI', sans-serif)",
+    color: 'var(--foreground, #09090b)',
+    fontFamily:
+      "var(--font-sans, 'Noto Sans SC Variable', 'Noto Sans SC', 'Microsoft YaHei UI', sans-serif)",
     fontSize: '12px',
     boxSizing: 'border-box',
   }
 
   const fieldMonoInputStyle: React.CSSProperties = {
     ...fieldInputStyle,
-    fontFamily: "var(--font-mono, 'Hack', Consolas, monospace)",
+    fontFamily: "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
   }
 
   const fieldPairStyle: React.CSSProperties = {
@@ -475,8 +476,9 @@ export function HmiStudioCanvas({
         gap: '8px',
         height: '100%',
         minHeight: 0,
-        fontFamily: "var(--font-sans, 'Inter', 'Microsoft YaHei UI', sans-serif)",
-        color: 'var(--foreground, #0f172a)',
+        fontFamily:
+          "var(--font-sans, 'Noto Sans SC Variable', 'Noto Sans SC', 'Microsoft YaHei UI', sans-serif)",
+        color: 'var(--foreground, #09090b)',
       }}
     >
       {/* Top Studio Toolbar */}
@@ -487,9 +489,9 @@ export function HmiStudioCanvas({
           justifyContent: 'space-between',
           gap: '8px',
           padding: '6px 10px',
-          borderRadius: '4px',
-          background: 'var(--muted, #eef2f6)',
-          border: '1px solid var(--border, #d4dee7)',
+          borderRadius: 'var(--radius-md, 8px)',
+          background: 'var(--muted, #f4f4f5)',
+          border: '1px solid var(--border, #e4e4e7)',
           flexWrap: 'wrap',
         }}
       >
@@ -513,8 +515,46 @@ export function HmiStudioCanvas({
           </HmiToggleGroup>
 
           <span
+            data-testid="hmi-mode-badge"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              height: '24px',
+              padding: '0 8px',
+              borderRadius: '999px',
+              fontSize: '12px',
+              fontWeight: 600,
+              border:
+                mode === 'runtime'
+                  ? '1px solid var(--signal-ok-border, #86efac)'
+                  : '1px solid var(--primary, #007296)',
+              background:
+                mode === 'runtime'
+                  ? 'var(--signal-ok-bg, #ecfdf5)'
+                  : 'color-mix(in oklch, var(--primary, #007296) 12%, var(--card, #ffffff))',
+              color:
+                mode === 'runtime'
+                  ? 'var(--signal-ok-text, #166534)'
+                  : 'var(--primary, #007296)',
+            }}
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                width: '7px',
+                height: '7px',
+                borderRadius: '50%',
+                background:
+                  mode === 'runtime' ? 'var(--signal-ok, #16a34a)' : 'var(--primary, #007296)',
+              }}
+            />
+            {mode === 'runtime' ? '实时运行态 · 点击控件直写 PLC' : '组态设计态 · 拖拽排版与改绑'}
+          </span>
+
+          <span
             aria-hidden="true"
-            style={{ width: '1px', height: '16px', background: 'var(--border, #d4dee7)' }}
+            style={{ width: '1px', height: '16px', background: 'var(--border, #e4e4e7)' }}
           />
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
@@ -538,10 +578,11 @@ export function HmiStudioCanvas({
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <span
             style={{
-              fontFamily: "var(--font-mono, 'Hack', Consolas, monospace)",
+              fontFamily:
+                "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
               fontVariantNumeric: 'tabular-nums',
-              fontSize: '11px',
-              color: 'var(--muted-foreground, #526375)',
+              fontSize: '12px',
+              color: 'var(--muted-foreground, #71717a)',
             }}
           >
             {HMI_CANVAS_WIDTH}×{HMI_CANVAS_HEIGHT} · {activeScreen.widgets.length} 控件
@@ -552,8 +593,8 @@ export function HmiStudioCanvas({
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
-                fontSize: '11px',
-                color: 'var(--muted-foreground, #526375)',
+                fontSize: '12px',
+                color: 'var(--muted-foreground, #71717a)',
                 cursor: 'pointer',
               }}
             >
@@ -579,7 +620,7 @@ export function HmiStudioCanvas({
           style={{
             display: 'grid',
             gridTemplateColumns:
-              mode === 'design' ? '176px minmax(0, 1fr) 236px' : 'minmax(0, 1fr)',
+              mode === 'design' ? '184px minmax(0, 1fr) 244px' : 'minmax(0, 1fr)',
             gap: '10px',
             flex: 1,
             minHeight: 0,
@@ -592,20 +633,20 @@ export function HmiStudioCanvas({
               style={{
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '4px',
+                gap: '5px',
                 overflowY: 'auto',
                 padding: '8px',
-                borderRadius: '4px',
-                background: 'var(--sidebar, #f7f9fb)',
-                border: '1px solid var(--border, #d4dee7)',
+                borderRadius: 'var(--radius-md, 8px)',
+                background: 'var(--sidebar, #fafafa)',
+                border: '1px solid var(--border, #e4e4e7)',
               }}
             >
               <p
                 style={{
                   margin: '0 0 4px',
-                  fontSize: '11px',
+                  fontSize: '12px',
                   fontWeight: 700,
-                  color: 'var(--muted-foreground, #526375)',
+                  color: 'var(--muted-foreground, #71717a)',
                 }}
               >
                 标准控件库（点击/拖拽）
@@ -620,60 +661,191 @@ export function HmiStudioCanvas({
             </aside>
           )}
 
-          {/* Center 800x480 Scaled Bezel Canvas (@dnd-kit/core droppable target) */}
+          {/* Center 7-Inch Industrial Touchscreen Bezel + 800x480 Scaled Canvas */}
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: '10px',
-              borderRadius: '4px',
-              background: 'var(--background, #f1f5f9)',
-              border: '1px solid var(--border, #d4dee7)',
+              padding: '8px 10px',
+              borderRadius: 'var(--radius-md, 8px)',
+              background: 'var(--background, #ffffff)',
+              border: '1px solid var(--border, #e4e4e7)',
               overflow: 'auto',
               minHeight: 0,
             }}
           >
             <div
-              ref={bindCanvasRefs}
-              data-testid="hmi-canvas-800x480"
-              onClick={() => mode === 'design' && setSelectedWidgetId(null)}
-              onPointerMove={handleResizeMove}
-              onPointerUp={handleResizeUp}
+              data-testid="hmi-touchscreen-bezel"
               style={{
-                position: 'relative',
-                width: '100%',
-                maxWidth: `${HMI_CANVAS_WIDTH}px`,
-                aspectRatio: `${HMI_CANVAS_WIDTH} / ${HMI_CANVAS_HEIGHT}`,
-                background: 'var(--bp-bg, #ffffff)',
-                backgroundImage:
-                  mode === 'design'
-                    ? 'linear-gradient(to right, var(--bp-grid, #e5edf3) 1px, transparent 1px), linear-gradient(to bottom, var(--bp-grid, #e5edf3) 1px, transparent 1px)'
-                    : undefined,
-                backgroundSize: mode === 'design' ? '16px 16px' : undefined,
-                border: isCanvasDropOver
-                  ? '2px solid var(--primary, #00798c)'
-                  : '2px solid color-mix(in srgb, var(--foreground, #0f172a) 28%, var(--border, #d4dee7))',
-                borderRadius: '4px',
-                overflow: 'hidden',
+                width: `min(100%, ${HMI_CANVAS_WIDTH + 24}px, calc((90vh - 216px) * 1.6667 + 24px))`,
+                padding: '8px 12px 9px',
+                borderRadius: '14px',
+                background:
+                  mode === 'runtime'
+                    ? 'linear-gradient(180deg, #27272a 0%, #18181b 100%)'
+                    : 'linear-gradient(180deg, #27272a 0%, #1c242b 100%)',
+                border:
+                  mode === 'runtime'
+                    ? '2px solid #3f3f46'
+                    : '2px solid var(--primary, #007296)',
+                boxShadow:
+                  '0 10px 28px rgba(9, 9, 11, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
                 boxSizing: 'border-box',
               }}
             >
-              {activeScreen.widgets.map((widget) => (
-                <DraggableCanvasWidget
-                  key={widget.id}
-                  widget={widget}
-                  mode={mode}
-                  isSelected={mode === 'design' && selectedWidgetId === widget.id}
-                  rawValue={registers[widget.hmiRegisterIndex] ?? 0}
-                  trendSamples={trendHistory[widget.hmiRegisterIndex]}
-                  externalAlarmMessage={widget.kind === 'alarm_banner' ? activeAlarmMessage : null}
-                  onSelect={setSelectedWidgetId}
-                  onWriteRegister={onWriteRegister}
-                  onSwitchScreen={handleSwitchScreen}
-                  onStartResize={startCornerResize}
-                />
-              ))}
+              {/* Bezel Top Industrial Nameplate Strip */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  marginBottom: '6px',
+                  padding: '0 2px',
+                  color: '#d4d4d8',
+                  fontSize: '12px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span
+                    style={{
+                      fontFamily:
+                        "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
+                      fontWeight: 700,
+                      letterSpacing: '0.06em',
+                      color: '#fafafa',
+                    }}
+                  >
+                    TP700 · 7″ HMI
+                  </span>
+                  <span style={{ color: '#a1a1aa' }}>
+                    {activeScreen.name}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '1px 8px',
+                      borderRadius: '999px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      background:
+                        mode === 'runtime' ? 'rgba(22, 163, 74, 0.22)' : 'rgba(0, 171, 202, 0.22)',
+                      color: mode === 'runtime' ? '#86efac' : '#7dd3fc',
+                      border:
+                        mode === 'runtime'
+                          ? '1px solid rgba(134, 239, 172, 0.4)'
+                          : '1px solid rgba(125, 211, 252, 0.45)',
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: '6px',
+                        height: '6px',
+                        borderRadius: '50%',
+                        background: mode === 'runtime' ? '#4ade80' : '#38bdf8',
+                      }}
+                    />
+                    {mode === 'runtime' ? 'RUN 联调' : 'EDIT 组态'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Recessed 800x480 Screen Aperture */}
+              <div
+                ref={bindCanvasRefs}
+                data-testid="hmi-canvas-800x480"
+                onClick={() => mode === 'design' && setSelectedWidgetId(null)}
+                onPointerMove={handleResizeMove}
+                onPointerUp={handleResizeUp}
+                style={{
+                  position: 'relative',
+                  width: '100%',
+                  maxWidth: `${HMI_CANVAS_WIDTH}px`,
+                  aspectRatio: `${HMI_CANVAS_WIDTH} / ${HMI_CANVAS_HEIGHT}`,
+                  background: 'var(--bp-bg, #ffffff)',
+                  backgroundImage:
+                    mode === 'design'
+                      ? 'linear-gradient(to right, var(--bp-grid, #e4e4e7) 1px, transparent 1px), linear-gradient(to bottom, var(--bp-grid, #e4e4e7) 1px, transparent 1px)'
+                      : undefined,
+                  backgroundSize: mode === 'design' ? '16px 16px' : undefined,
+                  border: isCanvasDropOver
+                    ? '2px solid var(--primary, #007296)'
+                    : '2px solid #09090b',
+                  borderRadius: '4px',
+                  overflow: 'hidden',
+                  boxSizing: 'border-box',
+                }}
+              >
+                {activeScreen.widgets.map((widget) => (
+                  <DraggableCanvasWidget
+                    key={widget.id}
+                    widget={widget}
+                    mode={mode}
+                    isSelected={mode === 'design' && selectedWidgetId === widget.id}
+                    rawValue={registers[widget.hmiRegisterIndex] ?? 0}
+                    trendSamples={trendHistory[widget.hmiRegisterIndex]}
+                    externalAlarmMessage={widget.kind === 'alarm_banner' ? activeAlarmMessage : null}
+                    onSelect={setSelectedWidgetId}
+                    onWriteRegister={onWriteRegister}
+                    onSwitchScreen={handleSwitchScreen}
+                    onStartResize={startCornerResize}
+                  />
+                ))}
+              </div>
+
+              {/* Bottom Bezel Status LEDs */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginTop: '5px',
+                  padding: '0 2px',
+                  fontSize: '12px',
+                  color: '#a1a1aa',
+                }}
+              >
+                <span
+                  style={{
+                    fontFamily:
+                      "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
+                  }}
+                >
+                  {brand === 'SIEMENS' ? 'PROFINET / S7' : 'MC / SLMP'}
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: '6px',
+                        height: '6px',
+                        borderRadius: '50%',
+                        background: '#22c55e',
+                      }}
+                    />
+                    PWR
+                  </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: '6px',
+                        height: '6px',
+                        borderRadius: '50%',
+                        background: activeAlarmMessage ? '#ef4444' : '#52525b',
+                      }}
+                    />
+                    ALM
+                  </span>
+                </span>
+              </div>
             </div>
           </div>
 
@@ -686,24 +858,24 @@ export function HmiStudioCanvas({
                 flexDirection: 'column',
                 gap: '8px',
                 overflowY: 'auto',
-                padding: '8px',
-                borderRadius: '4px',
-                background: 'var(--sidebar, #f7f9fb)',
-                border: '1px solid var(--border, #d4dee7)',
+                padding: '10px',
+                borderRadius: 'var(--radius-md, 8px)',
+                background: 'var(--sidebar, #fafafa)',
+                border: '1px solid var(--border, #e4e4e7)',
               }}
             >
               <p
                 style={{
                   margin: 0,
-                  fontSize: '11px',
+                  fontSize: '12px',
                   fontWeight: 700,
-                  color: 'var(--muted-foreground, #526375)',
+                  color: 'var(--muted-foreground, #71717a)',
                 }}
               >
                 属性与寄存器绑定
               </p>
               {!selectedWidget ? (
-                <p style={{ margin: 0, fontSize: '12px', color: 'var(--muted-foreground, #526375)' }}>
+                <p style={{ margin: 0, fontSize: '12px', color: 'var(--muted-foreground, #71717a)' }}>
                   点击画布中的控件以编辑坐标尺寸、触摸屏寄存器编号及外联 PLC 地址。
                 </p>
               ) : (
@@ -762,7 +934,7 @@ export function HmiStudioCanvas({
                     />
                   </label>
                   {selectedAddressCheck && !selectedAddressCheck.ok && (
-                    <p style={{ margin: 0, fontSize: '11px', color: 'var(--signal-err, #dc2626)' }}>
+                    <p style={{ margin: 0, fontSize: '12px', color: 'var(--signal-err, #dc2626)' }}>
                       {selectedAddressCheck.message}
                     </p>
                   )}
@@ -883,13 +1055,13 @@ export function HmiStudioCanvas({
             <div
               style={{
                 padding: '6px 10px',
-                borderRadius: '4px',
-                border: '1px solid var(--primary, #00798c)',
+                borderRadius: 'var(--radius-sm, 6px)',
+                border: '1px solid var(--primary, #007296)',
                 background: 'var(--card, #ffffff)',
-                color: 'var(--foreground, #0f172a)',
+                color: 'var(--foreground, #09090b)',
                 fontSize: '12px',
                 fontWeight: 600,
-                boxShadow: '0 8px 20px rgba(15, 23, 42, 0.18)',
+                boxShadow: '0 8px 20px rgba(9, 9, 11, 0.18)',
                 pointerEvents: 'none',
               }}
             >

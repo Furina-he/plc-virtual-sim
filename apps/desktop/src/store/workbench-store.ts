@@ -32,6 +32,7 @@ export type WorkbenchDrawerTab =
   | 'plc'
   | 'monitor'
 export type LeftDockTab = 'guide' | 'schematic'
+export type BottomDockTab = 'schematic' | 'meter' | 'plc_io'
 export type WorkbenchLayoutPreset = 'wiring' | 'schematic' | 'meter_fault' | 'focus_3d'
 export type ElectricalEntryMode = 'guided' | 'autonomous' | 'demo' | 'troubleshoot'
 export type FontScaleMode = '1' | '1.25'
@@ -53,7 +54,15 @@ export interface RecentTrainingSession {
 }
 
 export const RECENT_SESSION_STORAGE_KEY = 'plc-sim-recent-session-v1'
+export const SCENE_PROGRESS_STORAGE_KEY = 'plc-sim-scene-progress-v1'
 export const FONT_SCALE_STORAGE_KEY = 'plc-sim-font-scale-v1'
+
+export interface SceneProgressSummary {
+  readonly completedSteps: number
+  readonly totalSteps: number
+  readonly wireCount: number
+  readonly updatedAtIso: string
+}
 
 export const WIRE_PHASE_TO_COLOR: Readonly<Record<WirePhaseCode, WireColor>> = {
   L1: 'L1_YELLOW',
@@ -84,6 +93,8 @@ export interface WorkbenchStoreState {
   layoutPreset: WorkbenchLayoutPreset
   leftDockOpen: boolean
   leftDockTab: LeftDockTab
+  bottomDockOpen: boolean
+  bottomDockTab: BottomDockTab
   drawerOpen: boolean
   drawerTab: WorkbenchDrawerTab
   commandPaletteOpen: boolean
@@ -109,6 +120,7 @@ export interface WorkbenchStoreState {
   recordingBytes: number
   notice: InlineBannerNotice | null
   recentSession: RecentTrainingSession | null
+  sceneProgressById: Readonly<Record<string, SceneProgressSummary>>
 
   setTheme(theme: ViewportTheme): void
   toggleTheme(): void
@@ -139,6 +151,10 @@ export interface WorkbenchStoreState {
   setLeftDockOpen(open: boolean): void
   setLeftDockTab(tab: LeftDockTab): void
   openLeftDockTab(tab: LeftDockTab): void
+  setBottomDockOpen(open: boolean): void
+  setBottomDockTab(tab: BottomDockTab): void
+  openBottomDockTab(tab: BottomDockTab): void
+  toggleBottomDock(): void
   setDrawerOpen(open: boolean): void
   toggleDrawer(): void
   openDrawerTab(tab: WorkbenchDrawerTab): void
@@ -252,6 +268,34 @@ function makeDefaultProject(
   }
 }
 
+function readStoredSceneProgress(): Readonly<Record<string, SceneProgressSummary>> {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = window.localStorage.getItem(SCENE_PROGRESS_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, Partial<SceneProgressSummary>>
+    const result: Record<string, SceneProgressSummary> = {}
+    for (const [id, entry] of Object.entries(parsed)) {
+      if (
+        entry &&
+        typeof entry.completedSteps === 'number' &&
+        typeof entry.totalSteps === 'number'
+      ) {
+        result[id] = {
+          completedSteps: entry.completedSteps,
+          totalSteps: entry.totalSteps,
+          wireCount: typeof entry.wireCount === 'number' ? entry.wireCount : 0,
+          updatedAtIso:
+            typeof entry.updatedAtIso === 'string' ? entry.updatedAtIso : new Date().toISOString(),
+        }
+      }
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
 function readStoredRecentSession(): RecentTrainingSession | null {
   if (typeof window === 'undefined') return null
   try {
@@ -315,6 +359,8 @@ export function resolveInitialBootParams(search: string): {
   readonly fontScale: FontScaleMode
   readonly leftDockOpen: boolean
   readonly leftDockTab: LeftDockTab
+  readonly bottomDockOpen: boolean
+  readonly bottomDockTab: BottomDockTab
   readonly drawerOpen: boolean
   readonly drawerTab: WorkbenchDrawerTab
   readonly layoutPreset: WorkbenchLayoutPreset
@@ -378,8 +424,24 @@ export function resolveInitialBootParams(search: string): {
         : resolvedScene.defaultPreset
 
   let leftDockOpen = layoutPreset === 'wiring' || layoutPreset === 'schematic'
-  let leftDockTab: LeftDockTab = layoutPreset === 'schematic' ? 'schematic' : 'guide'
+  const leftDockTab: LeftDockTab = 'guide'
+  // Bottom wide dock defaults to collapsed on boot unless explicitly opened via preset/mode/query
+  let bottomDockOpen =
+    layoutPreset === 'schematic' || layoutPreset === 'meter_fault' || params.get('bottom') === 'open'
+  let bottomDockTab: BottomDockTab = resolvedScene.isAutomation
+    ? 'plc_io'
+    : layoutPreset === 'meter_fault'
+      ? 'meter'
+      : 'schematic'
   let drawerOpen = layoutPreset === 'meter_fault' || (resolvedScene.isAutomation && params.get('drawer') !== 'closed')
+
+  const queryBottom = params.get('bottom')
+  if (queryBottom === 'schematic' || queryBottom === 'meter' || queryBottom === 'plc_io') {
+    bottomDockOpen = true
+    bottomDockTab = queryBottom
+  } else if (queryBottom === 'closed') {
+    bottomDockOpen = false
+  }
 
   const queryDrawer = params.get('drawer')
   if (queryDrawer === 'closed') {
@@ -405,6 +467,8 @@ export function resolveInitialBootParams(search: string): {
     fontScale,
     leftDockOpen,
     leftDockTab,
+    bottomDockOpen,
+    bottomDockTab,
     drawerOpen,
     drawerTab,
     layoutPreset,
@@ -433,6 +497,8 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   layoutPreset: boot.layoutPreset,
   leftDockOpen: boot.leftDockOpen,
   leftDockTab: boot.leftDockTab,
+  bottomDockOpen: boot.bottomDockOpen,
+  bottomDockTab: boot.bottomDockTab,
   drawerOpen: boot.drawerOpen,
   drawerTab: boot.drawerTab,
   commandPaletteOpen: false,
@@ -471,6 +537,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   recordingBytes: 0,
   notice: null,
   recentSession: readStoredRecentSession(),
+  sceneProgressById: readStoredSceneProgress(),
 
   setTheme: (theme) => set({ theme }),
   toggleTheme: () => set((s) => ({ theme: s.theme === 'light' ? 'dark' : 'light' })),
@@ -520,6 +587,8 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
         layoutPreset: nextPreset,
         leftDockOpen: !isAuto && entryMode !== 'troubleshoot',
         leftDockTab: 'guide',
+        bottomDockOpen: false,
+        bottomDockTab: isAuto ? 'plc_io' : entryMode === 'troubleshoot' ? 'meter' : 'schematic',
         drawerOpen: isAuto || entryMode === 'troubleshoot',
         drawerTab: nextDrawerTab,
         selectedWireId: null,
@@ -553,6 +622,8 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
             : 'wiring',
         leftDockOpen: !resolved.isAutomation && !isTroubleshoot,
         leftDockTab: 'guide',
+        bottomDockOpen: false,
+        bottomDockTab: resolved.isAutomation ? 'plc_io' : isTroubleshoot ? 'meter' : 'schematic',
         drawerOpen: isTroubleshoot || resolved.isAutomation,
         drawerTab: isTroubleshoot ? 'fault' : resolved.defaultDrawerTab,
         activeTool:
@@ -605,104 +676,92 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
 
   applyLayoutPreset: (preset) =>
     set((s) => {
+      const isAuto = resolveSceneDescriptor(s.activeProject.sceneId).isAutomation
       switch (preset) {
         case 'wiring':
           return {
             layoutPreset: 'wiring',
             leftDockOpen: true,
             leftDockTab: 'guide',
+            bottomDockOpen: false,
             drawerOpen: false,
           }
         case 'schematic':
           return {
             layoutPreset: 'schematic',
-            leftDockOpen: true,
-            leftDockTab: 'schematic',
+            leftDockOpen: !isAuto,
+            leftDockTab: 'guide',
+            bottomDockOpen: true,
+            bottomDockTab: isAuto ? 'plc_io' : 'schematic',
             drawerOpen: false,
           }
         case 'meter_fault':
           return {
             layoutPreset: 'meter_fault',
             leftDockOpen: false,
+            bottomDockOpen: !isAuto,
+            bottomDockTab: isAuto ? 'plc_io' : 'meter',
             drawerOpen: true,
-            drawerTab:
-              s.drawerTab === 'meter' || s.drawerTab === 'fault' || s.drawerTab === 'plc'
+            drawerTab: isAuto
+              ? 'plc'
+              : s.drawerTab === 'fault' || s.drawerTab === 'meter'
                 ? s.drawerTab
-                : 'meter',
+                : 'fault',
           }
         case 'focus_3d':
           return {
             layoutPreset: 'focus_3d',
             leftDockOpen: false,
+            bottomDockOpen: false,
             drawerOpen: false,
           }
       }
     }),
 
-  setLeftDockOpen: (leftDockOpen) =>
-    set((s) => {
-      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
-      const conflictsWideSchematic =
-        leftDockOpen && s.leftDockTab === 'schematic' && s.drawerOpen && vw - 420 - 296 < 640
-      return {
-        leftDockOpen,
-        ...(conflictsWideSchematic ? { drawerOpen: false } : {}),
-      }
-    }),
+  setLeftDockOpen: (leftDockOpen) => set({ leftDockOpen }),
   setLeftDockTab: (leftDockTab) =>
-    set((s) => {
-      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
-      const conflictsWideSchematic =
-        s.leftDockOpen && leftDockTab === 'schematic' && s.drawerOpen && vw - 420 - 296 < 640
-      return {
-        leftDockTab,
-        ...(conflictsWideSchematic ? { drawerOpen: false } : {}),
-      }
-    }),
+    set((s) =>
+      leftDockTab === 'schematic'
+        ? {
+            leftDockTab: 'guide',
+            bottomDockOpen: true,
+            bottomDockTab: 'schematic',
+            layoutPreset: 'schematic',
+          }
+        : { leftDockTab, leftDockOpen: s.leftDockOpen },
+    ),
   openLeftDockTab: (leftDockTab) =>
-    set((s) => {
-      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
-      const conflictsWideSchematic =
-        leftDockTab === 'schematic' && s.drawerOpen && vw - 420 - 296 < 640
-      return {
-        leftDockTab,
-        leftDockOpen: true,
-        layoutPreset: leftDockTab === 'schematic' ? 'schematic' : 'wiring',
-        ...(conflictsWideSchematic ? { drawerOpen: false } : {}),
-      }
-    }),
+    set(() =>
+      leftDockTab === 'schematic'
+        ? {
+            leftDockTab: 'guide',
+            bottomDockOpen: true,
+            bottomDockTab: 'schematic',
+            layoutPreset: 'schematic',
+          }
+        : {
+            leftDockTab: 'guide',
+            leftDockOpen: true,
+            layoutPreset: 'wiring',
+          },
+    ),
 
-  setDrawerOpen: (drawerOpen) =>
-    set((s) => {
-      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
-      const conflictsWideSchematic =
-        drawerOpen && s.leftDockOpen && s.leftDockTab === 'schematic' && vw - 420 - 296 < 640
-      return {
-        drawerOpen,
-        ...(conflictsWideSchematic ? { leftDockOpen: false } : {}),
-      }
+  setBottomDockOpen: (bottomDockOpen) => set({ bottomDockOpen }),
+  setBottomDockTab: (bottomDockTab) => set({ bottomDockTab }),
+  openBottomDockTab: (bottomDockTab) =>
+    set({
+      bottomDockOpen: true,
+      bottomDockTab,
+      ...(bottomDockTab === 'schematic' ? { layoutPreset: 'schematic' as const } : {}),
     }),
-  toggleDrawer: () =>
-    set((s) => {
-      const nextOpen = !s.drawerOpen
-      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
-      const conflictsWideSchematic =
-        nextOpen && s.leftDockOpen && s.leftDockTab === 'schematic' && vw - 420 - 296 < 640
-      return {
-        drawerOpen: nextOpen,
-        ...(conflictsWideSchematic ? { leftDockOpen: false } : {}),
-      }
-    }),
+  toggleBottomDock: () => set((s) => ({ bottomDockOpen: !s.bottomDockOpen })),
+
+  setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
+  toggleDrawer: () => set((s) => ({ drawerOpen: !s.drawerOpen })),
   openDrawerTab: (drawerTab) =>
-    set((s) => {
-      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
-      const conflictsWideSchematic =
-        s.leftDockOpen && s.leftDockTab === 'schematic' && vw - 420 - 296 < 640
-      return {
-        drawerTab,
-        drawerOpen: true,
-        ...(conflictsWideSchematic ? { leftDockOpen: false } : {}),
-      }
+    set({
+      drawerTab,
+      drawerOpen: true,
     }),
   setActiveTool: (activeTool) => set({ activeTool }),
   setWirePhase: (wirePhase, manual = false) =>
@@ -725,7 +784,25 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
     set({ recordingElapsedMs, recordingBytes }),
   setNotice: (notice) => set({ notice }),
   saveRecentSession: (recentSession) => {
-    set({ recentSession })
+    set((s) => {
+      const nextProgress: Record<string, SceneProgressSummary> = {
+        ...s.sceneProgressById,
+        [recentSession.sceneId]: {
+          completedSteps: recentSession.completedSteps,
+          totalSteps: recentSession.totalSteps,
+          wireCount: recentSession.wireCount,
+          updatedAtIso: recentSession.updatedAtIso,
+        },
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(SCENE_PROGRESS_STORAGE_KEY, JSON.stringify(nextProgress))
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+      return { recentSession, sceneProgressById: nextProgress }
+    })
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.setItem(RECENT_SESSION_STORAGE_KEY, JSON.stringify(recentSession))

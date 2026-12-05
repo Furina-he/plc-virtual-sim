@@ -46,6 +46,9 @@ export interface CommandPaletteProps {
   readonly onOpenAutomationScene: (sceneId: string) => void
   readonly onOpenPediaDevice: (deviceId: string) => void
   readonly onApplyLayoutPreset?: (preset: WorkbenchLayoutPreset) => void
+  readonly onToggleLeftDock?: () => void
+  readonly onToggleBottomDock?: () => void
+  readonly onToggleRightDock?: () => void
   readonly onSelectTool?: (tool: ActiveWorkbenchTool) => void
   readonly onOpenMeterTab?: () => void
   readonly onOpenPopoutSchematic?: () => void
@@ -89,23 +92,41 @@ export function CommandPalette(props: CommandPaletteProps) {
 
           {/* Electrical Workbench-only View Overrides (hidden in PLC Automation scenes) */}
           {props.isWorkbench && !props.isAutomationScene && props.onApplyLayoutPreset && (
-            <CommandGroup heading="视图布局覆盖（电工实训）">
+            <CommandGroup heading="阶段布局预设与分栏开关（电工实训）">
               <CommandItem onSelect={() => run(() => props.onApplyLayoutPreset!('wiring'))}>
                 <LayoutGrid className="size-3.5 text-muted-foreground" />
-                <span>装调接线视图（向导 + 3D 视口）</span>
+                <span>接线专注（左向导 + 大幅 3D）</span>
               </CommandItem>
               <CommandItem onSelect={() => run(() => props.onApplyLayoutPreset!('schematic'))}>
                 <LayoutGrid className="size-3.5 text-muted-foreground" />
-                <span>原理对照视图（宽 GB/T 4728 原理图 + 3D）</span>
+                <span>原理对照（上 3D + 下宽幅 GB/T 4728 原理图）</span>
               </CommandItem>
               <CommandItem onSelect={() => run(() => props.onApplyLayoutPreset!('meter_fault'))}>
                 <Wrench className="size-3.5 text-muted-foreground" />
-                <span>仪表排故视图（3D 视口 + 万用表/排故）</span>
+                <span>仪表排故（3D + 横版万用表 + 右排故）</span>
               </CommandItem>
               <CommandItem onSelect={() => run(() => props.onApplyLayoutPreset!('focus_3d'))}>
                 <Monitor className="size-3.5 text-muted-foreground" />
-                <span>专注 3D 视口（收起双侧栏）</span>
+                <span>专注 3D 视口（收起全部停靠栏）</span>
               </CommandItem>
+              {props.onToggleLeftDock && (
+                <CommandItem onSelect={() => run(() => props.onToggleLeftDock!())}>
+                  <LayoutGrid className="size-3.5 text-muted-foreground" />
+                  <span>切换左侧步骤向导栏</span>
+                </CommandItem>
+              )}
+              {props.onToggleBottomDock && (
+                <CommandItem onSelect={() => run(() => props.onToggleBottomDock!())}>
+                  <LayoutGrid className="size-3.5 text-muted-foreground" />
+                  <span>切换底部宽幅坞（原理图 / 横版万用表）</span>
+                </CommandItem>
+              )}
+              {props.onToggleRightDock && (
+                <CommandItem onSelect={() => run(() => props.onToggleRightDock!())}>
+                  <LayoutGrid className="size-3.5 text-muted-foreground" />
+                  <span>切换右侧检查面板</span>
+                </CommandItem>
+              )}
             </CommandGroup>
           )}
 
@@ -164,15 +185,31 @@ export function CommandPalette(props: CommandPaletteProps) {
 
           {/* Context-aware PLC Workbench view override */}
           {props.isWorkbench && props.isAutomationScene && props.onApplyLayoutPreset && (
-            <CommandGroup heading="自动化工作台视图">
+            <CommandGroup heading="自动化工作台视图与分栏">
               <CommandItem onSelect={() => run(() => props.onApplyLayoutPreset!('meter_fault'))}>
                 <Monitor className="size-3.5 text-muted-foreground" />
                 <span>展开联调与工艺监控面板</span>
               </CommandItem>
+              <CommandItem onSelect={() => run(() => props.onApplyLayoutPreset!('schematic'))}>
+                <LayoutGrid className="size-3.5 text-muted-foreground" />
+                <span>展开底部 PLC 实时 I/O 监控条</span>
+              </CommandItem>
               <CommandItem onSelect={() => run(() => props.onApplyLayoutPreset!('focus_3d'))}>
                 <Monitor className="size-3.5 text-muted-foreground" />
-                <span>专注 3D 工艺岛台（收起侧栏）</span>
+                <span>专注 3D 工艺岛台（收起全部停靠栏）</span>
               </CommandItem>
+              {props.onToggleBottomDock && (
+                <CommandItem onSelect={() => run(() => props.onToggleBottomDock!())}>
+                  <LayoutGrid className="size-3.5 text-muted-foreground" />
+                  <span>切换底部实时 I/O 监控坞</span>
+                </CommandItem>
+              )}
+              {props.onToggleRightDock && (
+                <CommandItem onSelect={() => run(() => props.onToggleRightDock!())}>
+                  <LayoutGrid className="size-3.5 text-muted-foreground" />
+                  <span>切换右侧联调监控面板</span>
+                </CommandItem>
+              )}
             </CommandGroup>
           )}
 
@@ -246,7 +283,7 @@ export function CommandPalette(props: CommandPaletteProps) {
                 value={`${lab.id} ${lab.title} ${lab.bomSummary}`}
                 onSelect={() => run(() => props.onOpenElectricalLab(lab.id))}
               >
-                <Badge variant="secondary" className="mono h-5 min-w-11 justify-center px-1.5 text-[11px]">
+                <Badge variant="secondary" className="mono h-5 min-w-11 justify-center px-1.5 text-xs">
                   {lab.id}
                 </Badge>
                 <span className="truncate">{lab.title}</span>
@@ -256,7 +293,7 @@ export function CommandPalette(props: CommandPaletteProps) {
               value="VFD-BENCH 变频器调速实训台"
               onSelect={() => run(() => props.onOpenElectricalLab('VFD-BENCH'))}
             >
-              <Badge variant="secondary" className="mono h-5 min-w-11 justify-center px-1.5 text-[11px]">
+              <Badge variant="secondary" className="mono h-5 min-w-11 justify-center px-1.5 text-xs">
                 VFD
               </Badge>
               <span className="truncate">通用变频器多段速与加减速调试台</span>
@@ -272,7 +309,7 @@ export function CommandPalette(props: CommandPaletteProps) {
                 value={`${scene.id} ${scene.title} ${scene.ioScale}`}
                 onSelect={() => run(() => props.onOpenAutomationScene(scene.id))}
               >
-                <Badge variant="secondary" className="mono h-5 min-w-11 justify-center px-1.5 text-[11px]">
+                <Badge variant="secondary" className="mono h-5 min-w-11 justify-center px-1.5 text-xs">
                   {scene.id}
                 </Badge>
                 <span className="truncate">{scene.title}</span>
@@ -290,7 +327,7 @@ export function CommandPalette(props: CommandPaletteProps) {
                 onSelect={() => run(() => props.onOpenPediaDevice(entry.id))}
               >
                 <Box className="size-3.5 shrink-0 text-muted-foreground" />
-                <Badge variant="outline" className="mono h-5 min-w-10 justify-center px-1 text-[11px]">
+                <Badge variant="outline" className="mono h-5 min-w-10 justify-center px-1 text-xs">
                   {entry.gbSymbol}
                 </Badge>
                 <span className="truncate">{entry.name}</span>

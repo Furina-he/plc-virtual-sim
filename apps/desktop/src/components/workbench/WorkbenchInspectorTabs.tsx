@@ -402,7 +402,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
     return (
       <div className="flex flex-col gap-3 p-3">
         <section className="flex flex-col gap-1.5">
-          <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
             配电柜实时状态
           </h3>
           <dl className="grid grid-cols-[76px_minmax(0,1fr)] gap-y-1 rounded-sm border border-border bg-card p-2.5 text-xs">
@@ -431,7 +431,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
         <Separator />
 
         <section className="flex flex-col gap-2">
-          <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
             柜面开关与运行反馈
           </h3>
 
@@ -486,7 +486,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                 <Badge
                   key={km.id}
                   variant={km.energized ? 'default' : 'secondary'}
-                  className="mono h-5.5 px-1.5 text-[11px]"
+                  className="mono h-5.5 px-1.5 text-xs"
                 >
                   {formatDeviceDesignator(activeProject, km.id)} {km.energized ? '吸合' : '释放'} (
                   {Math.round(km.coilVoltageV)} V)
@@ -496,7 +496,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                 <Badge
                   key={hl.id}
                   variant={hl.lit ? 'default' : 'secondary'}
-                  className="mono h-5.5 px-1.5 text-[11px]"
+                  className="mono h-5.5 px-1.5 text-xs"
                 >
                   {formatDeviceDesignator(activeProject, hl.id)} {hl.lit ? '亮灯' : '熄灭'}
                 </Badge>
@@ -525,7 +525,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                 {m.phaseLossDetected && (
                   <Alert variant="destructive" className="px-2 py-1.5">
                     <AlertTriangle className="size-3.5" />
-                    <AlertDescription className="text-[11px]">
+                    <AlertDescription className="text-xs">
                       检测到缺相堵转，请立即拉闸排查主回路。
                     </AlertDescription>
                   </Alert>
@@ -545,13 +545,13 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                       }
                     }}
                   >
-                    <ToggleGroupItem value="Y" className="h-6 px-2 text-[11px]">
+                    <ToggleGroupItem value="Y" className="h-6 px-2 text-xs">
                       Y 星形
                     </ToggleGroupItem>
-                    <ToggleGroupItem value="DELTA" className="h-6 px-2 text-[11px]">
+                    <ToggleGroupItem value="DELTA" className="h-6 px-2 text-xs">
                       △ 角形
                     </ToggleGroupItem>
-                    <ToggleGroupItem value="NONE" className="h-6 px-2 text-[11px]">
+                    <ToggleGroupItem value="NONE" className="h-6 px-2 text-xs">
                       无连片
                     </ToggleGroupItem>
                   </ToggleGroup>
@@ -584,7 +584,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
           <>
             <Separator />
             <section className="flex flex-col gap-2">
-              <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+              <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
                 器件参数整定（点 3D 器件可就地调参）
               </h3>
 
@@ -596,7 +596,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                         {formatDeviceDesignator(activeProject, kt.id)} ·{' '}
                         {kt.elapsedSeconds.toFixed(1)} / {kt.delaySeconds.toFixed(1)} s
                       </span>
-                      <Badge variant={kt.upIndicatorOn ? 'default' : 'secondary'} className="h-5 text-[10px]">
+                      <Badge variant={kt.upIndicatorOn ? 'default' : 'secondary'} className="h-5 text-xs">
                         {kt.upIndicatorOn ? '延时到' : '计时待命'}
                       </Badge>
                     </div>
@@ -648,14 +648,14 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                       </span>
                       <Badge
                         variant={fr.tripped ? 'destructive' : 'secondary'}
-                        className="h-5 text-[10px]"
+                        className="h-5 text-xs"
                       >
                         {fr.tripped ? '已脱扣' : '正常'}
                       </Badge>
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
                       <label className="flex flex-col gap-1">
-                        <span className="text-[11px] text-muted-foreground">整定电流 (A)</span>
+                        <span className="text-xs text-muted-foreground">整定电流 (A)</span>
                         <Input
                           type="number"
                           min={0.5}
@@ -671,7 +671,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                         />
                       </label>
                       <div className="flex flex-col gap-1">
-                        <span className="text-[11px] text-muted-foreground">复位方式</span>
+                        <span className="text-xs text-muted-foreground">复位方式</span>
                         <Select
                           value={fr.resetMode}
                           onValueChange={(v) =>
@@ -722,14 +722,14 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                         {formatDeviceDesignator(activeProject, vfd.id)} ·{' '}
                         {vfd.outputFreqHz.toFixed(1)} Hz
                       </span>
-                      <Badge variant={vfd.powered ? 'default' : 'secondary'} className="h-5 text-[10px]">
+                      <Badge variant={vfd.powered ? 'default' : 'secondary'} className="h-5 text-xs">
                         {vfd.powered ? '上电就绪' : '待机'}
                       </Badge>
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
                       {(['P1', 'P2', 'P4', 'P5', 'P6', 'P7', 'P8'] as const).map((k) => (
                         <label key={k} className="flex flex-col gap-0.5">
-                          <span className="mono text-[11px] text-muted-foreground">{k}</span>
+                          <span className="mono text-xs text-muted-foreground">{k}</span>
                           <Input
                             type="number"
                             step={k === 'P7' || k === 'P8' ? 0.5 : 1}
@@ -742,7 +742,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                         </label>
                       ))}
                       <div className="flex flex-col gap-0.5">
-                        <span className="mono text-[11px] text-muted-foreground">P79</span>
+                        <span className="mono text-xs text-muted-foreground">P79</span>
                         <Select
                           value={String(vfd.params.P79)}
                           onValueChange={(v) =>
@@ -831,7 +831,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
         {/* TOP PRIORITY: Wired list with unfastened quick filter & ContextMenu */}
         <section className="flex flex-col gap-2" data-testid="assembly-wire-list-section">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+            <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
               已接导线清单（<span className="mono">{wiresList.length}</span>）
             </h3>
             {unfastenedWires.length > 0 && (
@@ -839,7 +839,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                 type="button"
                 size="xs"
                 variant="default"
-                className="h-5.5 gap-1 px-1.5 text-[11px]"
+                className="h-5.5 gap-1 px-1.5 text-xs"
                 onClick={props.onTightenAllWires}
               >
                 <Wrench className="size-3" />
@@ -893,7 +893,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                           type="button"
                           variant="ghost"
                           size="xs"
-                          className="mono h-6 min-w-0 flex-1 justify-start truncate px-1 text-[11px] font-normal"
+                          className="mono h-6 min-w-0 flex-1 justify-start truncate px-1 text-xs font-normal"
                           onClick={() => props.onWireSelect(w.id)}
                         >
                           <span className="truncate">{humanLabel}</span>
@@ -906,7 +906,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                                   type="button"
                                   size="xs"
                                   variant="secondary"
-                                  className="h-5.5 border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-1.5 text-[10px] text-[var(--signal-warn-text)]"
+                                  className="h-5.5 border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-1.5 text-xs text-[var(--signal-warn-text)]"
                                   onClick={() => props.onWireTighten(w.id)}
                                 >
                                   紧固
@@ -916,7 +916,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                             </Tooltip>
                           )}
                           {tel?.overcurrent && (
-                            <Badge variant="destructive" className="h-5 px-1 text-[10px]">
+                            <Badge variant="destructive" className="h-5 px-1 text-xs">
                               过流
                             </Badge>
                           )}
@@ -981,7 +981,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                 )}
                 <span>DIN35 导轨装拆</span>
               </span>
-              <Badge variant="secondary" className="mono h-4.5 px-1.5 text-[10px]">
+              <Badge variant="secondary" className="mono h-4.5 px-1.5 text-xs">
                 {activeProject.components.filter((c) => c.id !== 'src').length} 件
               </Badge>
             </Button>
@@ -1034,7 +1034,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                           type="button"
                           size="xs"
                           variant="ghost"
-                          className="h-5.5 px-1.5 text-[11px]"
+                          className="h-5.5 px-1.5 text-xs"
                           onClick={() => props.onRemoveComponent(c.id)}
                         >
                           拆卸
@@ -1067,7 +1067,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                 )}
                 <span>三维端子快速定位</span>
               </span>
-              <Badge variant="secondary" className="mono h-4.5 px-1.5 text-[10px]">
+              <Badge variant="secondary" className="mono h-4.5 px-1.5 text-xs">
                 {terminals.length}
               </Badge>
             </Button>
@@ -1091,12 +1091,12 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                     variant={isFocused ? 'secondary' : 'ghost'}
                     className={cn(
                       'h-6.5 w-full justify-between px-2 text-xs',
-                      isFocused && 'bg-accent text-accent-foreground',
+                      isFocused && 'bg-primary/10 text-primary',
                     )}
                     onClick={() => props.onTerminalClick(item)}
                   >
                     <span className="mono truncate">{item.label}</span>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {props.activeTool === 'wire'
                         ? '接线'
                         : props.activeTool === 'screwdriver'
@@ -1127,7 +1127,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
     return (
       <div className="flex flex-col gap-3 p-3">
         <section className="flex flex-col gap-2">
-          <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
             数字万用表
           </h3>
 
@@ -1142,7 +1142,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
             <CardContent className="flex flex-col gap-1 px-3 py-0">
               <span
                 className={cn(
-                  'text-[11px] font-medium',
+                  'text-xs font-medium',
                   fuseBlown ? 'text-[#fca5a5]' : 'text-[var(--meter-lcd-muted)]',
                 )}
               >
@@ -1221,21 +1221,21 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
               <ToggleGroupItem
                 key={r.id}
                 value={r.id}
-                className="h-7 flex-1 px-1 text-xs data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
+                className="h-7 flex-1 px-1 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
               >
                 {r.label}
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
 
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
+          <p className="text-xs leading-relaxed text-muted-foreground">
             点 3D 或原理图端子：左键放<strong className="text-foreground">红笔 (+)</strong>
             ，Shift+左键放<strong className="text-foreground">黑笔 (COM)</strong>
           </p>
 
           <div className="flex flex-col gap-2">
             <div className="flex flex-col gap-1">
-              <span className="text-[11px] font-medium text-muted-foreground">红表笔 (+)</span>
+              <span className="text-xs font-medium text-muted-foreground">红表笔 (+)</span>
               <Combobox
                 ariaLabel="红表笔端子"
                 value={props.redProbeKey}
@@ -1246,7 +1246,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
               />
             </div>
             <div className="flex flex-col gap-1">
-              <span className="text-[11px] font-medium text-muted-foreground">黑表笔 (COM)</span>
+              <span className="text-xs font-medium text-muted-foreground">黑表笔 (COM)</span>
               <Combobox
                 ariaLabel="黑表笔端子"
                 value={props.blackProbeKey}
@@ -1267,7 +1267,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                     size="xs"
                     variant="outline"
                     disabled={!focusedAnchor}
-                    className="w-full px-1 text-[11px]"
+                    className="w-full px-1 text-xs"
                     onClick={() => focusedAnchor && props.onSetRedProbe(focusedAnchor.id)}
                   >
                     焦点→红笔
@@ -1287,7 +1287,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                     size="xs"
                     variant="outline"
                     disabled={!focusedAnchor}
-                    className="w-full px-1 text-[11px]"
+                    className="w-full px-1 text-xs"
                     onClick={() => focusedAnchor && props.onSetBlackProbe(focusedAnchor.id)}
                   >
                     焦点→黑笔
@@ -1303,7 +1303,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
               type="button"
               size="xs"
               variant={props.probePinned ? 'default' : 'outline'}
-              className="px-1 text-[11px]"
+              className="px-1 text-xs"
               onClick={props.onToggleProbePinned}
             >
               {props.probePinned ? '已夹持' : '夹持锁定'}
@@ -1330,12 +1330,12 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
         <Separator />
 
         <section className="flex flex-col gap-2">
-          <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
             钳形电流表与光电转速表
           </h3>
 
           <div className="flex flex-col gap-1">
-            <span className="text-[11px] text-muted-foreground">钳形表卡测导线</span>
+            <span className="text-xs text-muted-foreground">钳形表卡测导线</span>
             <Combobox
               ariaLabel="钳形表导线选择"
               value={props.clampWireId || null}
@@ -1349,23 +1349,23 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
           <div className="grid grid-cols-2 gap-1.5">
             <Card className="gap-1 border-[var(--meter-lcd-border)] bg-[var(--meter-lcd-bg)] py-2 shadow-none">
               <CardContent className="flex flex-col gap-0.5 px-2.5 py-0">
-                <span className="text-[10px] text-[var(--meter-lcd-muted)]">钳表电流</span>
+                <span className="text-xs text-[var(--meter-lcd-muted)]">钳表电流</span>
                 <div className="flex items-baseline justify-end gap-1">
                   <span className="lcd-font text-lg text-[var(--meter-lcd-fg)]">
                     {props.clampAmps.toFixed(2)}
                   </span>
-                  <span className="mono text-[11px] text-[var(--meter-lcd-muted)]">A</span>
+                  <span className="mono text-xs text-[var(--meter-lcd-muted)]">A</span>
                 </div>
               </CardContent>
             </Card>
             <Card className="gap-1 border-[var(--meter-lcd-border)] bg-[var(--meter-lcd-bg)] py-2 shadow-none">
               <CardContent className="flex flex-col gap-0.5 px-2.5 py-0">
-                <span className="text-[10px] text-[var(--meter-lcd-muted)]">电机转速</span>
+                <span className="text-xs text-[var(--meter-lcd-muted)]">电机转速</span>
                 <div className="flex items-baseline justify-end gap-1">
                   <span className="lcd-font text-lg text-[var(--meter-lcd-fg)]">
                     {Math.round(props.tachoRpm)}
                   </span>
-                  <span className="mono text-[11px] text-[var(--meter-lcd-muted)]">rpm</span>
+                  <span className="mono text-xs text-[var(--meter-lcd-muted)]">rpm</span>
                 </div>
               </CardContent>
             </Card>
@@ -1373,7 +1373,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
 
           {motors.length > 1 && (
             <div className="flex flex-col gap-1">
-              <span className="text-[11px] text-muted-foreground">测速目标电机</span>
+              <span className="text-xs text-muted-foreground">测速目标电机</span>
               <Select value={props.tachoMotorId} onValueChange={props.onSelectTachoMotor}>
                 <SelectTrigger aria-label="转速表电机选择" className="mono h-7 text-xs">
                   <SelectValue />
@@ -1429,7 +1429,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
     return (
       <div className="flex flex-col gap-3 p-3">
         <section className="flex flex-col gap-2">
-          <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
             故障排查与考核状态
           </h3>
           <dl className="grid grid-cols-[84px_minmax(0,1fr)] gap-y-1 rounded-sm border border-border bg-card p-2.5 text-xs">
@@ -1500,15 +1500,15 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
         <Separator />
 
         <section className="flex flex-col gap-2">
-          <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
             排故诊断工单与断电修复
           </h3>
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
+          <p className="text-xs leading-relaxed text-muted-foreground">
             可直接点击 3D 柜面或原理图中的元器件，快速填入下方疑似故障点。
           </p>
 
           <div className="flex flex-col gap-1">
-            <span className="text-[11px] text-muted-foreground">疑似故障点</span>
+            <span className="text-xs text-muted-foreground">疑似故障点</span>
             <Combobox
               ariaLabel="疑似故障目标"
               value={effectiveSuspectTarget || null}
@@ -1519,7 +1519,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
           </div>
 
           <div className="flex flex-col gap-1">
-            <span className="text-[11px] text-muted-foreground">故障现象与类型</span>
+            <span className="text-xs text-muted-foreground">故障现象与类型</span>
             <Select
               value={suspectKind}
               onValueChange={(v) => setSuspectKind(v as FaultDecoratorKind)}
@@ -1567,7 +1567,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                     type="button"
                     size="xs"
                     variant="ghost"
-                    className="h-5.5 shrink-0 px-1.5 text-[11px]"
+                    className="h-5.5 shrink-0 px-1.5 text-xs"
                     onClick={() => setDiagnoses((prev) => prev.filter((_, i) => i !== idx))}
                   >
                     移出
@@ -1626,7 +1626,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
               <CardContent className="flex flex-col gap-1.5 px-2.5 py-0">
                 <div className="flex items-center justify-between">
                   <strong className="mono text-sm">得分 {scoreReport.score} / 100</strong>
-                  <Badge variant={scoreReport.passed ? 'default' : 'destructive'} className="h-5 text-[11px]">
+                  <Badge variant={scoreReport.passed ? 'default' : 'destructive'} className="h-5 text-xs">
                     {scoreReport.passed ? '考核通过' : '未达标'}
                   </Badge>
                 </div>
@@ -1665,7 +1665,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                 <span>教师加密考卷出题</span>
               </span>
               {teacherFaults.length > 0 && (
-                <Badge variant="secondary" className="mono h-4.5 px-1.5 text-[10px]">
+                <Badge variant="secondary" className="mono h-4.5 px-1.5 text-xs">
                   {teacherFaults.length}
                 </Badge>
               )}
@@ -1745,7 +1745,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
     return (
       <div className="flex flex-col gap-3 p-3">
         <section className="flex flex-col gap-2">
-          <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
             当前工位元器件拆解
           </h3>
           <div className="flex flex-col divide-y divide-border/60 rounded-sm border border-border bg-card">
@@ -1761,7 +1761,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                   type="button"
                   size="xs"
                   variant="outline"
-                  className="h-6 shrink-0 px-2 text-[11px]"
+                  className="h-6 shrink-0 px-2 text-xs"
                   onClick={() => props.onOpenPedia(entry.id)}
                 >
                   {hasInstalledPediaModel(entry.id) ? '3D 拆解' : '查阅'}

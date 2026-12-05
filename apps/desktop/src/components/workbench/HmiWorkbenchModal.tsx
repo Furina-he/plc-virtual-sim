@@ -77,7 +77,7 @@ function SortableHmiLayerRow({ widget }: { readonly widget: HmiWidgetConfig }) {
       {...attributes}
       {...listeners}
       className={cn(
-        'flex cursor-grab items-center justify-between gap-1.5 rounded-sm border border-border bg-card px-2 py-1 text-xs select-none active:cursor-grabbing',
+        'flex cursor-grab items-center justify-between gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-xs select-none active:cursor-grabbing',
         isDragging && 'z-50 border-primary bg-accent shadow-md',
       )}
     >
@@ -85,7 +85,7 @@ function SortableHmiLayerRow({ widget }: { readonly widget: HmiWidgetConfig }) {
         <GripVertical className="size-3 shrink-0 text-muted-foreground" />
         <span className="truncate font-medium text-foreground">{widget.label || widget.kind}</span>
       </span>
-      <Badge variant="outline" className="mono h-4.5 shrink-0 px-1 text-[10px]">
+      <Badge variant="outline" className="mono h-5 shrink-0 px-1.5 text-xs">
         R{widget.hmiRegisterIndex}
       </Badge>
     </div>
@@ -155,11 +155,11 @@ export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
         <DialogHeader className="shrink-0 gap-1">
           <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
             <div className="flex items-center gap-2">
-              <Badge variant="default" className="mono h-5 px-1.5 text-[11px]">
+              <Badge variant="default" className="mono h-5 px-2 text-xs">
                 {activeProject.sceneId}
               </Badge>
               <DialogTitle className="text-sm font-semibold">
-                内置虚拟工业触摸屏（800×480 · 当前画面 {activeScreen.widgets.length} 个控件）
+                内置 7″ 工业触摸屏（800×480 · 当前画面 {activeScreen.widgets.length} 个控件）
               </DialogTitle>
             </div>
             <div className="flex items-center gap-1.5">
@@ -227,10 +227,10 @@ export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
         <div className="flex min-h-0 flex-1 gap-2.5 overflow-hidden">
           {showLayerSorter && (
             <aside
-              className="flex w-52 shrink-0 flex-col gap-2 rounded-sm border border-border bg-sidebar p-2"
+              className="flex w-52 shrink-0 flex-col gap-2 rounded-md border border-border bg-sidebar p-2.5"
               aria-label="组态控件图层排序"
             >
-              <p className="text-[11px] font-semibold text-muted-foreground">
+              <p className="text-xs font-semibold text-muted-foreground">
                 拖拽调整控件叠放层级
               </p>
               <ScrollArea className="min-h-0 flex-1">

@@ -231,46 +231,46 @@ interface RoomLightingPalette {
 }
 
 const LIGHT_ROOM_PALETTE: RoomLightingPalette = {
-  background: '#e4ecf2',
+  background: '#f1f3f5',
   exposure: 1.05,
   envIntensity: 0.72,
   ambientColor: '#ffffff',
   ambientIntensity: 0.28,
-  hemiSky: '#f6fbff',
-  hemiGround: '#c8d6e2',
+  hemiSky: '#fafafa',
+  hemiGround: '#d4d4d8',
   hemiIntensity: 0.52,
   keyColor: '#fffdf8',
   keyIntensity: 1.65,
-  fillColor: '#d6e9f8',
+  fillColor: '#e4e9ee',
   fillIntensity: 0.54,
-  wallColor: '#e8eff5',
-  wainscotColor: '#cfdbe5',
+  wallColor: '#f4f4f5',
+  wainscotColor: '#e4e4e7',
   cabinetOuterColor: '#667a8c',
   cabinetBezelColor: '#3f5263',
-  shelfColor: '#4c5f70',
-  islandDeckColor: '#3d4f5f',
+  shelfColor: '#52525b',
+  islandDeckColor: '#3f3f46',
   shadowOpacity: 0.24,
 }
 
 const DARK_ROOM_PALETTE: RoomLightingPalette = {
-  background: '#0f1821',
+  background: '#111114',
   exposure: 1.12,
   envIntensity: 0.92,
-  ambientColor: '#a8c3d8',
+  ambientColor: '#d4d4d8',
   ambientIntensity: 0.22,
-  hemiSky: '#cde3f5',
-  hemiGround: '#172533',
+  hemiSky: '#e4e4e7',
+  hemiGround: '#18181b',
   hemiIntensity: 0.48,
-  keyColor: '#f5faff',
+  keyColor: '#fafafa',
   keyIntensity: 1.75,
-  fillColor: '#7ea9c9',
+  fillColor: '#a1a1aa',
   fillIntensity: 0.50,
-  wallColor: '#131f2b',
-  wainscotColor: '#1a2938',
-  cabinetOuterColor: '#3b5063',
-  cabinetBezelColor: '#233444',
-  shelfColor: '#223344',
-  islandDeckColor: '#243443',
+  wallColor: '#18181b',
+  wainscotColor: '#27272a',
+  cabinetOuterColor: '#3f4e5c',
+  cabinetBezelColor: '#27272a',
+  shelfColor: '#27272a',
+  islandDeckColor: '#27272a',
   shadowOpacity: 0.42,
 }
 
@@ -663,7 +663,7 @@ export function mountTrainingRoomViewport(
   renderer.toneMapping = THREE.NeutralToneMapping
   renderer.toneMappingExposure = currentTheme === 'dark' ? 1.12 : 1.05
   renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.domElement.style.display = 'block'
   renderer.domElement.style.width = '100%'
   renderer.domElement.style.height = '100%'

@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react'
 import {
   DndContext,
+  DragOverlay,
   PointerSensor,
   useDraggable,
   useDroppable,
   useSensor,
   useSensors,
   type DragEndEvent,
+  type DragStartEvent,
 } from '@dnd-kit/core'
 import {
   deriveCabinetIoMappings,
@@ -24,7 +26,18 @@ import {
 } from '@plc-sim/core'
 import type { AutomationRuntimeStatus } from '@plc-sim/sim-worker'
 import { buildPlcOfflineTemplatePackage } from '@plc-sim/training-packs'
-import { AlertTriangle, Download, GripVertical, Info, Redo2, RotateCcw, Undo2 } from 'lucide-react'
+import {
+  AlertTriangle,
+  Cpu,
+  Download,
+  GripVertical,
+  Info,
+  LayoutGrid,
+  Redo2,
+  RotateCcw,
+  Table2,
+  Undo2,
+} from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -48,6 +61,8 @@ import {
   WORKBENCH_HOTKEY_MAP,
 } from '@/lib/hotkeys'
 import { cn } from '@/lib/utils'
+
+type IoViewMode = 'visual' | 'table'
 
 export interface IoMappingModalProps {
   readonly open: boolean
@@ -80,6 +95,59 @@ function downloadText(filename: string, content: string, mime: string): void {
   URL.revokeObjectURL(url)
 }
 
+function buildTerminalSlots(
+  brand: PlcBrand,
+  profile: PlcTargetProfile,
+  existingAddresses: readonly string[],
+): { readonly inputs: readonly string[]; readonly outputs: readonly string[] } {
+  const baseInputs =
+    brand === 'SIEMENS'
+      ? profile === 'PHYSICAL_PLC'
+        ? [
+            'I10.0', 'I10.1', 'I10.2', 'I10.3', 'I10.4', 'I10.5', 'I10.6', 'I10.7',
+            'I11.0', 'I11.1', 'I11.2', 'I11.3', 'IW96', 'IW98',
+          ]
+        : [
+            'I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7',
+            'I1.0', 'I1.1', 'I1.2', 'I1.3', 'IW64', 'IW66',
+          ]
+      : profile === 'PHYSICAL_PLC'
+        ? [
+            'M100', 'M101', 'M102', 'M103', 'M104', 'M105', 'M106', 'M107',
+            'M108', 'M109', 'M110', 'M111', 'D100', 'D102',
+          ]
+        : [
+            'X000', 'X001', 'X002', 'X003', 'X004', 'X005', 'X006', 'X007',
+            'X010', 'X011', 'X012', 'X013', 'D100', 'D102',
+          ]
+
+  const baseOutputs =
+    brand === 'SIEMENS'
+      ? [
+          'Q0.0', 'Q0.1', 'Q0.2', 'Q0.3', 'Q0.4', 'Q0.5', 'Q0.6', 'Q0.7',
+          'Q1.0', 'Q1.1', 'Q1.2', 'Q1.3', 'QW80', 'QW82',
+        ]
+      : [
+          'Y000', 'Y001', 'Y002', 'Y003', 'Y004', 'Y005', 'Y006', 'Y007',
+          'Y010', 'Y011', 'Y012', 'Y013', 'D200', 'D202',
+        ]
+
+  const inputs = [...baseInputs]
+  const outputs = [...baseOutputs]
+
+  for (const raw of existingAddresses) {
+    const clean = raw.trim().toUpperCase()
+    if (!clean) continue
+    const isInput =
+      clean.startsWith('I') || clean.startsWith('X') || clean.startsWith('M') || clean.startsWith('D1')
+    const isOutput = clean.startsWith('Q') || clean.startsWith('Y') || clean.startsWith('D2')
+    if (isInput && !inputs.includes(clean)) inputs.push(clean)
+    else if (isOutput && !outputs.includes(clean)) outputs.push(clean)
+  }
+
+  return { inputs, outputs }
+}
+
 function DraggableAddressChip({
   address,
   assigned,
@@ -90,7 +158,7 @@ function DraggableAddressChip({
   readonly disabled: boolean
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
-    id: `addr:${address}`,
+    id: `chip:${address}`,
     disabled,
     data: { type: 'address_chip', address },
   })
@@ -106,15 +174,15 @@ function DraggableAddressChip({
       {...listeners}
       {...attributes}
       className={cn(
-        'mono inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-[11px] select-none',
+        'mono inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-xs select-none',
         disabled
           ? 'cursor-not-allowed border-border/50 bg-muted/40 text-muted-foreground opacity-50'
           : 'cursor-grab border-border bg-card text-foreground hover:border-primary active:cursor-grabbing',
-        assigned && 'border-primary/40 bg-accent/60 text-accent-foreground',
+        assigned && 'border-primary/40 bg-primary/10 text-primary',
         isDragging && 'z-50 shadow-md ring-1 ring-primary',
       )}
     >
-      <GripVertical className="size-2.5 text-muted-foreground" />
+      <GripVertical className="size-3 text-muted-foreground" />
       <span>{address}</span>
     </div>
   )
@@ -130,17 +198,17 @@ function DroppableIoRow({
   readonly children: React.ReactNode
 }) {
   const { isOver, setNodeRef } = useDroppable({
-    id: `port:${portId}`,
-    data: { type: 'port_row', portId },
+    id: `row:${portId}`,
+    data: { type: 'port_target', portId },
   })
 
   return (
     <tr
       ref={setNodeRef}
       className={cn(
-        'border-b border-border/60 transition-colors',
-        hasConflict && 'bg-[var(--signal-warn-bg)]/45',
-        isOver && 'bg-accent/80 ring-1 ring-inset ring-primary',
+        'border-b border-border/60',
+        hasConflict && 'io-conflict-stripe bg-[var(--signal-warn-bg)]/45',
+        isOver && 'bg-primary/10 ring-1 ring-inset ring-primary',
       )}
     >
       {children}
@@ -148,31 +216,207 @@ function DroppableIoRow({
   )
 }
 
-function buildQuickAddressPool(brand: PlcBrand, profile: PlcTargetProfile): readonly string[] {
-  if (brand === 'SIEMENS') {
-    const diBase = profile === 'PHYSICAL_PLC' ? 'I10' : 'I0'
-    const aiBase = profile === 'PHYSICAL_PLC' ? 96 : 64
-    return [
-      `${diBase}.0`,
-      `${diBase}.1`,
-      `${diBase}.2`,
-      `${diBase}.3`,
-      `${diBase}.4`,
-      `${diBase}.5`,
-      'Q0.0',
-      'Q0.1',
-      'Q0.2',
-      'Q0.3',
-      'Q0.4',
-      `IW${aiBase}`,
-      'QW80',
-    ]
-  }
-  const diList =
-    profile === 'PHYSICAL_PLC'
-      ? ['M100', 'M101', 'M102', 'M103', 'M104', 'M105']
-      : ['X000', 'X001', 'X002', 'X003', 'X004', 'X005']
-  return [...diList, 'Y000', 'Y001', 'Y002', 'Y003', 'Y004', 'D100', 'D200']
+/** Visual 3-Column Draggable/Droppable 3D Field Device Port Card */
+function VisualPortCard({
+  portId,
+  label,
+  direction,
+  plcAddress,
+  valid,
+  errorMessage,
+  hasConflict,
+  liveDigital,
+  liveAnalog,
+  forced,
+  onToggleForce,
+  onChangeAddress,
+}: {
+  readonly portId: string
+  readonly label: string
+  readonly direction: 'DI' | 'DO' | 'AI' | 'AO'
+  readonly plcAddress: string
+  readonly valid: boolean
+  readonly errorMessage?: string
+  readonly hasConflict: boolean
+  readonly liveDigital: boolean
+  readonly liveAnalog: number
+  readonly forced: boolean
+  readonly onToggleForce?: () => void
+  readonly onChangeAddress: (next: string) => void
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef: setDragRef,
+    isDragging,
+  } = useDraggable({
+    id: `vport-drag:${portId}`,
+    data: { type: 'port_card', portId, label },
+  })
+  const { isOver, setNodeRef: setDropRef } = useDroppable({
+    id: `vport-drop:${portId}`,
+    data: { type: 'port_target', portId },
+  })
+
+  const isDigital = direction === 'DI' || direction === 'DO'
+
+  return (
+    <div
+      ref={(node) => {
+        setDragRef(node)
+        setDropRef(node)
+      }}
+      data-visual-port={portId}
+      className={cn(
+        'flex flex-col gap-1.5 rounded-md border bg-card p-2.5 text-xs',
+        hasConflict
+          ? 'io-conflict-stripe border-[var(--signal-warn-border)]'
+          : !valid
+            ? 'border-destructive'
+            : 'border-border',
+        isOver && 'border-primary ring-2 ring-primary/40',
+        isDragging && 'opacity-50',
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div
+          {...attributes}
+          {...listeners}
+          className="flex min-w-0 flex-1 cursor-grab items-center gap-1.5 active:cursor-grabbing"
+          title="拖动本信号卡片至中央 PLC 端子槽位完成绑定"
+        >
+          <GripVertical className="size-3.5 shrink-0 text-muted-foreground" />
+          <span
+            className={cn(
+              'size-2 shrink-0 rounded-full',
+              isDigital
+                ? liveDigital
+                  ? 'bg-[var(--signal-ok)]'
+                  : 'bg-muted-foreground/40'
+                : 'bg-primary',
+            )}
+          />
+          <span className="truncate font-medium text-foreground">{label}</span>
+        </div>
+        <Badge variant="outline" className="mono h-5 shrink-0 rounded-sm px-1.5 text-xs">
+          {direction}
+        </Badge>
+      </div>
+
+      <div className="flex items-center justify-between gap-1.5">
+        <Input
+          type="text"
+          aria-label={`${label} 映射地址`}
+          value={plcAddress}
+          onChange={(e) => onChangeAddress(e.target.value)}
+          className={cn(
+            'mono h-7 w-24 px-2 text-xs font-semibold',
+            !valid && 'border-destructive',
+            hasConflict && 'border-[var(--signal-warn)]',
+          )}
+        />
+        {isDigital && onToggleForce ? (
+          <Button
+            type="button"
+            size="xs"
+            variant={forced ? 'default' : 'outline'}
+            onClick={onToggleForce}
+            className={cn(
+              'h-7 px-2 text-xs',
+              forced &&
+                'border-[var(--signal-warn-border)] bg-[var(--signal-warn)] text-white hover:bg-[var(--signal-warn)]/90',
+            )}
+          >
+            {forced ? '已强制' : liveDigital ? 'ON' : 'OFF'}
+          </Button>
+        ) : (
+          <span className="mono text-xs font-semibold text-primary">RAW {liveAnalog}</span>
+        )}
+      </div>
+
+      {!valid && errorMessage && (
+        <span className="text-xs text-destructive">{errorMessage}</span>
+      )}
+    </div>
+  )
+}
+
+/** Center PLC Hardware Terminal Slot (both Draggable & Droppable!) */
+function VisualPlcTerminalSlot({
+  address,
+  boundPorts,
+  active,
+  hasConflict,
+}: {
+  readonly address: string
+  readonly boundPorts: readonly { readonly portId: string; readonly label: string }[]
+  readonly active: boolean
+  readonly hasConflict: boolean
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef: setDragRef,
+    isDragging,
+  } = useDraggable({
+    id: `vslot-drag:${address}`,
+    data: { type: 'address_chip', address },
+  })
+  const { isOver, setNodeRef: setDropRef } = useDroppable({
+    id: `vslot-drop:${address}`,
+    data: { type: 'plc_slot', address },
+  })
+
+  const isBound = boundPorts.length > 0
+
+  return (
+    <div
+      ref={(node) => {
+        setDragRef(node)
+        setDropRef(node)
+      }}
+      {...attributes}
+      {...listeners}
+      data-plc-terminal={address}
+      className={cn(
+        'flex cursor-grab items-center justify-between gap-2 rounded-sm border px-2 py-1.5 text-xs select-none active:cursor-grabbing',
+        hasConflict
+          ? 'io-conflict-stripe border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)]/50'
+          : isBound
+            ? 'border-primary/40 bg-primary/8'
+            : 'border-border bg-card hover:border-primary/50',
+        isOver && 'border-primary bg-primary/15 ring-2 ring-primary/40',
+        isDragging && 'opacity-50',
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span
+          className={cn(
+            'size-2 shrink-0 rounded-full border border-border/40',
+            active ? 'bg-[var(--signal-ok)]' : isBound ? 'bg-primary/50' : 'bg-muted',
+          )}
+        />
+        <span className="mono shrink-0 font-semibold text-foreground">{address}</span>
+      </div>
+      <span
+        className={cn(
+          'truncate text-right text-xs',
+          hasConflict
+            ? 'font-semibold text-[var(--signal-warn-text)]'
+            : isBound
+              ? 'text-foreground'
+              : 'text-muted-foreground',
+        )}
+        title={boundPorts.map((p) => p.label).join(' / ')}
+      >
+        {hasConflict
+          ? `冲突 (${boundPorts.length})`
+          : isBound
+            ? boundPorts[0]!.label
+            : '空闲'}
+      </span>
+    </div>
+  )
 }
 
 export function IoMappingModal(props: IoMappingModalProps) {
@@ -202,8 +446,10 @@ export function IoMappingModal(props: IoMappingModalProps) {
   )
 
   const driverProfile = resolveDriverIoProfile(activeProject.driver)
+  const [viewMode, setViewMode] = useState<IoViewMode>('visual')
   const [brandOverride, setBrandOverride] = useState<PlcBrand | null>(null)
   const [profileOverride, setProfileOverride] = useState<PlcTargetProfile | null>(null)
+  const [activeDragLabel, setActiveDragLabel] = useState<string | null>(null)
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
 
@@ -260,9 +506,43 @@ export function IoMappingModal(props: IoMappingModalProps) {
     return s
   }, [conflicts])
 
-  const quickAddresses = useMemo(
-    () => buildQuickAddressPool(brand, targetProfile),
-    [brand, targetProfile],
+  const conflictAddrSet = useMemo(
+    () => new Set(conflicts.map((c) => c.plcAddress.trim().toUpperCase())),
+    [conflicts],
+  )
+
+  const terminalSlots = useMemo(
+    () => buildTerminalSlots(brand, targetProfile, Array.from(mappingByPort.values())),
+    [brand, targetProfile, mappingByPort],
+  )
+
+  const portsByAddress = useMemo(() => {
+    const map = new Map<string, { portId: string; label: string; active: boolean }[]>()
+    for (const p of ports) {
+      const addr = (mappingByPort.get(p.portId) ?? '').trim().toUpperCase()
+      if (!addr) continue
+      const active =
+        p.direction === 'DI'
+          ? Boolean(automation?.diPortValues[p.portId])
+          : p.direction === 'DO'
+            ? Boolean(automation?.doPortValues[p.portId])
+            : (p.direction === 'AI'
+                ? (automation?.aiPortRaw[p.portId] ?? 0)
+                : (automation?.aoPortRaw[p.portId] ?? 0)) > 0
+      const list = map.get(addr) ?? []
+      list.push({ portId: p.portId, label: p.label, active })
+      map.set(addr, list)
+    }
+    return map
+  }, [ports, mappingByPort, automation])
+
+  const inputPorts = useMemo(
+    () => ports.filter((p) => p.direction === 'DI' || p.direction === 'AI'),
+    [ports],
+  )
+  const outputPorts = useMemo(
+    () => ports.filter((p) => p.direction === 'DO' || p.direction === 'AO'),
+    [ports],
   )
 
   const handleEditAddress = (portId: string, nextAddress: string): void => {
@@ -274,14 +554,35 @@ export function IoMappingModal(props: IoMappingModalProps) {
     props.onUpdateMappings(nextList)
   }
 
+  const handleDragStart = (evt: DragStartEvent): void => {
+    const data = evt.active.data.current as
+      | { type: 'address_chip'; address: string }
+      | { type: 'port_card'; portId: string; label: string }
+      | undefined
+    if (data?.type === 'address_chip') setActiveDragLabel(data.address)
+    else if (data?.type === 'port_card') setActiveDragLabel(data.label)
+  }
+
   const handleDragEnd = (evt: DragEndEvent): void => {
+    setActiveDragLabel(null)
     if (isReadOnlyCabinet || !evt.over) return
     const activeData = evt.active.data.current as
       | { type: 'address_chip'; address: string }
+      | { type: 'port_card'; portId: string; label: string }
       | undefined
-    const overData = evt.over.data.current as { type: 'port_row'; portId: string } | undefined
-    if (activeData?.type === 'address_chip' && overData?.type === 'port_row') {
+    const overData = evt.over.data.current as
+      | { type: 'port_target'; portId: string }
+      | { type: 'plc_slot'; address: string }
+      | undefined
+
+    // Case 1: Drag PLC terminal address -> drop on 3D port card or table row
+    if (activeData?.type === 'address_chip' && overData?.type === 'port_target') {
       handleEditAddress(overData.portId, activeData.address)
+      return
+    }
+    // Case 2: Drag 3D port card -> drop on center PLC terminal slot
+    if (activeData?.type === 'port_card' && overData?.type === 'plc_slot') {
+      handleEditAddress(activeData.portId, overData.address)
     }
   }
 
@@ -350,406 +651,638 @@ export function IoMappingModal(props: IoMappingModalProps) {
     )
   }
 
+  const isPlcRunning = Boolean(automation?.builtinPlcRunning)
+
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && props.onClose()}>
       <DialogContent
-        className="flex h-[90vh] max-h-[calc(100vh-20px)] w-[96vw] max-w-[1040px] flex-col gap-2 overflow-hidden p-3.5 sm:max-w-[1040px]"
+        className="flex h-[90vh] max-h-[calc(100vh-20px)] w-[96vw] max-w-[1120px] flex-col gap-2.5 overflow-hidden p-4 sm:max-w-[1120px]"
         aria-label="跨品牌自由 I/O 映射工作台"
       >
         <DialogHeader className="shrink-0 gap-1">
-          <div className="flex items-center gap-2 pr-8">
-            <Badge variant="default" className="mono h-5 px-1.5 text-[11px]">
-              {activeProject.sceneId}
-            </Badge>
-            <DialogTitle className="text-sm font-semibold">
-              跨品牌自由 I/O 映射与在线强制台
-            </DialogTitle>
-          </div>
-          <DialogDescription className="text-xs">
-            支持手动键入或拖拽 PLC 点位芯片至目标行完成绑定；支持 Ctrl+Z 撤销、按 Esc 关闭弹窗。
-          </DialogDescription>
-        </DialogHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
+            <div className="flex items-center gap-2">
+              <Badge variant="default" className="mono h-5 rounded-sm px-2 text-xs">
+                {activeProject.sceneId}
+              </Badge>
+              <DialogTitle className="text-base font-medium">
+                跨品牌自由 I/O 映射与在线强制台
+              </DialogTitle>
+            </div>
 
-        {/* Top Toolbar (shrink-0; separated from scrollable table so footer never clips at 1.25x) */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-sm border border-border bg-muted/35 p-2">
-            <div className="flex flex-wrap items-center gap-2">
+            {!isReadOnlyCabinet && ports.length > 0 && (
               <ToggleGroup
                 type="single"
                 variant="outline"
                 size="sm"
                 spacing={0}
-                value={activeProject.wiringMode}
+                value={viewMode}
                 onValueChange={(v) => {
-                  if (v === 'SOFT_IO_MAPPING' || v === 'FULL_CABINET_WIRING') {
-                    props.onChangeWiringMode(v)
-                  }
+                  if (v === 'visual' || v === 'table') setViewMode(v)
                 }}
-                aria-label="控制信号映射模式"
+                aria-label="I/O 映射视图切换"
               >
                 <ToggleGroupItem
-                  value="SOFT_IO_MAPPING"
-                  className="h-7 whitespace-nowrap px-2.5 text-xs data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
+                  value="visual"
+                  className="h-7 gap-1.5 whitespace-nowrap px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
                 >
-                  2D 自由 I/O 映射
+                  <LayoutGrid className="size-3.5" />
+                  <span>三栏拖拽视图</span>
                 </ToggleGroupItem>
                 <ToggleGroupItem
-                  value="FULL_CABINET_WIRING"
-                  className="h-7 whitespace-nowrap px-2.5 text-xs data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
+                  value="table"
+                  className="h-7 gap-1.5 whitespace-nowrap px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
                 >
-                  3D 柜线只读派生
+                  <Table2 className="size-3.5" />
+                  <span>紧凑表格编辑</span>
                 </ToggleGroupItem>
               </ToggleGroup>
+            )}
+          </div>
+          <DialogDescription className="text-xs">
+            左右 3D 传感器/执行器卡片与中央 PLC 硬件端子支持双向拖拽改绑；支持真机防清零偏移模板、Ctrl+Z 撤销与按 Esc 关闭。
+          </DialogDescription>
+        </DialogHeader>
 
-              {activeProject.driver === 'BUILTIN_IEC' && (
-                <ToggleGroup
-                  type="single"
-                  variant="outline"
-                  size="sm"
-                  spacing={0}
-                  value={brand}
-                  onValueChange={(v) => {
-                    if (v === 'SIEMENS' || v === 'MITSUBISHI') {
-                      setBrandOverride(v)
-                      props.onApplyTemplate(v, targetProfile)
-                    }
-                  }}
-                  aria-label="地址语法品牌"
+        {/* Top Toolbar */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 p-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              spacing={0}
+              value={activeProject.wiringMode}
+              onValueChange={(v) => {
+                if (v === 'SOFT_IO_MAPPING' || v === 'FULL_CABINET_WIRING') {
+                  props.onChangeWiringMode(v)
+                }
+              }}
+              aria-label="控制信号映射模式"
+            >
+              <ToggleGroupItem
+                value="SOFT_IO_MAPPING"
+                className="h-7 whitespace-nowrap px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+              >
+                2D 自由 I/O 映射
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="FULL_CABINET_WIRING"
+                className="h-7 whitespace-nowrap px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+              >
+                3D 柜线只读派生
+              </ToggleGroupItem>
+            </ToggleGroup>
+
+            {activeProject.driver === 'BUILTIN_IEC' && (
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                size="sm"
+                spacing={0}
+                value={brand}
+                onValueChange={(v) => {
+                  if (v === 'SIEMENS' || v === 'MITSUBISHI') {
+                    setBrandOverride(v)
+                    props.onApplyTemplate(v, targetProfile)
+                  }
+                }}
+                aria-label="地址语法品牌"
+              >
+                <ToggleGroupItem
+                  value="SIEMENS"
+                  className="h-7 whitespace-nowrap px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
                 >
-                  <ToggleGroupItem
-                    value="SIEMENS"
-                    className="h-7 whitespace-nowrap px-2.5 text-xs data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
-                  >
-                    西门子 S7
-                  </ToggleGroupItem>
-                  <ToggleGroupItem
-                    value="MITSUBISHI"
-                    className="h-7 whitespace-nowrap px-2.5 text-xs data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
-                  >
-                    三菱八进制
-                  </ToggleGroupItem>
-                </ToggleGroup>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {!isReadOnlyCabinet && (
-                <>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant={targetProfile === 'SIMULATOR' ? 'secondary' : 'outline'}
-                    onClick={() => {
-                      setProfileOverride('SIMULATOR')
-                      props.onApplyTemplate(brand, 'SIMULATOR')
-                    }}
-                  >
-                    仿真器模板 ({brand === 'SIEMENS' ? 'I0.0+' : 'X000+'})
-                  </Button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant={targetProfile === 'PHYSICAL_PLC' ? 'default' : 'outline'}
-                    onClick={() => {
-                      setProfileOverride('PHYSICAL_PLC')
-                      props.onApplyTemplate(brand, 'PHYSICAL_PLC', 'M')
-                    }}
-                  >
-                    真机免覆盖 ({brand === 'SIEMENS' ? 'I10.0+/IW96+' : 'M100+'})
-                  </Button>
-                  {brand === 'MITSUBISHI' && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      onClick={() => {
-                        setProfileOverride('PHYSICAL_PLC')
-                        props.onApplyTemplate('MITSUBISHI', 'PHYSICAL_PLC', 'X_EXT')
-                      }}
-                    >
-                      真机 X100+
-                    </Button>
-                  )}
-                </>
-              )}
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                className="gap-1"
-                onClick={() => handleExport('csv')}
-              >
-                <Download className="size-3" />
-                <span>CSV</span>
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                className="gap-1"
-                onClick={() => handleExport('md')}
-              >
-                <Download className="size-3" />
-                <span>Markdown</span>
-              </Button>
-              {automation && (
-                <>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => handleExportTemplatePackage('SIEMENS')}
-                  >
-                    TIA 模板
-                  </Button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => handleExportTemplatePackage('MITSUBISHI')}
-                  >
-                    GX 模板
-                  </Button>
-                </>
-              )}
-            </div>
+                  西门子 S7
+                </ToggleGroupItem>
+                <ToggleGroupItem
+                  value="MITSUBISHI"
+                  className="h-7 whitespace-nowrap px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                >
+                  三菱八进制
+                </ToggleGroupItem>
+              </ToggleGroup>
+            )}
           </div>
 
-          {/* Editable Mapping Area (flex-1 min-h-0 guarantees ScrollArea shrinks cleanly & footer stays visible) */}
-          {!isReadOnlyCabinet && ports.length > 0 && (
-            <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden">
-              <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-sm border border-border/80 bg-muted/25 px-2 py-1.5">
-                  <span className="text-[11px] font-medium text-muted-foreground">
-                    拖拽点位芯片到下方表格行快速绑定：
-                  </span>
-                  {quickAddresses.map((addr) => (
-                    <DraggableAddressChip
-                      key={addr}
-                      address={addr}
-                      assigned={assignedAddresses.has(addr.toUpperCase())}
-                      disabled={isReadOnlyCabinet}
-                    />
-                  ))}
-                </div>
-
-                {conflicts.length > 0 && (
-                  <Alert
-                    className="shrink-0 border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)]/60 px-2.5 py-1.5"
-                    data-testid="io-conflict-banner"
+          <div className="flex flex-wrap items-center gap-1.5">
+            {!isReadOnlyCabinet && (
+              <>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={targetProfile === 'SIMULATOR' ? 'secondary' : 'outline'}
+                  className="h-7 text-xs"
+                  onClick={() => {
+                    setProfileOverride('SIMULATOR')
+                    props.onApplyTemplate(brand, 'SIMULATOR')
+                  }}
+                >
+                  仿真器 ({brand === 'SIEMENS' ? 'I0.0+' : 'X000+'})
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={targetProfile === 'PHYSICAL_PLC' ? 'default' : 'outline'}
+                  className="h-7 text-xs"
+                  onClick={() => {
+                    setProfileOverride('PHYSICAL_PLC')
+                    props.onApplyTemplate(brand, 'PHYSICAL_PLC', 'M')
+                  }}
+                >
+                  真机免覆盖 ({brand === 'SIEMENS' ? 'I10.0+' : 'M100+'})
+                </Button>
+                {brand === 'MITSUBISHI' && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    onClick={() => {
+                      setProfileOverride('PHYSICAL_PLC')
+                      props.onApplyTemplate('MITSUBISHI', 'PHYSICAL_PLC', 'X_EXT')
+                    }}
                   >
-                    <AlertTriangle className="size-3.5 text-[var(--signal-warn)]" />
-                    <AlertDescription className="text-xs text-[var(--signal-warn-text)]">
-                      检测到 {conflicts.length} 处重复地址冲突：
-                      {conflicts.map((c) => c.plcAddress).join('、')}
-                    </AlertDescription>
-                  </Alert>
+                    真机 X100+
+                  </Button>
                 )}
+              </>
+            )}
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="h-7 gap-1 text-xs"
+              onClick={() => handleExport('csv')}
+            >
+              <Download className="size-3.5" />
+              <span>CSV</span>
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="h-7 gap-1 text-xs"
+              onClick={() => handleExport('md')}
+            >
+              <Download className="size-3.5" />
+              <span>Markdown</span>
+            </Button>
+            {automation && (
+              <>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="h-7 text-xs"
+                  onClick={() => handleExportTemplatePackage('SIEMENS')}
+                >
+                  TIA 模板
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="h-7 text-xs"
+                  onClick={() => handleExportTemplatePackage('MITSUBISHI')}
+                >
+                  GX 模板
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
 
-                <ScrollArea className="min-h-0 flex-1 rounded-sm border border-border bg-card">
-                  <table className="w-full border-collapse text-xs">
-                    <thead className="sticky top-0 z-10 border-b border-border bg-muted/90 text-[11px] text-muted-foreground">
-                      <tr>
-                        <th className="px-2.5 py-2 text-left font-semibold">通道</th>
-                        <th className="px-2.5 py-2 text-left font-semibold">工艺信号名称</th>
-                        <th className="px-2.5 py-2 text-left font-semibold">方向</th>
-                        <th className="px-2.5 py-2 text-left font-semibold">
-                          PLC 地址（{brand === 'SIEMENS' ? '西门子 S7' : '三菱八进制'}）
-                        </th>
-                        <th className="px-2.5 py-2 text-left font-semibold">实时状态</th>
-                        <th className="px-2.5 py-2 text-left font-semibold">在线强制覆盖</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {ports.map((port, idx) => {
-                        const rawAddr = mappingByPort.get(port.portId) ?? ''
-                        const parsed = parsePlcAddress(brand, rawAddr, { targetProfile })
-                        const hasConflict = conflictPortIds.has(port.portId)
-                        const isDigital = port.direction === 'DI' || port.direction === 'DO'
-                        const liveDigital =
-                          port.direction === 'DI'
-                            ? Boolean(automation?.diPortValues[port.portId])
-                            : Boolean(automation?.doPortValues[port.portId])
-                        const liveAnalog =
-                          port.direction === 'AI'
-                            ? (automation?.aiPortRaw[port.portId] ?? 0)
-                            : (automation?.aoPortRaw[port.portId] ?? 0)
-                        const forceDig =
-                          port.direction === 'DI'
-                            ? automation?.forceDiPorts[port.portId]
-                            : automation?.forceDoPorts[port.portId]
-                        const forceAna = automation?.forceAnalogPorts[port.portId]
+        {/* Editable Area: Default Visual 3-Col DnD OR Compact Table */}
+        {!isReadOnlyCabinet && ports.length > 0 && (
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+            {conflicts.length > 0 && (
+              <Alert
+                className="io-conflict-stripe shrink-0 border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)]/60 px-3 py-2"
+                data-testid="io-conflict-banner"
+              >
+                <AlertTriangle className="size-4 text-[var(--signal-warn)]" />
+                <AlertDescription className="text-xs text-[var(--signal-warn-text)]">
+                  检测到 {conflicts.length} 处重复地址冲突：
+                  {conflicts.map((c) => c.plcAddress).join('、')}（已以斜纹标出）
+                </AlertDescription>
+              </Alert>
+            )}
 
-                        return (
-                          <DroppableIoRow
-                            key={port.portId}
-                            portId={port.portId}
-                            hasConflict={hasConflict}
-                          >
-                            <td className="mono tabular px-2.5 py-1.5 text-muted-foreground">
-                              CH{String(idx + 1).padStart(2, '0')}
-                            </td>
-                            <td className="px-2.5 py-1.5 font-medium text-foreground">
-                              {port.label}
-                            </td>
-                            <td className="px-2.5 py-1.5">
-                              <Badge variant="outline" className="mono h-5 px-1.5 text-[10px]">
-                                {port.direction}
-                              </Badge>
-                            </td>
-                            <td className="px-2.5 py-1.5">
-                              <div className="flex flex-col gap-1">
-                                <div className="flex items-center gap-1.5">
-                                  <Input
-                                    type="text"
-                                    aria-label={`${port.label} PLC 地址`}
-                                    value={rawAddr}
-                                    onChange={(e) => handleEditAddress(port.portId, e.target.value)}
-                                    className={cn(
-                                      'mono h-6.5 w-28 px-2 text-xs',
-                                      !parsed.ok && 'border-destructive ring-1 ring-destructive/40',
-                                      parsed.ok &&
-                                        (hasConflict || parsed.address.warnings.length > 0) &&
-                                        'border-[var(--signal-warn)]',
-                                    )}
-                                  />
-                                  {!parsed.ok && parsed.suggestion && (
-                                    <Button
-                                      type="button"
-                                      size="xs"
-                                      variant="outline"
-                                      onClick={() =>
-                                        handleEditAddress(port.portId, parsed.suggestion!)
-                                      }
-                                    >
-                                      改为 {parsed.suggestion}
-                                    </Button>
-                                  )}
-                                </div>
-                                {!parsed.ok && (
-                                  <span className="text-[11px] text-destructive">
-                                    {parsed.message}
-                                  </span>
-                                )}
-                                {parsed.ok &&
-                                  parsed.address.warnings.map((w) => (
-                                    <span
-                                      key={w.code}
-                                      className="text-[11px] text-[var(--signal-warn-text)]"
-                                    >
-                                      {w.message}
-                                    </span>
-                                  ))}
-                              </div>
-                            </td>
-                            <td className="mono tabular px-2.5 py-1.5">
-                              {isDigital ? (
-                                <Badge
-                                  variant={liveDigital ? 'default' : 'secondary'}
-                                  className="mono h-5 px-1.5 text-[10.5px]"
-                                >
-                                  {liveDigital ? '1 (ON)' : '0 (OFF)'}
+            <DndContext
+              sensors={sensors}
+              onDragStart={handleDragStart}
+              onDragEnd={handleDragEnd}
+            >
+              {viewMode === 'visual' ? (
+                <div
+                  className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden md:grid-cols-[minmax(0,1fr)_minmax(290px,1.25fr)_minmax(0,1fr)]"
+                  data-testid="io-visual-3col"
+                >
+                  {/* Column 1: 3D Field Sensor Inputs */}
+                  <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border bg-muted/20">
+                    <div className="flex shrink-0 items-center justify-between border-b border-border bg-sidebar px-3 py-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        3D 传感器输入 ({inputPorts.length})
+                      </span>
+                      <span className="text-xs text-muted-foreground">DI / AI → PLC</span>
+                    </div>
+                    <ScrollArea className="min-h-0 flex-1">
+                      <div className="flex flex-col gap-2 p-2.5">
+                        {inputPorts.map((port) => {
+                          const rawAddr = mappingByPort.get(port.portId) ?? ''
+                          const parsed = parsePlcAddress(brand, rawAddr, { targetProfile })
+                          const liveDigital = Boolean(automation?.diPortValues[port.portId])
+                          const liveAnalog = automation?.aiPortRaw[port.portId] ?? 0
+                          const forceDig = automation?.forceDiPorts[port.portId]
+                          return (
+                            <VisualPortCard
+                              key={port.portId}
+                              portId={port.portId}
+                              label={port.label}
+                              direction={port.direction}
+                              plcAddress={rawAddr}
+                              valid={parsed.ok}
+                              errorMessage={parsed.ok ? undefined : parsed.message}
+                              hasConflict={conflictPortIds.has(port.portId)}
+                              liveDigital={liveDigital}
+                              liveAnalog={liveAnalog}
+                              forced={Boolean(forceDig?.enabled)}
+                              onToggleForce={
+                                port.direction === 'DI'
+                                  ? () =>
+                                      props.onSetForceDigital(
+                                        port.portId,
+                                        !forceDig?.enabled,
+                                        forceDig?.enabled ? false : !liveDigital,
+                                      )
+                                  : undefined
+                              }
+                              onChangeAddress={(val) => handleEditAddress(port.portId, val)}
+                            />
+                          )
+                        })}
+                      </div>
+                    </ScrollArea>
+                  </div>
+
+                  {/* Column 2: Center Siemens/Mitsubishi PLC Hardware Terminal & Status LEDs Card */}
+                  <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border bg-sidebar">
+                    <div className="flex shrink-0 items-center justify-between border-b border-border bg-card px-3 py-2">
+                      <div className="flex items-center gap-2">
+                        <Cpu className="size-4 text-primary" />
+                        <span className="text-xs font-semibold text-foreground">
+                          {brand === 'SIEMENS'
+                            ? '西门子 S7-1214C 实体端子卡'
+                            : '三菱 FX3U/FX5U 八进制端子卡'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="flex items-center gap-1">
+                          <span
+                            className={cn(
+                              'size-2 rounded-full',
+                              isPlcRunning ? 'bg-[var(--signal-ok)]' : 'bg-[var(--signal-warn)]',
+                            )}
+                          />
+                          <span className="mono text-xs text-muted-foreground">
+                            {isPlcRunning ? 'RUN' : 'STOP'}
+                          </span>
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <span
+                            className={cn(
+                              'size-2 rounded-full',
+                              conflicts.length > 0 ? 'bg-[var(--signal-err)]' : 'bg-muted',
+                            )}
+                          />
+                          <span className="mono text-xs text-muted-foreground">ERR</span>
+                        </span>
+                      </div>
+                    </div>
+
+                    <ScrollArea className="min-h-0 flex-1">
+                      <div className="grid grid-cols-2 gap-2.5 p-2.5">
+                        <div className="flex flex-col gap-1.5">
+                          <span className="mono px-1 text-xs font-semibold text-muted-foreground">
+                            输入端子排 ({brand === 'SIEMENS' ? 'I / IW' : 'X / M / D'})
+                          </span>
+                          {terminalSlots.inputs.map((addr) => {
+                            const bound = portsByAddress.get(addr) ?? []
+                            return (
+                              <VisualPlcTerminalSlot
+                                key={addr}
+                                address={addr}
+                                boundPorts={bound}
+                                active={bound.some((b) => b.active)}
+                                hasConflict={conflictAddrSet.has(addr)}
+                              />
+                            )
+                          })}
+                        </div>
+
+                        <div className="flex flex-col gap-1.5">
+                          <span className="mono px-1 text-xs font-semibold text-muted-foreground">
+                            输出端子排 ({brand === 'SIEMENS' ? 'Q / QW' : 'Y / D'})
+                          </span>
+                          {terminalSlots.outputs.map((addr) => {
+                            const bound = portsByAddress.get(addr) ?? []
+                            return (
+                              <VisualPlcTerminalSlot
+                                key={addr}
+                                address={addr}
+                                boundPorts={bound}
+                                active={bound.some((b) => b.active)}
+                                hasConflict={conflictAddrSet.has(addr)}
+                              />
+                            )
+                          })}
+                        </div>
+                      </div>
+                    </ScrollArea>
+                  </div>
+
+                  {/* Column 3: 3D Field Actuator Outputs */}
+                  <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border bg-muted/20">
+                    <div className="flex shrink-0 items-center justify-between border-b border-border bg-sidebar px-3 py-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        3D 执行器输出 ({outputPorts.length})
+                      </span>
+                      <span className="text-xs text-muted-foreground">PLC → DO / AO</span>
+                    </div>
+                    <ScrollArea className="min-h-0 flex-1">
+                      <div className="flex flex-col gap-2 p-2.5">
+                        {outputPorts.map((port) => {
+                          const rawAddr = mappingByPort.get(port.portId) ?? ''
+                          const parsed = parsePlcAddress(brand, rawAddr, { targetProfile })
+                          const liveDigital = Boolean(automation?.doPortValues[port.portId])
+                          const liveAnalog = automation?.aoPortRaw[port.portId] ?? 0
+                          const forceDig = automation?.forceDoPorts[port.portId]
+                          return (
+                            <VisualPortCard
+                              key={port.portId}
+                              portId={port.portId}
+                              label={port.label}
+                              direction={port.direction}
+                              plcAddress={rawAddr}
+                              valid={parsed.ok}
+                              errorMessage={parsed.ok ? undefined : parsed.message}
+                              hasConflict={conflictPortIds.has(port.portId)}
+                              liveDigital={liveDigital}
+                              liveAnalog={liveAnalog}
+                              forced={Boolean(forceDig?.enabled)}
+                              onToggleForce={
+                                port.direction === 'DO'
+                                  ? () =>
+                                      props.onSetForceDigital(
+                                        port.portId,
+                                        !forceDig?.enabled,
+                                        forceDig?.enabled ? false : !liveDigital,
+                                      )
+                                  : undefined
+                              }
+                              onChangeAddress={(val) => handleEditAddress(port.portId, val)}
+                            />
+                          )
+                        })}
+                      </div>
+                    </ScrollArea>
+                  </div>
+                </div>
+              ) : (
+                /* Compact Table Precision View */
+                <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden" data-testid="io-table-view">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-md border border-border bg-muted/25 px-2.5 py-2">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      拖拽点位芯片到下方表格行快速绑定：
+                    </span>
+                    {[...terminalSlots.inputs.slice(0, 7), ...terminalSlots.outputs.slice(0, 6)].map(
+                      (addr) => (
+                        <DraggableAddressChip
+                          key={addr}
+                          address={addr}
+                          assigned={assignedAddresses.has(addr.toUpperCase())}
+                          disabled={isReadOnlyCabinet}
+                        />
+                      ),
+                    )}
+                  </div>
+
+                  <ScrollArea className="min-h-0 flex-1 rounded-md border border-border bg-card">
+                    <table className="w-full border-collapse text-xs">
+                      <thead className="sticky top-0 z-10 border-b border-border bg-muted/90 text-xs text-muted-foreground">
+                        <tr>
+                          <th className="px-2.5 py-2 text-left font-semibold">通道</th>
+                          <th className="px-2.5 py-2 text-left font-semibold">工艺信号名称</th>
+                          <th className="px-2.5 py-2 text-left font-semibold">方向</th>
+                          <th className="px-2.5 py-2 text-left font-semibold">
+                            PLC 地址（{brand === 'SIEMENS' ? '西门子 S7' : '三菱八进制'}）
+                          </th>
+                          <th className="px-2.5 py-2 text-left font-semibold">实时状态</th>
+                          <th className="px-2.5 py-2 text-left font-semibold">在线强制覆盖</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {ports.map((port, idx) => {
+                          const rawAddr = mappingByPort.get(port.portId) ?? ''
+                          const parsed = parsePlcAddress(brand, rawAddr, { targetProfile })
+                          const hasConflict = conflictPortIds.has(port.portId)
+                          const isDigital = port.direction === 'DI' || port.direction === 'DO'
+                          const liveDigital =
+                            port.direction === 'DI'
+                              ? Boolean(automation?.diPortValues[port.portId])
+                              : Boolean(automation?.doPortValues[port.portId])
+                          const liveAnalog =
+                            port.direction === 'AI'
+                              ? (automation?.aiPortRaw[port.portId] ?? 0)
+                              : (automation?.aoPortRaw[port.portId] ?? 0)
+                          const forceDig =
+                            port.direction === 'DI'
+                              ? automation?.forceDiPorts[port.portId]
+                              : automation?.forceDoPorts[port.portId]
+                          const forceAna = automation?.forceAnalogPorts[port.portId]
+
+                          return (
+                            <DroppableIoRow
+                              key={port.portId}
+                              portId={port.portId}
+                              hasConflict={hasConflict}
+                            >
+                              <td className="mono tabular px-2.5 py-1.5 text-muted-foreground">
+                                CH{String(idx + 1).padStart(2, '0')}
+                              </td>
+                              <td className="px-2.5 py-1.5 font-medium text-foreground">
+                                {port.label}
+                              </td>
+                              <td className="px-2.5 py-1.5">
+                                <Badge variant="outline" className="mono h-5 rounded-sm px-1.5 text-xs">
+                                  {port.direction}
                                 </Badge>
-                              ) : (
-                                <span className="font-semibold text-foreground">{liveAnalog}</span>
-                              )}
-                            </td>
-                            <td className="px-2.5 py-1.5">
-                              {isDigital ? (
-                                <div className="flex items-center gap-2">
-                                  <label className="flex cursor-pointer items-center gap-1 text-xs select-none">
+                              </td>
+                              <td className="px-2.5 py-1.5">
+                                <div className="flex flex-col gap-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <Input
+                                      type="text"
+                                      aria-label={`${port.label} PLC 地址`}
+                                      value={rawAddr}
+                                      onChange={(e) => handleEditAddress(port.portId, e.target.value)}
+                                      className={cn(
+                                        'mono h-7 w-28 px-2 text-xs',
+                                        !parsed.ok && 'border-destructive ring-1 ring-destructive/40',
+                                        parsed.ok &&
+                                          (hasConflict || parsed.address.warnings.length > 0) &&
+                                          'border-[var(--signal-warn)]',
+                                      )}
+                                    />
+                                    {!parsed.ok && parsed.suggestion && (
+                                      <Button
+                                        type="button"
+                                        size="xs"
+                                        variant="outline"
+                                        onClick={() =>
+                                          handleEditAddress(port.portId, parsed.suggestion!)
+                                        }
+                                      >
+                                        改为 {parsed.suggestion}
+                                      </Button>
+                                    )}
+                                  </div>
+                                  {!parsed.ok && (
+                                    <span className="text-xs text-destructive">
+                                      {parsed.message}
+                                    </span>
+                                  )}
+                                  {parsed.ok &&
+                                    parsed.address.warnings.map((w) => (
+                                      <span
+                                        key={w.code}
+                                        className="text-xs text-[var(--signal-warn-text)]"
+                                      >
+                                        {w.message}
+                                      </span>
+                                    ))}
+                                </div>
+                              </td>
+                              <td className="mono tabular px-2.5 py-1.5">
+                                {isDigital ? (
+                                  <Badge
+                                    variant={liveDigital ? 'default' : 'secondary'}
+                                    className="mono h-5 rounded-sm px-1.5 text-xs"
+                                  >
+                                    {liveDigital ? '1 (ON)' : '0 (OFF)'}
+                                  </Badge>
+                                ) : (
+                                  <span className="font-semibold text-foreground">{liveAnalog}</span>
+                                )}
+                              </td>
+                              <td className="px-2.5 py-1.5">
+                                {isDigital ? (
+                                  <div className="flex items-center gap-2">
+                                    <label className="flex cursor-pointer items-center gap-1 text-xs select-none">
+                                      <Checkbox
+                                        checked={Boolean(forceDig?.enabled)}
+                                        onCheckedChange={(checked) =>
+                                          props.onSetForceDigital(
+                                            port.portId,
+                                            Boolean(checked),
+                                            Boolean(forceDig?.value ?? liveDigital),
+                                          )
+                                        }
+                                      />
+                                      <span>强制</span>
+                                    </label>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <span className="inline-flex">
+                                          <Button
+                                            type="button"
+                                            size="xs"
+                                            variant="outline"
+                                            className="mono h-6 px-2 text-xs"
+                                            disabled={!forceDig?.enabled}
+                                            onClick={() =>
+                                              props.onSetForceDigital(
+                                                port.portId,
+                                                true,
+                                                !Boolean(forceDig?.value),
+                                              )
+                                            }
+                                          >
+                                            置 {forceDig?.value ? '0' : '1'}
+                                          </Button>
+                                        </span>
+                                      </TooltipTrigger>
+                                      {!forceDig?.enabled && (
+                                        <TooltipContent side="top">请先勾选「强制」再切换电平</TooltipContent>
+                                      )}
+                                    </Tooltip>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center gap-2">
                                     <Checkbox
-                                      checked={Boolean(forceDig?.enabled)}
+                                      checked={Boolean(forceAna?.enabled)}
                                       onCheckedChange={(checked) =>
-                                        props.onSetForceDigital(
+                                        props.onSetForceAnalog(
                                           port.portId,
                                           Boolean(checked),
-                                          Boolean(forceDig?.value ?? liveDigital),
+                                          forceAna?.rawValue ?? liveAnalog,
+                                        )
+                                      }
+                                      aria-label={`强制 ${port.label}`}
+                                    />
+                                    <Input
+                                      type="number"
+                                      className="mono h-7 w-20 px-1.5 text-xs"
+                                      disabled={!forceAna?.enabled}
+                                      value={forceAna?.rawValue ?? liveAnalog}
+                                      onChange={(e) =>
+                                        props.onSetForceAnalog(
+                                          port.portId,
+                                          true,
+                                          Number(e.target.value) || 0,
                                         )
                                       }
                                     />
-                                    <span>强制</span>
-                                  </label>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <span className="inline-flex">
-                                        <Button
-                                          type="button"
-                                          size="xs"
-                                          variant="outline"
-                                          className="mono h-6 px-2 text-[11px]"
-                                          disabled={!forceDig?.enabled}
-                                          onClick={() =>
-                                            props.onSetForceDigital(
-                                              port.portId,
-                                              true,
-                                              !Boolean(forceDig?.value),
-                                            )
-                                          }
-                                        >
-                                          置 {forceDig?.value ? '0' : '1'}
-                                        </Button>
-                                      </span>
-                                    </TooltipTrigger>
-                                    {!forceDig?.enabled && (
-                                      <TooltipContent side="top">请先勾选「强制」再切换电平</TooltipContent>
-                                    )}
-                                  </Tooltip>
-                                </div>
-                              ) : (
-                                <div className="flex items-center gap-2">
-                                  <Checkbox
-                                    checked={Boolean(forceAna?.enabled)}
-                                    onCheckedChange={(checked) =>
-                                      props.onSetForceAnalog(
-                                        port.portId,
-                                        Boolean(checked),
-                                        forceAna?.rawValue ?? liveAnalog,
-                                      )
-                                    }
-                                    aria-label={`强制 ${port.label}`}
-                                  />
-                                  <Input
-                                    type="number"
-                                    className="mono h-6.5 w-20 px-1.5 text-xs"
-                                    disabled={!forceAna?.enabled}
-                                    value={forceAna?.rawValue ?? liveAnalog}
-                                    onChange={(e) =>
-                                      props.onSetForceAnalog(
-                                        port.portId,
-                                        true,
-                                        Number(e.target.value) || 0,
-                                      )
-                                    }
-                                  />
-                                </div>
-                              )}
-                            </td>
-                          </DroppableIoRow>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </ScrollArea>
-              </DndContext>
-            </div>
-          )}
+                                  </div>
+                                )}
+                              </td>
+                            </DroppableIoRow>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </ScrollArea>
+                </div>
+              )}
+
+              <DragOverlay dropAnimation={null}>
+                {activeDragLabel ? (
+                  <div className="mono rounded-md border border-primary bg-popover px-2.5 py-1 text-xs font-semibold text-primary shadow-md">
+                    {activeDragLabel}
+                  </div>
+                ) : null}
+              </DragOverlay>
+            </DndContext>
+          </div>
+        )}
 
         {/* Read-only 3D Cabinet Derived Table OR Empty State */}
         {isReadOnlyCabinet ? (
           <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
             <Alert
-              className="shrink-0 border-primary/40 bg-accent/50 px-2.5 py-2"
+              className="shrink-0 border-primary/40 bg-primary/8 px-3 py-2"
               data-testid="io-readonly-banner"
             >
-              <Info className="size-3.5 text-primary" />
+              <Info className="size-4 text-primary" />
               <AlertDescription className="text-xs text-foreground">
                 当前处于<strong>全 3D 控制柜硬接线模式</strong>：本表锁定为只读派生视图，实时跟随三维控制柜中接入虚拟
                 PLC 端子的实体导线自动刷新。
               </AlertDescription>
             </Alert>
-            <ScrollArea className="min-h-0 flex-1 rounded-sm border border-border bg-card">
+            <ScrollArea className="min-h-0 flex-1 rounded-md border border-border bg-card">
               <table className="w-full border-collapse text-xs">
-                <thead className="sticky top-0 z-10 border-b border-border bg-muted/90 text-[11px] text-muted-foreground">
+                <thead className="sticky top-0 z-10 border-b border-border bg-muted/90 text-xs text-muted-foreground">
                   <tr>
                     <th className="px-2.5 py-2 text-left font-semibold">序号</th>
                     <th className="px-2.5 py-2 text-left font-semibold">现场元件端子</th>
@@ -777,7 +1310,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                             readOnly
                             value={row.plcAddress}
                             aria-label={`只读派生地址 ${row.label}`}
-                            className="mono h-6.5 w-28 bg-muted/40 px-2 text-xs"
+                            className="mono h-7 w-28 bg-muted/40 px-2 text-xs"
                           />
                         </td>
                         <td className="mono px-2.5 py-1.5 text-muted-foreground">
@@ -791,16 +1324,16 @@ export function IoMappingModal(props: IoMappingModalProps) {
             </ScrollArea>
           </div>
         ) : ports.length === 0 ? (
-          <div className="flex flex-1 items-center justify-center rounded-sm border border-dashed border-border text-xs text-muted-foreground">
+          <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-border text-xs text-muted-foreground">
             请先加载自动化实训场景（A-01 ~ A-20）以配置自由 I/O 点位。
           </div>
         ) : null}
 
         <DialogFooter
-          className="-mx-3.5 -mb-3.5 shrink-0 flex-row flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 sm:justify-between"
+          className="-mx-4 -mb-4 shrink-0 flex-row flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:justify-between"
           data-testid="io-modal-footer"
         >
-          <span className="mono text-[11px] text-muted-foreground">
+          <span className="mono text-xs text-muted-foreground">
             共 {isReadOnlyCabinet ? derivedCabinetRows.length : ports.length} 条点位 · 模板基准：
             {brand === 'SIEMENS' ? '西门子 S7' : '三菱 FX 八进制'}（
             {targetProfile === 'PHYSICAL_PLC' ? '实体真机免覆盖' : '仿真器'}）
@@ -877,7 +1410,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                       }
                     }}
                   >
-                    <RotateCcw className="size-3" />
+                    <RotateCcw className="size-3.5" />
                     <span>恢复默认分配</span>
                   </Button>
                 </span>

@@ -9,7 +9,7 @@ const Toaster = ({ theme = 'light', position = 'bottom-right', ...props }: Toast
       position={position}
       closeButton
       richColors
-      offset={{ bottom: 52, right: 14 }}
+      offset={{ bottom: 40, right: 14 }}
       className="toaster group"
       icons={{
         info: <InfoIcon className="size-4" />,

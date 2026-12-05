@@ -268,7 +268,7 @@ export function mountDevicePediaViewport(
   renderer.toneMapping = THREE.NeutralToneMapping
   renderer.toneMappingExposure = currentTheme === 'dark' ? 1.14 : 1.06
   renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.domElement.style.display = 'block'
   renderer.domElement.style.width = '100%'
   renderer.domElement.style.height = '100%'
@@ -380,37 +380,37 @@ export function mountDevicePediaViewport(
     renderer.toneMappingExposure = theme === 'dark' ? 1.14 : 1.06
     scene.environmentIntensity = theme === 'dark' ? 0.95 : 0.76
     if (theme === 'dark') {
-      bgColor.set('#0f1821')
+      bgColor.set('#141418')
       ambient.intensity = 0.24
-      hemi.color.set('#cce2f5')
-      hemi.groundColor.set('#162330')
+      hemi.color.set('#e4e4e7')
+      hemi.groundColor.set('#18181b')
       hemi.intensity = 0.45
-      keyLight.color.set('#f5faff')
+      keyLight.color.set('#fafafa')
       keyLight.intensity = 1.85
-      fillLight.color.set('#7fa8c9')
+      fillLight.color.set('#9ec5d8')
       fillLight.intensity = 0.52
-      rimLight.color.set('#7fa8c9')
+      rimLight.color.set('#9ec5d8')
       rimLight.intensity = 0.78
       shadowFloorMat.opacity = 0.4
       contactShadowMat.opacity = 0.46
-      pedestalRingMat.color.set('#375066')
+      pedestalRingMat.color.set('#3f3f46')
       gridLight.visible = false
       gridDark.visible = true
     } else {
-      bgColor.set('#dde6ee')
+      bgColor.set('#f4f4f5')
       ambient.intensity = 0.25
-      hemi.color.set('#f3f9ff')
-      hemi.groundColor.set('#baccd9')
+      hemi.color.set('#fafafa')
+      hemi.groundColor.set('#d4d4d8')
       hemi.intensity = 0.46
       keyLight.color.set('#fffdf8')
       keyLight.intensity = 1.66
-      fillLight.color.set('#cfe4f4')
+      fillLight.color.set('#e4e9ee')
       fillLight.intensity = 0.52
-      rimLight.color.set('#a8d1ec')
+      rimLight.color.set('#c4dae6')
       rimLight.intensity = 0.78
       shadowFloorMat.opacity = 0.32
       contactShadowMat.opacity = 0.42
-      pedestalRingMat.color.set('#9fb2c3')
+      pedestalRingMat.color.set('#a1a1aa')
       gridLight.visible = true
       gridDark.visible = false
     }

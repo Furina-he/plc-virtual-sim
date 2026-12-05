@@ -47,7 +47,7 @@ import {
   type SimSpeedMultiplier,
 } from '@plc-sim/sim-worker'
 import { OFFLINE_ENV_HDR_PATH } from '@plc-sim/training-packs'
-import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Network } from 'lucide-react'
 import { usePanelRef } from 'react-resizable-panels'
 import { Button } from '@/components/ui/button'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
@@ -73,6 +73,7 @@ import {
   notifyOnRisingEdge,
   resetNotifyEdge,
 } from '@/lib/notify'
+import { cn } from '@/lib/utils'
 import { StreamingRecordingController } from '@/recorder/recording-controller'
 import { publishSchematicState, subscribeSchematicActions } from '@/schematics/popout-bridge'
 import {
@@ -94,7 +95,6 @@ import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 import { CommandPalette } from './CommandPalette'
 import { SystemDiagnosticsModal } from './SystemDiagnosticsModal'
 import { HmiWorkbenchModal } from './workbench/HmiWorkbenchModal'
-import { InteractiveSchematicView } from './workbench/InteractiveSchematicView'
 import { IoMappingModal } from './workbench/IoMappingModal'
 import { TaskGuideCard } from './workbench/TaskGuideCard'
 import { useWorkbenchHotkeys } from './workbench/useWorkbenchHotkeys'
@@ -103,12 +103,14 @@ import {
   type PendingWorkbenchAlert,
 } from './workbench/WorkbenchAlertDialogs'
 import { WorkbenchBottomBar, type CameraPresetId } from './workbench/WorkbenchBottomBar'
+import { WorkbenchBottomDock } from './workbench/WorkbenchBottomDock'
 import { WorkbenchInspectorTabs } from './workbench/WorkbenchInspectorTabs'
 import {
   WorkbenchStageOverlays,
   type ClickRipplePoint,
   type Resolved3dIoTag,
 } from './workbench/WorkbenchStageOverlays'
+import { WorkbenchStatusBar } from './workbench/WorkbenchStatusBar'
 import { WorkbenchTopBar } from './workbench/WorkbenchTopBar'
 
 interface WorkbenchShellProps {
@@ -160,6 +162,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const simClientRef = useRef<SimWorkerClient | null>(null)
   const recorderRef = useRef<StreamingRecordingController | null>(null)
   const leftPanelRef = usePanelRef()
+  const bottomPanelRef = usePanelRef()
   const rightPanelRef = usePanelRef()
   const rippleIdRef = useRef(1)
   const wireSeqRef = useRef(1)
@@ -225,7 +228,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const activeFilePath = useWorkbenchStore((s) => s.activeFilePath)
   const layoutPreset = useWorkbenchStore((s) => s.layoutPreset)
   const leftDockOpen = useWorkbenchStore((s) => s.leftDockOpen)
-  const leftDockTab = useWorkbenchStore((s) => s.leftDockTab)
+  const bottomDockOpen = useWorkbenchStore((s) => s.bottomDockOpen)
+  const bottomDockTab = useWorkbenchStore((s) => s.bottomDockTab)
   const drawerOpen = useWorkbenchStore((s) => s.drawerOpen)
   const drawerTab = useWorkbenchStore((s) => s.drawerTab)
   const electricalEntryMode = useWorkbenchStore((s) => s.electricalEntryMode)
@@ -258,7 +262,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const updateActiveProject = useWorkbenchStore((s) => s.updateActiveProject)
   const applyLayoutPreset = useWorkbenchStore((s) => s.applyLayoutPreset)
   const setLeftDockOpen = useWorkbenchStore((s) => s.setLeftDockOpen)
-  const setLeftDockTab = useWorkbenchStore((s) => s.setLeftDockTab)
+  const setBottomDockOpen = useWorkbenchStore((s) => s.setBottomDockOpen)
+  const setBottomDockTab = useWorkbenchStore((s) => s.setBottomDockTab)
+  const openBottomDockTab = useWorkbenchStore((s) => s.openBottomDockTab)
+  const toggleBottomDock = useWorkbenchStore((s) => s.toggleBottomDock)
   const setDrawerOpen = useWorkbenchStore((s) => s.setDrawerOpen)
   const openDrawerTab = useWorkbenchStore((s) => s.openDrawerTab)
   const setElectricalEntryMode = useWorkbenchStore((s) => s.setElectricalEntryMode)
@@ -351,22 +358,28 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     [powerOffAllBreakers],
   )
 
-  // Task-Driven Adaptive Panel Layout (DESIGN.md Principle 3):
-  // Left tab='schematic' auto-expands to ~420px while guaranteeing 3D stage >= 640px;
-  // Left tab='guide' auto-narrows back to 272px.
-  // Note: Mutual exclusion between wide left schematic and right drawer on narrow viewports
-  // is resolved intent-aware inside `workbench-store.ts` so whichever dock the user opens stays visible.
+  // Task-Driven Adaptive 3-Pane Layout (`ADR-008` / `DESIGN.md` Section 3.2):
+  // Left Guide (240px) | Center (Top 3D Stage + Collapsible Bottom Wide Dock ~42%) | Right Inspector (268px).
+  // Even with both sidebars open at 1280px, center 3D stage enjoys 772px (>= 640px).
   useEffect(() => {
     const left = leftPanelRef.current
+    const bottom = bottomPanelRef.current
     const right = rightPanelRef.current
-    const leftTargetW = leftDockTab === 'schematic' && !isAutomationScene ? 420 : 272
 
     if (left) {
       if (!leftDockOpen) {
         if (!left.isCollapsed()) left.collapse()
       } else {
         if (left.isCollapsed()) left.expand()
-        left.resize(leftTargetW)
+        left.resize(240)
+      }
+    }
+    if (bottom) {
+      if (!bottomDockOpen) {
+        if (!bottom.isCollapsed()) bottom.collapse()
+      } else {
+        if (bottom.isCollapsed()) bottom.expand()
+        bottom.resize('42%')
       }
     }
     if (right) {
@@ -374,10 +387,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         if (!right.isCollapsed()) right.collapse()
       } else {
         if (right.isCollapsed()) right.expand()
-        right.resize(296)
+        right.resize(268)
       }
     }
-  }, [leftDockOpen, leftDockTab, drawerOpen, isAutomationScene, leftPanelRef, rightPanelRef])
+  }, [leftDockOpen, bottomDockOpen, drawerOpen, leftPanelRef, bottomPanelRef, rightPanelRef])
 
   // Keep automation / electrical drawer tabs domain-consistent
   useEffect(() => {
@@ -956,7 +969,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const meterFuseErrActive = Boolean(
     isResistanceRange && (meterReading?.fuseBlown || isFuseBlownInKernel),
   )
-  const meterPanelExpanded = drawerOpen && drawerTab === 'meter'
+  const meterPanelExpanded =
+    (drawerOpen && drawerTab === 'meter') || (bottomDockOpen && bottomDockTab === 'meter')
 
   useEffect(() => {
     if (!isFuseBlownInKernel) {
@@ -1242,7 +1256,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     onRedo: () => void handleUndoRedo('redo'),
     onSelectTool: handleSelectTool,
     onOpenMeterTab: () => {
-      openDrawerTab('meter')
+      openBottomDockTab('meter')
       setActiveTool('select')
     },
     onSelectCameraPreset: handleSelectCameraPreset,
@@ -1502,7 +1516,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         setPickedSuspectTargetId(componentId)
       }
 
-      if (drawerTab === 'meter' && (activeTool === 'select' || fromSchematic)) {
+      const isMeterModeActive =
+        (drawerOpen && drawerTab === 'meter') || (bottomDockOpen && bottomDockTab === 'meter')
+
+      if (isMeterModeActive && (activeTool === 'select' || fromSchematic)) {
         if (!probePinned) {
           if (shiftKey) {
             setBlackProbeKey(key)
@@ -1553,7 +1570,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     },
     [
       rewireMode,
+      drawerOpen,
       drawerTab,
+      bottomDockOpen,
+      bottomDockTab,
       activeTool,
       probePinned,
       redProbeKey,
@@ -1571,7 +1591,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   const handleWireAction = useCallback(
     async (wireId: string) => {
-      if (drawerTab === 'meter' && activeTool === 'select') {
+      const isMeterModeActive =
+        (drawerOpen && drawerTab === 'meter') || (bottomDockOpen && bottomDockTab === 'meter')
+      if (isMeterModeActive && activeTool === 'select') {
         setClampWireId(wireId)
         return
       }
@@ -1585,7 +1607,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       }
       setSelectedWireId(selectedWireId === wireId ? null : wireId)
     },
-    [activeTool, drawerTab, selectedWireId, setSelectedWireId, handleRemoveWireById],
+    [
+      activeTool,
+      drawerOpen,
+      drawerTab,
+      bottomDockOpen,
+      bottomDockTab,
+      selectedWireId,
+      setSelectedWireId,
+      handleRemoveWireById,
+    ],
   )
 
   const handleComponentAction = useCallback(
@@ -2413,10 +2444,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         return
       case 'measure':
         if (guidanceEval.mode === 'troubleshooting_exam') {
-          openDrawerTab('meter')
+          openBottomDockTab('meter')
           setActiveTool('select')
         } else {
-          setLeftDockTab('schematic')
+          openBottomDockTab('schematic')
           setSchematicOpenedOnce(true)
         }
         return
@@ -2442,7 +2473,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     setWireAutoSpecLocked,
     setSelectedWireId,
     openDrawerTab,
-    setLeftDockTab,
+    openBottomDockTab,
   ])
 
   const handleToggle3dIoTagForce = useCallback(
@@ -2585,8 +2616,20 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     [selectedWireId, effectiveWires],
   )
 
+  const unfastenedWireCount = useMemo(
+    () => effectiveWires.filter((w) => !isWireFullyTightened(w)).length,
+    [effectiveWires],
+  )
+
+  const handleResetCameraView = useCallback(() => {
+    const presetInfo = resolveDefaultPresetForScene(activeProject.sceneId)
+    handleSelectCameraPreset(presetInfo.preset)
+  }, [activeProject.sceneId, handleSelectCameraPreset])
+
   const drawerTabsList = isAutomationScene ? AUTOMATION_DRAWER_TABS : ELECTRICAL_DRAWER_TABS
   const isExternalPlc = activeProject.driver !== 'BUILTIN_IEC'
+  const isMeterInteractionActive =
+    (drawerOpen && drawerTab === 'meter') || (bottomDockOpen && bottomDockTab === 'meter')
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
@@ -2597,6 +2640,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         isExternalPlc={isExternalPlc}
         electricalEntryMode={electricalEntryMode}
         layoutPreset={layoutPreset}
+        leftDockOpen={leftDockOpen}
+        bottomDockOpen={bottomDockOpen}
+        rightDockOpen={drawerOpen}
         wireCount={effectiveWires.length}
         qf1State={qf1State}
         automation={simSnap?.automation ?? null}
@@ -2619,6 +2665,14 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           applyLayoutPreset(p)
           if (p === 'schematic' || p === 'meter_fault') setSchematicOpenedOnce(true)
         }}
+        onToggleLeftDock={(open) => setLeftDockOpen(open)}
+        onToggleBottomDock={(open) => {
+          setBottomDockOpen(open)
+          if (open && !isSoftIoAutomationMode && bottomDockTab === 'schematic') {
+            setSchematicOpenedOnce(true)
+          }
+        }}
+        onToggleRightDock={(open) => setDrawerOpen(open)}
         onOpenPopoutSchematic={() => void handleOpenPopoutSchematic()}
         onToggleQf1={(id, closed) => void simClientRef.current?.setBreakerClosed(id, closed)}
         onToggleBuiltinRun={(run) => void simClientRef.current?.setBuiltinPlcRunning(run)}
@@ -2644,13 +2698,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           id="plc-workbench-layout"
           className="h-full w-full"
         >
-          {/* Left Dock: Task Guide | GB/T 4728 Interactive Schematic */}
+          {/* Left Dock (240px): Focused Turn-by-Turn Student Task Guide */}
           <ResizablePanel
             panelRef={leftPanelRef}
             id="wb-left-dock"
-            defaultSize={leftDockOpen ? (leftDockTab === 'schematic' && !isAutomationScene ? 420 : 272) : 0}
-            minSize={240}
-            maxSize={460}
+            defaultSize={leftDockOpen ? 240 : 0}
+            minSize={220}
+            maxSize={320}
             collapsible
             collapsedSize={0}
             groupResizeBehavior="preserve-pixel-size"
@@ -2662,45 +2716,43 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           >
             <aside
               className="flex h-full w-full flex-col overflow-hidden border-r border-border bg-sidebar"
-              aria-label="实训向导与原理图面板"
+              aria-label="实训步骤向导面板"
             >
-              <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-border px-2">
-                <Tabs
-                  value={isAutomationScene ? 'guide' : leftDockTab}
-                  onValueChange={(v) => {
-                    if (v === 'guide' || v === 'schematic') {
-                      setLeftDockTab(v)
-                      if (v === 'schematic') setSchematicOpenedOnce(true)
-                    }
-                  }}
-                >
-                  <TabsList className="h-7 p-0.5">
-                    <TabsTrigger value="guide" className="h-6 px-2 text-xs">
-                      {isAutomationScene ? '联调向导' : '步骤向导'}
-                    </TabsTrigger>
-                    {!isAutomationScene && (
-                      <TabsTrigger value="schematic" className="h-6 px-2 text-xs">
-                        原理图
-                      </TabsTrigger>
-                    )}
-                  </TabsList>
-                </Tabs>
+              <div className="flex h-9 shrink-0 items-center justify-between gap-1.5 border-b border-border px-3">
+                <span className="truncate text-sm font-medium text-foreground">
+                  {isAutomationScene ? '联调向导' : '步骤向导'}
+                </span>
 
                 <div className="flex items-center gap-0.5">
-                  {!isAutomationScene && leftDockTab === 'schematic' && (
+                  {!isAutomationScene && (
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <Button
                           type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          onClick={() => void handleOpenPopoutSchematic()}
-                          aria-label="弹出独立原理图窗口"
+                          variant={
+                            bottomDockOpen && bottomDockTab === 'schematic' ? 'secondary' : 'ghost'
+                          }
+                          size="xs"
+                          onClick={() => {
+                            if (bottomDockOpen && bottomDockTab === 'schematic') {
+                              setBottomDockOpen(false)
+                            } else {
+                              openBottomDockTab('schematic')
+                              setSchematicOpenedOnce(true)
+                            }
+                          }}
+                          className={cn(
+                            'h-6 gap-1 px-1.5 text-xs',
+                            bottomDockOpen && bottomDockTab === 'schematic' && 'text-primary',
+                          )}
                         >
-                          <ExternalLink className="size-3.5" />
+                          <Network className="size-3.5" />
+                          <span>原理图</span>
                         </Button>
                       </TooltipTrigger>
-                      <TooltipContent side="bottom">弹出独立原理图窗口</TooltipContent>
+                      <TooltipContent side="bottom">
+                        在底部宽幅坞展开/收起 GB/T 4728 交互原理图
+                      </TooltipContent>
                     </Tooltip>
                   )}
                   <Tooltip>
@@ -2715,20 +2767,214 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                         <ChevronLeft className="size-3.5" />
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent side="bottom">收起左侧栏</TooltipContent>
+                    <TooltipContent side="bottom">收起左侧向导栏</TooltipContent>
                   </Tooltip>
                 </div>
               </div>
 
               <div className="min-h-0 flex-1 overflow-hidden">
-                {leftDockTab === 'schematic' && !isAutomationScene ? (
-                  <InteractiveSchematicView
-                    sceneId={activeProject.sceneId}
+                <ScrollArea className="h-full">
+                  <TaskGuideCard
+                    evaluation={guidanceEval}
+                    electricalEntryMode={electricalEntryMode}
+                    wireHintActive={wireHintActive}
+                    show3dIoTags={show3dIoTags}
+                    onHeroActionClick={handleHeroActionClick}
+                    onClearWireHint={() => setWireHintActive(false)}
+                    onOpenSchematicTab={() => {
+                      openBottomDockTab('schematic')
+                      setSchematicOpenedOnce(true)
+                    }}
+                    onOpenMeterTab={() => {
+                      openBottomDockTab('meter')
+                      setActiveTool('select')
+                    }}
+                    onToggle3dIoTags={() => setShow3dIoTags((v) => !v)}
+                    onOpenIoModal={() => setIoModalOpen(true)}
+                  />
+                </ScrollArea>
+              </div>
+            </aside>
+          </ResizablePanel>
+
+          <ResizableHandle aria-label="调整左侧栏宽度" />
+
+          {/* Center Column (strictly >= 640px): Top 3D Stage + Collapsible Bottom Wide Dock */}
+          <ResizablePanel id="wb-center-column" minSize={640} className="min-h-0">
+            <ResizablePanelGroup
+              orientation="vertical"
+              id="plc-workbench-center-vertical"
+              className="h-full w-full"
+            >
+              {/* Top: 3D Training Stage */}
+              <ResizablePanel id="wb-center-stage" minSize={220}>
+                <section
+                  ref={stageSectionRef}
+                  className="relative h-full w-full overflow-hidden bg-background"
+                  data-testid="workbench-stage"
+                  aria-label="三维实训视口"
+                  onPointerDown={handleStagePointerDown}
+                >
+                  <div ref={stageHostRef} className="stage-canvas-host" />
+
+                  <WorkbenchStageOverlays
+                    activeProject={activeProject}
+                    isAutomationScene={isAutomationScene}
+                    isSoftIoAutomationMode={isSoftIoAutomationMode}
+                    leftDockOpen={leftDockOpen}
+                    bottomDockOpen={bottomDockOpen}
+                    drawerOpen={drawerOpen}
+                    drawerTab={drawerTab}
+                    activeTool={activeTool}
+                    webglReady={webglReady}
+                    stageBounds={stageBounds}
+                    cameraMode={cameraState.mode}
+                    activeCameraPreset={activeCameraPreset}
+                    showCurrentFlow={showCurrentFlow}
+                    show3dIoTags={show3dIoTags}
+                    miniStepBadge={guidanceEval.heroAction.badge}
+                    miniStepTitle={guidanceEval.heroAction.title}
+                    hoverTerm={hoverTerm}
+                    resolved3dIoTags={resolved3dIoTags}
+                    tuningDeviceId={tuningDeviceId}
+                    simSnap={simSnap}
+                    ripples={ripples}
+                    wireStartTerm={wireStartTerm}
+                    terminals={terminals}
+                    wireCountByTerminal={wireCountByTerminal}
+                    continuousWiring={continuousWiring}
+                    showGuidedSuggestion={
+                      electricalEntryMode === 'guided' && !guidanceEval.antiSpoilerLocked
+                    }
+                    nextWireHint={guidanceEval.nextWireHint}
+                    selectedWireObj={selectedWireObj}
+                    rewireMode={rewireMode}
+                    tubeEditDraft={tubeEditDraft}
+                    onOpenLeftDock={() => setLeftDockOpen(true)}
+                    onOpenRightDock={() => setDrawerOpen(true)}
+                    onToggleBottomDock={() => {
+                      if (bottomDockOpen) {
+                        setBottomDockOpen(false)
+                      } else {
+                        openBottomDockTab(isSoftIoAutomationMode ? 'plc_io' : 'schematic')
+                        if (!isSoftIoAutomationMode) setSchematicOpenedOnce(true)
+                      }
+                    }}
+                    onSelectCameraPreset={handleSelectCameraPreset}
+                    onResetCameraView={handleResetCameraView}
+                    onToggleCurrentFlow={() => setShowCurrentFlow((v) => !v)}
+                    onToggle3dIoTags={() => setShow3dIoTags((v) => !v)}
+                    onToggle3dIoTagForce={handleToggle3dIoTagForce}
+                    onCloseTuning={() => setTuningDeviceId(null)}
+                    onSetTimerConfig={handleSetTimerConfig}
+                    onSetThermalConfig={handleSetThermalConfig}
+                    onTriggerThermalTest={(id) =>
+                      void simClientRef.current?.triggerThermalRelayTest(id)
+                    }
+                    onResetThermalRelay={(id) => void simClientRef.current?.resetThermalRelay(id)}
+                    onSetVfdPu={(id, cmd) => void simClientRef.current?.setVfdPuCommand(id, cmd)}
+                    onToggleContinuousWiring={() => setContinuousWiring((v) => !v)}
+                    onHoverQuickTarget={(k) => viewportRef.current?.setRubberBandTargetTerminal?.(k)}
+                    onSelectQuickTarget={(toCompId, toTermId) => {
+                      const start = wireStartTerm
+                      if (!start) return
+                      if (!continuousWiring) setWireStartTerm(null)
+                      viewportRef.current?.setRubberBandTargetTerminal?.(null)
+                      void handleAddWireBetween(
+                        start.componentId,
+                        start.terminalId,
+                        toCompId,
+                        toTermId,
+                      )
+                    }}
+                    onCancelWireStart={() => {
+                      setWireStartTerm(null)
+                      viewportRef.current?.setRubberBandTargetTerminal?.(null)
+                    }}
+                    onSetRewireMode={setRewireMode}
+                    onChangeTubeDraft={setTubeEditDraft}
+                    onUpdateSelectedWire={(wId, patch) => void handleUpdateSelectedWire(wId, patch)}
+                    onRemoveSelectedWire={(wId) => void handleRemoveWireById(wId, 'cutter')}
+                    onCloseSelectedWire={() => {
+                      setRewireMode(null)
+                      setSelectedWireId(null)
+                    }}
+                  />
+
+                  <WorkbenchBottomBar
+                    activeProject={activeProject}
+                    isAutomationScene={isAutomationScene}
+                    isSoftIoAutomationMode={isSoftIoAutomationMode}
+                    automation={simSnap?.automation ?? null}
+                    activeAutomationDef={activeAutomationDef}
+                    activeTool={activeTool}
+                    wirePhase={wirePhase}
+                    wireCrossSectionMm2={wireCrossSectionMm2}
+                    wireFerrule={wireFerrule}
+                    wireLabelTube={wireLabelTube}
+                    wirePrepState={wirePrepState}
+                    showWirePrepStrip={activeTool === 'wire' && !wireStartTerm && !selectedWireObj}
+                    constructionMode={constructionMode}
+                    canUndo={historyCounts.undoCount > 0}
+                    canRedo={historyCounts.redoCount > 0}
+                    onSelectTool={handleSelectTool}
+                    onSelectWirePhase={(ph) => {
+                      setWirePhase(ph)
+                      setWireAutoSpecLocked(true)
+                    }}
+                    onSelectCrossSection={(sz) => {
+                      setWireCrossSectionMm2(sz)
+                      setWireAutoSpecLocked(true)
+                    }}
+                    onSelectFerrule={setWireFerrule}
+                    onChangeLabelTube={setWireLabelTube}
+                    onOneClickWirePrep={handleOneClickWirePrep}
+                    onToggleConstructionMode={() => void handleToggleConstructionMode()}
+                    onUndo={() => void handleUndoRedo('undo')}
+                    onRedo={() => void handleUndoRedo('redo')}
+                    onSetAutomationControl={(id, val) =>
+                      void simClientRef.current?.setAutomationOperatorControl(id, val)
+                    }
+                    onResetAutomationScene={() =>
+                      void simClientRef.current?.resetAutomationScene()
+                    }
+                  />
+                </section>
+              </ResizablePanel>
+
+              <ResizableHandle aria-label="调整底部宽幅坞高度" />
+
+              {/* Bottom: Wide Collapsible Horizontal Dock (Default Collapsed at First Paint) */}
+              <ResizablePanel
+                panelRef={bottomPanelRef}
+                id="wb-bottom-dock"
+                defaultSize={bottomDockOpen ? '42%' : 0}
+                minSize={180}
+                maxSize="56%"
+                collapsible
+                collapsedSize={0}
+                onResize={(size) => {
+                  const collapsed = size.inPixels <= 4
+                  if (collapsed && bottomDockOpen) setBottomDockOpen(false)
+                  else if (!collapsed && !bottomDockOpen) setBottomDockOpen(true)
+                }}
+              >
+                {bottomDockOpen && (
+                  <WorkbenchBottomDock
+                    activeTab={bottomDockTab}
+                    activeProject={activeProject}
+                    isAutomationScene={isAutomationScene}
+                    isSoftIoAutomationMode={isSoftIoAutomationMode}
                     wires={effectiveWires}
                     simSnap={simSnap}
+                    automation={simSnap?.automation ?? null}
                     showCurrentFlow={showCurrentFlow}
                     activeInteractionMode={
-                      drawerTab === 'meter' ? 'probe' : drawerTab === 'fault' ? 'fault' : 'wire'
+                      isMeterInteractionActive
+                        ? 'probe'
+                        : drawerTab === 'fault'
+                          ? 'fault'
+                          : 'wire'
                     }
                     highlightedComponentId={highlightedComponentId}
                     hoveredTerminalKey={hoverTerm?.key ?? hoveredSchematicTermKey}
@@ -2737,13 +2983,25 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                         ? terminalKey(wireStartTerm.componentId, wireStartTerm.terminalId)
                         : null
                     }
-                    dmmRedKey={redProbeKey}
-                    dmmBlackKey={blackProbeKey}
                     nextWireHint={guidanceEval.nextWireHint}
                     antiSpoilerLocked={guidanceEval.antiSpoilerLocked}
                     wrongWireIds={guidanceEval.wrongWireIds}
-                    mountedComponentIds={activeProject.components.map((c) => c.id)}
                     popoutOpen={popoutOpen}
+                    terminals={terminals}
+                    focusedAnchor={focusedAnchor}
+                    meterRange={meterRange}
+                    meterReading={meterReading}
+                    redProbeKey={redProbeKey}
+                    blackProbeKey={blackProbeKey}
+                    probePinned={probePinned}
+                    clampWireId={clampWireId}
+                    clampAmps={clampAmps}
+                    tachoRpm={tachoRpm}
+                    onChangeTab={(tab) => {
+                      setBottomDockTab(tab)
+                      if (tab === 'schematic') setSchematicOpenedOnce(true)
+                    }}
+                    onClose={() => setBottomDockOpen(false)}
                     onToggleCurrentFlow={() => setShowCurrentFlow((v) => !v)}
                     onHoverDevice={setHighlightedComponentId}
                     onHoverTerminal={setHoveredSchematicTermKey}
@@ -2752,162 +3010,41 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                       viewportRef.current?.focusComponentById?.(compId)
                       if (drawerTab === 'fault') setPickedSuspectTargetId(compId)
                     }}
-                    onClickTerminal={(compId, termId, shift) => {
+                    onClickSchematicTerminal={(compId, termId, shift) => {
                       const des =
                         activeProject.components.find((c) => c.id === compId)?.designator ??
                         compId.toUpperCase()
                       void handleTerminalAction(compId, termId, `${des} · ${termId}`, shift, true)
                     }}
-                    onOpenPopout={() => void handleOpenPopoutSchematic()}
+                    onOpenPopoutSchematic={() => void handleOpenPopoutSchematic()}
+                    onPowerOffAll={() => void powerOffAllBreakers()}
+                    onSetMeterRange={setMeterRange}
+                    onSetRedProbe={setRedProbeKey}
+                    onSetBlackProbe={setBlackProbeKey}
+                    onToggleProbePinned={() => setProbePinned((v) => !v)}
+                    onResetMultimeterFuse={() => {
+                      void simClientRef.current?.resetMultimeterFuse()
+                      setMeterReading(null)
+                      resetNotifyEdge('dmm-live-resistance')
+                    }}
+                    onSelectClampWire={setClampWireId}
+                    onOpenIoModal={() => setIoModalOpen(true)}
+                    onToggleIoPortForce={handleToggle3dIoTagForce}
                   />
-                ) : (
-                  <ScrollArea className="h-full">
-                    <TaskGuideCard
-                      evaluation={guidanceEval}
-                      electricalEntryMode={electricalEntryMode}
-                      wireHintActive={wireHintActive}
-                      show3dIoTags={show3dIoTags}
-                      onHeroActionClick={handleHeroActionClick}
-                      onClearWireHint={() => setWireHintActive(false)}
-                      onOpenSchematicTab={() => {
-                        setLeftDockTab('schematic')
-                        setSchematicOpenedOnce(true)
-                      }}
-                      onOpenMeterTab={() => {
-                        openDrawerTab('meter')
-                        setActiveTool('select')
-                      }}
-                      onToggle3dIoTags={() => setShow3dIoTags((v) => !v)}
-                      onOpenIoModal={() => setIoModalOpen(true)}
-                    />
-                  </ScrollArea>
                 )}
-              </div>
-            </aside>
-          </ResizablePanel>
-
-          <ResizableHandle aria-label="调整左侧栏宽度" />
-
-          {/* Center 3D Training Stage (strictly >= 640px net width) */}
-          <ResizablePanel id="wb-center-stage" minSize={640}>
-            <section
-              ref={stageSectionRef}
-              className="relative h-full w-full overflow-hidden bg-background"
-              data-testid="workbench-stage"
-              aria-label="三维实训视口"
-              onPointerDown={handleStagePointerDown}
-            >
-              <div ref={stageHostRef} className="stage-canvas-host" />
-
-              <WorkbenchStageOverlays
-                activeProject={activeProject}
-                isAutomationScene={isAutomationScene}
-                isSoftIoAutomationMode={isSoftIoAutomationMode}
-                leftDockOpen={leftDockOpen}
-                drawerOpen={drawerOpen}
-                drawerTab={drawerTab}
-                activeTool={activeTool}
-                webglReady={webglReady}
-                stageBounds={stageBounds}
-                hoverTerm={hoverTerm}
-                resolved3dIoTags={resolved3dIoTags}
-                tuningDeviceId={tuningDeviceId}
-                simSnap={simSnap}
-                ripples={ripples}
-                wireStartTerm={wireStartTerm}
-                terminals={terminals}
-                wireCountByTerminal={wireCountByTerminal}
-                continuousWiring={continuousWiring}
-                showGuidedSuggestion={
-                  electricalEntryMode === 'guided' && !guidanceEval.antiSpoilerLocked
-                }
-                nextWireHint={guidanceEval.nextWireHint}
-                selectedWireObj={selectedWireObj}
-                rewireMode={rewireMode}
-                tubeEditDraft={tubeEditDraft}
-                onOpenLeftDock={() => setLeftDockOpen(true)}
-                onOpenRightDock={() => setDrawerOpen(true)}
-                onToggle3dIoTagForce={handleToggle3dIoTagForce}
-                onCloseTuning={() => setTuningDeviceId(null)}
-                onSetTimerConfig={handleSetTimerConfig}
-                onSetThermalConfig={handleSetThermalConfig}
-                onTriggerThermalTest={(id) => void simClientRef.current?.triggerThermalRelayTest(id)}
-                onResetThermalRelay={(id) => void simClientRef.current?.resetThermalRelay(id)}
-                onSetVfdPu={(id, cmd) => void simClientRef.current?.setVfdPuCommand(id, cmd)}
-                onToggleContinuousWiring={() => setContinuousWiring((v) => !v)}
-                onHoverQuickTarget={(k) => viewportRef.current?.setRubberBandTargetTerminal?.(k)}
-                onSelectQuickTarget={(toCompId, toTermId) => {
-                  const start = wireStartTerm
-                  if (!start) return
-                  if (!continuousWiring) setWireStartTerm(null)
-                  viewportRef.current?.setRubberBandTargetTerminal?.(null)
-                  void handleAddWireBetween(start.componentId, start.terminalId, toCompId, toTermId)
-                }}
-                onCancelWireStart={() => {
-                  setWireStartTerm(null)
-                  viewportRef.current?.setRubberBandTargetTerminal?.(null)
-                }}
-                onSetRewireMode={setRewireMode}
-                onChangeTubeDraft={setTubeEditDraft}
-                onUpdateSelectedWire={(wId, patch) => void handleUpdateSelectedWire(wId, patch)}
-                onRemoveSelectedWire={(wId) => void handleRemoveWireById(wId, 'cutter')}
-                onCloseSelectedWire={() => {
-                  setRewireMode(null)
-                  setSelectedWireId(null)
-                }}
-              />
-
-              <WorkbenchBottomBar
-                activeProject={activeProject}
-                isAutomationScene={isAutomationScene}
-                isSoftIoAutomationMode={isSoftIoAutomationMode}
-                automation={simSnap?.automation ?? null}
-                activeAutomationDef={activeAutomationDef}
-                activeTool={activeTool}
-                wirePhase={wirePhase}
-                wireCrossSectionMm2={wireCrossSectionMm2}
-                wireFerrule={wireFerrule}
-                wireLabelTube={wireLabelTube}
-                wirePrepState={wirePrepState}
-                showWirePrepStrip={activeTool === 'wire' && !wireStartTerm && !selectedWireObj}
-                constructionMode={constructionMode}
-                canUndo={historyCounts.undoCount > 0}
-                canRedo={historyCounts.redoCount > 0}
-                cameraMode={cameraState.mode}
-                activeCameraPreset={activeCameraPreset}
-                onSelectTool={handleSelectTool}
-                onSelectWirePhase={(ph) => {
-                  setWirePhase(ph)
-                  setWireAutoSpecLocked(true)
-                }}
-                onSelectCrossSection={(sz) => {
-                  setWireCrossSectionMm2(sz)
-                  setWireAutoSpecLocked(true)
-                }}
-                onSelectFerrule={setWireFerrule}
-                onChangeLabelTube={setWireLabelTube}
-                onOneClickWirePrep={handleOneClickWirePrep}
-                onToggleConstructionMode={() => void handleToggleConstructionMode()}
-                onUndo={() => void handleUndoRedo('undo')}
-                onRedo={() => void handleUndoRedo('redo')}
-                onSetAutomationControl={(id, val) =>
-                  void simClientRef.current?.setAutomationOperatorControl(id, val)
-                }
-                onResetAutomationScene={() => void simClientRef.current?.resetAutomationScene()}
-                onSelectCameraPreset={handleSelectCameraPreset}
-              />
-            </section>
+              </ResizablePanel>
+            </ResizablePanelGroup>
           </ResizablePanel>
 
           <ResizableHandle aria-label="调整右侧栏宽度" />
 
-          {/* Right Dock: Focused Inspector Tabs */}
+          {/* Right Dock (268px): Clean Line-Tab Inspector */}
           <ResizablePanel
             panelRef={rightPanelRef}
             id="wb-right-dock"
-            defaultSize={drawerOpen ? 296 : 0}
-            minSize={268}
-            maxSize={360}
+            defaultSize={drawerOpen ? 268 : 0}
+            minSize={252}
+            maxSize={340}
             collapsible
             collapsedSize={0}
             groupResizeBehavior="preserve-pixel-size"
@@ -2926,9 +3063,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   value={drawerTab}
                   onValueChange={(v) => openDrawerTab(v as WorkbenchDrawerTab)}
                 >
-                  <TabsList className="h-7 p-0.5">
+                  <TabsList variant="line" className="h-8 gap-0.5 border-b-0">
                     {drawerTabsList.map((t) => (
-                      <TabsTrigger key={t.id} value={t.id} className="h-6 px-2 text-xs">
+                      <TabsTrigger key={t.id} value={t.id} className="flex-none px-2 text-xs">
                         {t.label}
                       </TabsTrigger>
                     ))}
@@ -3153,6 +3290,31 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         </ResizablePanelGroup>
       </div>
 
+      {/* Honest 26px Bottom Status Bar */}
+      <WorkbenchStatusBar
+        isAutomationScene={isAutomationScene}
+        isSoftIoAutomationMode={isSoftIoAutomationMode}
+        mainPowerEnergized={Boolean(simSnap?.mainPowerEnergized)}
+        qf1Tripped={Boolean(qf1State?.tripped)}
+        wireCount={effectiveWires.length}
+        unfastenedWireCount={unfastenedWireCount}
+        constructionMode={constructionMode}
+        driver={simSnap?.plcBridge.driver ?? activeProject.driver}
+        plcBridgeState={simSnap?.plcBridge.state ?? 'Configured'}
+        plcRttUs={simSnap?.plcBridge.lastRttUs ?? simSnap?.upiHeader.sidecarRttUs ?? 0}
+        automation={simSnap?.automation ?? null}
+        recordingStatus={recordingStatus}
+        recordingElapsedMs={recordingElapsedMs}
+        bottomDockOpen={bottomDockOpen}
+        onToggleBottomDock={() => {
+          toggleBottomDock()
+          if (!bottomDockOpen && !isSoftIoAutomationMode && bottomDockTab === 'schematic') {
+            setSchematicOpenedOnce(true)
+          }
+        }}
+        onOpenDiagnostics={() => setDiagnosticsOpen(true)}
+      />
+
       {/* Preventive AlertDialogs (live switch / live clear / cross-scene / recording leave) */}
       <WorkbenchAlertDialogs
         pendingAlert={pendingAlert}
@@ -3220,9 +3382,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           applyLayoutPreset(p)
           if (p === 'schematic' || p === 'meter_fault') setSchematicOpenedOnce(true)
         }}
+        onToggleLeftDock={() => setLeftDockOpen(!leftDockOpen)}
+        onToggleBottomDock={() => toggleBottomDock()}
+        onToggleRightDock={() => setDrawerOpen(!drawerOpen)}
         onSelectTool={handleSelectTool}
         onOpenMeterTab={() => {
-          openDrawerTab('meter')
+          openBottomDockTab('meter')
           setActiveTool('select')
         }}
         onOpenPopoutSchematic={() => void handleOpenPopoutSchematic()}

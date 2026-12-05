@@ -7,16 +7,27 @@ import {
   ELECTRICAL_LABS,
   INSTALLED_PEDIA_ASSET_IDS,
   type AutomationSceneCategory,
+  type AutomationSceneDescriptor,
+  type DevicePediaEntry,
+  type DevicePediaFamilyDescriptor,
+  type DevicePediaFamilyId,
+  type ElectricalLabDescriptor,
 } from '@plc-sim/training-packs'
 import {
   Box,
   ClipboardList,
+  Clock,
   Cpu,
+  Eye,
   FolderOpen,
-  History,
+  Gauge,
   Info,
+  Moon,
   Play,
   Search,
+  Sun,
+  Type,
+  Wrench,
   X,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -29,19 +40,20 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemGroup,
-  ItemTitle,
-} from '@/components/ui/item'
 import { Kbd } from '@/components/ui/kbd'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useModalHotkeyIsolation } from '@/lib/hotkeys'
 import { cn } from '@/lib/utils'
 import { useWorkbenchStore, type ElectricalEntryMode } from '@/store/workbench-store'
 import { AppTitleBar } from './AppTitleBar'
@@ -53,32 +65,63 @@ import {
 } from './SchematicPreview'
 import { SystemDiagnosticsModal } from './SystemDiagnosticsModal'
 
-type LauncherTab = 'electrical' | 'plc' | 'pedia'
+type LauncherModule = 'pedia' | 'electrical' | 'plc'
+type ElectricalSubTab = 'all' | 'basic' | 'advanced'
 type PlcFilter = 'all' | AutomationSceneCategory
+type PediaFilter = 'all' | DevicePediaFamilyId
+
+type PreviewSheetTarget =
+  | { readonly kind: 'electrical'; readonly lab: ElectricalLabDescriptor }
+  | { readonly kind: 'plc'; readonly scene: AutomationSceneDescriptor }
+  | { readonly kind: 'pedia_family'; readonly family: DevicePediaFamilyDescriptor }
+  | null
 
 interface LauncherHallProps {
   runtimeMode: string
   onOpenProjectFile(): Promise<void>
 }
 
-const PLC_FILTERS: readonly { id: PlcFilter; label: string }[] = [
-  { id: 'all', label: '全部' },
-  { id: 'logic', label: '逻辑' },
-  { id: 'motion', label: '运动' },
-  { id: 'process', label: '过程' },
-  { id: 'hmi', label: '含 HMI' },
+const ELECTRICAL_STAGE_GROUPS: readonly {
+  readonly id: 'basic' | 'advanced'
+  readonly label: string
+  readonly description: string
+  readonly ids: readonly string[]
+}[] = [
+  {
+    id: 'basic',
+    label: '第一阶段 · 基础启停与多点控制',
+    description: '掌握三相主回路、自锁、点动、顺序启动与多地控制接线规范',
+    ids: ['E-01', 'E-02', 'E-03', 'E-04'],
+  },
+  {
+    id: 'advanced',
+    label: '第二阶段 · 互锁保护、降压启动与制动',
+    description: '掌握双重联锁正反转、过载保护整定、Y-△ 六线降压及直流能耗制动',
+    ids: ['E-05', 'E-06', 'E-07', 'E-08'],
+  },
+]
+
+const PLC_CATEGORY_GROUPS: readonly {
+  readonly id: AutomationSceneCategory
+  readonly tabLabel: string
+  readonly groupTitle: string
+}[] = [
+  { id: 'logic', tabLabel: '逻辑', groupTitle: '逻辑与顺序控制' },
+  { id: 'motion', tabLabel: '运动', groupTitle: '运动机构与自动化产线' },
+  { id: 'process', tabLabel: '过程', groupTitle: '流体、热工与过程控制' },
+  { id: 'hmi', tabLabel: '含 HMI', groupTitle: '触摸屏与变频器综合联调' },
 ]
 
 function formatRuntimeModeLabel(mode: string): string {
   switch (mode) {
     case 'standard':
-      return '离线教学桌面端就绪'
+      return '离线教学桌面端'
     case 'mock':
-      return '本地模拟联调模式'
+      return '本地模拟联调'
     case 'browser-preview':
-      return '浏览器预览模式'
+      return '浏览器预览'
     default:
-      return '正在初始化平台'
+      return '离线就绪'
   }
 }
 
@@ -95,17 +138,49 @@ function formatEntryModeLabel(mode: ElectricalEntryMode | undefined): string {
   }
 }
 
+function resolvePediaIdFromBomText(bomText: string): string | null {
+  const upper = bomText.toUpperCase()
+  if (upper.includes('QF')) return 'mcb-3p'
+  if (upper.includes('FU')) return 'fuse-rt18'
+  if (upper.includes('KM')) return 'contactor-ac'
+  if (upper.includes('FR')) return 'thermal-relay-fr'
+  if (upper.includes('KT')) return 'timer-kt'
+  if (upper.includes('KA')) return 'relay-ka'
+  if (upper.includes('SB')) return 'push-button-sb'
+  if (upper.includes('SA')) return 'selector-switch-sa'
+  if (upper.includes('SQ')) return 'limit-switch-sq'
+  if (upper.includes('TC')) return 'transformer-tc'
+  if (upper.includes('HL')) return 'alarm-seg7-beacon'
+  if (upper.includes('M1') || upper.includes('M2') || bomText.includes('电机')) return 'motor-3ph'
+  if (upper.includes('VFD') || bomText.includes('变频器')) return 'vfd-general'
+  if (upper.includes('HMI') || bomText.includes('触摸屏')) return 'hmi-7inch'
+  return null
+}
+
+function resolvePediaDevicesForScene(scene: AutomationSceneDescriptor): readonly DevicePediaEntry[] {
+  const ids: string[] = ['plc-s7-1214c', 'plc-fx3u']
+  if (scene.includesHmi) ids.push('hmi-7inch', 'vfd-general', 'motor-3ph')
+  else if (scene.category === 'motion') ids.push('motor-3ph', 'cylinder-double', 'sensor-photo-diffuse')
+  else if (scene.category === 'process') ids.push('sensor-level', 'sensor-pt100', 'valve-water')
+  else ids.push('alarm-seg7-beacon', 'push-button-sb', 'contactor-ac')
+
+  return ids
+    .map((id) => DEVICE_PEDIA_CATALOG.find((d) => d.id === id))
+    .filter((d): d is DevicePediaEntry => Boolean(d))
+}
+
 export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallProps) {
-  const [tab, setTab] = useState<LauncherTab>('electrical')
-  const [query, setQuery] = useState('')
+  const [moduleTab, setModuleTab] = useState<LauncherModule>('electrical')
+  const [electricalSubTab, setElectricalSubTab] = useState<ElectricalSubTab>('all')
   const [plcFilter, setPlcFilter] = useState<PlcFilter>('all')
-  const [selectedLabId, setSelectedLabId] = useState<string>(ELECTRICAL_LABS[0]!.id)
-  const [selectedSceneId, setSelectedSceneId] = useState<string>(AUTOMATION_SCENES[0]!.id)
-  const [selectedFamilyId, setSelectedFamilyId] = useState<string>(DEVICE_PEDIA_FAMILIES[0]!.id)
+  const [pediaFilter, setPediaFilter] = useState<PediaFilter>('all')
+  const [query, setQuery] = useState('')
+  const [previewTarget, setPreviewTarget] = useState<PreviewSheetTarget>(null)
 
   const theme = useWorkbenchStore((s) => s.theme)
   const fontScale = useWorkbenchStore((s) => s.fontScale)
   const recentSession = useWorkbenchStore((s) => s.recentSession)
+  const sceneProgressById = useWorkbenchStore((s) => s.sceneProgressById)
   const commandPaletteOpen = useWorkbenchStore((s) => s.commandPaletteOpen)
   const diagnosticsOpen = useWorkbenchStore((s) => s.diagnosticsOpen)
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme)
@@ -116,929 +191,1207 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
   const resumeRecentSession = useWorkbenchStore((s) => s.resumeRecentSession)
   const openPedia = useWorkbenchStore((s) => s.openPedia)
 
-  const normalizedQuery = query.trim().toLowerCase()
+  const sheetOpen = previewTarget !== null
+  useModalHotkeyIsolation(sheetOpen)
 
-  const filteredElectrical = useMemo(() => {
-    if (!normalizedQuery) return ELECTRICAL_LABS
-    return ELECTRICAL_LABS.filter(
-      (lab) =>
-        lab.id.toLowerCase().includes(normalizedQuery) ||
-        lab.title.toLowerCase().includes(normalizedQuery) ||
-        lab.bomSummary.toLowerCase().includes(normalizedQuery),
-    )
-  }, [normalizedQuery])
+  const trimmedQuery = query.trim()
+  const queryTokens = useMemo(
+    () =>
+      trimmedQuery
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean),
+    [trimmedQuery],
+  )
 
-  const filteredPlc = useMemo(() => {
-    return AUTOMATION_SCENES.filter((scene) => {
-      if (plcFilter === 'hmi') {
-        if (!scene.includesHmi) return false
-      } else if (plcFilter !== 'all' && scene.category !== plcFilter) {
-        return false
+  const globalSearchResults = useMemo(() => {
+    if (queryTokens.length === 0) {
+      return {
+        labs: [] as ElectricalLabDescriptor[],
+        scenes: [] as AutomationSceneDescriptor[],
+        devices: [] as DevicePediaEntry[],
       }
-      if (!normalizedQuery) return true
-      return (
-        scene.id.toLowerCase().includes(normalizedQuery) ||
-        scene.title.toLowerCase().includes(normalizedQuery) ||
-        scene.ioScale.toLowerCase().includes(normalizedQuery)
-      )
-    })
-  }, [normalizedQuery, plcFilter])
+    }
+    const matches = (haystack: string) => {
+      const lower = haystack.toLowerCase()
+      return queryTokens.every((tok) => lower.includes(tok))
+    }
+    return {
+      labs: ELECTRICAL_LABS.filter((lab) =>
+        matches(`${lab.id} ${lab.title} ${lab.bomSummary} ${lab.electricalSpec}`),
+      ),
+      scenes: AUTOMATION_SCENES.filter((sc) =>
+        matches(
+          `${sc.id} ${sc.title} ${sc.ioScale} ${sc.mechanismSummary} ${sc.includesHmi ? 'hmi 触摸屏' : ''}`,
+        ),
+      ),
+      devices: DEVICE_PEDIA_CATALOG.filter((d) =>
+        matches(`${d.gbSymbol} ${d.name} ${d.typicalModel} ${d.structureDesc}`),
+      ),
+    }
+  }, [queryTokens])
 
-  const filteredPedia = useMemo(() => {
-    if (!normalizedQuery) return DEVICE_PEDIA_FAMILIES
-    return DEVICE_PEDIA_FAMILIES.filter(
-      (fam) =>
-        fam.name.toLowerCase().includes(normalizedQuery) ||
-        fam.codeExamples.toLowerCase().includes(normalizedQuery) ||
-        fam.devicesSummary.toLowerCase().includes(normalizedQuery),
-    )
-  }, [normalizedQuery])
+  const totalSearchMatches =
+    globalSearchResults.labs.length +
+    globalSearchResults.scenes.length +
+    globalSearchResults.devices.length
 
-  const activeLab =
-    filteredElectrical.find((l) => l.id === selectedLabId) ??
-    filteredElectrical[0] ??
-    ELECTRICAL_LABS[0]!
-  const activeScene =
-    filteredPlc.find((s) => s.id === selectedSceneId) ??
-    filteredPlc[0] ??
-    AUTOMATION_SCENES[0]!
-  const activeFamily =
-    filteredPedia.find((f) => f.id === selectedFamilyId) ??
-    filteredPedia[0] ??
-    DEVICE_PEDIA_FAMILIES[0]!
-
-  const totalPediaCount = DEVICE_PEDIA_FAMILIES.reduce((sum, f) => sum + f.count, 0)
-
-  const clearFilters = (): void => {
-    setQuery('')
-    setPlcFilter('all')
-  }
+  const totalPediaCount = DEVICE_PEDIA_CATALOG.length
 
   const launchElectrical = (labId: string, title: string, mode: ElectricalEntryMode) => {
+    setPreviewTarget(null)
     openScene(labId, title, 'FULL_CABINET_WIRING', mode)
   }
 
+  const formatProgressText = (sceneId: string): string => {
+    const prog = sceneProgressById[sceneId]
+    if (prog && prog.totalSteps > 0) {
+      return `进度 ${prog.completedSteps}/${prog.totalSteps}`
+    }
+    if (recentSession && recentSession.sceneId === sceneId && recentSession.totalSteps > 0) {
+      return `进度 ${recentSession.completedSteps}/${recentSession.totalSteps}`
+    }
+    return '未开始'
+  }
+
+  const renderElectricalRow = (lab: ElectricalLabDescriptor) => {
+    const progressText = formatProgressText(lab.id)
+    return (
+      <div
+        key={lab.id}
+        data-home-project={lab.id}
+        className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-muted/40"
+      >
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setPreviewTarget({ kind: 'electrical', lab })}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              setPreviewTarget({ kind: 'electrical', lab })
+            }
+          }}
+          className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-2.5 text-left outline-none focus-visible:underline"
+        >
+          <span className="mono w-11 shrink-0 text-xs font-semibold text-primary">{lab.id}</span>
+          <span className="min-w-0 truncate text-sm font-medium text-foreground">{lab.title}</span>
+          <Badge
+            variant="outline"
+            className={cn(
+              'rounded-sm text-xs font-normal',
+              lab.defaultMotorBridge === 'NONE' &&
+                'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]',
+            )}
+          >
+            {lab.defaultMotorBridge === 'NONE' ? '无连片（六线）' : '星形 (Y)'}
+          </Badge>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <span className="mono mr-1.5 text-xs text-muted-foreground">{progressText}</span>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => launchElectrical(lab.id, lab.title, 'autonomous')}
+                className="text-xs text-muted-foreground hover:text-foreground"
+              >
+                自主
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">空线断电进入，不显示逐根接线提示</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => launchElectrical(lab.id, lab.title, 'demo')}
+                className="text-xs text-muted-foreground hover:text-foreground"
+              >
+                示范
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">载入标准参考满线，默认 QF1 分闸验机</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => launchElectrical(lab.id, lab.title, 'troubleshoot')}
+                className="text-xs text-muted-foreground hover:text-foreground"
+              >
+                排故
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">载入标准接线并随机注入 1 处隐藏故障</TooltipContent>
+          </Tooltip>
+
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => setPreviewTarget({ kind: 'electrical', lab })}
+            className="gap-1 text-xs"
+          >
+            <Eye className="size-3.5" />
+            <span>预览</span>
+          </Button>
+
+          <Button
+            type="button"
+            size="sm"
+            variant="default"
+            onClick={() => launchElectrical(lab.id, lab.title, 'guided')}
+            className="text-xs"
+          >
+            引导接线
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  const renderPlcRow = (scene: AutomationSceneDescriptor) => {
+    const progressText = formatProgressText(scene.id)
+    return (
+      <div
+        key={scene.id}
+        data-home-project={scene.id}
+        className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-muted/40"
+      >
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setPreviewTarget({ kind: 'plc', scene })}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              setPreviewTarget({ kind: 'plc', scene })
+            }
+          }}
+          className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-2.5 text-left outline-none focus-visible:underline"
+        >
+          <span className="mono w-11 shrink-0 text-xs font-semibold text-primary">{scene.id}</span>
+          <span className="min-w-0 truncate text-sm font-medium text-foreground">{scene.title}</span>
+          <Badge variant="outline" className="mono rounded-sm text-xs font-normal">
+            {scene.ioScale}
+          </Badge>
+          {scene.includesHmi && (
+            <Badge
+              variant="secondary"
+              className="rounded-sm bg-primary/12 text-xs font-medium text-primary"
+            >
+              含 HMI
+            </Badge>
+          )}
+          {scene.hasAnalog && (
+            <Badge variant="secondary" className="rounded-sm text-xs font-normal">
+              AI/AO
+            </Badge>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="mono mr-1 text-xs text-muted-foreground">{progressText}</span>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => setPreviewTarget({ kind: 'plc', scene })}
+            className="gap-1 text-xs"
+          >
+            <Eye className="size-3.5" />
+            <span>预览</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="default"
+            onClick={() => openScene(scene.id, scene.title, scene.defaultWiringMode)}
+            className="text-xs"
+          >
+            进入实训
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  const renderPediaDeviceRow = (entry: DevicePediaEntry) => {
+    const installed = INSTALLED_PEDIA_ASSET_IDS.has(entry.id)
+    return (
+      <div
+        key={entry.id}
+        data-home-device={entry.id}
+        className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-muted/40"
+      >
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => openPedia(entry.id)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              openPedia(entry.id)
+            }
+          }}
+          className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-2.5 text-left outline-none focus-visible:underline"
+        >
+          <Badge variant="secondary" className="mono w-14 shrink-0 justify-center rounded-sm text-xs">
+            {entry.gbSymbol}
+          </Badge>
+          <span className="min-w-0 truncate text-sm font-medium text-foreground">{entry.name}</span>
+          <span className="mono hidden truncate text-xs text-muted-foreground md:inline">
+            {entry.typicalModel}
+          </span>
+          {entry.supportsExplosion && (
+            <Badge variant="outline" className="rounded-sm text-xs font-normal">
+              可爆炸拆解
+            </Badge>
+          )}
+          {!installed && (
+            <Badge variant="outline" className="rounded-sm text-xs text-muted-foreground">
+              仅图谱
+            </Badge>
+          )}
+        </div>
+
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => openPedia(entry.id)}
+          className="gap-1.5 text-xs"
+        >
+          <Box className="size-3.5" />
+          <span>3D 拆解</span>
+        </Button>
+      </div>
+    )
+  }
+
+  const visibleElectricalGroups = useMemo(() => {
+    if (electricalSubTab === 'all') return ELECTRICAL_STAGE_GROUPS
+    return ELECTRICAL_STAGE_GROUPS.filter((g) => g.id === electricalSubTab)
+  }, [electricalSubTab])
+
+  const visiblePlcGroups = useMemo(() => {
+    if (plcFilter === 'all') {
+      return PLC_CATEGORY_GROUPS.map((g) => ({
+        ...g,
+        items: AUTOMATION_SCENES.filter((s) => s.category === g.id),
+      }))
+    }
+    if (plcFilter === 'hmi') {
+      return [
+        {
+          id: 'hmi' as const,
+          tabLabel: '含 HMI',
+          groupTitle: '含 7 寸工业触摸屏综合联调场景',
+          items: AUTOMATION_SCENES.filter((s) => s.includesHmi),
+        },
+      ]
+    }
+    const meta = PLC_CATEGORY_GROUPS.find((g) => g.id === plcFilter)!
+    return [
+      {
+        ...meta,
+        items: AUTOMATION_SCENES.filter((s) => s.category === plcFilter),
+      },
+    ]
+  }, [plcFilter])
+
+  const visiblePediaFamilies = useMemo(() => {
+    if (pediaFilter === 'all') return DEVICE_PEDIA_FAMILIES
+    return DEVICE_PEDIA_FAMILIES.filter((f) => f.id === pediaFilter)
+  }, [pediaFilter])
+
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+    <div
+      className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground"
+      data-page="launcher"
+    >
+      {/* Unified 40px Neutral Frameless Titlebar */}
       <AppTitleBar
+        showDisplayToggles={false}
         left={
           <div className="flex min-w-0 items-center gap-2">
             <span className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-primary text-primary-foreground">
               <Cpu className="size-3.5" />
             </span>
-            <span className="truncate text-[0.8125rem] font-semibold tracking-tight text-foreground">
+            <span className="truncate text-sm font-semibold tracking-tight text-foreground">
               电气控制与 PLC 虚拟仿真教学平台
             </span>
-            <Separator orientation="vertical" className="hidden h-4 lg:block" />
-            <span className="hidden truncate text-xs text-muted-foreground lg:inline">
-              三维配电装调排故 · 西门子 / 三菱虚实联调
+            <Separator orientation="vertical" className="hidden h-4 md:block" />
+            <span className="hidden truncate text-xs text-muted-foreground md:inline">
+              {formatRuntimeModeLabel(runtimeMode)} · 三维低压配电装调排故与虚实 PLC 联调
             </span>
           </div>
         }
-        right={
-          <div className="flex items-center gap-1">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setCommandPaletteOpen(true)}
-                  className="h-7 gap-1.5 px-2 text-xs"
-                >
-                  <Search className="size-3.5 text-muted-foreground" />
-                  <span>快速检索</span>
-                  <Kbd className="text-[10px]">Ctrl+K</Kbd>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">全局命令与快速检索 (Ctrl+K)</TooltipContent>
-            </Tooltip>
+      />
+
+      {/* Two-Column Curriculum Outline Shell (192px Left Rail + Wide Right Main Area) */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Narrow Navigation Rail (192px) */}
+        <aside
+          aria-label="主导航"
+          className="flex w-48 shrink-0 flex-col border-r border-border bg-sidebar p-3"
+        >
+          <div className="flex items-center justify-between px-2 pb-2">
+            <span className="text-xs font-semibold text-muted-foreground">实训课程导航</span>
+          </div>
+
+          <nav className="flex flex-1 flex-col gap-1" aria-label="核心模块">
+            <Button
+              type="button"
+              variant={moduleTab === 'pedia' ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-current={moduleTab === 'pedia' ? 'page' : undefined}
+              onClick={() => {
+                setModuleTab('pedia')
+                setQuery('')
+              }}
+              className={cn(
+                'h-8 w-full justify-between px-2.5 text-xs font-medium',
+                moduleTab === 'pedia' && 'bg-primary/10 text-primary hover:bg-primary/15',
+              )}
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Box className="size-3.5 shrink-0" />
+                <span className="truncate">3D 元器件百科</span>
+              </span>
+              <span className="mono text-xs text-muted-foreground">{totalPediaCount}</span>
+            </Button>
+
+            <Button
+              type="button"
+              variant={moduleTab === 'electrical' ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-current={moduleTab === 'electrical' ? 'page' : undefined}
+              onClick={() => {
+                setModuleTab('electrical')
+                setQuery('')
+              }}
+              className={cn(
+                'h-8 w-full justify-between px-2.5 text-xs font-medium',
+                moduleTab === 'electrical' && 'bg-primary/10 text-primary hover:bg-primary/15',
+              )}
+            >
+              <span className="flex items-center gap-2 truncate">
+                <ClipboardList className="size-3.5 shrink-0" />
+                <span className="truncate">基础电气控制</span>
+              </span>
+              <span className="mono text-xs text-muted-foreground">{ELECTRICAL_LABS.length}</span>
+            </Button>
+
+            <Button
+              type="button"
+              variant={moduleTab === 'plc' ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-current={moduleTab === 'plc' ? 'page' : undefined}
+              onClick={() => {
+                setModuleTab('plc')
+                setQuery('')
+              }}
+              className={cn(
+                'h-8 w-full justify-between px-2.5 text-xs font-medium',
+                moduleTab === 'plc' && 'bg-primary/10 text-primary hover:bg-primary/15',
+              )}
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Cpu className="size-3.5 shrink-0" />
+                <span className="truncate">PLC 自动化场景</span>
+              </span>
+              <span className="mono text-xs text-muted-foreground">{AUTOMATION_SCENES.length}</span>
+            </Button>
+
+            <Separator className="my-2" />
+
+            <p className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">快捷工位与存档</p>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                openScene('FREE-CABINET', '自由配电柜装调', 'FULL_CABINET_WIRING', 'autonomous')
+              }
+              className="h-8 w-full justify-start gap-2 px-2.5 text-xs font-normal"
+            >
+              <Wrench className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">自由配电柜</span>
+            </Button>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                openScene(
+                  'VFD-BENCH',
+                  '通用变频器多段速与加减速调试台',
+                  'FULL_CABINET_WIRING',
+                  'guided',
+                )
+              }
+              className="h-8 w-full justify-start gap-2 px-2.5 text-xs font-normal"
+            >
+              <Gauge className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">变频器独立调试台</span>
+            </Button>
 
             <Button
               type="button"
               variant="ghost"
               size="sm"
               onClick={() => void onOpenProjectFile()}
-              className="h-7 gap-1.5 px-2 text-xs"
+              className="h-8 w-full justify-start gap-2 px-2.5 text-xs font-normal"
             >
-              <FolderOpen className="size-3.5" />
-              <span>打开工程</span>
+              <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">打开工程与考卷</span>
+            </Button>
+          </nav>
+
+          {/* Bottom Fixed Display & Diagnostics Controls */}
+          <div className="mt-auto flex flex-col gap-1 border-t border-border pt-2.5">
+            <Button
+              type="button"
+              variant={fontScale === '1.25' ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-pressed={fontScale === '1.25'}
+              onClick={toggleFontScale}
+              className={cn(
+                'h-8 w-full justify-start gap-2 px-2.5 text-xs',
+                fontScale === '1.25' && 'bg-primary/10 text-primary',
+              )}
+            >
+              <Type className="size-3.5 shrink-0" />
+              <span className="truncate">
+                {fontScale === '1.25' ? '演示字号：1.25×' : '演示字号 1.25×'}
+              </span>
             </Button>
 
             <Button
               type="button"
-              variant="default"
+              variant="ghost"
               size="sm"
-              onClick={() =>
-                openScene('FREE-CABINET', '自由配电柜装调', 'FULL_CABINET_WIRING', 'autonomous')
-              }
-              className="h-7 gap-1.5 px-2.5 text-xs"
+              onClick={toggleTheme}
+              className="h-8 w-full justify-start gap-2 px-2.5 text-xs"
             >
-              <Play className="size-3.5" />
-              <span>自由装调</span>
+              {theme === 'light' ? (
+                <Sun className="size-3.5 shrink-0" />
+              ) : (
+                <Moon className="size-3.5 shrink-0" />
+              )}
+              <span className="truncate">{theme === 'light' ? '浅色投影主题' : '深色实训主题'}</span>
+            </Button>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setDiagnosticsOpen(true)}
+              className="h-8 w-full justify-start gap-2 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <Info className="size-3.5 shrink-0" />
+              <span className="truncate">关于与系统诊断</span>
             </Button>
           </div>
-        }
-      />
-
-      <div className="grid min-h-0 flex-1 grid-cols-[216px_minmax(0,1fr)_356px] overflow-hidden">
-        {/* Pane 1: Left Navigation & Reference Rail */}
-        <aside
-          className="flex min-h-0 flex-col border-r border-border bg-sidebar"
-          aria-label="实训模块导航"
-        >
-          <ScrollArea className="min-h-0 flex-1">
-            <div className="flex flex-col gap-4 p-2.5">
-              <nav className="flex flex-col gap-1" aria-label="课程库分类">
-                <p className="px-2 pb-1 text-[11px] font-semibold tracking-wide text-muted-foreground">
-                  实训学习路径
-                </p>
-
-                <Button
-                  type="button"
-                  variant={tab === 'pedia' ? 'secondary' : 'ghost'}
-                  size="sm"
-                  aria-pressed={tab === 'pedia'}
-                  onClick={() => {
-                    setTab('pedia')
-                    setQuery('')
-                  }}
-                  className={cn(
-                    'h-8 w-full justify-between px-2 text-xs font-medium',
-                    tab === 'pedia' && 'bg-accent text-accent-foreground',
-                  )}
-                >
-                  <span className="flex items-center gap-2 truncate">
-                    <Box className="size-3.5 shrink-0" />
-                    <span className="truncate">1 · 3D 元器件百科</span>
-                  </span>
-                  <Badge variant="outline" className="mono h-4.5 px-1.5 text-[10px]">
-                    {totalPediaCount}
-                  </Badge>
-                </Button>
-
-                <Button
-                  type="button"
-                  variant={tab === 'electrical' ? 'secondary' : 'ghost'}
-                  size="sm"
-                  aria-pressed={tab === 'electrical'}
-                  onClick={() => {
-                    setTab('electrical')
-                    setQuery('')
-                  }}
-                  className={cn(
-                    'h-8 w-full justify-between px-2 text-xs font-medium',
-                    tab === 'electrical' && 'bg-accent text-accent-foreground',
-                  )}
-                >
-                  <span className="flex items-center gap-2 truncate">
-                    <ClipboardList className="size-3.5 shrink-0" />
-                    <span className="truncate">2 · 电工配电与排故</span>
-                  </span>
-                  <Badge variant="outline" className="mono h-4.5 px-1.5 text-[10px]">
-                    {ELECTRICAL_LABS.length}
-                  </Badge>
-                </Button>
-
-                <Button
-                  type="button"
-                  variant={tab === 'plc' ? 'secondary' : 'ghost'}
-                  size="sm"
-                  aria-pressed={tab === 'plc'}
-                  onClick={() => {
-                    setTab('plc')
-                    setQuery('')
-                  }}
-                  className={cn(
-                    'h-8 w-full justify-between px-2 text-xs font-medium',
-                    tab === 'plc' && 'bg-accent text-accent-foreground',
-                  )}
-                >
-                  <span className="flex items-center gap-2 truncate">
-                    <Cpu className="size-3.5 shrink-0" />
-                    <span className="truncate">3 · PLC 自动化场景</span>
-                  </span>
-                  <Badge variant="outline" className="mono h-4.5 px-1.5 text-[10px]">
-                    {AUTOMATION_SCENES.length}
-                  </Badge>
-                </Button>
-              </nav>
-
-              <Separator />
-
-              <div className="flex flex-col gap-1">
-                <p className="px-2 pb-1 text-[11px] font-semibold tracking-wide text-muted-foreground">
-                  快捷入口
-                </p>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    openScene('FREE-CABINET', '自由配电柜装调', 'FULL_CABINET_WIRING', 'autonomous')
-                  }
-                  className="h-7.5 w-full justify-start gap-2 px-2 text-xs font-normal"
-                >
-                  <Play className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate">空白自由配电柜</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    openScene(
-                      'VFD-BENCH',
-                      '通用变频器多段速与加减速调试台',
-                      'FULL_CABINET_WIRING',
-                      'guided',
-                    )
-                  }
-                  className="h-7.5 w-full justify-start gap-2 px-2 text-xs font-normal"
-                >
-                  <Cpu className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate">变频器独立调试台</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void onOpenProjectFile()}
-                  className="h-7.5 w-full justify-start gap-2 px-2 text-xs font-normal"
-                >
-                  <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate">打开本地工程存档</span>
-                </Button>
-              </div>
-
-              <Separator />
-
-              <div className="flex flex-col gap-2 px-2">
-                <p className="text-[11px] font-semibold tracking-wide text-muted-foreground">
-                  国标导线相色（GB/T）
-                </p>
-                <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
-                  <span className="flex items-center gap-1.5">
-                    <span className="phase-swatch phase-l1" />
-                    <span className="mono text-foreground">L1</span> 黄相
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="phase-swatch phase-l2" />
-                    <span className="mono text-foreground">L2</span> 绿相
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="phase-swatch phase-l3" />
-                    <span className="mono text-foreground">L3</span> 红相
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="phase-swatch phase-n" />
-                    <span className="mono text-foreground">N</span> 淡蓝
-                  </span>
-                  <span className="col-span-2 flex items-center gap-1.5">
-                    <span className="phase-swatch phase-pe" />
-                    <span className="mono text-foreground">PE</span> 黄绿保护地
-                  </span>
-                </div>
-              </div>
-            </div>
-          </ScrollArea>
         </aside>
 
-        {/* Pane 2: Center Dense Curriculum Browser */}
-        <main className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-card">
-          {recentSession && (
-            <div
-              className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-accent/60 px-3.5 py-1.5"
-              data-testid="launcher-resume-bar"
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <History className="size-3.5 shrink-0 text-primary" />
-                <span className="shrink-0 text-xs font-semibold text-accent-foreground">
-                  继续上次实训
-                </span>
-                <Badge variant="outline" className="mono h-5 shrink-0 bg-card px-1.5 text-[11px]">
-                  {recentSession.sceneId}
-                </Badge>
-                <span className="truncate text-xs font-medium text-foreground">
-                  {recentSession.title}
-                </span>
-                {recentSession.entryMode && !recentSession.sceneId.startsWith('A-') && (
-                  <Badge variant="secondary" className="h-5 shrink-0 text-[11px]">
-                    {formatEntryModeLabel(recentSession.entryMode)}
-                  </Badge>
-                )}
-              </div>
-              <Button
-                type="button"
-                variant="default"
-                size="xs"
-                onClick={() => resumeRecentSession()}
-                className="shrink-0 gap-1"
+        {/* Right Wide Main Area */}
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-4 p-4 lg:p-5">
+              {/* Top Row: Continue Recent Training Card (aligned with sister repo `virtual`) */}
+              <section
+                aria-label="继续上次实训"
+                data-testid="launcher-resume-bar"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card px-4 py-3"
               >
-                <Play className="size-3" />
-                <span>立即继续</span>
-              </Button>
-            </div>
-          )}
+                <div className="flex min-w-0 items-center gap-3">
+                  <Clock className="size-4 shrink-0 text-primary" />
+                  {recentSession ? (
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate text-sm font-medium text-foreground">
+                          继续上次实训：
+                          <span className="mono font-semibold text-primary">
+                            {recentSession.sceneId}
+                          </span>{' '}
+                          {recentSession.title}
+                        </p>
+                        {!recentSession.sceneId.startsWith('A-') && (
+                          <Badge variant="secondary" className="rounded-sm text-xs font-normal">
+                            {formatEntryModeLabel(recentSession.entryMode)}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="mono mt-0.5 text-xs text-muted-foreground">
+                        已完成 {recentSession.completedSteps}/{recentSession.totalSteps} 步
+                        {recentSession.wireCount > 0 ? ` · ${recentSession.wireCount} 根导线` : ''}
+                        {' · '}更新于{' '}
+                        {new Date(recentSession.updatedAtIso).toLocaleString('zh-CN', {
+                          hour12: false,
+                        })}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-foreground">继续上次实训</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        暂无本地实训进度，可从下方大纲点击任意课题进入，或点击「预览」先查阅原理图与 BOM。
+                      </p>
+                    </div>
+                  )}
+                </div>
 
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
-            <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">
-              {tab === 'electrical' && '三相异步电动机继电控制与排故（E-01 ~ E-08）'}
-              {tab === 'plc' && 'PLC 自动应用场景仿真（A-01 ~ A-20）'}
-              {tab === 'pedia' && '3D 工业元器件拆解认知库'}
-            </h1>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {tab === 'plc' && (
-                <ToggleGroup
-                  type="single"
-                  variant="outline"
-                  size="sm"
-                  spacing={0}
-                  value={plcFilter}
-                  onValueChange={(v) => {
-                    if (v) setPlcFilter(v as PlcFilter)
-                  }}
-                  aria-label="场景工艺分类筛选"
-                >
-                  {PLC_FILTERS.map((f) => (
-                    <ToggleGroupItem
-                      key={f.id}
-                      value={f.id}
-                      className="h-7 whitespace-nowrap px-2 text-xs data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
-                    >
-                      {f.label}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
-              )}
-
-              <div className="relative w-52">
-                <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="检索编号、名称或元件..."
-                  aria-label="检索实训目录"
-                  className="h-7 pr-6 pl-7 text-xs"
-                />
-                {query && (
+                {recentSession ? (
                   <Button
                     type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={() => setQuery('')}
-                    aria-label="清空检索词"
-                    className="absolute top-1/2 right-0.5 size-5 -translate-y-1/2"
+                    size="sm"
+                    onClick={() => resumeRecentSession()}
+                    className="gap-1.5 text-xs"
                   >
-                    <X className="size-3" />
+                    <Play className="size-3.5" />
+                    <span>继续实训</span>
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() =>
+                      launchElectrical(
+                        ELECTRICAL_LABS[0]!.id,
+                        ELECTRICAL_LABS[0]!.title,
+                        'guided',
+                      )
+                    }
+                    className="gap-1.5 text-xs"
+                  >
+                    <Play className="size-3.5" />
+                    <span>开始 E-01 引导实训</span>
                   </Button>
                 )}
+              </section>
+
+              {/* Same-Row Module Line Tabs + Front-and-Center Live Search Input */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-2">
+                {moduleTab === 'electrical' && (
+                  <Tabs
+                    value={electricalSubTab}
+                    onValueChange={(v) => {
+                      setElectricalSubTab(v as ElectricalSubTab)
+                      if (trimmedQuery) setQuery('')
+                    }}
+                  >
+                    <TabsList variant="line" className="border-b-0">
+                      <TabsTrigger value="all" className="flex-none px-3 text-sm">
+                        全部电工实训 ({ELECTRICAL_LABS.length})
+                      </TabsTrigger>
+                      <TabsTrigger value="basic" className="flex-none px-3 text-sm">
+                        基础启停与多点 (4)
+                      </TabsTrigger>
+                      <TabsTrigger value="advanced" className="flex-none px-3 text-sm">
+                        互锁保护与制动 (4)
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                )}
+
+                {moduleTab === 'plc' && (
+                  <Tabs
+                    value={plcFilter}
+                    onValueChange={(v) => {
+                      setPlcFilter(v as PlcFilter)
+                      if (trimmedQuery) setQuery('')
+                    }}
+                  >
+                    <TabsList variant="line" className="border-b-0">
+                      <TabsTrigger value="all" className="flex-none px-3 text-sm">
+                        全部 ({AUTOMATION_SCENES.length})
+                      </TabsTrigger>
+                      {PLC_CATEGORY_GROUPS.map((g) => (
+                        <TabsTrigger key={g.id} value={g.id} className="flex-none px-3 text-sm">
+                          {g.tabLabel}
+                        </TabsTrigger>
+                      ))}
+                    </TabsList>
+                  </Tabs>
+                )}
+
+                {moduleTab === 'pedia' && (
+                  <Tabs
+                    value={pediaFilter}
+                    onValueChange={(v) => {
+                      setPediaFilter(v as PediaFilter)
+                      if (trimmedQuery) setQuery('')
+                    }}
+                  >
+                    <TabsList variant="line" className="border-b-0">
+                      <TabsTrigger value="all" className="flex-none px-3 text-sm">
+                        全部 ({totalPediaCount})
+                      </TabsTrigger>
+                      {DEVICE_PEDIA_FAMILIES.map((f) => (
+                        <TabsTrigger key={f.id} value={f.id} className="flex-none px-3 text-sm">
+                          {f.name.replace(/类$/, '')} ({f.count})
+                        </TabsTrigger>
+                      ))}
+                    </TabsList>
+                  </Tabs>
+                )}
+
+                {/* Search Input with Built-In Ctrl+K Kbd Hint & Clear Button */}
+                <div className="relative w-full max-w-sm min-w-56 sm:w-72">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    type="text"
+                    data-home-search
+                    aria-label="搜索实训项目或元器件"
+                    placeholder="搜索编号、名称、元件或工艺..."
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape' && query) {
+                        e.stopPropagation()
+                        setQuery('')
+                      }
+                    }}
+                    className="h-8 pr-16 pl-8 text-xs"
+                  />
+                  {query ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label="清空搜索"
+                      onClick={() => setQuery('')}
+                      className="absolute top-1/2 right-1.5 size-6 -translate-y-1/2"
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      aria-label="打开全局命令面板"
+                      onClick={() => setCommandPaletteOpen(true)}
+                      className="absolute top-1/2 right-1 h-6 -translate-y-1/2 px-1"
+                    >
+                      <Kbd>Ctrl+K</Kbd>
+                    </Button>
+                  )}
+                </div>
               </div>
-            </div>
-          </div>
 
-          <ScrollArea className="min-h-0 flex-1">
-            <div className="flex flex-col" role="listbox" aria-label="实训项目列表">
-              {tab === 'electrical' && (
-                <>
-                  <div className="grid grid-cols-[62px_minmax(0,1fr)_124px] items-center gap-2 border-b border-border bg-muted/40 px-3.5 py-1.5 text-[11px] font-semibold text-muted-foreground">
-                    <span>编号</span>
-                    <span>实训项目与核心清单</span>
-                    <span className="text-right">电机默认连片</span>
+              {/* Search Results Mode vs Grouped Curriculum Outline */}
+              {trimmedQuery ? (
+                <div className="flex flex-col gap-4" data-home-search-results>
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>
+                      全库匹配到{' '}
+                      <strong className="mono font-semibold text-foreground">
+                        {totalSearchMatches}
+                      </strong>{' '}
+                      项实训课题与元器件
+                    </span>
+                    <Button type="button" size="xs" variant="ghost" onClick={() => setQuery('')}>
+                      清空搜索并返回分类
+                    </Button>
                   </div>
-                  {filteredElectrical.length === 0 ? (
-                    <Empty className="py-12">
+
+                  {totalSearchMatches === 0 ? (
+                    <Empty className="rounded-md border border-border py-12">
                       <EmptyHeader>
-                        <EmptyTitle>未找到匹配的电工实训项目</EmptyTitle>
-                        <EmptyDescription>当前关键词「{query}」无匹配项。</EmptyDescription>
+                        <EmptyTitle className="text-sm">未找到包含「{trimmedQuery}」的条目</EmptyTitle>
+                        <EmptyDescription className="text-xs">
+                          可尝试输入课题编号（如 E-05、A-09）、元器件代号（KM、FR）或关键词（变频器、电梯）。
+                        </EmptyDescription>
                       </EmptyHeader>
                       <EmptyContent>
-                        <Button type="button" variant="outline" size="sm" onClick={clearFilters}>
-                          清空筛选
+                        <Button type="button" size="sm" variant="outline" onClick={() => setQuery('')}>
+                          清空搜索词
                         </Button>
                       </EmptyContent>
                     </Empty>
                   ) : (
-                    <ItemGroup className="gap-0 divide-y divide-border/60">
-                      {filteredElectrical.map((lab) => {
-                        const isSelected = activeLab.id === lab.id
-                        return (
-                          <Item
-                            key={lab.id}
-                            size="xs"
-                            role="option"
-                            tabIndex={0}
-                            aria-selected={isSelected}
-                            onClick={() => setSelectedLabId(lab.id)}
-                            onDoubleClick={() => launchElectrical(lab.id, lab.title, 'guided')}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault()
-                                setSelectedLabId(lab.id)
-                              }
-                            }}
-                            className={cn(
-                              'grid cursor-pointer grid-cols-[62px_minmax(0,1fr)_124px] items-center gap-2 rounded-none border-0 border-l-2 border-l-transparent px-3.5 py-2 hover:bg-muted/60',
-                              isSelected && 'border-l-primary bg-accent/60 hover:bg-accent/70',
-                            )}
-                          >
-                            <Badge
-                              variant={isSelected ? 'default' : 'secondary'}
-                              className="mono h-5 w-fit px-1.5 text-[11px]"
-                            >
-                              {lab.id}
-                            </Badge>
-                            <ItemContent className="min-w-0 gap-0.5">
-                              <ItemTitle className="w-full truncate text-xs font-semibold text-foreground">
-                                {lab.title}
-                              </ItemTitle>
-                              <ItemDescription className="tabular line-clamp-1 text-[11px]">
-                                {lab.bomSummary}
-                              </ItemDescription>
-                            </ItemContent>
-                            <ItemActions className="justify-end">
-                              <span
-                                className={cn(
-                                  'truncate text-[11px] font-medium',
-                                  lab.defaultMotorBridge === 'NONE'
-                                    ? 'text-[var(--signal-warn-text)]'
-                                    : 'text-muted-foreground',
-                                )}
-                              >
-                                {lab.defaultMotorBridge === 'NONE' ? '无连片（六线）' : '星形短接（Y）'}
-                              </span>
-                            </ItemActions>
-                          </Item>
-                        )
-                      })}
-                    </ItemGroup>
+                    <>
+                      {globalSearchResults.labs.length > 0 && (
+                        <section className="space-y-2">
+                          <h2 className="text-sm font-medium text-foreground">
+                            基础电气控制 ({globalSearchResults.labs.length})
+                          </h2>
+                          <div className="divide-y divide-border rounded-md border border-border bg-card">
+                            {globalSearchResults.labs.map(renderElectricalRow)}
+                          </div>
+                        </section>
+                      )}
+
+                      {globalSearchResults.scenes.length > 0 && (
+                        <section className="space-y-2">
+                          <h2 className="text-sm font-medium text-foreground">
+                            PLC 自动化场景 ({globalSearchResults.scenes.length})
+                          </h2>
+                          <div className="divide-y divide-border rounded-md border border-border bg-card">
+                            {globalSearchResults.scenes.map(renderPlcRow)}
+                          </div>
+                        </section>
+                      )}
+
+                      {globalSearchResults.devices.length > 0 && (
+                        <section className="space-y-2">
+                          <h2 className="text-sm font-medium text-foreground">
+                            3D 元器件拆解百科 ({globalSearchResults.devices.length})
+                          </h2>
+                          <div className="divide-y divide-border rounded-md border border-border bg-card">
+                            {globalSearchResults.devices.map(renderPediaDeviceRow)}
+                          </div>
+                        </section>
+                      )}
+                    </>
                   )}
-                </>
-              )}
-
-              {tab === 'plc' && (
+                </div>
+              ) : (
                 <>
-                  <div className="grid grid-cols-[58px_minmax(0,1fr)_auto] items-center gap-2 border-b border-border bg-muted/40 px-3.5 py-1.5 text-[11px] font-semibold text-muted-foreground">
-                    <span>编号</span>
-                    <span>自动化实训场景</span>
-                    <span className="text-right">典型点位规模</span>
-                  </div>
-                  {filteredPlc.length === 0 ? (
-                    <Empty className="py-12">
-                      <EmptyHeader>
-                        <EmptyTitle>暂无匹配的自动化场景</EmptyTitle>
-                        <EmptyDescription>尝试切换工艺分类或清空搜索词。</EmptyDescription>
-                      </EmptyHeader>
-                      <EmptyContent>
-                        <Button type="button" variant="outline" size="sm" onClick={clearFilters}>
-                          恢复全部 20 项
-                        </Button>
-                      </EmptyContent>
-                    </Empty>
-                  ) : (
-                    <ItemGroup className="gap-0 divide-y divide-border/60">
-                      {filteredPlc.map((scene) => {
-                        const isSelected = activeScene.id === scene.id
+                  {moduleTab === 'electrical' && (
+                    <div className="flex flex-col gap-5">
+                      <p className="text-xs text-muted-foreground">
+                        三相异步电动机继电控制与排故（E-01 ~ E-08）：点击课题名称或「预览」可查阅标准
+                        GB/T 4728 矢量原理图与必备 BOM，默认以断电空线引导模式进入实训。
+                      </p>
+                      {visibleElectricalGroups.map((grp) => {
+                        const labs = ELECTRICAL_LABS.filter((l) => grp.ids.includes(l.id))
                         return (
-                          <Item
-                            key={scene.id}
-                            size="xs"
-                            role="option"
-                            tabIndex={0}
-                            aria-selected={isSelected}
-                            onClick={() => setSelectedSceneId(scene.id)}
-                            onDoubleClick={() =>
-                              openScene(scene.id, scene.title, scene.defaultWiringMode)
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault()
-                                setSelectedSceneId(scene.id)
-                              }
-                            }}
-                            className={cn(
-                              'grid cursor-pointer grid-cols-[58px_minmax(0,1fr)_auto] items-center gap-2 rounded-none border-0 border-l-2 border-l-transparent px-3.5 py-2 hover:bg-muted/60',
-                              isSelected && 'border-l-primary bg-accent/60 hover:bg-accent/70',
-                            )}
-                          >
-                            <Badge
-                              variant={isSelected ? 'default' : 'secondary'}
-                              className="mono h-5 w-fit px-1.5 text-[11px]"
-                            >
-                              {scene.id}
-                            </Badge>
-                            <ItemContent className="min-w-0 gap-0.5">
-                              <ItemTitle className="w-full truncate text-xs font-semibold text-foreground">
-                                {scene.title}
-                              </ItemTitle>
-                              <ItemDescription className="line-clamp-1 text-[11px]">
-                                {scene.mechanismSummary}
-                              </ItemDescription>
-                            </ItemContent>
-                            <ItemActions className="justify-end">
-                              <span
-                                className={cn(
-                                  'mono whitespace-nowrap text-[11px]',
-                                  scene.includesHmi
-                                    ? 'font-semibold text-primary'
-                                    : 'text-muted-foreground',
-                                )}
-                              >
-                                {scene.ioScale}
-                              </span>
-                            </ItemActions>
-                          </Item>
+                          <section key={grp.id} className="space-y-2">
+                            <div className="flex flex-wrap items-baseline justify-between gap-2">
+                              <h2 className="text-sm font-medium text-foreground">{grp.label}</h2>
+                              <span className="text-xs text-muted-foreground">{grp.description}</span>
+                            </div>
+                            <div className="divide-y divide-border rounded-md border border-border bg-card">
+                              {labs.map(renderElectricalRow)}
+                            </div>
+                          </section>
                         )
                       })}
-                    </ItemGroup>
+                    </div>
                   )}
-                </>
-              )}
 
-              {tab === 'pedia' && (
-                <>
-                  <div className="grid grid-cols-[54px_minmax(0,1fr)_132px] items-center gap-2 border-b border-border bg-muted/40 px-3.5 py-1.5 text-[11px] font-semibold text-muted-foreground">
-                    <span>数量</span>
-                    <span>工业元器件家族与符号</span>
-                    <span className="text-right">典型代表</span>
-                  </div>
-                  {filteredPedia.length === 0 ? (
-                    <Empty className="py-12">
-                      <EmptyHeader>
-                        <EmptyTitle>未找到匹配的元器件分类</EmptyTitle>
-                        <EmptyDescription>当前关键词「{query}」无匹配项。</EmptyDescription>
-                      </EmptyHeader>
-                      <EmptyContent>
-                        <Button type="button" variant="outline" size="sm" onClick={clearFilters}>
-                          清空筛选
-                        </Button>
-                      </EmptyContent>
-                    </Empty>
-                  ) : (
-                    <ItemGroup className="gap-0 divide-y divide-border/60">
-                      {filteredPedia.map((fam) => {
-                        const isSelected = activeFamily.id === fam.id
+                  {moduleTab === 'plc' && (
+                    <div className="flex flex-col gap-5">
+                      <p className="text-xs text-muted-foreground">
+                        PLC 自动应用场景仿真（A-01 ~ A-20）：支持内置教学软 PLC 一键示范，以及西门子博途
+                        TIA Portal / 三菱 GX Works2 与局域网实体 PLC 虚实联调。
+                      </p>
+                      {visiblePlcGroups.map((grp) => (
+                        <section key={grp.id} className="space-y-2">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <h2 className="text-sm font-medium text-foreground">{grp.groupTitle}</h2>
+                            <span className="mono text-xs text-muted-foreground">
+                              {grp.items.length} 项场景
+                            </span>
+                          </div>
+                          <div className="divide-y divide-border rounded-md border border-border bg-card">
+                            {grp.items.map(renderPlcRow)}
+                          </div>
+                        </section>
+                      ))}
+                    </div>
+                  )}
+
+                  {moduleTab === 'pedia' && (
+                    <div className="flex flex-col gap-5">
+                      <p className="text-xs text-muted-foreground">
+                        覆盖低压电器、工业传感器、仪器仪表与执行器共 {totalPediaCount}{' '}
+                        种标准元器件，支持 360° 检视、外壳透视、0%–100% 爆炸拆解与 GB/T 4728 符号对照。
+                      </p>
+                      {visiblePediaFamilies.map((fam) => {
+                        const items = DEVICE_PEDIA_CATALOG.filter((d) => d.family === fam.id)
                         return (
-                          <Item
-                            key={fam.id}
-                            size="xs"
-                            role="option"
-                            tabIndex={0}
-                            aria-selected={isSelected}
-                            onClick={() => setSelectedFamilyId(fam.id)}
-                            onDoubleClick={() => {
-                              const firstInFamily =
-                                DEVICE_PEDIA_CATALOG.find(
-                                  (d) => d.family === fam.id && INSTALLED_PEDIA_ASSET_IDS.has(d.id),
-                                ) ?? DEVICE_PEDIA_CATALOG.find((d) => d.family === fam.id)
-                              openPedia(firstInFamily?.id ?? 'contactor-ac')
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault()
-                                setSelectedFamilyId(fam.id)
-                              }
-                            }}
-                            className={cn(
-                              'grid cursor-pointer grid-cols-[54px_minmax(0,1fr)_132px] items-center gap-2 rounded-none border-0 border-l-2 border-l-transparent px-3.5 py-2 hover:bg-muted/60',
-                              isSelected && 'border-l-primary bg-accent/60 hover:bg-accent/70',
-                            )}
-                          >
-                            <Badge
-                              variant={isSelected ? 'default' : 'secondary'}
-                              className="mono h-5 w-fit px-1.5 text-[11px]"
-                            >
-                              {fam.count}
-                            </Badge>
-                            <ItemContent className="min-w-0 gap-0.5">
-                              <ItemTitle className="w-full truncate text-xs font-semibold text-foreground">
-                                {fam.name}
-                              </ItemTitle>
-                              <ItemDescription className="line-clamp-1 text-[11px]">
-                                {fam.devicesSummary}
-                              </ItemDescription>
-                            </ItemContent>
-                            <ItemActions className="justify-end">
-                              <span className="mono truncate text-[11px] text-muted-foreground">
-                                {fam.codeExamples.split(' · ').slice(0, 3).join(' · ')}
-                              </span>
-                            </ItemActions>
-                          </Item>
+                          <section key={fam.id} className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <h2 className="text-sm font-medium text-foreground">{fam.name}</h2>
+                                <Badge variant="secondary" className="mono rounded-sm text-xs">
+                                  {fam.count} 种
+                                </Badge>
+                              </div>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                onClick={() =>
+                                  setPreviewTarget({ kind: 'pedia_family', family: fam })
+                                }
+                                className="gap-1 text-xs"
+                              >
+                                <Eye className="size-3.5" />
+                                <span>家族剖面预览</span>
+                              </Button>
+                            </div>
+                            <div className="divide-y divide-border rounded-md border border-border bg-card">
+                              {items.map(renderPediaDeviceRow)}
+                            </div>
+                          </section>
                         )
                       })}
-                    </ItemGroup>
+                    </div>
                   )}
                 </>
               )}
             </div>
           </ScrollArea>
         </main>
+      </div>
 
-        {/* Pane 3: Right Technical Preview & Launch Inspector */}
-        <aside
-          className="flex min-h-0 flex-col border-l border-border bg-sidebar"
-          aria-label="实训规格与原理预览"
+      {/* On-Demand Right Sheet Drawer: GB/T 4728 Schematic / P&ID / Cutaway + BOM (click -> 3D Pedia) */}
+      <Sheet open={sheetOpen} onOpenChange={(nextOpen) => !nextOpen && setPreviewTarget(null)}>
+        <SheetContent
+          side="right"
+          className="flex w-full flex-col gap-0 p-0 sm:max-w-[500px]"
+          data-testid="launcher-preview-sheet"
         >
-          {tab === 'electrical' && (
+          {previewTarget?.kind === 'electrical' && (
             <>
+              <SheetHeader className="border-b border-border px-5 py-4">
+                <div className="flex items-center gap-2 pr-8">
+                  <Badge variant="default" className="mono rounded-sm text-xs">
+                    {previewTarget.lab.id}
+                  </Badge>
+                  <SheetTitle className="truncate text-base font-medium">
+                    {previewTarget.lab.title}
+                  </SheetTitle>
+                </div>
+                <SheetDescription className="tabular text-xs">
+                  {previewTarget.lab.electricalSpec} · 断电空线安全起始态
+                </SheetDescription>
+              </SheetHeader>
+
               <ScrollArea className="min-h-0 flex-1">
-                <div className="flex flex-col gap-3 p-3.5">
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="default" className="mono h-5 px-1.5 text-[11px]">
-                        {activeLab.id}
-                      </Badge>
-                      <h2 className="truncate text-sm font-semibold text-foreground">
-                        {activeLab.title}
-                      </h2>
+                <div className="flex flex-col gap-4 p-5">
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-muted-foreground">
+                      GB/T 4728 标准电气原理图预览
+                    </p>
+                    <div className="overflow-hidden rounded-md border border-border bg-[var(--bp-bg)] p-1">
+                      <ElectricalSchematicPreview lab={previewTarget.lab} />
                     </div>
-                    <p className="tabular text-xs text-muted-foreground">{activeLab.electricalSpec}</p>
                   </div>
 
-                  <div className="overflow-hidden rounded-sm border border-border bg-[var(--bp-bg)]">
-                    <ElectricalSchematicPreview lab={activeLab} />
-                  </div>
+                  <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-y-2 rounded-md border border-border bg-muted/30 p-3 text-xs">
+                    <dt className="text-muted-foreground">实训方式</dt>
+                    <dd className="text-foreground">3D 柜面 + 底部宽幅原理图双向接线</dd>
+                    <dt className="text-muted-foreground">默认电机连片</dt>
+                    <dd className="text-foreground">
+                      {previewTarget.lab.defaultMotorBridge === 'NONE'
+                        ? '无连片（六线引出）'
+                        : '星形短接（Y）'}
+                    </dd>
+                    <dt className="text-muted-foreground">当前进度</dt>
+                    <dd className="mono text-foreground">
+                      {formatProgressText(previewTarget.lab.id)}
+                    </dd>
+                  </dl>
 
-                  <div className="flex flex-col gap-1.5">
-                    <p className="text-[11px] font-semibold text-muted-foreground">实训电气规格</p>
-                    <dl className="grid grid-cols-[84px_minmax(0,1fr)] gap-y-1 text-xs">
-                      <dt className="text-muted-foreground">实训方式</dt>
-                      <dd className="text-foreground">3D 柜面 + 原理图双向接线</dd>
-                      <dt className="text-muted-foreground">默认电机连片</dt>
-                      <dd className="text-foreground">
-                        {activeLab.defaultMotorBridge === 'NONE'
-                          ? '无连片（六线引出）'
-                          : '星形短接（Y）'}
-                      </dd>
-                      <dt className="text-muted-foreground">安全起始态</dt>
-                      <dd className="text-foreground">QF1 分闸断电，按步装调验机</dd>
-                    </dl>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-medium text-muted-foreground">
+                        必备元器件 BOM（点击可直达 3D 拆解百科）
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {previewTarget.lab.bomItems.map((item) => {
+                        const pediaId = resolvePediaIdFromBomText(item)
+                        if (!pediaId) {
+                          return (
+                            <Badge key={item} variant="secondary" className="rounded-sm text-xs font-normal">
+                              {item}
+                            </Badge>
+                          )
+                        }
+                        return (
+                          <Tooltip key={item}>
+                            <TooltipTrigger asChild>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                onClick={() => {
+                                  setPreviewTarget(null)
+                                  openPedia(pediaId)
+                                }}
+                                className="h-6 gap-1 rounded-sm px-2 text-xs font-normal"
+                              >
+                                <Box className="size-3 text-primary" />
+                                <span>{item}</span>
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent side="top">点击进入 3D 百科拆解查看结构与端子</TooltipContent>
+                          </Tooltip>
+                        )
+                      })}
+                    </div>
                   </div>
 
                   <Separator />
 
-                  <div className="flex flex-col gap-1.5">
-                    <p className="text-[11px] font-semibold text-muted-foreground">必备元器件清单</p>
-                    <div className="flex flex-wrap gap-1">
-                      {activeLab.bomItems.map((item) => (
-                        <Badge key={item} variant="secondary" className="tabular h-5 px-1.5 text-[11px] font-normal">
-                          {item}
-                        </Badge>
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-muted-foreground">闭环验机核心要点</p>
+                    <p className="text-sm leading-relaxed text-foreground">
+                      {previewTarget.lab.verificationRule}
+                    </p>
+                  </div>
+                </div>
+              </ScrollArea>
+
+              <SheetFooter className="border-t border-border bg-sidebar px-5 py-3.5">
+                <Button
+                  type="button"
+                  size="default"
+                  className="w-full gap-1.5 text-xs font-semibold"
+                  onClick={() =>
+                    launchElectrical(previewTarget.lab.id, previewTarget.lab.title, 'guided')
+                  }
+                >
+                  <Play className="size-3.5" />
+                  <span>进入引导接线（空线断电）</span>
+                </Button>
+                <div className="grid w-full grid-cols-3 gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="text-xs"
+                    onClick={() =>
+                      launchElectrical(previewTarget.lab.id, previewTarget.lab.title, 'autonomous')
+                    }
+                  >
+                    自主接线
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="text-xs"
+                    onClick={() =>
+                      launchElectrical(previewTarget.lab.id, previewTarget.lab.title, 'demo')
+                    }
+                  >
+                    标准示范
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="text-xs"
+                    onClick={() =>
+                      launchElectrical(
+                        previewTarget.lab.id,
+                        previewTarget.lab.title,
+                        'troubleshoot',
+                      )
+                    }
+                  >
+                    排故练手
+                  </Button>
+                </div>
+              </SheetFooter>
+            </>
+          )}
+
+          {previewTarget?.kind === 'plc' && (
+            <>
+              <SheetHeader className="border-b border-border px-5 py-4">
+                <div className="flex items-center gap-2 pr-8">
+                  <Badge variant="default" className="mono rounded-sm text-xs">
+                    {previewTarget.scene.id}
+                  </Badge>
+                  <SheetTitle className="truncate text-base font-medium">
+                    {previewTarget.scene.title}
+                  </SheetTitle>
+                </div>
+                <SheetDescription className="mono text-xs">
+                  {previewTarget.scene.ioScale} · 跨品牌自由 I/O 映射
+                </SheetDescription>
+              </SheetHeader>
+
+              <ScrollArea className="min-h-0 flex-1">
+                <div className="flex flex-col gap-4 p-5">
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-muted-foreground">
+                      P&amp;ID 工艺流程与 I/O 拓扑简图
+                    </p>
+                    <div className="overflow-hidden rounded-md border border-border bg-[var(--bp-bg)]">
+                      <PlcTopologyPreview scene={previewTarget.scene} />
+                    </div>
+                  </div>
+
+                  <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-y-2 rounded-md border border-border bg-muted/30 p-3 text-xs">
+                    <dt className="text-muted-foreground">内置触摸屏</dt>
+                    <dd className="text-foreground">
+                      {previewTarget.scene.includesHmi ? '含 7 寸组态触摸屏' : '无独立触摸屏'}
+                    </dd>
+                    <dt className="text-muted-foreground">模拟量通道</dt>
+                    <dd className="text-foreground">
+                      {previewTarget.scene.hasAnalog ? '含 AI / AO 连续量' : '开关量 DI / DO'}
+                    </dd>
+                    <dt className="text-muted-foreground">支持控制器</dt>
+                    <dd className="text-foreground">内置软 PLC / 西门子 / 三菱</dd>
+                    <dt className="text-muted-foreground">示范与模板</dt>
+                    <dd className="text-foreground">
+                      {isBenchmarkAutomationSceneId(previewTarget.scene.id)
+                        ? '含内置示范程序与离线模板'
+                        : '标准配置'}
+                    </dd>
+                  </dl>
+
+                  <div className="space-y-2">
+                    <p className="text-xs font-medium text-muted-foreground">
+                      关联核心器件（点击直达 3D 拆解百科）
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {resolvePediaDevicesForScene(previewTarget.scene).map((dev) => (
+                        <Button
+                          key={dev.id}
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() => {
+                            setPreviewTarget(null)
+                            openPedia(dev.id)
+                          }}
+                          className="h-6 gap-1 rounded-sm px-2 text-xs font-normal"
+                        >
+                          <Box className="size-3 text-primary" />
+                          <span>
+                            {dev.gbSymbol} · {dev.name}
+                          </span>
+                        </Button>
                       ))}
                     </div>
                   </div>
 
                   <Separator />
 
-                  <div className="flex flex-col gap-1">
-                    <p className="text-[11px] font-semibold text-muted-foreground">闭环验证要点</p>
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      {activeLab.verificationRule}
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-muted-foreground">三维机构与传感配置</p>
+                    <p className="text-sm leading-relaxed text-foreground">
+                      {previewTarget.scene.mechanismSummary}
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-muted-foreground">工艺与安全联锁要点</p>
+                    <p className="text-sm leading-relaxed text-foreground">
+                      {previewTarget.scene.safetyRule}
                     </p>
                   </div>
                 </div>
               </ScrollArea>
 
-              <div className="flex shrink-0 flex-col gap-1.5 border-t border-border bg-card p-3">
+              <SheetFooter className="border-t border-border bg-sidebar px-5 py-3.5">
                 <Button
                   type="button"
-                  variant="default"
-                  size="default"
-                  className="w-full gap-1.5 text-xs font-semibold"
-                  onClick={() => launchElectrical(activeLab.id, activeLab.title, 'guided')}
-                >
-                  <Play className="size-3.5" />
-                  <span>进入引导接线（空线断电）</span>
-                </Button>
-                <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="其他进入模式">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-7 px-1.5 text-xs"
-                        onClick={() => launchElectrical(activeLab.id, activeLab.title, 'autonomous')}
-                      >
-                        自主接线
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">空线断电进入，不显示逐根提示</TooltipContent>
-                  </Tooltip>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-7 px-1.5 text-xs"
-                        onClick={() => launchElectrical(activeLab.id, activeLab.title, 'demo')}
-                      >
-                        标准示范
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">载入标准参考满线，默认 QF1 分闸验机</TooltipContent>
-                  </Tooltip>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-7 px-1.5 text-xs"
-                        onClick={() =>
-                          launchElectrical(activeLab.id, activeLab.title, 'troubleshoot')
-                        }
-                      >
-                        排故练手
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">载入标准接线并随机注入 1 处隐藏故障</TooltipContent>
-                  </Tooltip>
-                </div>
-              </div>
-            </>
-          )}
-
-          {tab === 'plc' && (
-            <>
-              <ScrollArea className="min-h-0 flex-1">
-                <div className="flex flex-col gap-3 p-3.5">
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="default" className="mono h-5 px-1.5 text-[11px]">
-                        {activeScene.id}
-                      </Badge>
-                      <h2 className="truncate text-sm font-semibold text-foreground">
-                        {activeScene.title}
-                      </h2>
-                    </div>
-                    <p className="mono text-xs text-muted-foreground">{activeScene.ioScale}</p>
-                  </div>
-
-                  <div className="overflow-hidden rounded-sm border border-border bg-[var(--bp-bg)]">
-                    <PlcTopologyPreview scene={activeScene} />
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <p className="text-[11px] font-semibold text-muted-foreground">联调与组态规格</p>
-                    <dl className="grid grid-cols-[84px_minmax(0,1fr)] gap-y-1 text-xs">
-                      <dt className="text-muted-foreground">I/O 映射方式</dt>
-                      <dd className="text-foreground">跨品牌自由 I/O 映射表</dd>
-                      <dt className="text-muted-foreground">内置触摸屏</dt>
-                      <dd className="text-foreground">
-                        {activeScene.includesHmi ? '含 7 寸组态触摸屏' : '无独立触摸屏'}
-                      </dd>
-                      <dt className="text-muted-foreground">模拟量通道</dt>
-                      <dd className="text-foreground">
-                        {activeScene.hasAnalog ? '含 AI / AO 连续量' : '开关量 DI / DO'}
-                      </dd>
-                      <dt className="text-muted-foreground">支持控制器</dt>
-                      <dd className="text-foreground">内置软 PLC / 西门子 / 三菱</dd>
-                      <dt className="text-muted-foreground">课程完备度</dt>
-                      <dd className="text-foreground">
-                        {isBenchmarkAutomationSceneId(activeScene.id)
-                          ? '含内置示范程序与离线模板'
-                          : '待接入'}
-                      </dd>
-                    </dl>
-                  </div>
-
-                  <Separator />
-
-                  <div className="flex flex-col gap-1">
-                    <p className="text-[11px] font-semibold text-muted-foreground">
-                      三维机构与传感配置
-                    </p>
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      {activeScene.mechanismSummary}
-                    </p>
-                  </div>
-
-                  <Separator />
-
-                  <div className="flex flex-col gap-1">
-                    <p className="text-[11px] font-semibold text-muted-foreground">工艺与安全联锁</p>
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      {activeScene.safetyRule}
-                    </p>
-                  </div>
-                </div>
-              </ScrollArea>
-
-              <div className="flex shrink-0 flex-col gap-1.5 border-t border-border bg-card p-3">
-                <Button
-                  type="button"
-                  variant="default"
-                  size="default"
-                  className="w-full gap-1.5 text-xs font-semibold"
-                  onClick={() =>
-                    openScene(activeScene.id, activeScene.title, activeScene.defaultWiringMode)
-                  }
-                >
-                  <Play className="size-3.5" />
-                  <span>进入 {activeScene.id} 自动化场景</span>
-                </Button>
-                <p className="text-center text-[11px] text-muted-foreground">
-                  双击左侧场景行可直接打开联调工作台
-                </p>
-              </div>
-            </>
-          )}
-
-          {tab === 'pedia' && (
-            <>
-              <ScrollArea className="min-h-0 flex-1">
-                <div className="flex flex-col gap-3 p-3.5">
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="default" className="mono h-5 px-1.5 text-[11px]">
-                        {activeFamily.count} 种
-                      </Badge>
-                      <h2 className="truncate text-sm font-semibold text-foreground">
-                        {activeFamily.name}
-                      </h2>
-                    </div>
-                    <p className="mono text-xs text-muted-foreground">{activeFamily.codeExamples}</p>
-                  </div>
-
-                  <div className="overflow-hidden rounded-sm border border-border bg-[var(--bp-bg)]">
-                    <PediaExplodePreview family={activeFamily} />
-                  </div>
-
-                  <div className="flex flex-col gap-1">
-                    <p className="text-[11px] font-semibold text-muted-foreground">覆盖元器件清单</p>
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      {activeFamily.devicesSummary}
-                    </p>
-                  </div>
-
-                  <Separator />
-
-                  <div className="flex flex-col gap-1.5">
-                    <p className="text-[11px] font-semibold text-muted-foreground">三维拆解能力</p>
-                    <dl className="grid grid-cols-[84px_minmax(0,1fr)] gap-y-1 text-xs">
-                      <dt className="text-muted-foreground">结构拆解</dt>
-                      <dd className="tabular text-foreground">0% ~ 100% 轴向爆炸视图</dd>
-                      <dt className="text-muted-foreground">外壳透视</dt>
-                      <dd className="text-foreground">半透明透视内部铁芯与触点</dd>
-                      <dt className="text-muted-foreground">离线模型库</dt>
-                      <dd className="mono tabular text-foreground">
-                        {INSTALLED_PEDIA_ASSET_IDS.size} / {DEVICE_PEDIA_CATALOG.length} 种已入库
-                      </dd>
-                    </dl>
-                  </div>
-                </div>
-              </ScrollArea>
-
-              <div className="flex shrink-0 flex-col gap-1.5 border-t border-border bg-card p-3">
-                <Button
-                  type="button"
-                  variant="default"
                   size="default"
                   className="w-full gap-1.5 text-xs font-semibold"
                   onClick={() => {
-                    const firstInFamily =
+                    const sc = previewTarget.scene
+                    setPreviewTarget(null)
+                    openScene(sc.id, sc.title, sc.defaultWiringMode)
+                  }}
+                >
+                  <Play className="size-3.5" />
+                  <span>进入 {previewTarget.scene.id} 自动化联调工作台</span>
+                </Button>
+              </SheetFooter>
+            </>
+          )}
+
+          {previewTarget?.kind === 'pedia_family' && (
+            <>
+              <SheetHeader className="border-b border-border px-5 py-4">
+                <div className="flex items-center gap-2 pr-8">
+                  <Badge variant="default" className="mono rounded-sm text-xs">
+                    {previewTarget.family.count} 种
+                  </Badge>
+                  <SheetTitle className="truncate text-base font-medium">
+                    {previewTarget.family.name}
+                  </SheetTitle>
+                </div>
+                <SheetDescription className="mono text-xs">
+                  {previewTarget.family.codeExamples}
+                </SheetDescription>
+              </SheetHeader>
+
+              <ScrollArea className="min-h-0 flex-1">
+                <div className="flex flex-col gap-4 p-5">
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-muted-foreground">家族内部结构剖面示意</p>
+                    <div className="overflow-hidden rounded-md border border-border bg-[var(--bp-bg)]">
+                      <PediaExplodePreview family={previewTarget.family} />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-muted-foreground">包含标准器件（点击直跳 3D 拆解）</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {DEVICE_PEDIA_CATALOG.filter((d) => d.family === previewTarget.family.id).map(
+                        (dev) => (
+                          <Button
+                            key={dev.id}
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() => {
+                              setPreviewTarget(null)
+                              openPedia(dev.id)
+                            }}
+                            className="h-6 gap-1 rounded-sm px-2 text-xs font-normal"
+                          >
+                            <span className="mono font-semibold text-primary">{dev.gbSymbol}</span>
+                            <span>{dev.name}</span>
+                          </Button>
+                        ),
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </ScrollArea>
+
+              <SheetFooter className="border-t border-border bg-sidebar px-5 py-3.5">
+                <Button
+                  type="button"
+                  size="default"
+                  className="w-full gap-1.5 text-xs font-semibold"
+                  onClick={() => {
+                    const first =
                       DEVICE_PEDIA_CATALOG.find(
-                        (d) => d.family === activeFamily.id && INSTALLED_PEDIA_ASSET_IDS.has(d.id),
+                        (d) =>
+                          d.family === previewTarget.family.id &&
+                          INSTALLED_PEDIA_ASSET_IDS.has(d.id),
                       ) ?? DEVICE_PEDIA_CATALOG[0]
-                    openPedia(firstInFamily?.id ?? 'contactor-ac')
+                    setPreviewTarget(null)
+                    openPedia(first?.id ?? 'contactor-ac')
                   }}
                 >
                   <Box className="size-3.5" />
                   <span>进入 3D 元器件拆解百科</span>
                 </Button>
-                <p className="text-center text-[11px] text-muted-foreground">
-                  全量 {INSTALLED_PEDIA_ASSET_IDS.size} 种工业器件均已内置离线三维模型
-                </p>
-              </div>
+              </SheetFooter>
             </>
           )}
-        </aside>
-      </div>
-
-      <footer className="flex h-7 shrink-0 items-center justify-between border-t border-border bg-sidebar px-3 text-[11px] text-muted-foreground">
-        <div className="flex items-center gap-2">
-          <span>{formatRuntimeModeLabel(runtimeMode)}</span>
-          <Separator orientation="vertical" className="h-3" />
-          <span>
-            内置 {ELECTRICAL_LABS.length} 项电工实训 · {AUTOMATION_SCENES.length} 项 PLC 场景 ·{' '}
-            {DEVICE_PEDIA_CATALOG.length} 种 3D 器件
-          </span>
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          onClick={() => setDiagnosticsOpen(true)}
-          className="h-5.5 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
-        >
-          <Info className="size-3" />
-          <span>关于与系统诊断</span>
-        </Button>
-      </footer>
+        </SheetContent>
+      </Sheet>
 
       <CommandPalette
         open={commandPaletteOpen}

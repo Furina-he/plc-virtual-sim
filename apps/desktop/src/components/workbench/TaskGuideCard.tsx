@@ -72,12 +72,12 @@ export function TaskGuideCard(props: TaskGuideCardProps) {
 
   const toneBorder =
     heroAction.tone === 'err'
-      ? 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)]/45'
+      ? 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)]/50'
       : heroAction.tone === 'warn'
-        ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)]/45'
+        ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)]/50'
         : heroAction.tone === 'ok'
-          ? 'border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)]/45'
-          : 'border-primary/35 bg-accent/45'
+          ? 'border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)]/50'
+          : 'border-primary/35 bg-primary/6'
 
   const toneBadgeColor =
     heroAction.tone === 'err'
@@ -86,7 +86,7 @@ export function TaskGuideCard(props: TaskGuideCardProps) {
         ? 'text-[var(--signal-warn-text)]'
         : heroAction.tone === 'ok'
           ? 'text-[var(--signal-ok-text)]'
-          : 'text-accent-foreground'
+          : 'text-primary'
 
   return (
     <div className="flex flex-col gap-3 p-3" data-testid="task-guide-card">
@@ -96,7 +96,7 @@ export function TaskGuideCard(props: TaskGuideCardProps) {
           <span className="truncate text-xs font-semibold text-foreground">
             {evaluation.heading}
           </span>
-          <span className="mono tabular shrink-0 text-[11px] font-semibold text-primary">
+          <span className="mono tabular shrink-0 text-xs font-semibold text-primary">
             {totalWires > 0
               ? `${matchedWires}/${totalWires} 线`
               : `${evaluation.completedCount}/${evaluation.totalCount}`}
@@ -114,7 +114,7 @@ export function TaskGuideCard(props: TaskGuideCardProps) {
           />
         </div>
         {totalWires > 0 && (
-          <div className="mono tabular flex items-center justify-between text-[11px] text-muted-foreground">
+          <div className="mono tabular flex items-center justify-between text-xs text-muted-foreground">
             <span>
               主回路 {evaluation.powerMatchedCount}/{evaluation.powerTotalCount}
             </span>
@@ -132,21 +132,21 @@ export function TaskGuideCard(props: TaskGuideCardProps) {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.16, ease: 'easeOut' }}
       >
-        <Card className={cn('gap-2 py-2.5 shadow-none', toneBorder)} aria-label="当前建议动作">
+        <Card className={cn('gap-2 rounded-md py-2.5 shadow-none', toneBorder)} aria-label="当前建议动作">
           <CardHeader className="flex flex-row items-center justify-between gap-1.5 space-y-0 px-3 py-0">
-            <span className={cn('inline-flex items-center gap-1.5 text-[11px] font-semibold', toneBadgeColor)}>
+            <span className={cn('inline-flex items-center gap-1.5 text-xs font-semibold', toneBadgeColor)}>
               {renderHeroIcon()}
               <span>{heroAction.badge}</span>
             </span>
             {props.electricalEntryMode === 'autonomous' &&
               evaluation.mode === 'electrical_practice' && (
-                <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
+                <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-xs">
                   自主模式
                 </Badge>
               )}
           </CardHeader>
           <CardContent className="flex flex-col gap-2 px-3 py-0">
-            <h3 className="mono text-[12.5px] leading-snug font-bold text-foreground">
+            <h3 className="mono text-sm leading-snug font-semibold text-foreground">
               {heroAction.title}
             </h3>
             <p className="text-xs leading-relaxed text-muted-foreground">{heroAction.detail}</p>
@@ -220,7 +220,7 @@ export function TaskGuideCard(props: TaskGuideCardProps) {
               )}
               <span>实训步骤目录</span>
             </span>
-            <span className="mono tabular text-[11px]">
+            <span className="mono tabular text-xs">
               {evaluation.completedCount}/{evaluation.totalCount}
             </span>
           </Button>
@@ -232,17 +232,17 @@ export function TaskGuideCard(props: TaskGuideCardProps) {
               <li
                 key={step.id}
                 className={cn(
-                  'flex items-start gap-2 rounded-sm border px-2 py-1.5 text-xs',
+                  'flex items-start gap-2 rounded-md border px-2 py-1.5 text-xs',
                   step.status === 'active'
-                    ? 'border-primary/40 bg-accent/50'
+                    ? 'border-primary/40 bg-primary/6'
                     : step.status === 'done'
-                      ? 'border-border/60 bg-muted/30 text-muted-foreground'
+                      ? 'border-border/70 bg-muted/30 text-muted-foreground'
                       : 'border-transparent bg-transparent text-muted-foreground',
                 )}
               >
                 <span
                   className={cn(
-                    'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold',
+                    'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
                     step.status === 'done'
                       ? 'bg-[var(--signal-ok)] text-white'
                       : step.status === 'active'
@@ -264,15 +264,13 @@ export function TaskGuideCard(props: TaskGuideCardProps) {
                       {step.title}
                     </span>
                     {step.progressText && (
-                      <span className="mono tabular shrink-0 text-[10.5px] text-muted-foreground">
+                      <span className="mono tabular shrink-0 text-xs text-muted-foreground">
                         {step.progressText}
                       </span>
                     )}
                   </div>
                   {step.status === 'active' && (
-                    <p className="text-[11px] leading-relaxed text-muted-foreground">
-                      {step.detail}
-                    </p>
+                    <p className="text-xs leading-relaxed text-muted-foreground">{step.detail}</p>
                   )}
                 </div>
               </li>
@@ -285,10 +283,10 @@ export function TaskGuideCard(props: TaskGuideCardProps) {
       {evaluation.mode === 'troubleshooting_exam' && (
         <div className="grid grid-cols-2 gap-1.5 pt-1">
           <Button type="button" variant="outline" size="xs" onClick={props.onOpenSchematicTab}>
-            切至原理图
+            展开原理图
           </Button>
           <Button type="button" variant="default" size="xs" onClick={props.onOpenMeterTab}>
-            打开万用表
+            横版万用表
           </Button>
         </div>
       )}
@@ -302,7 +300,7 @@ export function TaskGuideCard(props: TaskGuideCardProps) {
             className="w-full"
             onClick={props.onOpenIoModal}
           >
-            打开 I/O 映射表
+            打开 I/O 映射台
           </Button>
         </div>
       )}

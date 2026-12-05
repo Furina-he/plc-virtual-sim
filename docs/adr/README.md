@@ -22,3 +22,4 @@
 | [ADR-005](./005-visual-pbr-and-guided-ux-redesign.md) | 3D 工业 PBR 视觉质感重塑与双工作台分级教学指引重构 | `Accepted` | 2026-12-02 |
 | [ADR-006](./006-schematic-and-workbench-ux-overhaul.md) | 工业级 GB/T 4728 交互式原理图引擎与工作台交互体验重构 | `Accepted` | 2026-12-04 |
 | [ADR-007](./007-ui-architecture-and-interaction-overhaul.md) | 前端成熟组件体系锁定（shadcn/ui Nova）与交互体验重构 | `Accepted` | 2026-12-05 |
+| [ADR-008](./008-virtual-family-ui-layout-upgrade.md) | 姊妹仓 `virtual` 同源家族 UI 与教学布局升级（并否决 `ui-vault`） | `Accepted` | 2026-12-05 |

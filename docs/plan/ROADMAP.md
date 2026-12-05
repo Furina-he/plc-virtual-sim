@@ -20,8 +20,9 @@
 | **R3** | 20 项自动化场景高质量工业资产升级、工艺岛台迁移与百科深化 | 筛选高质量清晰开源工业 `.glb`/CAD 资产替换卡通低模、将 20 场景迁移至右侧宽敞工业铝型材工艺岛台并配齐工业三色柱灯/视液管/光电支架，优化 3D 百科检视阻尼与部件联动 | `已完成` | R2 |
 | **R4** | 全景视觉体验精修、交互微调与核显性能打磨 | 对大厅、电工工作台、PLC 自动化舞台与 3D 百科开展逐屏实机视觉审查、交互阻力与引导文案精修、Draw Call/材质复用/显存稳态优化及全量回归收口 | `已完成` | R3 |
 | **R5** | 标准 GB/T 4728 交互式原理图引擎与工作台可调分栏落地 | 960×560 一题一图标准国标原理图与独立对照弹窗、P&ID 工艺预览图、`react-resizable-panels`、`zundo` 撤销重做、`cmdk`、`DSEG7` 与快捷落点浮窗 | `已完成` | R4, ADR-006 |
-| **R6** | 前端 UI 组件体系锁定（shadcn/ui Nova）与交互体验重构 | 接入 `Tailwind v4` + `shadcn/ui Nova/Radix` + `Inter` + `motion` + `dnd-kit` + `react-hotkeys-hook` 与防回潮守卫脚本，清零手写 CSS/原生控件与基线实测 P0/P1/P2 交互缺陷 | `进行中` | R5, ADR-007 |
-| **P5** | 实训室真机靶机联调、低配核显调优与离线安装包交付 | 博途 PLCSIM / GX Simulator2 及西门子/三菱实体 PLC 真机闭环验收、`1280×720` 核显帧率优化、NSIS 纯离线安装包封装（真机联调可与 R6 并行，NSIS 打包待 R6 收口后执行） | `待打包（联调并行）` | R6 |
+| **R6** | 前端 UI 组件体系锁定（shadcn/ui Nova）与交互体验重构 | 接入 `Tailwind v4` + `shadcn/ui Nova/Radix` + `Inter` + `motion` + `dnd-kit` + `react-hotkeys-hook` 与防回潮守卫脚本，清零手写 CSS/原生控件与基线实测 P0/P1/P2 交互缺陷 | `已完成` | R5, ADR-007 |
+| **R7** | 姊妹仓 `virtual` 同源家族 UI 与教学布局升级 | 纯净 Zinc `OKLCH` 双主题 + 深青蓝主色、`Noto Sans SC` / `JetBrains Mono` 离线字体与 `12px` 字号底线、`virtual` 同源两栏教学大纲大厅 + `Sheet` 原理图预览、工作台 `上 3D + 下宽幅横栏坞`（默认折叠）、百科单侧大画幅、`IoMappingModal` 三栏可视化拖拽及 `packages/hmi-studio` 同源对齐 | `待启动` | R6, ADR-008 |
+| **P5** | 实训室真机靶机联调、低配核显调优与离线安装包交付 | 博途 PLCSIM / GX Simulator2 及西门子/三菱实体 PLC 真机闭环验收、`1280×720` 核显帧率优化、NSIS 纯离线安装包封装（待 `R7` 验收收口后启动） | `待启动` | R7 |
 
 ---
 
@@ -37,7 +38,7 @@
 
 ```text
 你在当前仓库继续推进「电气控制与PLC应用技术虚拟仿真教学软件（plc-virtual-sim）」的开发。
-请先阅读 `AGENTS.md` 与 `docs/plan/ROADMAP.md`，再按 `AGENTS.md` 的按需路由表仅读取与 `docs/plan/current-phase.md` 直接相关的 `DESIGN.md`、`docs/specs/*`、`docs/adr/007-ui-architecture-and-interaction-overhaul.md` 和 `docs/lessons/pitfalls.md`（不要读取 `docs/plan/archive/`）。
+请先阅读 `AGENTS.md` 与 `docs/plan/ROADMAP.md`，再按 `AGENTS.md` 的按需路由表仅读取与 `docs/plan/current-phase.md` 直接相关的 `DESIGN.md`、`docs/specs/*`、`docs/adr/007-ui-architecture-and-interaction-overhaul.md`、`docs/adr/008-virtual-family-ui-layout-upgrade.md` 和 `docs/lessons/pitfalls.md`（不要读取 `docs/plan/archive/`）。
 
 执行规则：
 1. 先检查工作区文件与 `git status`，避免重复实现或覆盖未提交工作。

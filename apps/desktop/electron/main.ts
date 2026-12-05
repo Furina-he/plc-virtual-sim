@@ -233,9 +233,9 @@ function registerIpcHandlers(): void {
     currentWindowTheme = theme
     const overlay =
       theme === 'dark'
-        ? { color: '#101821', symbolColor: '#e6eef5', height: 40 }
-        : { color: '#f7f9fb', symbolColor: '#0f172a', height: 40 }
-    const bg = theme === 'dark' ? '#0c1218' : '#f1f5f9'
+        ? { color: '#18181b', symbolColor: '#fafafa', height: 40 }
+        : { color: '#fafafa', symbolColor: '#09090b', height: 40 }
+    const bg = theme === 'dark' ? '#09090b' : '#ffffff'
     for (const win of [mainWindow, schematicWindow]) {
       if (!win || win.isDestroyed()) continue
       if (typeof win.setTitleBarOverlay === 'function') {
@@ -260,8 +260,8 @@ function registerIpcHandlers(): void {
       const icon = resolveAppIcon()
       const overlay =
         theme === 'dark'
-          ? { color: '#101821', symbolColor: '#e6eef5', height: 40 }
-          : { color: '#f7f9fb', symbolColor: '#0f172a', height: 40 }
+          ? { color: '#18181b', symbolColor: '#fafafa', height: 40 }
+          : { color: '#fafafa', symbolColor: '#09090b', height: 40 }
       const win = new BrowserWindow({
         width: 1024,
         height: 680,
@@ -272,7 +272,7 @@ function registerIpcHandlers(): void {
         titleBarStyle: 'hidden',
         titleBarOverlay: overlay,
         ...(icon ? { icon } : {}),
-        backgroundColor: theme === 'dark' ? '#0c1218' : '#f1f5f9',
+        backgroundColor: theme === 'dark' ? '#09090b' : '#ffffff',
         title: `${payload.sceneId} · GB/T 4728 交互电气原理图`,
         webPreferences: {
           preload: preloadPath,
@@ -513,12 +513,12 @@ function createMainWindow(verifyCoi: boolean): BrowserWindow {
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
     titleBarOverlay: {
-      color: '#f7f9fb',
-      symbolColor: '#0f172a',
+      color: '#fafafa',
+      symbolColor: '#09090b',
       height: 40,
     },
     ...(icon ? { icon } : {}),
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#ffffff',
     title: '电气控制与PLC应用技术虚拟仿真教学软件',
     webPreferences: {
       preload: preloadPath,
