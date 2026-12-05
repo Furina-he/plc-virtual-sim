@@ -344,19 +344,35 @@ export async function loadGlbAssetWithAnchors(
 }
 
 /**
- * Pre-warms a list of local `.glb` URLs sequentially in background idle time so
- * Meshopt decoding never bursts the main thread while ensuring instant offline switching.
+ * Pre-warms a list of local `.glb` URLs in background idle time by overlapping
+ * byte fetches with sequential Meshopt decoding so UI stays responsive while
+ * ensuring instant offline switching across all 38 pedia models.
  */
 export async function preloadGlbAssets(
   urls: readonly string[],
   signal?: AbortSignal,
 ): Promise<void> {
-  for (const url of urls) {
+  const pending = urls.filter((url) => !templateCache.has(url) && !inflightLoads.has(url))
+  if (pending.length === 0) return
+
+  let nextFetch: Promise<ArrayBuffer> | null = fetchGlbBytes(pending[0]!, { signal }).catch(
+    () => new ArrayBuffer(0),
+  )
+
+  for (let i = 0; i < pending.length; i++) {
+    const url = pending[i]!
+    const currentFetch = nextFetch
+    const upcomingUrl = pending[i + 1]
+    nextFetch =
+      upcomingUrl && !signal?.aborted
+        ? fetchGlbBytes(upcomingUrl, { signal }).catch(() => new ArrayBuffer(0))
+        : null
+
     if (signal?.aborted) return
     if (templateCache.has(url) || inflightLoads.has(url)) continue
     try {
-      const buffer = await fetchGlbBytes(url, { signal })
-      if (signal?.aborted) return
+      const buffer = await currentFetch
+      if (!buffer || buffer.byteLength === 0 || signal?.aborted) continue
       const gltf = await parseGlbBuffer(url, buffer)
       if (signal?.aborted) return
       const triangleCount = countObjectTriangles(gltf.scene)
@@ -369,6 +385,6 @@ export async function preloadGlbAssets(
       // Non-fatal warmup failure; interactive load will report asset_corrupted cleanly
     }
     if (signal?.aborted) return
-    await new Promise<void>((resolve) => setTimeout(resolve, 4))
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
   }
 }

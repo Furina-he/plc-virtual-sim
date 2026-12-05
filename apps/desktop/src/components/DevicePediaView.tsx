@@ -141,7 +141,7 @@ export function DevicePediaView() {
     const preloadAbort = new AbortController()
     const preloadTimer = window.setTimeout(() => {
       void preloadGlbAssets(installedUrls, preloadAbort.signal)
-    }, 120)
+    }, 20)
 
     return () => {
       window.clearTimeout(preloadTimer)
