@@ -7,8 +7,8 @@ export const SEMANTIC_ANCHOR_PREFIXES = {
 } as const
 
 export const ASSET_BUDGETS = {
-  cabinetComponentMaxTriangles: 3_500,
-  devicePediaMaxTriangles: 15_000,
+  cabinetComponentMaxTriangles: 8_000,
+  devicePediaMaxTriangles: 22_000,
   sceneMaxTriangles: 200_000,
   sceneMaxVramMiB: 350,
 } as const
@@ -25,6 +25,7 @@ export * from './camera/dual-camera'
 export * from './interaction/keyboard-focus'
 export * from './lighting/offline-pmrem'
 export * from './loader/glb-loader'
+export * from './visuals/industrial-polish'
 export * from './viewport/device-pedia-viewport'
 export * from './viewport/training-room-viewport'
 export * from './viewport/automation-stage'

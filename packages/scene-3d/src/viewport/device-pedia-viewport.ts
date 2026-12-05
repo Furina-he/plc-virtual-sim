@@ -6,6 +6,11 @@ import {
   loadGlbAssetWithAnchors,
   type LoadedGlbAsset,
 } from '../loader/glb-loader'
+import {
+  attachSubtleCadEdges,
+  createRadialContactShadowTexture,
+  updateCadEdgeTheme,
+} from '../visuals/industrial-polish'
 import type { ViewportTheme } from './training-room-viewport'
 
 export interface PediaExplosionPartSpec {
@@ -71,6 +76,7 @@ export interface DevicePediaViewportHandle {
   setXray(enabled: boolean): void
   setShowTerminals(enabled: boolean): void
   setActionPreview(active: boolean): void
+  setHighlightedPart?(partNodeName: string | null): void
   setTheme(theme: ViewportTheme): void
   resetView(): void
   dispose(): void
@@ -104,6 +110,7 @@ interface PreparedPediaStageEntry {
   readonly partEntries: PartRuntimeEntry[]
   readonly pivotEntries: PivotRuntimeEntry[]
   readonly emitterOrbs: THREE.Mesh[]
+  readonly cadEdgeMaterials: THREE.LineBasicMaterial[]
   readonly materialOriginals: Map<THREE.Material, OriginalMaterialState>
   readonly outerLayerMaterials: Set<THREE.Material>
 }
@@ -112,9 +119,9 @@ const MAX_PREPARED_STAGES = 24
 
 const DEFAULT_AZIMUTH = 0.58
 const DEFAULT_ELEVATION = 0.34
-const DEFAULT_DISTANCE = 0.62
+const DEFAULT_DISTANCE = 0.78
 const MIN_DISTANCE = 0.24
-const MAX_DISTANCE = 1.65
+const MAX_DISTANCE = 1.85
 const NORMALIZED_TARGET_RADIUS = 0.165
 
 export function mountDevicePediaViewport(
@@ -151,6 +158,10 @@ export function mountDevicePediaViewport(
   let elevation = DEFAULT_ELEVATION
   let distance = DEFAULT_DISTANCE
   const panOffset = new THREE.Vector3(0, 0, 0)
+  let targetAzimuth = DEFAULT_AZIMUTH
+  let targetElevation = DEFAULT_ELEVATION
+  let targetDistance = DEFAULT_DISTANCE
+  const targetPanOffset = new THREE.Vector3(0, 0, 0)
 
   let partEntries: PartRuntimeEntry[] = []
   let pivotEntries: PivotRuntimeEntry[] = []
@@ -248,11 +259,12 @@ export function mountDevicePediaViewport(
     }
   }
 
-  // Calibrated renderer setup per DESIGN.md
+  // Calibrated industrial PBR renderer setup (ADR-005 / DESIGN.md)
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
   renderer.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight))
   renderer.outputColorSpace = THREE.SRGBColorSpace
-  renderer.toneMapping = THREE.NoToneMapping
+  renderer.toneMapping = THREE.NeutralToneMapping
+  renderer.toneMappingExposure = currentTheme === 'dark' ? 1.14 : 1.06
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
   renderer.domElement.style.display = 'block'
@@ -271,36 +283,64 @@ export function mountDevicePediaViewport(
     25,
   )
 
-  const ambient = new THREE.AmbientLight('#ffffff', 0.8)
+  // Three-point industrial studio lighting rig with crisp key/fill/rim separation
+  const ambient = new THREE.AmbientLight('#ffffff', 0.28)
   scene.add(ambient)
-  const hemi = new THREE.HemisphereLight('#ffffff', '#d3e0eb', 0.95)
+  const hemi = new THREE.HemisphereLight('#f5faff', '#cddae6', 0.48)
   scene.add(hemi)
 
-  const keyLight = new THREE.DirectionalLight('#ffffff', 1.15)
-  keyLight.position.set(1.2, 2.0, 1.5)
+  const keyLight = new THREE.DirectionalLight('#fffdf8', 1.72)
+  keyLight.position.set(1.25, 2.05, 1.55)
   keyLight.castShadow = true
-  keyLight.shadow.mapSize.width = 1024
-  keyLight.shadow.mapSize.height = 1024
+  keyLight.shadow.mapSize.width = 2048
+  keyLight.shadow.mapSize.height = 2048
   keyLight.shadow.camera.near = 0.2
   keyLight.shadow.camera.far = 6
-  keyLight.shadow.camera.left = -0.55
-  keyLight.shadow.camera.right = 0.55
-  keyLight.shadow.camera.top = 0.55
-  keyLight.shadow.camera.bottom = -0.55
-  keyLight.shadow.bias = -0.0005
+  keyLight.shadow.camera.left = -0.52
+  keyLight.shadow.camera.right = 0.52
+  keyLight.shadow.camera.top = 0.52
+  keyLight.shadow.camera.bottom = -0.52
+  keyLight.shadow.bias = -0.0004
+  keyLight.shadow.normalBias = 0.004
   scene.add(keyLight)
 
-  const rimLight = new THREE.DirectionalLight('#dbe9f5', 0.6)
-  rimLight.position.set(-1.3, 1.1, -1.2)
+  const fillLight = new THREE.DirectionalLight('#d8ebf8', 0.56)
+  fillLight.position.set(-1.35, 0.95, 1.2)
+  scene.add(fillLight)
+
+  const rimLight = new THREE.DirectionalLight('#b9dcf2', 0.72)
+  rimLight.position.set(-1.1, 1.35, -1.4)
   scene.add(rimLight)
 
-  // Turntable inspection pedestal & subtle drafting grid
-  const shadowFloorMat = new THREE.ShadowMaterial({ opacity: 0.16 })
+  // Turntable inspection pedestal, soft radial contact shadow & calibrated drafting rings
+  const shadowFloorMat = new THREE.ShadowMaterial({ opacity: 0.24 })
   const shadowFloor = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), shadowFloorMat)
   shadowFloor.rotation.x = -Math.PI / 2
   shadowFloor.position.y = -0.175
   shadowFloor.receiveShadow = true
   scene.add(shadowFloor)
+
+  const contactShadowTex = createRadialContactShadowTexture()
+  const contactShadowMat = new THREE.MeshBasicMaterial({
+    map: contactShadowTex,
+    transparent: true,
+    opacity: 0.32,
+    depthWrite: false,
+  })
+  const contactShadowDisc = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.46), contactShadowMat)
+  contactShadowDisc.rotation.x = -Math.PI / 2
+  contactShadowDisc.position.y = -0.1745
+  scene.add(contactShadowDisc)
+
+  const pedestalRingMat = new THREE.MeshStandardMaterial({
+    color: '#bccad6',
+    roughness: 0.35,
+    metalness: 0.65,
+  })
+  const pedestalRing = new THREE.Mesh(new THREE.RingGeometry(0.215, 0.224, 64), pedestalRingMat)
+  pedestalRing.rotation.x = -Math.PI / 2
+  pedestalRing.position.y = -0.174
+  scene.add(pedestalRing)
 
   const gridLight = new THREE.GridHelper(1.4, 14, '#adc0d0', '#d3dfe8')
   gridLight.position.y = -0.176
@@ -334,30 +374,48 @@ export function mountDevicePediaViewport(
 
   const applyTheme = (theme: ViewportTheme): void => {
     currentTheme = theme
+    renderer.toneMappingExposure = theme === 'dark' ? 1.14 : 1.06
+    scene.environmentIntensity = theme === 'dark' ? 0.95 : 0.76
     if (theme === 'dark') {
       bgColor.set('#0f1821')
-      ambient.intensity = 0.52
-      hemi.color.set('#d5e8f8')
-      hemi.groundColor.set('#1b2b3a')
-      hemi.intensity = 0.85
-      keyLight.intensity = 1.25
+      ambient.intensity = 0.24
+      hemi.color.set('#cce2f5')
+      hemi.groundColor.set('#162330')
+      hemi.intensity = 0.45
+      keyLight.color.set('#f5faff')
+      keyLight.intensity = 1.85
+      fillLight.color.set('#7fa8c9')
+      fillLight.intensity = 0.52
       rimLight.color.set('#7fa8c9')
-      rimLight.intensity = 0.55
-      shadowFloorMat.opacity = 0.34
+      rimLight.intensity = 0.78
+      shadowFloorMat.opacity = 0.4
+      contactShadowMat.opacity = 0.46
+      pedestalRingMat.color.set('#375066')
       gridLight.visible = false
       gridDark.visible = true
     } else {
-      bgColor.set('#eef3f7')
-      ambient.intensity = 0.85
-      hemi.color.set('#ffffff')
-      hemi.groundColor.set('#d4e1ec')
-      hemi.intensity = 0.95
-      keyLight.intensity = 1.05
-      rimLight.color.set('#dcebf6')
-      rimLight.intensity = 0.55
-      shadowFloorMat.opacity = 0.16
+      bgColor.set('#dde6ee')
+      ambient.intensity = 0.25
+      hemi.color.set('#f3f9ff')
+      hemi.groundColor.set('#baccd9')
+      hemi.intensity = 0.46
+      keyLight.color.set('#fffdf8')
+      keyLight.intensity = 1.66
+      fillLight.color.set('#cfe4f4')
+      fillLight.intensity = 0.52
+      rimLight.color.set('#a8d1ec')
+      rimLight.intensity = 0.78
+      shadowFloorMat.opacity = 0.32
+      contactShadowMat.opacity = 0.42
+      pedestalRingMat.color.set('#9fb2c3')
       gridLight.visible = true
       gridDark.visible = false
+    }
+    if (activeStageEntry) {
+      updateCadEdgeTheme(activeStageEntry.cadEdgeMaterials, theme)
+    }
+    for (const entry of preparedCache.values()) {
+      updateCadEdgeTheme(entry.cadEdgeMaterials, theme)
     }
     needsRender = true
   }
@@ -369,6 +427,14 @@ export function mountDevicePediaViewport(
       orb.geometry.dispose()
       if (orb.material instanceof THREE.Material) orb.material.dispose()
     }
+    for (const edgeMat of entry.cadEdgeMaterials) {
+      edgeMat.dispose()
+    }
+    entry.wrapper.traverse((o) => {
+      if (o instanceof THREE.LineSegments) {
+        o.geometry.dispose()
+      }
+    })
     entry.wrapper.parent?.remove(entry.wrapper)
     entry.asset.dispose()
   }
@@ -416,6 +482,28 @@ export function mountDevicePediaViewport(
     }
   }
 
+  let explodedCenterOffset = new THREE.Vector3(0, 0, 0)
+  let explodedFitRadius = NORMALIZED_TARGET_RADIUS
+
+  const recomputeExplodedBounds = (): void => {
+    if (!activeStageEntry) {
+      explodedCenterOffset.set(0, 0, 0)
+      explodedFitRadius = NORMALIZED_TARGET_RADIUS
+      return
+    }
+    activeStageEntry.wrapper.updateWorldMatrix(true, true)
+    const box = new THREE.Box3().setFromObject(activeStageEntry.wrapper)
+    if (box.isEmpty()) {
+      explodedCenterOffset.set(0, 0, 0)
+      explodedFitRadius = NORMALIZED_TARGET_RADIUS
+      return
+    }
+    const center = box.getCenter(new THREE.Vector3())
+    const sphere = box.getBoundingSphere(new THREE.Sphere())
+    explodedCenterOffset.copy(center)
+    explodedFitRadius = Math.max(NORMALIZED_TARGET_RADIUS, sphere.radius)
+  }
+
   const applyExplosionTransforms = (): void => {
     for (const entry of partEntries) {
       entry.node.position.set(
@@ -424,6 +512,7 @@ export function mountDevicePediaViewport(
         entry.restPosition.z + entry.spec.explodeOffset[2] * explosionRatio,
       )
     }
+    recomputeExplodedBounds()
   }
 
   const applyActionKinematics = (dtSec: number): void => {
@@ -529,14 +618,14 @@ export function mountDevicePediaViewport(
           subtext: `L${entry.spec.depth}`,
           anchorX: pt.x,
           anchorY: pt.y,
-          labelX: clamp(pt.x + offsetX, 68, width - 68),
-          labelY: clamp(pt.y + offsetY, 24, height - 24),
+          labelX: clamp(pt.x + offsetX, 112, width - 112),
+          labelY: clamp(pt.y + offsetY, 28, height - 48),
           visible: pt.visible,
         })
       })
     }
 
-    // 2. Terminal pin labels
+    // 2. Persistent Terminal pin labels (remain visible across 0%..100% explosion with anti-overlap)
     if (showTerminals) {
       const termMetaMap = new Map(currentReq.terminals.map((t) => [t.anchorName, t]))
       for (const [anchorName, obj] of currentAsset.anchors.terminals.entries()) {
@@ -551,24 +640,59 @@ export function mountDevicePediaViewport(
           subtext: meta?.label,
           anchorX: pt.x,
           anchorY: pt.y,
-          labelX: pt.x,
-          labelY: pt.y,
+          labelX: clamp(pt.x, 34, width - 34),
+          labelY: clamp(pt.y, 34, height - 66),
           visible: pt.visible,
         })
       }
     }
 
-    options.onOverlayUpdate(labels)
+    // 2-pass 2D anti-overlap relaxation for projected labels
+    const mutable = labels.map((l) => ({ ...l }))
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < mutable.length; i++) {
+        const a = mutable[i]!
+        if (!a.visible) continue
+        for (let j = i + 1; j < mutable.length; j++) {
+          const b = mutable[j]!
+          if (!b.visible) continue
+          const minDx = a.kind === 'part' || b.kind === 'part' ? 88 : 34
+          const minDy = a.kind === 'part' || b.kind === 'part' ? 24 : 20
+          const dx = Math.abs(a.labelX - b.labelX)
+          const dy = a.labelY - b.labelY
+          if (dx < minDx && Math.abs(dy) < minDy) {
+            const push = (minDy - Math.abs(dy)) * 0.55
+            const sign = dy >= 0 ? 1 : -1
+            a.labelY = clamp(a.labelY + sign * push, 30, height - 66)
+            b.labelY = clamp(b.labelY - sign * push, 30, height - 66)
+          }
+        }
+      }
+    }
+
+    options.onOverlayUpdate(mutable)
   }
 
   const updateCameraPose = (): void => {
     const cosE = Math.cos(elevation)
+    const fovRad = THREE.MathUtils.degToRad(camera.fov)
+    const aspect = Math.max(0.85, camera.aspect)
+    const hFov = 2 * Math.atan(Math.tan(fovRad / 2) * aspect)
+    const limitingHalfFov = Math.min(fovRad, hFov) * 0.5
+    const explodedFitDist = (explodedFitRadius / Math.max(0.2, Math.sin(limitingHalfFov))) * 1.18
+    const effectiveDist =
+      explosionRatio > 0.02
+        ? Math.max(distance, explodedFitDist)
+        : distance
+    const targetX = panOffset.x + explodedCenterOffset.x * explosionRatio
+    const targetY = panOffset.y + explodedCenterOffset.y * explosionRatio
+    const targetZ = panOffset.z + explodedCenterOffset.z * explosionRatio
     camera.position.set(
-      panOffset.x + Math.sin(azimuth) * cosE * distance,
-      panOffset.y + Math.sin(elevation) * distance,
-      panOffset.z + Math.cos(azimuth) * cosE * distance,
+      targetX + Math.sin(azimuth) * cosE * effectiveDist,
+      targetY + Math.sin(elevation) * effectiveDist,
+      targetZ + Math.cos(azimuth) * cosE * effectiveDist,
     )
-    camera.lookAt(panOffset)
+    camera.lookAt(targetX, targetY, targetZ)
   }
 
   const renderImmediateFrame = (): void => {
@@ -600,8 +724,11 @@ export function mountDevicePediaViewport(
     outerLayerMaterials = entry.outerLayerMaterials
 
     shadowFloor.position.y = -entry.halfH - 0.008
+    contactShadowDisc.position.y = -entry.halfH - 0.0075
+    pedestalRing.position.y = -entry.halfH - 0.007
     gridLight.position.y = -entry.halfH - 0.009
     gridDark.position.y = -entry.halfH - 0.009
+    updateCadEdgeTheme(entry.cadEdgeMaterials, currentTheme)
 
     if (!req.supportsExplosion) {
       explosionRatio = 0
@@ -632,6 +759,10 @@ export function mountDevicePediaViewport(
     elevation = DEFAULT_ELEVATION
     distance = DEFAULT_DISTANCE
     panOffset.set(0, 0, 0)
+    targetAzimuth = DEFAULT_AZIMUTH
+    targetElevation = DEFAULT_ELEVATION
+    targetDistance = DEFAULT_DISTANCE
+    targetPanOffset.set(0, 0, 0)
     overlayDirty = true
     needsRender = true
   }
@@ -716,6 +847,19 @@ export function mountDevicePediaViewport(
               ? [obj.material]
               : []
           for (const mat of mats) {
+            // Calibrate washed-out untextured pale CAD housing on 3-phase motors
+            if (
+              req.deviceId === 'motor-3ph' &&
+              mat instanceof THREE.MeshStandardMaterial &&
+              !mat.map &&
+              mat.color.r > 0.45 &&
+              mat.color.g > 0.45 &&
+              mat.color.b > 0.50
+            ) {
+              mat.color.set('#3b5164')
+              mat.roughness = 0.48
+              mat.metalness = 0.44
+            }
             if (!entryMaterialOriginals.has(mat)) {
               entryMaterialOriginals.set(mat, {
                 transparent: mat.transparent,
@@ -813,6 +957,11 @@ export function mountDevicePediaViewport(
         entryEmitterOrbs.push(orb)
       }
 
+      const entryCadEdgeMaterials = attachSubtleCadEdges(loaded.root, currentTheme, {
+        thresholdAngle: 36,
+        maxMeshTris: 22_000,
+      })
+
       const preparedEntry: PreparedPediaStageEntry = {
         cacheKey,
         asset: loaded,
@@ -821,6 +970,7 @@ export function mountDevicePediaViewport(
         partEntries: entryPartEntries,
         pivotEntries: entryPivotEntries,
         emitterOrbs: entryEmitterOrbs,
+        cadEdgeMaterials: entryCadEdgeMaterials,
         materialOriginals: entryMaterialOriginals,
         outerLayerMaterials: entryOuterLayerMaterials,
       }
@@ -890,15 +1040,15 @@ export function mountDevicePediaViewport(
     lastY = evt.clientY
 
     if (draggingButton === 0) {
-      azimuth -= dx * 0.009
-      elevation = clamp(elevation + dy * 0.008, -1.25, 1.25)
+      targetAzimuth -= dx * 0.009
+      targetElevation = clamp(targetElevation + dy * 0.008, -1.25, 1.25)
     } else if (draggingButton === 2) {
-      const panScale = distance * 0.0014
-      const right = new THREE.Vector3(Math.cos(azimuth), 0, -Math.sin(azimuth))
+      const panScale = targetDistance * 0.0014
+      const right = new THREE.Vector3(Math.cos(targetAzimuth), 0, -Math.sin(targetAzimuth))
       const up = new THREE.Vector3(0, 1, 0)
-      panOffset.addScaledVector(right, -dx * panScale)
-      panOffset.addScaledVector(up, dy * panScale)
-      panOffset.clampLength(0, 0.35)
+      targetPanOffset.addScaledVector(right, -dx * panScale)
+      targetPanOffset.addScaledVector(up, dy * panScale)
+      targetPanOffset.clampLength(0, 0.35)
     }
     overlayDirty = true
     needsRender = true
@@ -910,7 +1060,7 @@ export function mountDevicePediaViewport(
 
   const onWheel = (evt: WheelEvent): void => {
     evt.preventDefault()
-    distance = clamp(distance + Math.sign(evt.deltaY) * 0.055, MIN_DISTANCE, MAX_DISTANCE)
+    targetDistance = clamp(targetDistance + Math.sign(evt.deltaY) * 0.06, MIN_DISTANCE, MAX_DISTANCE)
     overlayDirty = true
     needsRender = true
   }
@@ -953,6 +1103,30 @@ export function mountDevicePediaViewport(
     if (disposed) return
     const dtSec = Math.min(0.05, Math.max(0, (nowMs - lastTimeMs) / 1000))
     lastTimeMs = nowMs
+
+    const damp = 1 - Math.exp(-15 * Math.max(dtSec, 1 / 120))
+    const dAz = targetAzimuth - azimuth
+    const dEl = targetElevation - elevation
+    const dDist = targetDistance - distance
+    const dPan = targetPanOffset.distanceTo(panOffset)
+    if (
+      Math.abs(dAz) > 1e-4 ||
+      Math.abs(dEl) > 1e-4 ||
+      Math.abs(dDist) > 1e-4 ||
+      dPan > 1e-4
+    ) {
+      azimuth += dAz * damp
+      elevation += dEl * damp
+      distance += dDist * damp
+      panOffset.lerp(targetPanOffset, damp)
+      overlayDirty = true
+      needsRender = true
+    } else if (dAz !== 0 || dEl !== 0 || dDist !== 0 || dPan !== 0) {
+      azimuth = targetAzimuth
+      elevation = targetElevation
+      distance = targetDistance
+      panOffset.copy(targetPanOffset)
+    }
 
     if (actionPreviewActive) {
       applyActionKinematics(dtSec)
@@ -1014,6 +1188,22 @@ export function mountDevicePediaViewport(
       overlayDirty = true
       needsRender = true
     },
+    setHighlightedPart: (partNodeName) => {
+      for (const entry of partEntries) {
+        const isTarget = partNodeName !== null && entry.spec.nodeName === partNodeName
+        entry.node.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return
+          const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : []
+          for (const m of mats) {
+            if (m instanceof THREE.MeshStandardMaterial) {
+              m.emissive.set(isTarget ? '#00798c' : '#000000')
+              m.emissiveIntensity = isTarget ? 0.35 : 0
+            }
+          }
+        })
+      }
+      needsRender = true
+    },
     setTheme: applyTheme,
     resetView,
     dispose: () => {
@@ -1033,6 +1223,11 @@ export function mountDevicePediaViewport(
       pmremHandle?.dispose()
       shadowFloor.geometry.dispose()
       shadowFloorMat.dispose()
+      contactShadowDisc.geometry.dispose()
+      contactShadowMat.dispose()
+      contactShadowTex?.dispose()
+      pedestalRing.geometry.dispose()
+      pedestalRingMat.dispose()
       renderer.dispose()
       if (renderer.domElement.parentElement === container) {
         container.removeChild(renderer.domElement)

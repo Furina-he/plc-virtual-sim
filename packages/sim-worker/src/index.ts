@@ -38,6 +38,7 @@ import {
   buildStandardElectricalLabNetlist,
   CircuitSimulationEngine,
   gradeTroubleshootingTicket,
+  listDeviceTerminalIds,
   type CircuitDeviceSpec,
   type CircuitEngineInit,
   type CircuitStepSnapshot,
@@ -284,6 +285,30 @@ export class SimKernel {
     this.circuitEngine?.setFaults(faults)
   }
 
+  private validateWireEndpointsExist(wire: WireInstance): ElectricalRuleResult<void> {
+    if (!this.circuitEngine) return { ok: true, value: undefined }
+    const devices = this.circuitEngine.getDevices()
+    const fromDev = devices.find((d) => d.id === wire.fromComponentId)
+    const toDev = devices.find((d) => d.id === wire.toComponentId)
+    if (!fromDev || !toDev) {
+      return {
+        ok: false,
+        code: 'component_not_found',
+        message: '接线端点对应的元器件尚未安装到当前控制柜中，请先装配元器件再接线。',
+      }
+    }
+    const fromTerms = listDeviceTerminalIds(fromDev)
+    const toTerms = listDeviceTerminalIds(toDev)
+    if (!fromTerms.includes(wire.fromTerminalId) || !toTerms.includes(wire.toTerminalId)) {
+      return {
+        ok: false,
+        code: 'component_not_found',
+        message: `元器件端子 ${wire.fromComponentId}:${wire.fromTerminalId} 或 ${wire.toComponentId}:${wire.toTerminalId} 不存在。`,
+      }
+    }
+    return { ok: true, value: undefined }
+  }
+
   addWire(wire: WireInstance): ElectricalRuleResult<WireInstance> {
     if (!this.circuitEngine) {
       return { ok: true, value: wire }
@@ -294,9 +319,14 @@ export class SimKernel {
       circuitEnergized: this.circuitEngine.isMainPowerEnergized(),
       constructionMode: this.circuitEngine.getConstructionMode(),
     })
-    if (res.ok) {
-      this.circuitEngine.setWires([...this.circuitEngine.getWires(), res.value])
+    if (!res.ok) {
+      return this.auditElectricalRule(res)
     }
+    const endpointCheck = this.validateWireEndpointsExist(res.value)
+    if (!endpointCheck.ok) {
+      return endpointCheck
+    }
+    this.circuitEngine.setWires([...this.circuitEngine.getWires(), res.value])
     return this.auditElectricalRule(res)
   }
 
@@ -318,6 +348,120 @@ export class SimKernel {
       this.circuitEngine.setWires(res.value)
     }
     return this.auditElectricalRule(res)
+  }
+
+  updateWire(
+    wireId: string,
+    patch: Partial<
+      Pick<
+        WireInstance,
+        | 'fromComponentId'
+        | 'fromTerminalId'
+        | 'toComponentId'
+        | 'toTerminalId'
+        | 'color'
+        | 'crossSectionMm2'
+        | 'ferrule'
+        | 'labelTube'
+        | 'screwTightened'
+        | 'fromScrewTightened'
+        | 'toScrewTightened'
+      >
+    >,
+  ): ElectricalRuleResult<WireInstance> {
+    if (!this.circuitEngine) {
+      return { ok: false, code: 'component_not_found', message: '尚未加载电路。' }
+    }
+    if (this.circuitEngine.isMainPowerEnergized()) {
+      return this.auditElectricalRule({
+        ok: false,
+        code: 'live_wiring_forbidden',
+        message: '主断路器 QF 合闸带电期间禁止修改或改接导线，请先拉闸断电。',
+      })
+    }
+    const existing = this.circuitEngine.getWires()
+    const idx = existing.findIndex((w) => w.id === wireId)
+    if (idx < 0) {
+      return { ok: false, code: 'component_not_found', message: '未找到待修改的导线。' }
+    }
+    const prev = existing[idx]!
+    const tightnessPatched =
+      patch.screwTightened !== undefined ||
+      patch.fromScrewTightened !== undefined ||
+      patch.toScrewTightened !== undefined
+    const nextFromTight =
+      patch.fromScrewTightened ??
+      (patch.screwTightened !== undefined
+        ? patch.screwTightened
+        : (prev.fromScrewTightened ?? prev.screwTightened))
+    const nextToTight =
+      patch.toScrewTightened ??
+      (patch.screwTightened !== undefined
+        ? patch.screwTightened
+        : (prev.toScrewTightened ?? prev.screwTightened))
+
+    const candidate: WireInstance = {
+      ...prev,
+      ...patch,
+      id: prev.id,
+      ...(tightnessPatched
+        ? {
+            fromScrewTightened: nextFromTight,
+            toScrewTightened: nextToTight,
+            screwTightened: Boolean(nextFromTight && nextToTight),
+          }
+        : {}),
+    }
+    const endpointsChanged =
+      candidate.fromComponentId !== prev.fromComponentId ||
+      candidate.fromTerminalId !== prev.fromTerminalId ||
+      candidate.toComponentId !== prev.toComponentId ||
+      candidate.toTerminalId !== prev.toTerminalId
+    if (endpointsChanged) {
+      const endpointCheck = this.validateWireEndpointsExist(candidate)
+      if (!endpointCheck.ok) {
+        return endpointCheck
+      }
+      const others = existing.filter((w) => w.id !== wireId)
+      const checked = validateAndPrepareWireAddition({
+        wire: candidate,
+        existingWires: others,
+        circuitEnergized: false,
+        constructionMode: this.circuitEngine.getConstructionMode(),
+      })
+      if (!checked.ok) {
+        return this.auditElectricalRule(checked)
+      }
+      const finalFromTight = patch.fromScrewTightened ?? patch.screwTightened ?? checked.value.fromScrewTightened ?? checked.value.screwTightened
+      const finalToTight = patch.toScrewTightened ?? patch.screwTightened ?? checked.value.toScrewTightened ?? checked.value.screwTightened
+      const nextWire: WireInstance = {
+        ...checked.value,
+        fromScrewTightened: finalFromTight,
+        toScrewTightened: finalToTight,
+        screwTightened: Boolean(finalFromTight && finalToTight),
+      }
+      const nextWires = existing.map((w, i) => (i === idx ? nextWire : w))
+      this.circuitEngine.setWires(nextWires)
+      return { ok: true, value: nextWire }
+    }
+    const nextWires = existing.map((w, i) => (i === idx ? candidate : w))
+    this.circuitEngine.setWires(nextWires)
+    return { ok: true, value: candidate }
+  }
+
+  syncEditableTopology(params: {
+    readonly devices: readonly CircuitDeviceSpec[]
+    readonly wires: readonly WireInstance[]
+  }): ElectricalRuleResult<{
+    readonly devices: readonly CircuitDeviceSpec[]
+    readonly wires: readonly WireInstance[]
+  }> {
+    if (!this.circuitEngine) {
+      return { ok: false, code: 'component_not_found', message: '尚未加载电路。' }
+    }
+    return this.auditElectricalRule(
+      this.circuitEngine.replaceEditableTopology(params.devices, params.wires),
+    )
   }
 
   setMotorBridge(motorId: string, bridge: MotorBridgeMode): ElectricalRuleResult<MotorBridgeMode> {

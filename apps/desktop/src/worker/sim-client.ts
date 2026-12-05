@@ -227,6 +227,44 @@ export class SimWorkerClient {
     return this.rpc({ method: 'removeWire', wireId, activeTool })
   }
 
+  updateWire(
+    wireId: string,
+    patch: Partial<
+      Pick<
+        WireInstance,
+        | 'fromComponentId'
+        | 'fromTerminalId'
+        | 'toComponentId'
+        | 'toTerminalId'
+        | 'color'
+        | 'crossSectionMm2'
+        | 'ferrule'
+        | 'labelTube'
+        | 'screwTightened'
+        | 'fromScrewTightened'
+        | 'toScrewTightened'
+      >
+    >,
+  ): Promise<ElectricalRuleResult<WireInstance>> {
+    return this.rpc({ method: 'updateWire', wireId, patch })
+  }
+
+  syncEditableTopology(params: {
+    readonly devices: readonly CircuitDeviceSpec[]
+    readonly wires: readonly WireInstance[]
+  }): Promise<
+    ElectricalRuleResult<{
+      readonly devices: readonly CircuitDeviceSpec[]
+      readonly wires: readonly WireInstance[]
+    }>
+  > {
+    return this.rpc({
+      method: 'syncEditableTopology',
+      devices: params.devices,
+      wires: params.wires,
+    })
+  }
+
   tightenTerminal(
     componentId: string,
     terminalId: string,

@@ -50,8 +50,31 @@ THE SOFTWARE.
 
 Bundled offline in `apps/desktop/src/assets/fonts/` for air-gapped Windows training labs:
 
-- **Arimo** (via `@fontsource/arimo@4.5.11`, Croscore grotesque) — Apache-2.0 License (packaging MIT)
+- **Inter** (via `@fontsource/inter@5.3.0`, `https://rsms.me/inter/`, bundled as `inter-{400,500,600,700}.woff2`) — SIL Open Font License 1.1 (`SIL OFL 1.1`)
 - **Hack** (`https://github.com/source-foundry/Hack`) — MIT License (with Bitstream Vera permissive notice)
+- **DSEG7 Classic** (via `dseg@0.46.0`, `https://github.com/keshikan/DSEG`, bundled as `dseg7-classic-regular.woff2` / `dseg7-classic-bold.woff2`) — SIL Open Font License 1.1 (`SIL OFL 1.1`)
+
+---
+
+## Desktop Workbench UI & Interaction Primitives
+
+Bundled offline in `apps/desktop` under permissive open-source licenses (`MIT` / `Apache-2.0` / `ISC`):
+
+- **tailwindcss** & **@tailwindcss/vite** (`^4.3.5`, `https://tailwindcss.com`) — MIT License
+- **shadcn/ui** (Nova · Radix style component source copied into `apps/desktop/src/components/ui/`, `https://ui.shadcn.com`) — MIT License
+- **class-variance-authority** (`^0.7.1`, `https://github.com/joe-bell/cva`) — Apache-2.0 License
+- **clsx** (`^2.1.1`, `https://github.com/lukeed/clsx`) — MIT License
+- **tailwind-merge** (`^3.7.3`, `https://github.com/dcastil/tailwind-merge`) — MIT License
+- **tw-animate-css** (`^1.4.0`, `https://github.com/Wombosvideo/tw-animate-css`) — MIT License
+- **motion** (`^15.0.1`, `https://motion.dev`) — MIT License
+- **@dnd-kit/core** (`^6.3.1`) & **@dnd-kit/sortable** (`^10.0.0`, `https://dndkit.com`) — MIT License
+- **react-hotkeys-hook** (`^5.4.0`, `https://github.com/JohannesKlauss/react-hotkeys-hook`) — MIT License
+- **react-resizable-panels** (`^4.27.0`, `https://github.com/bvaughn/react-resizable-panels`) — MIT License
+- **zundo** (`^2.3.0`, `https://github.com/charkour/zundo`) — MIT License
+- **cmdk** (`^1.1.1`, `https://github.com/pacocoursey/cmdk`) — MIT License
+- **sonner** (`^2.0.8`, `https://github.com/emilkowalski/sonner`) — MIT License
+- **lucide-react** (`^1.87.0`, `https://lucide.dev`) — ISC License
+- **radix-ui** (`^1.8.1`, `https://github.com/radix-ui/primitives`) — MIT License
 
 ---
 
@@ -78,33 +101,6 @@ All production 3D assets under `assets/` are converted strictly from permissive 
   - `assets/scenes/seven-seg-display.glb` — derived from `Electronics Parts/Displays/Display 7 segmentos/Archivos/Display 7 segmentos.step`
 - **Attribution Notice:** Derived from `FreeCAD-library` community contributions under `CC-BY-3.0`; no endorsement by the FreeCAD project or contributors is implied.
 
-### kit-cidade-lowpoly (`CC0-1.0`)
-
-- **Upstream Repository:** `https://github.com/kayquer/kit-cidade-lowpoly` (pinned commit `d9de7e25d476d8b8572971840b129c28a68e9cf7`)
-- **License:** CC0 1.0 Universal (Public Domain Dedication)
-- **Converted Scene Assets:**
-  - `assets/scenes/traffic-light.glb` (`models/mobiliario/semaforo.glb`)
-  - `assets/scenes/traffic-intersection.glb` (`models/ruas/asfalto_cruzamento.glb`)
-  - `assets/scenes/traffic-car.glb` (`models/veiculos/carro.glb`)
-  - `assets/scenes/traffic-taxi.glb` (`models/veiculos/taxi.glb`)
-  - `assets/scenes/water-tower.glb` (`models/agua/caixa_dagua.glb`)
-  - `assets/scenes/water-reservoir.glb` (`models/agua/reservatorio.glb`)
-  - `assets/scenes/water-pump.glb` (`models/agua/bomba_agua.glb`)
-
-### Kenney — Factory Kit 3.0 (`CC0-1.0`)
-
-- **Author:** Kenney (`https://www.kenney.nl`)
-- **Pinned Mirror:** `https://github.com/levinzonr/godot-asset-placer` (MIT repo, pinned commit `854c0b8b2ad7cbf1673e25f4d49d100530ff907c`, `demo/assets/kenney_factory_kit/License.txt` verifies `CC0-1.0`)
-- **License:** CC0 1.0 Universal (Public Domain Dedication)
-- **Converted Scene Assets:**
-  - `assets/scenes/conveyor-belt.glb` (`conveyor-long-stripe-sides.glb`)
-  - `assets/scenes/workpiece-crate.glb` (`box-large.glb`)
-  - `assets/scenes/pneumatic-pusher.glb` (`piston-round.glb`)
-  - `assets/scenes/optical-scanner.glb` (`scanner-high.glb`)
-  - `assets/scenes/feed-hopper.glb` (`hopper-high-round.glb`)
-  - `assets/scenes/buzzer-podium.glb` (`button-floor-round.glb`)
-  - `assets/scenes/shaft-structure.glb` (`structure-tall.glb`)
-
 ### Open-Industry-Project 3D Equipment (`MIT`)
 
 - **Upstream Repository:** `https://github.com/Open-Industry-Project/Open-Industry-Project` (pinned commit `69f40e81fa2327f6e209cb395a0c84cacce7e199`)
@@ -123,6 +119,20 @@ All production 3D assets under `assets/` are converted strictly from permissive 
   - `assets/cabinet/motor-brake.glb`, `assets/pedia/motor-brake.pedia.glb` (`helical-gearmotor-97d45939`)
   - `assets/cabinet/motor-dc-gear.glb`, `assets/pedia/motor-dc-gear.pedia.glb` (`planetary-gearmotor-0fd52f8b`)
   - `assets/cabinet/cylinder-double.glb`, `assets/pedia/cylinder-double.pedia.glb` (`iso-15552-pneumatic-cylinder-32-mm-bore-x-100-mm-stroke-3fe539f9`)
+  - `assets/scenes/conveyor-belt.glb` (`flat-belt-conveyor-1500-mm-belt-500-mm-end-drive-2f36b525`)
+  - `assets/scenes/workpiece-crate.glb` (`carry-tote-storage-bin-66182ec7`)
+  - `assets/scenes/pneumatic-pusher.glb` (`iso-15552-tie-rod-pneumatic-cylinder-63-mm-bore-x-160-mm-str-de99225a`)
+  - `assets/scenes/optical-scanner.glb` (`walk-through-metal-detector-security-arch-df418638`)
+  - `assets/scenes/feed-hopper.glb` (`pellet-hopper-23a01c7f`)
+  - `assets/scenes/buzzer-podium.glb` (`robot-controller-cabinet-with-teach-pendant-6e2eeaff`)
+  - `assets/scenes/shaft-structure.glb` (`frame-scaffold-tower-two-lifts-16dce245`)
+  - `assets/scenes/water-tower.glb` (`silo-with-legs-a52efa8a`)
+  - `assets/scenes/water-reservoir.glb` (`buffer-tank-2000-l-insulated-generic-314cb1f6`)
+  - `assets/scenes/water-pump.glb` (`end-suction-chilled-water-pump-on-inertia-base-generic-a285fe62`)
+  - `assets/scenes/traffic-light.glb` (`vertical-traffic-light-43d1737b`)
+  - `assets/scenes/traffic-intersection.glb` (`four-way-road-intersection-cb4fe8f9`)
+  - `assets/scenes/traffic-car.glb` (`generic-electric-hatchback-6f7e33fa`)
+  - `assets/scenes/traffic-taxi.glb` (`generic-city-taxi-with-taxi-roof-sign-394afe2b`)
   - `assets/scenes/robot-arm-6axis.glb` (`6-axis-robot-small-7-kg-700-mm-reach-working-pose-edded341`)
   - `assets/scenes/mixing-tank.glb` (`stainless-mixing-tank-with-top-agitator-500-l-ee13bdb0`)
   - `assets/scenes/reactor-vessel.glb` (`stirred-jacketed-reactor-tank-with-agitator-drive-fb2751b8`)

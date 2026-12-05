@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   DEFAULT_CABINET_DIN35_RAILS,
+  isWireFullyTightened,
   parsePlcAddress,
   resolveDriverIoProfile,
   resolvePlcAddressAnalogSlot,
@@ -16,8 +17,6 @@ import {
   type PlcDriverKind,
   type PlcProject,
   type PlcTargetProfile,
-  type WireCrossSectionMm2,
-  type WireFerrule,
   type WireInstance,
   type WiringMode,
 } from '@plc-sim/core'
@@ -28,11 +27,18 @@ import type {
   VfdParameters,
 } from '@plc-sim/circuit-solver'
 import {
+  AUTOMATION_ISLAND_FOCUS_TARGET,
+  AUTOMATION_TOP_FOCUS_TARGET,
   DEFAULT_CABINET_FOCUS_TARGET,
+  DUAL_BAY_OVERVIEW_TARGET,
+  MOTOR_BENCH_FOCUS_TARGET,
   mountTrainingRoomViewport,
   type KeyboardFocusItem,
+  type ProjectedAutomationTagAnchor,
+  type TerminalHoverInfo,
   type TrainingRoomViewportHandle,
   type ViewportDeviceVisualState,
+  type WorkstationFocusTarget,
 } from '@plc-sim/scene-3d'
 import {
   getBenchmarkSceneDefinition,
@@ -41,6 +47,14 @@ import {
   type SimSpeedMultiplier,
 } from '@plc-sim/sim-worker'
 import { OFFLINE_ENV_HDR_PATH } from '@plc-sim/training-packs'
+import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react'
+import { usePanelRef } from 'react-resizable-panels'
+import { Button } from '@/components/ui/button'
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { evaluateWorkbenchGuidance } from '@/guidance/guidance-engine'
 import {
   buildEffectiveSidecarHmiBindings,
   buildMountedComponentForCatalogPlacement,
@@ -51,152 +65,145 @@ import {
   mountedComponentsToViewportVisuals,
   syncComponentBridgeAndParams,
   type MountableCatalogDevice,
-} from '../labs/lab-layouts'
+} from '@/labs/lab-layouts'
 import {
-  formatDurationClock,
-  StreamingRecordingController,
-} from '../recorder/recording-controller'
+  dismissAllNotifications,
+  dismissNotification,
+  notify,
+  notifyOnRisingEdge,
+  resetNotifyEdge,
+} from '@/lib/notify'
+import { StreamingRecordingController } from '@/recorder/recording-controller'
+import { publishSchematicState, subscribeSchematicActions } from '@/schematics/popout-bridge'
+import {
+  executeTopologyUndoRedo,
+  getTopologyHistoryCounts,
+  recordTopologyCheckpoint,
+  resetTopologyHistory,
+  useTopologyHistoryStore,
+} from '@/store/topology-history'
 import {
   useWorkbenchStore,
   WIRE_PHASE_TO_COLOR,
   type ActiveWorkbenchTool,
-  type RecordingPreset,
-  type WirePhaseCode,
+  type ElectricalEntryMode,
   type WorkbenchDrawerTab,
-} from '../store/workbench-store'
-import { SimWorkerClient } from '../worker/sim-client'
-import type { SerializedCircuitSnapshot } from '../worker/sim-protocol'
-import {
-  IconBack,
-  IconCamera,
-  IconClipboard,
-  IconClose,
-  IconCpu,
-  IconCrimper,
-  IconCube,
-  IconCutter,
-  IconFolder,
-  IconMeter,
-  IconMic,
-  IconMoon,
-  IconPanel,
-  IconPause,
-  IconPlay,
-  IconPointer,
-  IconProbe,
-  IconSave,
-  IconScrewdriver,
-  IconStop,
-  IconStripper,
-  IconSun,
-  IconWire,
-  IconWrench,
-} from './Icons'
-import { WorkbenchInspectorTabs } from './workbench/WorkbenchInspectorTabs'
-import { IoMappingModal } from './workbench/IoMappingModal'
+} from '@/store/workbench-store'
+import { SimWorkerClient } from '@/worker/sim-client'
+import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
+import { CommandPalette } from './CommandPalette'
+import { SystemDiagnosticsModal } from './SystemDiagnosticsModal'
 import { HmiWorkbenchModal } from './workbench/HmiWorkbenchModal'
-
-interface ClickRipplePoint {
-  readonly id: number
-  readonly x: number
-  readonly y: number
-}
+import { InteractiveSchematicView } from './workbench/InteractiveSchematicView'
+import { IoMappingModal } from './workbench/IoMappingModal'
+import { TaskGuideCard } from './workbench/TaskGuideCard'
+import { useWorkbenchHotkeys } from './workbench/useWorkbenchHotkeys'
+import {
+  WorkbenchAlertDialogs,
+  type PendingWorkbenchAlert,
+} from './workbench/WorkbenchAlertDialogs'
+import { WorkbenchBottomBar, type CameraPresetId } from './workbench/WorkbenchBottomBar'
+import { WorkbenchInspectorTabs } from './workbench/WorkbenchInspectorTabs'
+import {
+  WorkbenchStageOverlays,
+  type ClickRipplePoint,
+  type Resolved3dIoTag,
+} from './workbench/WorkbenchStageOverlays'
+import { WorkbenchTopBar } from './workbench/WorkbenchTopBar'
 
 interface WorkbenchShellProps {
   onOpenProjectFile(): Promise<void>
   onSaveProjectFile(): Promise<void>
 }
 
-const DRAWER_TABS: readonly { id: WorkbenchDrawerTab; label: string }[] = [
-  { id: 'task', label: '任务' },
+const ELECTRICAL_DRAWER_TABS: readonly { id: WorkbenchDrawerTab; label: string }[] = [
+  { id: 'control', label: '操控' },
+  { id: 'assembly', label: '装调' },
   { id: 'meter', label: '仪表' },
   { id: 'fault', label: '排故' },
   { id: 'pedia', label: '百科' },
-  { id: 'plc', label: 'PLC' },
 ]
 
-const WIRE_PHASES: readonly { code: WirePhaseCode; label: string; className: string }[] = [
-  { code: 'L1', label: 'L1 黄相', className: 'phase-l1' },
-  { code: 'L2', label: 'L2 绿相', className: 'phase-l2' },
-  { code: 'L3', label: 'L3 红相', className: 'phase-l3' },
-  { code: 'N', label: 'N 淡蓝零线', className: 'phase-n' },
-  { code: 'PE', label: 'PE 黄绿保护地', className: 'phase-pe' },
-  { code: 'CTRL_R', label: '控制线 红', className: 'phase-ctrl-r' },
-  { code: 'CTRL_K', label: '控制线 黑', className: 'phase-ctrl-k' },
+const AUTOMATION_DRAWER_TABS: readonly { id: WorkbenchDrawerTab; label: string }[] = [
+  { id: 'plc', label: '联调' },
+  { id: 'monitor', label: '监控' },
+  { id: 'pedia', label: '百科' },
 ]
 
-const TOOL_ITEMS: readonly { id: ActiveWorkbenchTool; label: string; title: string }[] = [
-  { id: 'select', label: '选择', title: '选择与柜面交互（点击 QF/SB/电机接线盒）' },
-  { id: 'wire', label: '布线', title: '点击起点端子与终点端子自动沿线槽布线' },
-  { id: 'stripper', label: '剥线', title: '剥线钳：剥离导线绝缘外皮' },
-  { id: 'crimper', label: '压线', title: '压线钳：压接针形/U型冷压端子' },
-  { id: 'screwdriver', label: '螺丝刀', title: '绝缘螺丝刀：点击未紧固端子拧紧螺钉' },
-  { id: 'cutter', label: '剪线钳', title: '斜口剪线钳：断电后点击导线拆除' },
-  { id: 'probe', label: '验电笔', title: '验电笔：点击任意端子检测 ≥50V 带电状态' },
-]
-
-const CROSS_SECTIONS: readonly WireCrossSectionMm2[] = [0.5, 0.75, 1.0, 1.5, 2.5, 4.0]
-
-function renderToolIcon(tool: ActiveWorkbenchTool) {
-  switch (tool) {
-    case 'select':
-      return <IconPointer />
-    case 'wire':
-      return <IconWire />
-    case 'stripper':
-      return <IconStripper />
-    case 'crimper':
-      return <IconCrimper />
-    case 'screwdriver':
-      return <IconScrewdriver />
-    case 'cutter':
-      return <IconCutter />
-    case 'probe':
-      return <IconProbe />
+function resolveDefaultPresetForScene(sceneId: string): {
+  preset: CameraPresetId
+  target: WorkstationFocusTarget
+} {
+  if (isBenchmarkAutomationSceneId(sceneId) && sceneId !== 'A-09' && sceneId !== 'A-10') {
+    return { preset: 'island', target: AUTOMATION_ISLAND_FOCUS_TARGET }
   }
+  return { preset: 'cabinet', target: DEFAULT_CABINET_FOCUS_TARGET }
 }
 
-function renderRailIcon(tab: WorkbenchDrawerTab) {
-  switch (tab) {
-    case 'task':
-      return <IconClipboard />
-    case 'meter':
-      return <IconMeter />
-    case 'fault':
-      return <IconWrench />
-    case 'pedia':
-      return <IconCube />
-    case 'plc':
-      return <IconCpu />
+function formatEntryModeLabel(mode: ElectricalEntryMode): string {
+  switch (mode) {
+    case 'guided':
+      return '引导接线'
+    case 'autonomous':
+      return '自主接线'
+    case 'demo':
+      return '标准示范'
+    case 'troubleshoot':
+      return '排故练手'
   }
 }
 
 export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: WorkbenchShellProps) {
+  const stageSectionRef = useRef<HTMLElement | null>(null)
   const stageHostRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<TrainingRoomViewportHandle | null>(null)
   const simClientRef = useRef<SimWorkerClient | null>(null)
   const recorderRef = useRef<StreamingRecordingController | null>(null)
+  const leftPanelRef = usePanelRef()
+  const rightPanelRef = usePanelRef()
   const rippleIdRef = useRef(1)
   const wireSeqRef = useRef(1)
-  const prevCameraModeRef = useRef<'fps' | 'focus'>('fps')
-  const autoRecededRef = useRef(false)
   const loadedProjectSignatureRef = useRef<string>('')
+  const simClientGenRef = useRef(0)
+  const fuseToastLatchedRef = useRef(false)
 
+  const [simClientEpoch, setSimClientEpoch] = useState(0)
+  const [stageBounds, setStageBounds] = useState({ width: 800, height: 640 })
   const [ripples, setRipples] = useState<ClickRipplePoint[]>([])
   const [webglReady, setWebglReady] = useState(true)
   const [simSnap, setSimSnap] = useState<SerializedCircuitSnapshot | null>(null)
   const [ioModalOpen, setIoModalOpen] = useState(false)
   const [hmiModalOpen, setHmiModalOpen] = useState(false)
+  const [popoutOpen, setPopoutOpen] = useState(false)
+  const [pendingAlert, setPendingAlert] = useState<PendingWorkbenchAlert | null>(null)
 
-  // Interactive workbench runtime states
+  const [schematicOpenedOnce, setSchematicOpenedOnce] = useState(false)
+  const [meterMeasuredOnce, setMeterMeasuredOnce] = useState(false)
+  const [repairedOnce, setRepairedOnce] = useState(false)
+  const [ticketSubmittedPassed, setTicketSubmittedPassed] = useState(false)
+  const [showCurrentFlow, setShowCurrentFlow] = useState(true)
+  const [wireHintActive, setWireHintActive] = useState(false)
+  const [show3dIoTags, setShow3dIoTags] = useState(true)
+  const [hoverTerm, setHoverTerm] = useState<TerminalHoverInfo | null>(null)
+  const [hoveredSchematicTermKey, setHoveredSchematicTermKey] = useState<string | null>(null)
+  const [highlightedComponentId, setHighlightedComponentId] = useState<string | null>(null)
+  const [projectedAutoTags, setProjectedAutoTags] = useState<readonly ProjectedAutomationTagAnchor[]>([])
+  const [activeCameraPreset, setActiveCameraPreset] = useState<CameraPresetId>('cabinet')
+  const [pickedSuspectTargetId, setPickedSuspectTargetId] = useState<string | null>(null)
+  const [tuningDeviceId, setTuningDeviceId] = useState<string | null>(null)
+
+  // Wire creation & re-routing states
   const [wireStartTerm, setWireStartTerm] = useState<{
     componentId: string
     terminalId: string
     label: string
   } | null>(null)
+  const [continuousWiring, setContinuousWiring] = useState(false)
+  const [rewireMode, setRewireMode] = useState<{ wireId: string; end: 'from' | 'to' } | null>(null)
   const [wirePrepState, setWirePrepState] = useState<'raw' | 'stripped' | 'crimped'>('crimped')
   const [pendingMountDevice, setPendingMountDevice] = useState<MountableCatalogDevice | null>(null)
   const [motorBoxOpenIds, setMotorBoxOpenIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [tubeEditDraft, setTubeEditDraft] = useState('')
 
   // Instrument states
   const [redProbeKey, setRedProbeKey] = useState<string | null>(null)
@@ -210,44 +217,58 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const [tachoMotorId, setTachoMotorId] = useState('m1')
   const [tachoRpm, setTachoRpm] = useState(0)
 
+  // Store selectors
   const theme = useWorkbenchStore((s) => s.theme)
+  const fontScale = useWorkbenchStore((s) => s.fontScale)
   const activeProject = useWorkbenchStore((s) => s.activeProject)
   const projectSessionNonce = useWorkbenchStore((s) => s.projectSessionNonce)
   const activeFilePath = useWorkbenchStore((s) => s.activeFilePath)
+  const layoutPreset = useWorkbenchStore((s) => s.layoutPreset)
+  const leftDockOpen = useWorkbenchStore((s) => s.leftDockOpen)
+  const leftDockTab = useWorkbenchStore((s) => s.leftDockTab)
   const drawerOpen = useWorkbenchStore((s) => s.drawerOpen)
   const drawerTab = useWorkbenchStore((s) => s.drawerTab)
+  const electricalEntryMode = useWorkbenchStore((s) => s.electricalEntryMode)
   const activeTool = useWorkbenchStore((s) => s.activeTool)
   const wirePhase = useWorkbenchStore((s) => s.wirePhase)
   const wireCrossSectionMm2 = useWorkbenchStore((s) => s.wireCrossSectionMm2)
   const wireFerrule = useWorkbenchStore((s) => s.wireFerrule)
   const wireLabelTube = useWorkbenchStore((s) => s.wireLabelTube)
+  const wireAutoSpecLocked = useWorkbenchStore((s) => s.wireAutoSpecLocked)
+  const selectedWireId = useWorkbenchStore((s) => s.selectedWireId)
   const constructionMode = useWorkbenchStore((s) => s.constructionMode)
   const meterRange = useWorkbenchStore((s) => s.meterRange)
   const cameraState = useWorkbenchStore((s) => s.cameraState)
   const terminals = useWorkbenchStore((s) => s.terminals)
   const focusedAnchor = useWorkbenchStore((s) => s.focusedAnchor)
-  const pendingWireStart = useWorkbenchStore((s) => s.pendingWireStart)
   const recordingStatus = useWorkbenchStore((s) => s.recordingStatus)
   const recordingPreset = useWorkbenchStore((s) => s.recordingPreset)
   const micEnabled = useWorkbenchStore((s) => s.micEnabled)
   const clickRippleEnabled = useWorkbenchStore((s) => s.clickRippleEnabled)
   const recordingElapsedMs = useWorkbenchStore((s) => s.recordingElapsedMs)
   const recordingBytes = useWorkbenchStore((s) => s.recordingBytes)
-  const notice = useWorkbenchStore((s) => s.notice)
+  const commandPaletteOpen = useWorkbenchStore((s) => s.commandPaletteOpen)
+  const diagnosticsOpen = useWorkbenchStore((s) => s.diagnosticsOpen)
 
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme)
+  const toggleFontScale = useWorkbenchStore((s) => s.toggleFontScale)
   const returnToLauncher = useWorkbenchStore((s) => s.returnToLauncher)
   const openPedia = useWorkbenchStore((s) => s.openPedia)
   const loadProject = useWorkbenchStore((s) => s.loadProject)
   const updateActiveProject = useWorkbenchStore((s) => s.updateActiveProject)
+  const applyLayoutPreset = useWorkbenchStore((s) => s.applyLayoutPreset)
+  const setLeftDockOpen = useWorkbenchStore((s) => s.setLeftDockOpen)
+  const setLeftDockTab = useWorkbenchStore((s) => s.setLeftDockTab)
   const setDrawerOpen = useWorkbenchStore((s) => s.setDrawerOpen)
-  const toggleDrawer = useWorkbenchStore((s) => s.toggleDrawer)
   const openDrawerTab = useWorkbenchStore((s) => s.openDrawerTab)
+  const setElectricalEntryMode = useWorkbenchStore((s) => s.setElectricalEntryMode)
   const setActiveTool = useWorkbenchStore((s) => s.setActiveTool)
   const setWirePhase = useWorkbenchStore((s) => s.setWirePhase)
   const setWireCrossSectionMm2 = useWorkbenchStore((s) => s.setWireCrossSectionMm2)
   const setWireFerrule = useWorkbenchStore((s) => s.setWireFerrule)
   const setWireLabelTube = useWorkbenchStore((s) => s.setWireLabelTube)
+  const setWireAutoSpecLocked = useWorkbenchStore((s) => s.setWireAutoSpecLocked)
+  const setSelectedWireId = useWorkbenchStore((s) => s.setSelectedWireId)
   const setConstructionMode = useWorkbenchStore((s) => s.setConstructionMode)
   const setMeterRange = useWorkbenchStore((s) => s.setMeterRange)
   const setCameraState = useWorkbenchStore((s) => s.setCameraState)
@@ -258,44 +279,181 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const toggleMic = useWorkbenchStore((s) => s.toggleMic)
   const toggleClickRipple = useWorkbenchStore((s) => s.toggleClickRipple)
   const setRecordingProgress = useWorkbenchStore((s) => s.setRecordingProgress)
-  const setNotice = useWorkbenchStore((s) => s.setNotice)
+  const setCommandPaletteOpen = useWorkbenchStore((s) => s.setCommandPaletteOpen)
+  const setDiagnosticsOpen = useWorkbenchStore((s) => s.setDiagnosticsOpen)
+  const saveRecentSession = useWorkbenchStore((s) => s.saveRecentSession)
 
-  // Stable refs for viewport event handlers so Three.js scene never remounts on UI state change
+  // Subscribe to all editable topology fields so undo/redo button state tracks wires, I/O, HMI & mode
+  useTopologyHistoryStore()
+  const historyCounts = getTopologyHistoryCounts()
+
+  const isAutomationScene = isBenchmarkAutomationSceneId(activeProject.sceneId)
+  const isSoftIoAutomationMode = isAutomationScene && activeProject.wiringMode === 'SOFT_IO_MAPPING'
+  const effectiveWires = simSnap?.wireInstances ?? activeProject.wires
+  const qf1State = simSnap ? Object.values(simSnap.breakers)[0] ?? null : null
+  const qf1Id = qf1State?.id ?? 'qf1'
+  const isRecordingActive = recordingStatus === 'recording' || recordingStatus === 'paused'
+  const isFinalizing = recordingStatus === 'finalizing'
+  const anyModalOpen =
+    ioModalOpen || hmiModalOpen || commandPaletteOpen || diagnosticsOpen || Boolean(pendingAlert)
+
+  // Track stage container size for clamping floating overlays & 3D I/O tags
+  useEffect(() => {
+    const el = stageSectionRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect
+      if (rect) {
+        setStageBounds({ width: Math.round(rect.width), height: Math.round(rect.height) })
+      }
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const powerOffAllBreakers = useCallback(async (): Promise<boolean> => {
+    const client = simClientRef.current
+    if (!client) return false
+    const snap = client.getLatestSnapshot()
+    const breakerIds = snap ? Object.keys(snap.breakers) : [qf1Id]
+    const targetIds = breakerIds.length > 0 ? breakerIds : [qf1Id]
+    for (const id of targetIds) {
+      await client.setBreakerClosed(id, false)
+    }
+    const after = client.getLatestSnapshot()
+    return !(after?.mainPowerEnergized ?? false)
+  }, [qf1Id])
+
+  const handleRuleError = useCallback(
+    (code: string, message: string) => {
+      if (code === 'live_wiring_forbidden') {
+        notify(message, {
+          id: 'rule-live-wiring',
+          severity: 'error',
+          action: {
+            label: '立即拉闸断电',
+            onClick: () => {
+              void powerOffAllBreakers().then((ok) => {
+                if (!ok) {
+                  notify('仍有断路器处于合闸状态，请检查柜内全部断路器。', {
+                    id: 'poweroff-partial',
+                    severity: 'error',
+                  })
+                }
+              })
+            },
+          },
+        })
+      } else {
+        notify(message, { id: `rule-${code}`, severity: 'error' })
+      }
+    },
+    [powerOffAllBreakers],
+  )
+
+  // Task-Driven Adaptive Panel Layout (DESIGN.md Principle 3):
+  // Left tab='schematic' auto-expands to ~420px while guaranteeing 3D stage >= 640px;
+  // Left tab='guide' auto-narrows back to 272px.
+  // Note: Mutual exclusion between wide left schematic and right drawer on narrow viewports
+  // is resolved intent-aware inside `workbench-store.ts` so whichever dock the user opens stays visible.
+  useEffect(() => {
+    const left = leftPanelRef.current
+    const right = rightPanelRef.current
+    const leftTargetW = leftDockTab === 'schematic' && !isAutomationScene ? 420 : 272
+
+    if (left) {
+      if (!leftDockOpen) {
+        if (!left.isCollapsed()) left.collapse()
+      } else {
+        if (left.isCollapsed()) left.expand()
+        left.resize(leftTargetW)
+      }
+    }
+    if (right) {
+      if (!drawerOpen) {
+        if (!right.isCollapsed()) right.collapse()
+      } else {
+        if (right.isCollapsed()) right.expand()
+        right.resize(296)
+      }
+    }
+  }, [leftDockOpen, leftDockTab, drawerOpen, isAutomationScene, leftPanelRef, rightPanelRef])
+
+  // Keep automation / electrical drawer tabs domain-consistent
+  useEffect(() => {
+    if (isAutomationScene) {
+      if (drawerTab !== 'plc' && drawerTab !== 'monitor' && drawerTab !== 'pedia') {
+        openDrawerTab('plc')
+      }
+    } else if (drawerTab === 'plc' || drawerTab === 'monitor') {
+      openDrawerTab('control')
+    }
+  }, [isAutomationScene, drawerTab, openDrawerTab])
+
+  // Auto-open right meter panel when voltage probe tool is picked
+  const handleSelectTool = useCallback(
+    (tool: ActiveWorkbenchTool) => {
+      setActiveTool(tool)
+      if (tool !== 'wire') setWireStartTerm(null)
+      if (tool === 'probe' && !isAutomationScene) {
+        openDrawerTab('meter')
+      }
+    },
+    [setActiveTool, isAutomationScene, openDrawerTab],
+  )
+
   const handlersRef = useRef({
-    onTerminalAction: (_componentId: string, _terminalId: string, _label: string) => {},
-    onWireDirect: (_fromCompId: string, _fromTermId: string, _toCompId: string, _toTermId: string) => {},
+    onTerminalAction: (
+      _componentId: string,
+      _terminalId: string,
+      _label: string,
+      _shiftKey?: boolean,
+      _fromSchematic?: boolean,
+    ) => {},
+    onContextualTighten: (_componentId: string, _terminalId: string) => {},
+    onWireDirect: (_fc: string, _ft: string, _tc: string, _tt: string) => {},
     onWireAction: (_wireId: string) => {},
     onComponentAction: (_componentId: string) => {},
     onDinRailPlace: (_pos: [number, number, number]) => {},
   })
 
-  // 1. Mount dedicated 100Hz SimWorkerClient
+  // 1. Mount 100Hz SimWorkerClient (StrictMode-safe: resets loaded signature on dispose & bumps epoch)
   useEffect(() => {
     const client = new SimWorkerClient()
     simClientRef.current = client
-    const unsub = client.subscribe((snap) => {
-      setSimSnap(snap)
-    })
+    simClientGenRef.current += 1
+    setSimClientEpoch(simClientGenRef.current)
+    const unsub = client.subscribe((snap) => setSimSnap(snap))
     return () => {
       unsub()
       client.dispose()
-      simClientRef.current = null
+      if (simClientRef.current === client) {
+        simClientRef.current = null
+      }
+      loadedProjectSignatureRef.current = ''
+      setSimSnap(null)
     }
   }, [])
 
-  // 2. Mount streaming WebM recording controller
+  // 2. Mount streaming WebM recording controller (routed strictly through notify())
   useEffect(() => {
     const ctrl = new StreamingRecordingController({
       onStatusChange: setRecordingStatus,
       onProgress: setRecordingProgress,
-      onNotice: setNotice,
+      onNotice: (n) => {
+        if (!n) return
+        notify(n.message, {
+          id: `rec-${n.code}`,
+          severity: n.severity === 'error' ? 'error' : n.severity === 'partial' ? 'warning' : 'info',
+        })
+      },
     })
     recorderRef.current = ctrl
     return () => {
       ctrl.dispose()
       recorderRef.current = null
     }
-  }, [setNotice, setRecordingProgress, setRecordingStatus])
+  }, [setRecordingProgress, setRecordingStatus])
 
   // 3. Mount calibrated 3D training room viewport once
   useEffect(() => {
@@ -327,12 +485,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           } else if (res.target.kind === 'component') {
             handlersRef.current.onComponentAction(res.target.componentId)
           }
-        } else if (res.type === 'wire_start_selected') {
-          setNotice({
-            severity: 'ok',
-            code: 'wire_start_picked',
-            message: `已用键盘选中布线起点 ${res.from.label}，移动焦点至终点后按 Enter 完成接线。`,
-          })
         }
       },
       onTerminalPick: (evt) => {
@@ -340,14 +492,17 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           evt.componentId,
           evt.terminalId,
           `${evt.componentId.toUpperCase()} · ${evt.terminalId}`,
+          Boolean(evt.shiftKey),
+          false,
         )
       },
-      onWireClick: (wireId) => {
-        handlersRef.current.onWireAction(wireId)
+      onTerminalHover: (info) => setHoverTerm(info),
+      onContextualTighten: (evt) => {
+        handlersRef.current.onContextualTighten(evt.componentId, evt.terminalId)
       },
-      onComponentClick: (componentId) => {
-        handlersRef.current.onComponentAction(componentId)
-      },
+      onAutomationTagsUpdate: (tags) => setProjectedAutoTags(tags),
+      onWireClick: (wireId) => handlersRef.current.onWireAction(wireId),
+      onComponentClick: (componentId) => handlersRef.current.onComponentAction(componentId),
       onDinRailPlace: (evt) => {
         handlersRef.current.onDinRailPlace([
           evt.snappedPosition[0],
@@ -360,9 +515,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     viewportRef.current = handle
     setWebglReady(handle.webglAvailable)
 
-    if (new URLSearchParams(window.location.search).get('focus') === '1') {
-      handle.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
-    }
+    const initial = resolveDefaultPresetForScene(useWorkbenchStore.getState().activeProject.sceneId)
+    handle.enterWorkstationFocus(initial.target)
+    setActiveCameraPreset(initial.preset)
 
     return () => {
       handle.dispose()
@@ -370,7 +525,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
   }, [setCameraState, setKeyboardFocus, setTerminals])
 
-  // 4. Sync Light/Dark theme & active keyboard tool mode to 3D viewport
   useEffect(() => {
     viewportRef.current?.setTheme(theme)
   }, [theme])
@@ -379,105 +533,206 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     viewportRef.current?.setKeyboardInteractionMode(activeTool === 'wire' ? 'wire' : 'tool')
   }, [activeTool])
 
-  // 5. Hydrate SimWorker + 3D cabinet ONLY when a new lab/scene/project session is explicitly loaded
-  // (NEVER re-initialize when saving an active draft to disk for the first time!)
   useEffect(() => {
-    const sig = `${projectSessionNonce}:${activeProject.projectId}:${activeProject.sceneId}`
+    viewportRef.current?.setSelectedWire?.(selectedWireId)
+    const found = effectiveWires.find((w) => w.id === selectedWireId)
+    setTubeEditDraft(found?.labelTube ?? '')
+  }, [selectedWireId, effectiveWires])
+
+  // 4. Hydrate SimWorker + 3D cabinet on new session load (StrictMode double-mount safe)
+  useEffect(() => {
+    const client = simClientRef.current
+    if (!client) return
+    const clientGen = simClientGenRef.current
+    const sig = `${clientGen}:${projectSessionNonce}:${activeProject.projectId}:${activeProject.sceneId}:${electricalEntryMode}`
     if (loadedProjectSignatureRef.current === sig) return
     loadedProjectSignatureRef.current = sig
 
-    const client = simClientRef.current
-    if (!client) return
+    let cancelled = false
+    const ignoreDisposed = (err: unknown): void => {
+      if (cancelled) return
+      if (err instanceof Error && err.message === 'sim_client_disposed') return
+      console.error(err)
+    }
+
+    fuseToastLatchedRef.current = false
+    dismissAllNotifications()
+    setWireHintActive(false)
+    setRepairedOnce(false)
+    setTicketSubmittedPassed(false)
+    setHoverTerm(null)
+    setWireStartTerm(null)
+    setSelectedWireId(null)
+    setRewireMode(null)
+    setTuningDeviceId(null)
+    setMeterReading(null)
+
+    saveRecentSession({
+      sceneId: activeProject.sceneId,
+      title: activeProject.name,
+      wiringMode: activeProject.wiringMode,
+      entryMode: electricalEntryMode,
+      wireCount: activeProject.wires.length,
+      completedSteps: 0,
+      totalSteps: 5,
+      updatedAtIso: new Date().toISOString(),
+      filePath: activeFilePath,
+      projectSnapshot: activeProject,
+    })
 
     if (isBenchmarkAutomationSceneId(activeProject.sceneId)) {
       const sceneId = activeProject.sceneId
       const sceneDef = getBenchmarkSceneDefinition(sceneId)
       const prof = resolveDriverIoProfile(activeProject.driver)
+      const presetInfo = resolveDefaultPresetForScene(sceneId)
+      viewportRef.current?.enterWorkstationFocus(presetInfo.target)
+      setActiveCameraPreset(presetInfo.preset)
+
       if (activeProject.components.length === 0) {
         const built = buildProjectFromAutomationScene(sceneId)
-        updateActiveProject(
-          (prev) => ({
-            ...prev,
-            wiringMode: built.wiringMode,
-            components: built.components,
-            wires: built.wires,
-            ioMappings: prev.ioMappings.length > 0 ? prev.ioMappings : built.ioMappings,
-            hmiProject: prev.hmiProject ?? built.hmiProject,
-            plcConfig: prev.plcConfig ?? built.plcConfig,
-          }),
-          false,
-        )
-        void client.loadAutomationScene({
-          sceneId,
-          brand: prof.brand,
-          targetProfile: prof.targetProfile,
+        const effMappings =
+          activeProject.ioMappings.length > 0 ? activeProject.ioMappings : built.ioMappings
+        const effHmi = activeProject.hmiProject ?? built.hmiProject
+        const hydratedProject: PlcProject = {
+          ...activeProject,
           wiringMode: built.wiringMode,
-          ioMappings: activeProject.ioMappings.length > 0 ? activeProject.ioMappings : built.ioMappings,
-          cabinetWires: built.wires,
-          cabinetComponents: built.components,
-          hmiBindings: buildEffectiveSidecarHmiBindings(activeProject.hmiProject ?? built.hmiProject, sceneDef, prof.brand),
-          autoStartBuiltinDemo: false,
-        })
+          components: built.components,
+          wires: built.wires,
+          ioMappings: effMappings,
+          hmiProject: effHmi,
+          plcConfig: activeProject.plcConfig ?? built.plcConfig,
+        }
+        updateActiveProject(() => hydratedProject, false)
+        resetTopologyHistory(sig, hydratedProject)
+        void client
+          .loadAutomationScene({
+            sceneId,
+            brand: prof.brand,
+            targetProfile: prof.targetProfile,
+            wiringMode: built.wiringMode,
+            ioMappings: effMappings,
+            cabinetWires: built.wires,
+            cabinetComponents: built.components,
+            hmiBindings: buildEffectiveSidecarHmiBindings(effHmi, sceneDef, prof.brand),
+            autoStartBuiltinDemo: false,
+          })
+          .catch(ignoreDisposed)
       } else {
-        void client.loadAutomationScene({
-          sceneId,
-          brand: prof.brand,
-          targetProfile: prof.targetProfile,
-          wiringMode: activeProject.wiringMode,
-          ioMappings: activeProject.ioMappings,
-          cabinetWires: activeProject.wires,
-          cabinetComponents: activeProject.components,
-          hmiBindings: buildEffectiveSidecarHmiBindings(activeProject.hmiProject, sceneDef, prof.brand),
-          autoStartBuiltinDemo: false,
-        })
+        resetTopologyHistory(sig, activeProject)
+        void client
+          .loadAutomationScene({
+            sceneId,
+            brand: prof.brand,
+            targetProfile: prof.targetProfile,
+            wiringMode: activeProject.wiringMode,
+            ioMappings: activeProject.ioMappings,
+            cabinetWires: activeProject.wires,
+            cabinetComponents: activeProject.components,
+            hmiBindings: buildEffectiveSidecarHmiBindings(
+              activeProject.hmiProject,
+              sceneDef,
+              prof.brand,
+            ),
+            autoStartBuiltinDemo: false,
+          })
+          .catch(ignoreDisposed)
       }
-      return
+      const focusTimer =
+        sceneId !== 'A-09' && sceneId !== 'A-10'
+          ? window.setTimeout(() => viewportRef.current?.focusAutomationStage?.(), 180)
+          : null
+      return () => {
+        cancelled = true
+        if (focusTimer !== null) window.clearTimeout(focusTimer)
+      }
     }
 
-    if (activeProject.sceneId.startsWith('A-') && !isBenchmarkAutomationSceneId(activeProject.sceneId)) {
-      setNotice({
-        severity: 'partial',
-        code: 'scene_unknown_id',
-        message: `未识别的自动化场景编号 ${activeProject.sceneId}；可在右侧 PLC 面板一键切换全量 20 项自动化场景（A-01 ~ A-20）。`,
-      })
-      return
-    }
+    // Electrical labs & VFD-BENCH & FREE-CABINET
+    viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+    setActiveCameraPreset('cabinet')
 
     if (activeProject.components.length === 0) {
+      const includeReferenceWires =
+        activeProject.sceneId !== 'FREE-CABINET' &&
+        (electricalEntryMode === 'demo' || electricalEntryMode === 'troubleshoot')
       const built = buildProjectFromStandardLab(activeProject.sceneId, {
-        includeReferenceWires: activeProject.sceneId !== 'FREE-CABINET',
+        includeReferenceWires,
+        initialBreakerClosed: false,
       })
-      updateActiveProject(
-        (prev) => ({
-          ...prev,
-          components: built.project.components,
-          wires: built.project.wires,
-        }),
-        false,
-      )
-      void client.loadCircuit(
-        {
-          ...built.circuitInit,
-          constructionMode: useWorkbenchStore.getState().constructionMode,
-        },
-        Boolean(activeProject.encryptedFaults),
-      )
+      const hydratedProject: PlcProject = {
+        ...activeProject,
+        components: built.project.components,
+        wires: built.project.wires,
+      }
+      updateActiveProject(() => hydratedProject, false)
+      resetTopologyHistory(sig, hydratedProject, electricalEntryMode)
+      void client
+        .loadCircuit(
+          {
+            ...built.circuitInit,
+            constructionMode: useWorkbenchStore.getState().constructionMode,
+          },
+          Boolean(activeProject.encryptedFaults),
+        )
+        .then(() => {
+          if (cancelled) return
+          if (electricalEntryMode === 'troubleshoot' && !activeProject.encryptedFaults) {
+            void client
+              .injectRandomPracticeFault()
+              .then((res) => {
+                if (cancelled) return
+                openDrawerTab('fault')
+                notify(res.hint, { id: 'practice-fault', severity: 'info' })
+              })
+              .catch(ignoreDisposed)
+          }
+        })
+        .catch(ignoreDisposed)
     } else {
+      resetTopologyHistory(sig, activeProject, electricalEntryMode)
       const devices = mountedComponentsToDeviceSpecs(activeProject.components)
-      void client.loadCircuit(
-        {
-          devices,
-          wires: activeProject.wires,
-          faults: activeProject.encryptedFaults ? [] : activeProject.faults,
-          constructionMode: useWorkbenchStore.getState().constructionMode,
-        },
-        Boolean(activeProject.encryptedFaults),
-      )
+      void client
+        .loadCircuit(
+          {
+            devices,
+            wires: activeProject.wires,
+            faults: activeProject.encryptedFaults ? [] : activeProject.faults,
+            constructionMode: useWorkbenchStore.getState().constructionMode,
+          },
+          Boolean(activeProject.encryptedFaults),
+        )
+        .then(() => {
+          if (cancelled) return
+          if (electricalEntryMode === 'troubleshoot' && !activeProject.encryptedFaults) {
+            void client
+              .injectRandomPracticeFault()
+              .then((res) => {
+                if (cancelled) return
+                openDrawerTab('fault')
+                notify(res.hint, { id: 'practice-fault', severity: 'info' })
+              })
+              .catch(ignoreDisposed)
+          }
+        })
+        .catch(ignoreDisposed)
     }
-  }, [projectSessionNonce, activeProject, updateActiveProject, setNotice])
 
-  // 6. Sync 3D `.glb` devices & wires whenever mounted components or wire list change
-  const effectiveWires = simSnap?.wireInstances ?? activeProject.wires
+    return () => {
+      cancelled = true
+    }
+  }, [
+    simClientEpoch,
+    projectSessionNonce,
+    activeProject,
+    activeFilePath,
+    electricalEntryMode,
+    updateActiveProject,
+    saveRecentSession,
+    setSelectedWireId,
+    openDrawerTab,
+  ])
+
+  // 5. Sync 3D devices & wires
   const visuals = useMemo(
     () => mountedComponentsToViewportVisuals(activeProject.components),
     [activeProject.components],
@@ -493,7 +748,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     viewportRef.current?.syncWires(effectiveWires)
   }, [effectiveWires])
 
-  // Keep Worker FULL_CABINET_WIRING topology strictly synchronized with 3D cabinet wires & components
   useEffect(() => {
     if (!isBenchmarkAutomationSceneId(activeProject.sceneId)) return
     void simClientRef.current?.syncCabinetWiringTopology(
@@ -502,7 +756,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     )
   }, [activeProject.sceneId, activeProject.wires, activeProject.components])
 
-  // 7. Drive 3D device kinematics, lights & wire overcurrent directly from SimWorker snapshots
+  // 6. Drive 3D device kinematics & lights from SimWorker snapshots
   useEffect(() => {
     const vp = viewportRef.current
     if (!vp || !simSnap) return
@@ -542,7 +796,18 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       .filter((w) => w.overcurrent)
       .map((w) => w.id)
 
-    // Drive A-09 / A-10 mounted CAD VFD + 3-phase motor rotor angular velocity directly from automation snapshot
+    const energizedNodeSet = new Set(simSnap.energizedNodeIds)
+    const energizedWireIds = simSnap.wireInstances
+      .filter((w) => {
+        const tel = simSnap.wires[w.id]
+        if (tel && Math.abs(tel.currentRmsA) > 0.015) return true
+        if (!simSnap.mainPowerEnergized) return false
+        const fromK = terminalKey(w.fromComponentId, w.fromTerminalId)
+        const toK = terminalKey(w.toComponentId, w.toTerminalId)
+        return energizedNodeSet.has(fromK) && energizedNodeSet.has(toK)
+      })
+      .map((w) => w.id)
+
     if (simSnap.automation) {
       const autoSnap = simSnap.automation.sceneSnapshot
       const m = autoSnap.metrics
@@ -555,10 +820,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         }
       }
       if (m.vfdOutputFreqHz !== undefined) {
-        deviceVisuals.vfd1 = {
-          energized: true,
-          lampLit: m.vfdOutputFreqHz > 0.2,
-        }
+        deviceVisuals.vfd1 = { energized: true, lampLit: m.vfdOutputFreqHz > 0.2 }
       }
       deviceVisuals.hl1 = {
         lampLit:
@@ -606,9 +868,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     vp.applySimulationSnapshot({
       devices: deviceVisuals,
       overcurrentWireIds,
+      energizedWireIds,
     })
 
-    // Refresh clamp meter & tachometer live values
     if (clampWireId && simSnap.wires[clampWireId]) {
       setClampAmps(simSnap.wires[clampWireId]!.currentRmsA)
     } else {
@@ -620,7 +882,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
   }, [simSnap, motorBoxOpenIds, clampWireId, tachoMotorId])
 
-  // 8. Sync 3D probe markers & live DMM reading
+  // 7. Sync 3D probes & P0-fixed edge-triggered DMM measurement (ZERO tick toast storm!)
   useEffect(() => {
     viewportRef.current?.setProbeMarkers({
       redTerminalKey: redProbeKey,
@@ -629,6 +891,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       voltageProbeLit,
     })
   }, [redProbeKey, blackProbeKey, voltageProbeKey, voltageProbeLit])
+
+  const isFuseBlownInKernel = Boolean(simSnap?.audit.multimeterFuseBlown)
+  const isResistanceRange = meterRange === 'OHM' || meterRange === 'CONT'
 
   useEffect(() => {
     const client = simClientRef.current
@@ -640,8 +905,25 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         unit: '',
         displayText: 'OFF',
         continuityBeep: false,
-        fuseBlown: false,
+        fuseBlown: isFuseBlownInKernel,
       })
+      return
+    }
+    // Never re-poll resistance once the fuse is already blown — eliminates repeat alerts & penalties
+    if (isResistanceRange && isFuseBlownInKernel) {
+      setMeterReading((prev) =>
+        prev?.fuseBlown
+          ? prev
+          : {
+              mode: meterRange,
+              numericValue: null,
+              unit: 'Ω',
+              displayText: 'ERR: LIVE CIRCUIT',
+              continuityBeep: false,
+              fuseBlown: true,
+              errorCode: 'live_resistance_measure',
+            },
+      )
       return
     }
     if (!redProbeKey || !blackProbeKey) {
@@ -654,21 +936,70 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       .then((reading) => {
         if (cancelled) return
         setMeterReading(reading)
-        if (reading.errorCode === 'live_resistance_measure') {
-          setNotice({
-            severity: 'error',
-            code: 'live_resistance_measure',
-            message: '严重违章：禁止在带电状态下使用电阻/通断档测量！万用表内部保险丝已熔断。',
-          })
-        }
+        setMeterMeasuredOnce(true)
       })
       .catch(() => {})
     return () => {
       cancelled = true
     }
-  }, [meterRange, redProbeKey, blackProbeKey, simSnap?.tick, setNotice])
+  }, [
+    meterRange,
+    redProbeKey,
+    blackProbeKey,
+    simSnap?.tick,
+    isResistanceRange,
+    isFuseBlownInKernel,
+  ])
 
-  // 9. Sync DIN35 ghost preview to 3D viewport
+  // Edge-triggered notification ONLY when meter panel is collapsed (when open, LCD shows inline buttons).
+  // Latch persists per blown-fuse event so opening & re-collapsing the panel never re-alerts the same fuse.
+  const meterFuseErrActive = Boolean(
+    isResistanceRange && (meterReading?.fuseBlown || isFuseBlownInKernel),
+  )
+  const meterPanelExpanded = drawerOpen && drawerTab === 'meter'
+
+  useEffect(() => {
+    if (!isFuseBlownInKernel) {
+      fuseToastLatchedRef.current = false
+      dismissNotification('dmm-live-resistance')
+      return
+    }
+    if (meterFuseErrActive && !meterPanelExpanded && !fuseToastLatchedRef.current) {
+      fuseToastLatchedRef.current = true
+      notify('禁止带电测电阻：万用表熔断器已保护熔断', {
+        id: 'dmm-live-resistance',
+        severity: 'error',
+        action: {
+          label: '立即拉闸断电',
+          onClick: () => {
+            void powerOffAllBreakers()
+            openDrawerTab('meter')
+          },
+        },
+      })
+    }
+  }, [
+    isFuseBlownInKernel,
+    meterFuseErrActive,
+    meterPanelExpanded,
+    powerOffAllBreakers,
+    openDrawerTab,
+  ])
+
+  // Edge-triggered short-circuit trip warning
+  const anyBreakerTripped = Boolean(
+    simSnap && Object.values(simSnap.breakers).some((b) => b.tripped),
+  )
+  useEffect(() => {
+    notifyOnRisingEdge(
+      'short-circuit-trip',
+      anyBreakerTripped,
+      '检测到主回路短路，断路器 QF1 已保护脱扣！请排查错线后复位。',
+      { severity: 'error' },
+    )
+  }, [anyBreakerTripped])
+
+  // 8. Sync DIN35 ghost preview
   useEffect(() => {
     viewportRef.current?.setDinPlacementPreview(
       pendingMountDevice
@@ -681,46 +1012,261 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     )
   }, [pendingMountDevice])
 
-  // 10. Auto-recede inspector when entering focus mode
+  // 9. Turn-by-Turn Guidance Evaluation
+  const guidanceEval = useMemo(
+    () =>
+      evaluateWorkbenchGuidance({
+        project: activeProject,
+        simSnap,
+        constructionMode,
+        electricalEntryMode,
+        show3dIoTags,
+        schematicOpenedOnce,
+        meterMeasuredOnce,
+        repairedOnce,
+        ticketSubmittedPassed,
+      }),
+    [
+      activeProject,
+      simSnap,
+      constructionMode,
+      electricalEntryMode,
+      show3dIoTags,
+      schematicOpenedOnce,
+      meterMeasuredOnce,
+      repairedOnce,
+      ticketSubmittedPassed,
+    ],
+  )
+
   useEffect(() => {
-    const prev = prevCameraModeRef.current
-    if (prev === 'fps' && cameraState.mode === 'focus') {
-      if (useWorkbenchStore.getState().drawerOpen) {
-        autoRecededRef.current = true
-        setDrawerOpen(false)
+    if (
+      electricalEntryMode !== 'guided' ||
+      guidanceEval.antiSpoilerLocked ||
+      !guidanceEval.nextWireHint ||
+      wireAutoSpecLocked
+    ) {
+      return
+    }
+    const hint = guidanceEval.nextWireHint
+    if (wirePhase !== hint.phaseCode) setWirePhase(hint.phaseCode)
+    if (wireCrossSectionMm2 !== hint.crossSectionMm2) {
+      setWireCrossSectionMm2(hint.crossSectionMm2)
+    }
+  }, [
+    electricalEntryMode,
+    guidanceEval.antiSpoilerLocked,
+    guidanceEval.nextWireHint,
+    wireAutoSpecLocked,
+    wirePhase,
+    wireCrossSectionMm2,
+    setWirePhase,
+    setWireCrossSectionMm2,
+  ])
+
+  useEffect(() => {
+    if (wireHintActive && (guidanceEval.antiSpoilerLocked || !guidanceEval.nextWireHint)) {
+      setWireHintActive(false)
+    }
+  }, [wireHintActive, guidanceEval.antiSpoilerLocked, guidanceEval.nextWireHint])
+
+  useEffect(() => {
+    viewportRef.current?.setWrongWireIds?.(guidanceEval.wrongWireIds)
+  }, [guidanceEval.wrongWireIds])
+
+  useEffect(() => {
+    viewportRef.current?.setWirePreview?.({
+      startKey:
+        activeTool === 'wire' && wireStartTerm
+          ? terminalKey(wireStartTerm.componentId, wireStartTerm.terminalId)
+          : null,
+      color: WIRE_PHASE_TO_COLOR[wirePhase],
+    })
+  }, [activeTool, wireStartTerm, wirePhase])
+
+  useEffect(() => {
+    const hint =
+      wireHintActive && !guidanceEval.antiSpoilerLocked ? guidanceEval.nextWireHint : null
+    viewportRef.current?.setGuidedWireHint?.(
+      hint
+        ? { fromKey: hint.fromKey, toKey: hint.toKey, label: `${hint.fromLabel} → ${hint.toLabel}` }
+        : null,
+    )
+  }, [wireHintActive, guidanceEval.antiSpoilerLocked, guidanceEval.nextWireHint])
+
+  useEffect(() => {
+    viewportRef.current?.setShowCurrentFlow?.(showCurrentFlow)
+  }, [showCurrentFlow])
+
+  useEffect(() => {
+    viewportRef.current?.setHighlightedComponent?.(highlightedComponentId)
+  }, [highlightedComponentId])
+
+  const wireCountByTerminal = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const w of effectiveWires) {
+      const a = terminalKey(w.fromComponentId, w.fromTerminalId)
+      const b = terminalKey(w.toComponentId, w.toTerminalId)
+      map.set(a, (map.get(a) ?? 0) + 1)
+      map.set(b, (map.get(b) ?? 0) + 1)
+    }
+    return map
+  }, [effectiveWires])
+
+  // 10. Undo / Redo handler
+  const handleUndoRedo = useCallback(
+    async (direction: 'undo' | 'redo') => {
+      const client = simClientRef.current
+      if (!client) return
+      const res = await executeTopologyUndoRedo({
+        direction,
+        client,
+        currentProject: activeProject,
+        onSyncExternalHmiBindings: async (restoredHmi) => {
+          if (activeProject.driver !== 'BUILTIN_IEC') {
+            const sceneDef = getBenchmarkSceneDefinition(activeProject.sceneId)
+            const prof = resolveDriverIoProfile(activeProject.driver)
+            const hmiBindings = buildEffectiveSidecarHmiBindings(restoredHmi, sceneDef, prof.brand)
+            await client.reconfigureExternalPlcSession(hmiBindings)
+          }
+        },
+        onApplyProject: (snap) => {
+          if (!isAutomationScene && snap.electricalEntryMode) {
+            const curNonce = useWorkbenchStore.getState().projectSessionNonce
+            loadedProjectSignatureRef.current = `${simClientGenRef.current}:${curNonce}:${activeProject.projectId}:${activeProject.sceneId}:${snap.electricalEntryMode}`
+            if (snap.electricalEntryMode !== electricalEntryMode) {
+              setElectricalEntryMode(snap.electricalEntryMode)
+              setActiveTool(
+                snap.electricalEntryMode === 'guided' || snap.electricalEntryMode === 'autonomous'
+                  ? 'wire'
+                  : 'select',
+              )
+            }
+          }
+          updateActiveProject((prev) => ({
+            ...prev,
+            components: [...snap.components],
+            wires: [...snap.wires],
+            ioMappings: [...snap.ioMappings],
+            hmiProject: snap.hmiProject,
+          }))
+        },
+      })
+      if (!res.ok) {
+        if (res.reason !== 'empty_stack') {
+          handleRuleError(res.reason, res.message)
+        }
+        return
       }
-    } else if (prev === 'focus' && cameraState.mode === 'fps') {
-      if (autoRecededRef.current) {
-        autoRecededRef.current = false
-        setDrawerOpen(true)
+      setWireStartTerm(null)
+      setSelectedWireId(null)
+    },
+    [
+      activeProject,
+      isAutomationScene,
+      electricalEntryMode,
+      setElectricalEntryMode,
+      setActiveTool,
+      updateActiveProject,
+      handleRuleError,
+      setSelectedWireId,
+    ],
+  )
+
+  // Camera preset switching
+  const handleSelectCameraPreset = useCallback((preset: CameraPresetId) => {
+    const vp = viewportRef.current
+    if (!vp) return
+    setActiveCameraPreset(preset)
+    switch (preset) {
+      case 'cabinet':
+        vp.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+        return
+      case 'motor':
+        vp.enterWorkstationFocus(MOTOR_BENCH_FOCUS_TARGET)
+        return
+      case 'island':
+        if (vp.focusAutomationStage) vp.focusAutomationStage()
+        else vp.enterWorkstationFocus(AUTOMATION_ISLAND_FOCUS_TARGET)
+        return
+      case 'top':
+        vp.enterWorkstationFocus(AUTOMATION_TOP_FOCUS_TARGET)
+        return
+      case 'overview':
+        vp.enterWorkstationFocus(DUAL_BAY_OVERVIEW_TARGET)
+        return
+      case 'fps':
+        vp.exitWorkstationFocus()
+        return
+    }
+  }, [])
+
+  const handleEscapeWorkbench = useCallback(() => {
+    if (wireStartTerm) {
+      setWireStartTerm(null)
+      viewportRef.current?.setRubberBandTargetTerminal?.(null)
+    } else if (rewireMode) {
+      setRewireMode(null)
+    } else if (selectedWireId) {
+      setSelectedWireId(null)
+    } else if (tuningDeviceId) {
+      setTuningDeviceId(null)
+    } else if (cameraState.mode === 'focus') {
+      const vp = viewportRef.current
+      if (vp?.cancelPendingOrExitFocus) {
+        if (vp.cancelPendingOrExitFocus()) {
+          setActiveCameraPreset('fps')
+        }
+      } else {
+        vp?.exitWorkstationFocus()
+        setActiveCameraPreset('fps')
       }
     }
-    prevCameraModeRef.current = cameraState.mode
-  }, [cameraState.mode, setDrawerOpen])
+  }, [
+    wireStartTerm,
+    rewireMode,
+    selectedWireId,
+    tuningDeviceId,
+    cameraState.mode,
+    setSelectedWireId,
+  ])
 
-  // --- Action Handlers ---
+  // Scoped hotkey registration + modal isolation (DESIGN.md Principle 7)
+  useWorkbenchHotkeys({
+    anyModalOpen,
+    isAutomationScene,
+    isSoftIoAutomationMode,
+    isFpsRoam: cameraState.mode === 'fps',
+    viewportRef,
+    onUndo: () => void handleUndoRedo('undo'),
+    onRedo: () => void handleUndoRedo('redo'),
+    onSelectTool: handleSelectTool,
+    onOpenMeterTab: () => {
+      openDrawerTab('meter')
+      setActiveTool('select')
+    },
+    onSelectCameraPreset: handleSelectCameraPreset,
+    onEscapeWorkbench: handleEscapeWorkbench,
+  })
+
+  const commitTopologySnapshot = useCallback(
+    (nextProject: PlcProject, modeOverride?: ElectricalEntryMode) => {
+      recordTopologyCheckpoint(
+        nextProject,
+        isAutomationScene ? undefined : (modeOverride ?? electricalEntryMode),
+      )
+    },
+    [isAutomationScene, electricalEntryMode],
+  )
 
   const handleToggleConstructionMode = useCallback(async () => {
     const next = constructionMode === 'strict' ? 'fast' : 'strict'
     setConstructionMode(next)
     await simClientRef.current?.setConstructionMode(next)
-    setNotice({
-      severity: 'ok',
-      code: 'construction_mode_changed',
-      message:
-        next === 'strict'
-          ? '已切换「规范施工档」：新接导线默认未紧固，须用螺丝刀紧固端子且剪线须用剪线钳。'
-          : '已切换「高效联调档」：自动剥线/压接/紧固，专注电路与控制逻辑联调。',
-    })
-  }, [constructionMode, setConstructionMode, setNotice])
+  }, [constructionMode, setConstructionMode])
 
   const handleAddWireBetween = useCallback(
-    async (
-      fromCompId: string,
-      fromTermId: string,
-      toCompId: string,
-      toTermId: string,
-    ) => {
+    async (fromCompId: string, fromTermId: string, toCompId: string, toTermId: string) => {
       const client = simClientRef.current
       if (!client) return
       const wireId = `w_user_${Date.now().toString(36)}_${wireSeqRef.current++}`
@@ -739,18 +1285,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       }
       const res = await client.addWire(wire)
       if (!res.ok) {
-        setNotice({ severity: 'error', code: res.code, message: res.message })
+        handleRuleError(res.code, res.message)
         return
       }
-      updateActiveProject((prev) => ({ ...prev, wires: [...prev.wires, res.value] }))
-      setNotice({
-        severity: constructionMode === 'strict' ? 'partial' : 'ok',
-        code: 'wire_added',
-        message:
-          constructionMode === 'strict'
-            ? `导线 ${fromCompId}:${fromTermId}→${toCompId}:${toTermId} 已入槽（未紧固，请切换螺丝刀点击两端端子拧紧）`
-            : `导线 ${fromCompId}:${fromTermId}→${toCompId}:${toTermId} 已接入并自动紧固。`,
+      setWireAutoSpecLocked(false)
+      let nextProj: PlcProject | null = null
+      updateActiveProject((prev) => {
+        nextProj = { ...prev, wires: [...prev.wires, res.value] }
+        return nextProj
       })
+      if (nextProj) commitTopologySnapshot(nextProj)
     },
     [
       wirePhase,
@@ -758,32 +1302,226 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       wireFerrule,
       wireLabelTube,
       constructionMode,
+      setWireAutoSpecLocked,
       updateActiveProject,
-      setNotice,
+      commitTopologySnapshot,
+      handleRuleError,
     ],
   )
 
+  const handleUpdateSelectedWire = useCallback(
+    async (
+      wireId: string,
+      patch: Partial<
+        Pick<
+          WireInstance,
+          | 'fromComponentId'
+          | 'fromTerminalId'
+          | 'toComponentId'
+          | 'toTerminalId'
+          | 'color'
+          | 'labelTube'
+          | 'screwTightened'
+          | 'fromScrewTightened'
+          | 'toScrewTightened'
+        >
+      >,
+    ) => {
+      const client = simClientRef.current
+      if (!client) return
+      const res = await client.updateWire(wireId, patch)
+      if (!res.ok) {
+        handleRuleError(res.code, res.message)
+        return
+      }
+      let nextProj: PlcProject | null = null
+      updateActiveProject((prev) => {
+        const updated: PlcProject = {
+          ...prev,
+          wires: prev.wires.map((w) => (w.id === wireId ? res.value : w)),
+        }
+        nextProj = updated
+        return updated
+      })
+      if (nextProj) commitTopologySnapshot(nextProj)
+    },
+    [updateActiveProject, commitTopologySnapshot, handleRuleError],
+  )
+
+  const handleTightenAllWires = useCallback(async () => {
+    const client = simClientRef.current
+    if (!client) return
+    const loose = effectiveWires.filter((w) => !isWireFullyTightened(w))
+    if (loose.length === 0) return
+    let latestWires = [...effectiveWires]
+    for (const w of loose) {
+      const res = await client.updateWire(w.id, {
+        screwTightened: true,
+        fromScrewTightened: true,
+        toScrewTightened: true,
+      })
+      if (!res.ok) {
+        handleRuleError(res.code, res.message)
+        return
+      }
+      latestWires = latestWires.map((cur) => (cur.id === w.id ? res.value : cur))
+    }
+    let nextProj: PlcProject | null = null
+    updateActiveProject((prev) => {
+      nextProj = { ...prev, wires: latestWires }
+      return nextProj
+    })
+    if (nextProj) commitTopologySnapshot(nextProj)
+  }, [effectiveWires, updateActiveProject, commitTopologySnapshot, handleRuleError])
+
+  const handleRemoveWireById = useCallback(
+    async (wireId: string, toolOverride?: ActiveWorkbenchTool) => {
+      const client = simClientRef.current
+      if (!client) return
+      const res = await client.removeWire(wireId, toolOverride ?? activeTool)
+      if (!res.ok) {
+        handleRuleError(res.code, res.message)
+        return
+      }
+      if (selectedWireId === wireId) setSelectedWireId(null)
+      let nextProj: PlcProject | null = null
+      updateActiveProject((prev) => {
+        const updated: PlcProject = { ...prev, wires: res.value }
+        nextProj = updated
+        return updated
+      })
+      if (nextProj) commitTopologySnapshot(nextProj)
+      notify('已拆除导线', {
+        id: 'wire-removed',
+        severity: 'info',
+        duration: 3500,
+        action: { label: '撤销', onClick: () => void handleUndoRedo('undo') },
+      })
+    },
+    [
+      activeTool,
+      selectedWireId,
+      setSelectedWireId,
+      updateActiveProject,
+      commitTopologySnapshot,
+      handleRuleError,
+      handleUndoRedo,
+    ],
+  )
+
+  const executeClearAllWires = useCallback(async () => {
+    const client = simClientRef.current
+    if (!client) return
+    const deEnergized = await powerOffAllBreakers()
+    if (!deEnergized) {
+      handleRuleError('live_wiring_forbidden', '请先断开全部断路器后再清空导线。')
+      return
+    }
+    const nextDevices = mountedComponentsToDeviceSpecs(activeProject.components)
+    const syncRes = await client.syncEditableTopology({ devices: nextDevices, wires: [] })
+    if (!syncRes.ok) {
+      handleRuleError(syncRes.code, syncRes.message)
+      return
+    }
+    const nextProj: PlcProject = { ...activeProject, wires: [] }
+    updateActiveProject(() => nextProj)
+    commitTopologySnapshot(nextProj)
+    setSelectedWireId(null)
+    setWireStartTerm(null)
+    notify('已清空全部柜内导线', {
+      id: 'wires-cleared',
+      severity: 'info',
+      duration: 4500,
+      action: { label: '撤销', onClick: () => void handleUndoRedo('undo') },
+    })
+  }, [
+    activeProject,
+    powerOffAllBreakers,
+    handleRuleError,
+    updateActiveProject,
+    commitTopologySnapshot,
+    setSelectedWireId,
+    handleUndoRedo,
+  ])
+
+  const handleRequestClearAllWires = useCallback(() => {
+    if (simSnap?.mainPowerEnergized) {
+      setPendingAlert({ kind: 'live_clear_wires' })
+      return
+    }
+    void executeClearAllWires()
+  }, [simSnap?.mainPowerEnergized, executeClearAllWires])
+
+  const handleContextualTighten = useCallback(
+    async (componentId: string, terminalId: string) => {
+      const client = simClientRef.current
+      if (!client) return
+      const res = await client.tightenTerminal(componentId, terminalId, 'screwdriver')
+      if (!res.ok) {
+        handleRuleError(res.code, res.message)
+        return
+      }
+      let nextProj: PlcProject | null = null
+      updateActiveProject((prev) => {
+        nextProj = { ...prev, wires: res.value.wires }
+        return nextProj
+      })
+      if (nextProj) commitTopologySnapshot(nextProj)
+    },
+    [updateActiveProject, commitTopologySnapshot, handleRuleError],
+  )
+
+  const handleOneClickWirePrep = useCallback(() => {
+    setWirePrepState('crimped')
+    setActiveTool('wire')
+  }, [setActiveTool])
+
   const handleTerminalAction = useCallback(
-    async (componentId: string, terminalId: string, label: string) => {
+    async (
+      componentId: string,
+      terminalId: string,
+      label: string,
+      shiftKey = false,
+      fromSchematic = false,
+    ) => {
       const key = terminalKey(componentId, terminalId)
       const client = simClientRef.current
       if (!client) return
 
-      if (activeTool === 'wire') {
-        if (constructionMode === 'strict' && wirePrepState === 'raw') {
-          setNotice({
-            severity: 'partial',
-            code: 'wire_prep_recommended',
-            message: '提示：规范施工档建议先用剥线钳/压线钳备线，当前仍可完成端子插入。',
-          })
+      if (rewireMode) {
+        const patch =
+          rewireMode.end === 'from'
+            ? { fromComponentId: componentId, fromTerminalId: terminalId }
+            : { toComponentId: componentId, toTerminalId: terminalId }
+        setRewireMode(null)
+        await handleUpdateSelectedWire(rewireMode.wireId, patch)
+        return
+      }
+
+      if (drawerTab === 'fault' && activeTool === 'select' && !fromSchematic) {
+        setPickedSuspectTargetId(componentId)
+      }
+
+      if (drawerTab === 'meter' && (activeTool === 'select' || fromSchematic)) {
+        if (!probePinned) {
+          if (shiftKey) {
+            setBlackProbeKey(key)
+          } else if (!redProbeKey || blackProbeKey) {
+            setRedProbeKey(key)
+          } else {
+            setBlackProbeKey(key)
+          }
+        }
+        return
+      }
+
+      if (activeTool === 'wire' || fromSchematic) {
+        if (fromSchematic && activeTool !== 'wire') {
+          setActiveTool('wire')
         }
         if (!wireStartTerm) {
           setWireStartTerm({ componentId, terminalId, label })
-          setNotice({
-            severity: 'ok',
-            code: 'wire_start_picked',
-            message: `已选布线起点 ${label}，请继续点击终点端子。`,
-          })
+          setSelectedWireId(null)
         } else if (
           wireStartTerm.componentId === componentId &&
           wireStartTerm.terminalId === terminalId
@@ -791,27 +1529,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           setWireStartTerm(null)
         } else {
           const start = wireStartTerm
-          setWireStartTerm(null)
+          const keepStart = continuousWiring || shiftKey
+          if (!keepStart) setWireStartTerm(null)
           await handleAddWireBetween(start.componentId, start.terminalId, componentId, terminalId)
         }
         return
       }
 
       if (activeTool === 'screwdriver') {
-        const res = await client.tightenTerminal(componentId, terminalId, 'screwdriver')
-        if (!res.ok) {
-          setNotice({ severity: 'error', code: res.code, message: res.message })
-          return
-        }
-        updateActiveProject((prev) => ({ ...prev, wires: res.value.wires }))
-        setNotice({
-          severity: 'ok',
-          code: 'terminal_tightened',
-          message:
-            res.value.tightenedCount > 0
-              ? `已用绝缘螺丝刀紧固端子 ${label}（${res.value.tightenedCount} 根导线螺钉到位）。`
-              : `端子 ${label} 螺钉已处于紧固状态。`,
-        })
+        await handleContextualTighten(componentId, terminalId)
         return
       }
 
@@ -819,88 +1545,56 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         const lit = await client.testVoltageProbe(key)
         setVoltageProbeKey(key)
         setVoltageProbeLit(lit)
-        setNotice({
-          severity: lit ? 'partial' : 'ok',
-          code: 'voltage_probe_result',
-          message: lit
-            ? `验电笔检测 ${label}：氖管亮灯（对地电压 ≥ 50V，带电危险！）`
-            : `验电笔检测 ${label}：氖管熄灭（无危险对地电压）`,
-        })
+        openDrawerTab('meter')
         return
       }
 
-      if (activeTool === 'stripper') {
-        setWirePrepState('stripped')
-        setNotice({
-          severity: 'ok',
-          code: 'wire_stripped',
-          message: '剥线钳已剥除 8mm 绝缘层，可继续使用压线钳压接冷压端子。',
-        })
-        return
-      }
-
-      if (activeTool === 'crimper') {
-        setWirePrepState('crimped')
-        setNotice({
-          severity: 'ok',
-          code: 'wire_crimped',
-          message: `压线钳已完成 ${wireFerrule === 'PIN' ? '针形' : wireFerrule === 'FORK_U' ? 'U型' : '裸线'} 端头压接。`,
-        })
-        return
-      }
-
-      // Select tool: focus anchor & optionally place DMM probe when meter tab is active
       viewportRef.current?.focusAnchorById(key)
-      if (drawerTab === 'meter' && !probePinned) {
-        if (!redProbeKey) {
-          setRedProbeKey(key)
-        } else if (!blackProbeKey) {
-          setBlackProbeKey(key)
-        } else {
-          setRedProbeKey(key)
-        }
-      }
     },
     [
-      activeTool,
-      constructionMode,
-      wirePrepState,
-      wireStartTerm,
-      wireFerrule,
+      rewireMode,
       drawerTab,
+      activeTool,
       probePinned,
       redProbeKey,
       blackProbeKey,
+      wireStartTerm,
+      continuousWiring,
+      setActiveTool,
+      setSelectedWireId,
+      handleUpdateSelectedWire,
       handleAddWireBetween,
-      updateActiveProject,
-      setNotice,
+      handleContextualTighten,
+      openDrawerTab,
     ],
   )
 
   const handleWireAction = useCallback(
     async (wireId: string) => {
-      const client = simClientRef.current
-      if (!client) return
       if (drawerTab === 'meter' && activeTool === 'select') {
         setClampWireId(wireId)
-        setNotice({ severity: 'ok', code: 'clamp_selected', message: `钳形表已卡住导线 ${wireId}` })
         return
       }
-      const res = await client.removeWire(wireId, activeTool)
-      if (!res.ok) {
-        setNotice({ severity: 'error', code: res.code, message: res.message })
+      if (drawerTab === 'fault' && activeTool === 'select') {
+        setPickedSuspectTargetId(wireId)
         return
       }
-      updateActiveProject((prev) => ({ ...prev, wires: res.value }))
-      setNotice({ severity: 'ok', code: 'wire_removed', message: `已拆除导线 ${wireId}` })
+      if (activeTool === 'cutter') {
+        await handleRemoveWireById(wireId, 'cutter')
+        return
+      }
+      setSelectedWireId(selectedWireId === wireId ? null : wireId)
     },
-    [activeTool, drawerTab, updateActiveProject, setNotice],
+    [activeTool, drawerTab, selectedWireId, setSelectedWireId, handleRemoveWireById],
   )
 
   const handleComponentAction = useCallback(
     (componentId: string) => {
       const client = simClientRef.current
       if (!client || !simSnap) return
+      if (drawerTab === 'fault' && activeTool === 'select') {
+        setPickedSuspectTargetId(componentId)
+      }
       const b = simSnap.breakers[componentId]
       if (b) {
         void client.setBreakerClosed(componentId, !b.closed)
@@ -915,6 +1609,14 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         })
         return
       }
+      if (
+        simSnap.timers[componentId] ||
+        simSnap.thermalRelays[componentId] ||
+        simSnap.vfds[componentId]
+      ) {
+        setTuningDeviceId((cur) => (cur === componentId ? null : componentId))
+        return
+      }
       if (componentId in simSnap.switchesPressed) {
         void client.setSwitchPressed(componentId, true)
         window.setTimeout(() => {
@@ -922,7 +1624,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         }, 360)
       }
     },
-    [simSnap],
+    [simSnap, drawerTab, activeTool],
   )
 
   const handleMountDeviceAtPosition = useCallback(
@@ -936,18 +1638,18 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       })
       const res = await client.addComponent(spec)
       if (!res.ok) {
-        setNotice({ severity: 'error', code: res.code, message: res.message })
+        handleRuleError(res.code, res.message)
         return
       }
       setPendingMountDevice(null)
-      updateActiveProject((prev) => ({ ...prev, components: [...prev.components, mounted] }))
-      setNotice({
-        severity: 'ok',
-        code: 'component_mounted',
-        message: `已将 ${mounted.designator}（${item.name}）按 5mm 步进卡装到 DIN35 导轨。`,
+      let nextProj: PlcProject | null = null
+      updateActiveProject((prev) => {
+        nextProj = { ...prev, components: [...prev.components, mounted] }
+        return nextProj
       })
+      if (nextProj) commitTopologySnapshot(nextProj)
     },
-    [activeProject.components, updateActiveProject, setNotice],
+    [activeProject.components, updateActiveProject, commitTopologySnapshot, handleRuleError],
   )
 
   const handleQuickAutoMount = useCallback(
@@ -961,7 +1663,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               railId: rail.id,
               centerX: c.position[0],
               widthM: estimateDeviceWidthM(
-                (c.parameters?.engineKind as MountableCatalogDevice['engineKind']) ?? 'TERMINAL_BLOCK',
+                (c.parameters?.engineKind as MountableCatalogDevice['engineKind']) ??
+                  'TERMINAL_BLOCK',
               ),
             })
             break
@@ -969,7 +1672,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         }
       }
       for (const rail of DEFAULT_CABINET_DIN35_RAILS) {
-        for (let x = rail.minX + item.widthM / 2 + 0.01; x <= rail.maxX - item.widthM / 2; x += 0.015) {
+        for (
+          let x = rail.minX + item.widthM / 2 + 0.01;
+          x <= rail.maxX - item.widthM / 2;
+          x += 0.015
+        ) {
           const check = tryPlaceOnDin35Rail({
             candidateX: x,
             widthM: item.widthM,
@@ -982,30 +1689,44 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           }
         }
       }
-      setNotice({
-        severity: 'error',
-        code: 'din_rail_collision',
-        message: '上下 DIN35 导轨暂无足够空余宽度，请先拆卸多余元器件后再安装。',
-      })
+      handleRuleError('din_rail_collision', '上下 DIN35 导轨暂无空余宽度，请先拆卸多余元器件。')
     },
-    [activeProject.components, handleMountDeviceAtPosition, setNotice],
+    [activeProject.components, handleMountDeviceAtPosition, handleRuleError],
   )
 
-  // Keep viewport callback refs fresh
+  const handleRemoveComponent = useCallback(
+    async (componentId: string) => {
+      const res = await simClientRef.current?.removeComponent(componentId)
+      if (!res) return
+      if (!res.ok) {
+        handleRuleError(res.code, res.message)
+        return
+      }
+      let nextProj: PlcProject | null = null
+      updateActiveProject((prev) => {
+        nextProj = { ...prev, components: prev.components.filter((c) => c.id !== componentId) }
+        return nextProj
+      })
+      if (nextProj) commitTopologySnapshot(nextProj)
+    },
+    [updateActiveProject, commitTopologySnapshot, handleRuleError],
+  )
+
   useEffect(() => {
     handlersRef.current = {
-      onTerminalAction: (c, t, l) => void handleTerminalAction(c, t, l),
+      onTerminalAction: (c, t, l, shift, fromSch) =>
+        void handleTerminalAction(c, t, l, shift, fromSch),
+      onContextualTighten: (c, t) => void handleContextualTighten(c, t),
       onWireDirect: (fc, ft, tc, tt) => void handleAddWireBetween(fc, ft, tc, tt),
       onWireAction: (w) => void handleWireAction(w),
       onComponentAction: (c) => handleComponentAction(c),
       onDinRailPlace: (pos) => {
-        if (pendingMountDevice) {
-          void handleMountDeviceAtPosition(pendingMountDevice, pos)
-        }
+        if (pendingMountDevice) void handleMountDeviceAtPosition(pendingMountDevice, pos)
       },
     }
   }, [
     handleTerminalAction,
+    handleContextualTighten,
     handleAddWireBetween,
     handleWireAction,
     handleComponentAction,
@@ -1013,15 +1734,300 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     handleMountDeviceAtPosition,
   ])
 
+  // Pop-out Schematic Window Sync
+  const buildPopoutPayload = useCallback(
+    () => ({
+      sceneId: activeProject.sceneId,
+      theme,
+      fontScale,
+      showCurrentFlow,
+      activeInteractionMode:
+        drawerTab === 'meter'
+          ? ('probe' as const)
+          : drawerTab === 'fault'
+            ? ('fault' as const)
+            : ('wire' as const),
+      wires: effectiveWires,
+      simSnap,
+      highlightedComponentId,
+      hoveredTerminalKey: hoverTerm?.key ?? hoveredSchematicTermKey,
+      wiringStartKey: wireStartTerm
+        ? terminalKey(wireStartTerm.componentId, wireStartTerm.terminalId)
+        : null,
+      dmmRedKey: redProbeKey,
+      dmmBlackKey: blackProbeKey,
+      nextWireHint: guidanceEval.nextWireHint,
+      antiSpoilerLocked: guidanceEval.antiSpoilerLocked,
+      wrongWireIds: guidanceEval.wrongWireIds,
+      mountedComponentIds: activeProject.components.map((c) => c.id),
+      canUndo: historyCounts.undoCount > 0,
+      canRedo: historyCounts.redoCount > 0,
+      statusBanner: wireStartTerm
+        ? `起点 ${wireStartTerm.label} → 点击终点端子`
+        : simSnap?.mainPowerEnergized
+          ? '已合闸上电（接线前请先断电）'
+          : '已断电安全 · 点击两端子直接接线',
+    }),
+    [
+      activeProject.sceneId,
+      activeProject.components,
+      theme,
+      fontScale,
+      showCurrentFlow,
+      drawerTab,
+      effectiveWires,
+      simSnap,
+      highlightedComponentId,
+      hoverTerm?.key,
+      hoveredSchematicTermKey,
+      wireStartTerm,
+      redProbeKey,
+      blackProbeKey,
+      guidanceEval.nextWireHint,
+      guidanceEval.antiSpoilerLocked,
+      guidanceEval.wrongWireIds,
+      historyCounts.undoCount,
+      historyCounts.redoCount,
+    ],
+  )
+
+  useEffect(() => {
+    if (!popoutOpen) return
+    publishSchematicState(buildPopoutPayload())
+  }, [popoutOpen, buildPopoutPayload])
+
+  useEffect(() => {
+    const unsubActions = subscribeSchematicActions((act) => {
+      switch (act.type) {
+        case 'request_state':
+          publishSchematicState(buildPopoutPayload())
+          break
+        case 'hover_device':
+          setHighlightedComponentId(act.componentId)
+          break
+        case 'hover_terminal':
+          setHoveredSchematicTermKey(act.terminalKey)
+          break
+        case 'focus_device':
+          setHighlightedComponentId(act.componentId)
+          viewportRef.current?.focusComponentById?.(act.componentId)
+          if (drawerTab === 'fault') setPickedSuspectTargetId(act.componentId)
+          break
+        case 'toggle_current_flow':
+          setShowCurrentFlow((v) => !v)
+          break
+        case 'undo':
+          void handleUndoRedo('undo')
+          break
+        case 'redo':
+          void handleUndoRedo('redo')
+          break
+        case 'terminal_click': {
+          const des =
+            activeProject.components.find((c) => c.id === act.componentId)?.designator ??
+            act.componentId.toUpperCase()
+          void handleTerminalAction(
+            act.componentId,
+            act.terminalId,
+            `${des} · ${act.terminalId}`,
+            act.shiftKey,
+            true,
+          )
+          break
+        }
+      }
+    })
+    const unsubClosed = window.plcDesktop?.schematic?.onClosed(() => setPopoutOpen(false))
+    return () => {
+      unsubActions()
+      unsubClosed?.()
+    }
+  }, [buildPopoutPayload, activeProject.components, drawerTab, handleTerminalAction, handleUndoRedo])
+
+  const handleOpenPopoutSchematic = useCallback(async () => {
+    setSchematicOpenedOnce(true)
+    if (window.plcDesktop?.schematic) {
+      await window.plcDesktop.schematic.openPopout(activeProject.sceneId, theme)
+      setPopoutOpen(true)
+      window.setTimeout(() => publishSchematicState(buildPopoutPayload()), 250)
+      return
+    }
+    window.open(
+      `${window.location.pathname}?view=schematic-popout&scene=${encodeURIComponent(activeProject.sceneId)}`,
+      'plc-sim-schematic-popout',
+      'width=1024,height=680',
+    )
+    setPopoutOpen(true)
+  }, [activeProject.sceneId, theme, buildPopoutPayload])
+
+  // Persist recent session snapshot for Launcher Hall
+  useEffect(() => {
+    if (activeProject.components.length === 0) return
+    const timer = window.setTimeout(() => {
+      saveRecentSession({
+        sceneId: activeProject.sceneId,
+        title: activeProject.name,
+        wiringMode: activeProject.wiringMode,
+        entryMode: electricalEntryMode,
+        wireCount: activeProject.wires.length,
+        completedSteps: guidanceEval.completedCount,
+        totalSteps: guidanceEval.steps.length,
+        updatedAtIso: new Date().toISOString(),
+        filePath: activeFilePath,
+        projectSnapshot: activeProject,
+      })
+    }, 350)
+    return () => window.clearTimeout(timer)
+  }, [
+    activeProject,
+    activeFilePath,
+    electricalEntryMode,
+    guidanceEval.completedCount,
+    guidanceEval.steps.length,
+    saveRecentSession,
+  ])
+
+  // Switch electrical lab or mode (Principle 2 & 6: offline same-scene = direct + Undo toast; live = AlertDialog)
+  const executeSwitchElectrical = useCallback(
+    async (sceneId: string, mode: ElectricalEntryMode) => {
+      const includeWires = mode === 'demo' || mode === 'troubleshoot'
+      const built = buildProjectFromStandardLab(sceneId, {
+        includeReferenceWires: includeWires,
+        initialBreakerClosed: false,
+      })
+      const isSameScene = sceneId === activeProject.sceneId && !isAutomationScene
+      const client = simClientRef.current
+
+      if (isSameScene && client) {
+        const deEnergized = await powerOffAllBreakers()
+        if (!deEnergized) {
+          notify('仍有断路器处于合闸带电状态，请先断开后再切换模式。', {
+            id: 'mode-switch-live-err',
+            severity: 'error',
+          })
+          return
+        }
+        const nextDevices = mountedComponentsToDeviceSpecs(built.project.components)
+        const syncRes = await client.syncEditableTopology({
+          devices: nextDevices,
+          wires: built.project.wires,
+        })
+        if (!syncRes.ok) {
+          handleRuleError(syncRes.code, syncRes.message)
+          return
+        }
+
+        const nextProj: PlcProject = {
+          ...activeProject,
+          components: built.project.components,
+          wires: syncRes.value.wires.map((w) => ({ ...w })),
+        }
+        const curNonce = useWorkbenchStore.getState().projectSessionNonce
+        loadedProjectSignatureRef.current = `${simClientGenRef.current}:${curNonce}:${nextProj.projectId}:${nextProj.sceneId}:${mode}`
+        setElectricalEntryMode(mode)
+        setActiveTool(mode === 'guided' || mode === 'autonomous' ? 'wire' : 'select')
+        updateActiveProject(() => nextProj)
+        commitTopologySnapshot(nextProj, mode)
+        setWireStartTerm(null)
+        setSelectedWireId(null)
+        setWireHintActive(false)
+        setTicketSubmittedPassed(false)
+        setRedProbeKey(null)
+        setBlackProbeKey(null)
+        setVoltageProbeKey(null)
+
+        if (mode === 'troubleshoot') {
+          const res = await client.injectRandomPracticeFault()
+          openDrawerTab('fault')
+          if (res) notify(res.hint, { id: 'practice-fault', severity: 'info' })
+        } else {
+          if (client.getLatestSnapshot()?.audit.canInjectPracticeFault) {
+            await client.injectPracticeFaults([])
+          }
+          notify(`已切至 ${formatEntryModeLabel(mode)}`, {
+            id: 'mode-switched',
+            severity: 'info',
+            duration: 4500,
+            action: { label: '撤销', onClick: () => void handleUndoRedo('undo') },
+          })
+        }
+        return
+      }
+
+      const nextNonce = useWorkbenchStore.getState().projectSessionNonce + 1
+      const nextSig = `${simClientGenRef.current}:${nextNonce}:${built.project.projectId}:${built.project.sceneId}:${mode}`
+      loadedProjectSignatureRef.current = nextSig
+      loadProject(built.project, null, { entryMode: mode })
+      resetTopologyHistory(nextSig, built.project, mode)
+      setWireStartTerm(null)
+      setSelectedWireId(null)
+      setWireHintActive(false)
+      setTicketSubmittedPassed(false)
+      setRedProbeKey(null)
+      setBlackProbeKey(null)
+      setVoltageProbeKey(null)
+      viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+      setActiveCameraPreset('cabinet')
+      await client?.loadCircuit({ ...built.circuitInit, constructionMode })
+      if (mode === 'troubleshoot') {
+        const res = await client?.injectRandomPracticeFault()
+        openDrawerTab('fault')
+        if (res) notify(res.hint, { id: 'practice-fault', severity: 'info' })
+      }
+    },
+    [
+      activeProject,
+      isAutomationScene,
+      constructionMode,
+      powerOffAllBreakers,
+      handleRuleError,
+      setElectricalEntryMode,
+      setActiveTool,
+      updateActiveProject,
+      commitTopologySnapshot,
+      loadProject,
+      setSelectedWireId,
+      openDrawerTab,
+      handleUndoRedo,
+    ],
+  )
+
+  const requestSwitchElectrical = useCallback(
+    (sceneId: string, mode: ElectricalEntryMode) => {
+      const isSameScene = sceneId === activeProject.sceneId && !isAutomationScene
+      const isLive = Boolean(simSnap?.mainPowerEnergized)
+      if (isLive) {
+        setPendingAlert({ kind: 'live_mode_switch', sceneId, mode, isSameScene })
+        return
+      }
+      if (!isSameScene && effectiveWires.length > 0) {
+        setPendingAlert({
+          kind: 'cross_scene_switch',
+          sceneId,
+          mode,
+          wireCount: effectiveWires.length,
+        })
+        return
+      }
+      void executeSwitchElectrical(sceneId, mode)
+    },
+    [activeProject.sceneId, isAutomationScene, simSnap?.mainPowerEnergized, effectiveWires.length, executeSwitchElectrical],
+  )
+
   const handleSwitchAutomationScene = useCallback(
     async (sceneId: BenchmarkAutomationSceneId) => {
       const built = buildProjectFromAutomationScene(sceneId)
       const sceneDef = getBenchmarkSceneDefinition(sceneId)
       const prof = resolveDriverIoProfile(activeProject.driver)
       const nextNonce = useWorkbenchStore.getState().projectSessionNonce + 1
-      loadedProjectSignatureRef.current = `${nextNonce}:${built.projectId}:${built.sceneId}`
+      const nextSig = `${simClientGenRef.current}:${nextNonce}:${built.projectId}:${built.sceneId}:${electricalEntryMode}`
+      loadedProjectSignatureRef.current = nextSig
       loadProject(built, null)
+      resetTopologyHistory(nextSig, built)
       openDrawerTab('plc')
+      const presetInfo = resolveDefaultPresetForScene(sceneId)
+      viewportRef.current?.enterWorkstationFocus(presetInfo.target)
+      setActiveCameraPreset(presetInfo.preset)
       await simClientRef.current?.loadAutomationScene({
         sceneId,
         brand: prof.brand,
@@ -1033,15 +2039,14 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         hmiBindings: buildEffectiveSidecarHmiBindings(built.hmiProject, sceneDef, prof.brand),
         autoStartBuiltinDemo: false,
       })
-      setNotice({
-        severity: 'ok',
-        code: 'automation_scene_loaded',
-        message: `已加载 ${sceneId}「${built.name}」，可点击「启动内置示范」或连接外部 PLC 联调。`,
-      })
+      if (sceneId !== 'A-09' && sceneId !== 'A-10') {
+        window.setTimeout(() => viewportRef.current?.focusAutomationStage?.(), 180)
+      }
     },
-    [activeProject.driver, loadProject, openDrawerTab, setNotice],
+    [activeProject.driver, electricalEntryMode, loadProject, openDrawerTab],
   )
 
+  // PLC & HMI callbacks
   const effectivePlcConfig: PlcConnectionConfig = useMemo(
     () =>
       activeProject.plcConfig ?? {
@@ -1072,38 +2077,21 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       updateActiveProject((prev) => ({ ...prev, driver }))
       const prof = resolveDriverIoProfile(driver)
       void simClientRef.current
-        ?.setAutomationBrandProfile({
-          brand: prof.brand,
-          targetProfile: prof.targetProfile,
-        })
+        ?.setAutomationBrandProfile({ brand: prof.brand, targetProfile: prof.targetProfile })
         .then((nextMappings) => {
           if (nextMappings && nextMappings.length > 0) {
             updateActiveProject((prev) => ({ ...prev, ioMappings: nextMappings }), false)
           }
         })
-      if (prof.isPhysicalPlc) {
-        setNotice({
-          severity: 'partial',
-          code: 'physical_plc_template_hint',
-          message:
-            prof.brand === 'SIEMENS'
-              ? '已选择西门子实体真机驱动：为防止硬件输入扫描清零，请在右侧或 I/O 映射台一键套用免覆盖模板（DI=I10.0+，AI=IW96+ 避开 IW64/IW66）。'
-              : '已选择三菱实体真机驱动：为防止硬件扫描覆盖 X000~X017，建议一键套用 M100+ 或 X100+ 真机模板。',
-        })
-      }
       if (driver === 'BUILTIN_IEC') {
         void simClientRef.current?.disconnectExternalPlc(true)
       }
     },
-    [updateActiveProject, setNotice],
+    [updateActiveProject],
   )
 
   const handleApplyRecommendedTemplate = useCallback(
-    async (
-      brand: PlcBrand,
-      targetProfile: PlcTargetProfile,
-      mitsuArea?: 'M' | 'X_EXT',
-    ) => {
+    async (brand: PlcBrand, targetProfile: PlcTargetProfile, mitsuArea?: 'M' | 'X_EXT') => {
       const nextMappings = await simClientRef.current?.setAutomationBrandProfile({
         brand,
         targetProfile,
@@ -1111,20 +2099,21 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         mitsubishiPhysicalInputArea: mitsuArea,
       })
       if (nextMappings && nextMappings.length > 0) {
-        updateActiveProject((prev) => ({ ...prev, ioMappings: nextMappings }))
+        let nextProj: PlcProject | null = null
+        updateActiveProject((prev) => {
+          nextProj = { ...prev, ioMappings: nextMappings }
+          return nextProj
+        })
+        if (nextProj) commitTopologySnapshot(nextProj)
       }
-      setNotice({
-        severity: 'ok',
-        code: 'io_template_applied',
-        message: `已套用 ${brand === 'SIEMENS' ? '西门子' : '三菱'} ${targetProfile === 'PHYSICAL_PLC' ? '实体真机免覆盖' : '仿真器'} 默认 I/O 模板。`,
-      })
     },
-    [updateActiveProject, setNotice],
+    [updateActiveProject, commitTopologySnapshot],
   )
 
   const handleConnectMockExternal = useCallback(
     async (cpuRunning: boolean) => {
-      const driver = activeProject.driver === 'BUILTIN_IEC' ? 'SIEMENS_PLCSIM' : activeProject.driver
+      const driver =
+        activeProject.driver === 'BUILTIN_IEC' ? 'SIEMENS_PLCSIM' : activeProject.driver
       const mockPreset =
         activeProject.sceneId === 'A-09'
           ? 'vfd_drive'
@@ -1137,47 +2126,43 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         mockPreset,
       })
       if (evt) {
-        setNotice({
-          severity: evt.state === 'PlcRunSynced' ? 'ok' : 'partial',
-          code: evt.code,
-          message:
-            evt.state === 'PlcRunSynced'
-              ? `Mock 外联 Sidecar 同步就绪（${driver} · 20ms 周期 · 倍速锁定 1.0x）。`
-              : `Mock 外联桥接已就绪，但外部 CPU 处于 STOP 态（BridgeReady）。`,
-        })
+        notify(
+          evt.state === 'PlcRunSynced'
+            ? '本地环回联调已同步运行（20 ms 周期 · 倍速锁定 1.0x）'
+            : '本地环回桥接已就绪，等待外部 CPU 切至 RUN',
+          { id: 'plc-connect', severity: 'info' },
+        )
       }
     },
-    [activeProject.driver, activeProject.sceneId, setNotice],
+    [activeProject.driver, activeProject.sceneId],
   )
 
   const handleConnectSidecar = useCallback(async () => {
     const api = window.plcDesktop?.sidecar
     if (!api) {
-      setNotice({
-        severity: 'partial',
-        code: 'sidecar_desktop_only',
-        message: '本地 .NET Sidecar 进程托管需在 Electron 桌面端运行；当前可点击「Mock 环回联调」体验完整 20ms 外联闭环。',
+      notify('本机通讯服务托管需在桌面端运行，可使用「本地环回测试」验证双向联调。', {
+        id: 'plc-sidecar-desktop-only',
+        severity: 'info',
       })
       return
     }
-
     const driver = activeProject.driver
     const sceneDef = getBenchmarkSceneDefinition(activeProject.sceneId)
     const prof = resolveDriverIoProfile(driver)
     const startRes = await api.start(driver, false)
     if (!startRes.ok || !startRes.endpoint) {
-      setNotice({
+      notify(startRes.message ?? '无法启动本机通讯服务。', {
+        id: 'plc-sidecar-err',
         severity: 'error',
-        code: startRes.code ?? 'sidecar_start_failed',
-        message: startRes.message ?? '无法启动本地 Sidecar 进程。',
       })
       return
     }
-
     const ioMappings = (simSnap?.automation?.ioMappings ?? activeProject.ioMappings).map((m) => {
       const port = sceneDef?.ports.find((p) => p.portId === m.portId)
       const direction = port?.direction ?? 'DI'
-      const parsed = parsePlcAddress(prof.brand, m.plcAddress, { targetProfile: prof.targetProfile })
+      const parsed = parsePlcAddress(prof.brand, m.plcAddress, {
+        targetProfile: prof.targetProfile,
+      })
       const frameSlot = parsed.ok
         ? direction === 'DI' || direction === 'DO'
           ? (resolvePlcAddressBitSlot(parsed.address) ?? undefined)
@@ -1196,7 +2181,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       sceneDef,
       prof.brand,
     )
-
     const evt = await simClientRef.current?.connectExternalPlcSidecar({
       port: startRes.endpoint.port,
       sessionTokenHex: startRes.endpoint.sessionTokenHex,
@@ -1214,9 +2198,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         hmiBindings,
       },
     })
-
     if (evt?.code === 'mx86_sidecar_required') {
-      // Automatically switch to dedicated 32-bit STA plc-bridge-mx86.exe
       const mxRes = await api.start(driver, true)
       if (mxRes.ok && mxRes.endpoint) {
         await simClientRef.current?.connectExternalPlcSidecar({
@@ -1233,37 +2215,39 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       }
       return
     }
-
     if (evt) {
-      setNotice({
-        severity: evt.state === 'PlcRunSynced' ? 'ok' : evt.state === 'BridgeReady' ? 'partial' : 'error',
-        code: evt.code,
-        message: simSnap?.plcBridge.diagnosticMessage ?? `Sidecar 状态：${evt.state} (${evt.code})`,
+      notify(simSnap?.plcBridge.diagnosticMessage ?? '已向本机 PLC 通讯服务发起连接。', {
+        id: 'plc-sidecar-conn',
+        severity: 'info',
       })
     }
-  }, [activeProject, effectivePlcConfig, simSnap, setNotice])
+  }, [activeProject, effectivePlcConfig, simSnap])
 
   const handleDisconnectToBuiltin = useCallback(async () => {
     await window.plcDesktop?.sidecar.stop().catch(() => {})
     await simClientRef.current?.disconnectExternalPlc(true)
     updateActiveProject((prev) => ({ ...prev, driver: 'BUILTIN_IEC' }))
-    setNotice({
-      severity: 'ok',
-      code: 'switched_to_builtin_plc',
-      message: '已安全断开外部 PLC 并切回内置 IEC 61131-3 教学软 PLC（开放 1x/2x/5x 加速）。',
-    })
-  }, [updateActiveProject, setNotice])
+    notify('已断开外部 PLC 并切回内置教学软 PLC', { id: 'plc-disconnect', severity: 'info' })
+  }, [updateActiveProject])
 
   const handleUpdateIoMappings = useCallback(
     async (entries: readonly IoMappingEntry[]) => {
       const res = await simClientRef.current?.setAutomationIoMappings(entries)
       if (res && !res.ok) {
-        setNotice({ severity: 'error', code: 'io_readonly_mode', message: res.error ?? '当前模式禁止编辑 I/O 表。' })
+        notify(res.error ?? '当前模式禁止编辑 I/O 表。', {
+          id: 'io-edit-err',
+          severity: 'error',
+        })
         return
       }
-      updateActiveProject((prev) => ({ ...prev, ioMappings: [...entries] }))
+      let nextProj: PlcProject | null = null
+      updateActiveProject((prev) => {
+        nextProj = { ...prev, ioMappings: [...entries] }
+        return nextProj
+      })
+      if (nextProj) commitTopologySnapshot(nextProj)
     },
-    [updateActiveProject, setNotice],
+    [updateActiveProject, commitTopologySnapshot],
   )
 
   const handleChangeWiringMode = useCallback(
@@ -1274,22 +2258,18 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       )
       await simClientRef.current?.setAutomationWiringMode(mode)
       updateActiveProject((prev) => ({ ...prev, wiringMode: mode }))
-      setNotice({
-        severity: 'ok',
-        code: 'wiring_mode_changed',
-        message:
-          mode === 'FULL_CABINET_WIRING'
-            ? '已切换至 FULL_CABINET_WIRING 模式：2D I/O 表锁定只读，内核路由实时跟随 3D 控制柜导线网表重建。'
-            : '已切换至 SOFT_IO_MAPPING 模式：可在 2D I/O 映射表自由改绑 PLC 地址。',
-      })
     },
-    [activeProject.wires, activeProject.components, updateActiveProject, setNotice],
+    [activeProject.wires, activeProject.components, updateActiveProject],
   )
 
   const handleChangeHmiProject = useCallback(
     (next: HmiProjectData) => {
-      updateActiveProject((prev) => ({ ...prev, hmiProject: next }))
-      // Push updated user HMI register addresses to an already-connected external PLC Sidecar
+      let nextProj: PlcProject | null = null
+      updateActiveProject((prev) => {
+        nextProj = { ...prev, hmiProject: next }
+        return nextProj
+      })
+      if (nextProj) commitTopologySnapshot(nextProj)
       if (activeProject.driver !== 'BUILTIN_IEC') {
         const sceneDef = getBenchmarkSceneDefinition(activeProject.sceneId)
         const prof = resolveDriverIoProfile(activeProject.driver)
@@ -1297,32 +2277,55 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         void simClientRef.current?.reconfigureExternalPlcSession(hmiBindings)
       }
     },
-    [activeProject.driver, activeProject.sceneId, updateActiveProject],
+    [activeProject.driver, activeProject.sceneId, updateActiveProject, commitTopologySnapshot],
   )
 
-  const handleSwitchLab = useCallback(
-    async (sceneId: string, includeWires: boolean) => {
-      const built = buildProjectFromStandardLab(sceneId, { includeReferenceWires: includeWires })
-      const nextNonce = useWorkbenchStore.getState().projectSessionNonce + 1
-      loadedProjectSignatureRef.current = `${nextNonce}:${built.project.projectId}:${built.project.sceneId}`
-      loadProject(built.project, null)
-      setWireStartTerm(null)
-      setRedProbeKey(null)
-      setBlackProbeKey(null)
-      setVoltageProbeKey(null)
-      await simClientRef.current?.loadCircuit({
-        ...built.circuitInit,
-        constructionMode,
+  const handleSetTimerConfig = useCallback(
+    (id: string, patch: Partial<{ mode: 'ON_DELAY' | 'OFF_DELAY'; delaySeconds: number }>) => {
+      void simClientRef.current?.setTimerConfig(id, patch)
+      let nextProj: PlcProject | null = null
+      updateActiveProject((prev) => {
+        const updated: PlcProject = {
+          ...prev,
+          components: syncComponentBridgeAndParams(prev.components, id, {
+            paramsPatch: {
+              ...(patch.mode ? { timerMode: patch.mode } : {}),
+              ...(patch.delaySeconds !== undefined
+                ? { timerDelaySeconds: patch.delaySeconds }
+                : {}),
+            },
+          }),
+        }
+        nextProj = updated
+        return updated
       })
-      setNotice({
-        severity: 'ok',
-        code: 'lab_switched',
-        message: includeWires
-          ? `已加载实训「${built.project.name}」标准参考接线。`
-          : `已清空导线，可在「${built.project.name}」开展自主装调接线。`,
-      })
+      if (nextProj) commitTopologySnapshot(nextProj)
     },
-    [constructionMode, loadProject, setNotice],
+    [updateActiveProject, commitTopologySnapshot],
+  )
+
+  const handleSetThermalConfig = useCallback(
+    (id: string, patch: Partial<{ ratedCurrentAmps: number; resetMode: 'H' | 'A' }>) => {
+      void simClientRef.current?.setThermalRelayConfig(id, patch)
+      let nextProj: PlcProject | null = null
+      updateActiveProject((prev) => {
+        const updated: PlcProject = {
+          ...prev,
+          components: syncComponentBridgeAndParams(prev.components, id, {
+            paramsPatch: {
+              ...(patch.ratedCurrentAmps !== undefined
+                ? { ratedCurrentAmps: patch.ratedCurrentAmps }
+                : {}),
+              ...(patch.resetMode ? { thermalResetMode: patch.resetMode } : {}),
+            },
+          }),
+        }
+        nextProj = updated
+        return updated
+      })
+      if (nextProj) commitTopologySnapshot(nextProj)
+    },
+    [updateActiveProject, commitTopologySnapshot],
   )
 
   const handleSetMotorBridge = useCallback(
@@ -1330,81 +2333,197 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       const res = await simClientRef.current?.setMotorBridge(motorId, bridge)
       if (!res) return
       if (!res.ok) {
-        setNotice({ severity: 'error', code: res.code, message: res.message })
+        handleRuleError(res.code, res.message)
         return
       }
-      updateActiveProject((prev) => ({
-        ...prev,
-        components: syncComponentBridgeAndParams(prev.components, motorId, { motorBridge: bridge }),
-      }))
-      setNotice({
-        severity: 'ok',
-        code: 'motor_bridge_updated',
-        message: `电机 ${motorId.toUpperCase()} 接线盒连片已切换为「${bridge === 'Y' ? '星形 Y' : bridge === 'DELTA' ? '三角形 △' : '无连片'}」。`,
+      let nextProj: PlcProject | null = null
+      updateActiveProject((prev) => {
+        nextProj = {
+          ...prev,
+          components: syncComponentBridgeAndParams(prev.components, motorId, {
+            motorBridge: bridge,
+          }),
+        }
+        return nextProj
       })
+      if (nextProj) commitTopologySnapshot(nextProj)
     },
-    [updateActiveProject, setNotice],
+    [updateActiveProject, commitTopologySnapshot, handleRuleError],
   )
 
-  const handleRemoveComponent = useCallback(
-    async (componentId: string) => {
-      const res = await simClientRef.current?.removeComponent(componentId)
-      if (!res) return
-      if (!res.ok) {
-        setNotice({ severity: 'error', code: res.code, message: res.message })
+  const handleExportEncryptedExam = useCallback(async (examProject: PlcProject) => {
+    const api = window.plcDesktop?.project
+    if (api) {
+      const res = await api.save(examProject)
+      if (res.saved) {
+        notify(`加密考核工程已导出至 ${res.filePath}`, { id: 'exam-export', severity: 'info' })
+      } else if (res.error) {
+        notify(res.error, { id: 'exam-export-err', severity: 'error' })
+      }
+      return
+    }
+    const blob = new Blob([JSON.stringify(examProject, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${examProject.sceneId.toLowerCase()}-exam.plcproj`
+    a.click()
+    URL.revokeObjectURL(url)
+    notify('已导出加密考核工程文件', { id: 'exam-export', severity: 'info' })
+  }, [])
+
+  // Hero Guide primary CTA router
+  const handleHeroActionClick = useCallback(() => {
+    const hero = guidanceEval.heroAction
+    switch (hero.kind) {
+      case 'power_off':
+        void powerOffAllBreakers()
+        return
+      case 'motor_bridge':
+        void handleSetMotorBridge('m1', 'NONE')
+        return
+      case 'wire': {
+        const hint = hero.wireHint ?? guidanceEval.nextWireHint
+        if (!hint) return
+        setActiveTool('wire')
+        setWirePhase(hint.phaseCode)
+        setWireCrossSectionMm2(hint.crossSectionMm2)
+        setWireAutoSpecLocked(false)
+        setWireHintActive(true)
+        const fromCompId = hint.fromKey.split(':')[0]
+        if (fromCompId) viewportRef.current?.focusComponentById?.(fromCompId)
         return
       }
-      updateActiveProject((prev) => ({
-        ...prev,
-        components: prev.components.filter((c) => c.id !== componentId),
-      }))
-      setNotice({ severity: 'ok', code: 'component_removed', message: `已从导轨卸下元器件 ${componentId}` })
-    },
-    [updateActiveProject, setNotice],
-  )
-
-  const handleExportEncryptedExam = useCallback(
-    async (examProject: PlcProject) => {
-      const api = window.plcDesktop?.project
-      if (api) {
-        const res = await api.save(examProject)
-        if (res.saved) {
-          setNotice({
-            severity: 'ok',
-            code: 'exam_exported',
-            message: `加密考核工程已导出至 ${res.filePath}（明文故障表已清零）`,
-          })
-        } else if (res.error) {
-          setNotice({ severity: 'error', code: 'exam_export_failed', message: res.error })
+      case 'wire_remove':
+        if (hero.wrongWireId) {
+          setSelectedWireId(hero.wrongWireId)
+          setActiveTool('cutter')
+          void handleRemoveWireById(hero.wrongWireId, 'cutter')
         }
         return
+      case 'unfastened':
+        setActiveTool('screwdriver')
+        return
+      case 'power_on':
+        if (simSnap?.mainPowerEnergized) {
+          openDrawerTab('control')
+        } else {
+          void simClientRef.current?.setBreakerClosed(qf1Id, true)
+        }
+        return
+      case 'measure':
+        if (guidanceEval.mode === 'troubleshooting_exam') {
+          openDrawerTab('meter')
+          setActiveTool('select')
+        } else {
+          setLeftDockTab('schematic')
+          setSchematicOpenedOnce(true)
+        }
+        return
+      case 'plc_action':
+        if (hero.tone === 'err') openDrawerTab('monitor')
+        else setIoModalOpen(true)
+        return
+      case 'complete':
+        if (!isAutomationScene) openDrawerTab('fault')
+        return
+    }
+  }, [
+    guidanceEval,
+    qf1Id,
+    simSnap?.mainPowerEnergized,
+    isAutomationScene,
+    powerOffAllBreakers,
+    handleSetMotorBridge,
+    handleRemoveWireById,
+    setActiveTool,
+    setWirePhase,
+    setWireCrossSectionMm2,
+    setWireAutoSpecLocked,
+    setSelectedWireId,
+    openDrawerTab,
+    setLeftDockTab,
+  ])
+
+  const handleToggle3dIoTagForce = useCallback(
+    (
+      portId: string,
+      _label: string,
+      _address: string,
+      _dir: 'DI' | 'DO',
+      forced: boolean,
+      currentVal: boolean,
+    ) => {
+      if (!forced) {
+        void simClientRef.current?.setPortForceDigital(portId, true, !currentVal)
+      } else {
+        void simClientRef.current?.setPortForceDigital(portId, false, false)
       }
-      // Browser preview fallback: download encrypted .plcproj JSON directly
-      const blob = new Blob([JSON.stringify(examProject, null, 2)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${examProject.sceneId.toLowerCase()}-exam.plcproj`
-      a.click()
-      URL.revokeObjectURL(url)
-      setNotice({
-        severity: 'ok',
-        code: 'exam_exported_browser',
-        message: '已生成加密考核 .plcproj 文件（明文 faults 已清零，答案受 PBKDF2+AES-256-GCM 保护）。',
-      })
     },
-    [setNotice],
+    [],
   )
 
-  const handleToggleCameraMode = (): void => {
-    const vp = viewportRef.current
-    if (!vp) return
-    if (cameraState.mode === 'fps') {
-      vp.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
-    } else {
-      vp.exitWorkstationFocus()
+  const activeAutomationDef = useMemo(
+    () =>
+      isBenchmarkAutomationSceneId(activeProject.sceneId)
+        ? getBenchmarkSceneDefinition(activeProject.sceneId)
+        : null,
+    [activeProject.sceneId],
+  )
+
+  const resolved3dIoTags: readonly Resolved3dIoTag[] = useMemo(() => {
+    const auto = simSnap?.automation
+    if (!isAutomationScene || !show3dIoTags || !auto) return []
+    const visibleAnchors = projectedAutoTags.filter((a) => a.visible)
+    if (visibleAnchors.length === 0) return []
+    const addrMap = new Map(auto.ioMappings.map((m) => [m.portId, m.plcAddress]))
+    const usedPortIds = new Set<string>()
+    const results: Resolved3dIoTag[] = []
+
+    for (const anchor of visibleAnchors) {
+      if (results.length >= 10) break
+      const matched = auto.ports.find(
+        (p) => !usedPortIds.has(p.portId) && p.portId === anchor.key,
+      )
+      if (!matched) continue
+      usedPortIds.add(matched.portId)
+
+      const isDig = matched.direction === 'DI' || matched.direction === 'DO'
+      const active =
+        matched.direction === 'DI'
+          ? Boolean(auto.diPortValues[matched.portId])
+          : matched.direction === 'DO'
+            ? Boolean(auto.doPortValues[matched.portId])
+            : (matched.direction === 'AI'
+                ? (auto.aiPortRaw[matched.portId] ?? 0)
+                : (auto.aoPortRaw[matched.portId] ?? 0)) > 0
+      const forceDig =
+        matched.direction === 'DI'
+          ? auto.forceDiPorts[matched.portId]
+          : matched.direction === 'DO'
+            ? auto.forceDoPorts[matched.portId]
+            : undefined
+      const analogRaw =
+        matched.direction === 'AI'
+          ? (auto.aiPortRaw[matched.portId] ?? 0)
+          : matched.direction === 'AO'
+            ? (auto.aoPortRaw[matched.portId] ?? 0)
+            : 0
+      results.push({
+        key: `${anchor.key}:${matched.portId}`,
+        portId: matched.portId,
+        label: matched.label,
+        address: addrMap.get(matched.portId) || matched.label,
+        direction: matched.direction,
+        active,
+        forced: Boolean(forceDig?.enabled),
+        analogText: isDig ? undefined : `${analogRaw}`,
+        screenX: anchor.screenX,
+        screenY: anchor.screenY,
+      })
     }
-  }
+    return results
+  }, [isAutomationScene, show3dIoTags, simSnap?.automation, projectedAutoTags])
 
   const handleStartRecording = async (): Promise<void> => {
     try {
@@ -1414,731 +2533,644 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         micEnabled,
       })
     } catch (err) {
-      setNotice({
+      notify(`无法启动录屏：${err instanceof Error ? err.message : String(err)}`, {
+        id: 'rec-start-err',
         severity: 'error',
-        code: 'recording_start_failed',
-        message: `无法启动录屏：${err instanceof Error ? err.message : String(err)}`,
       })
       setRecordingStatus('idle')
     }
   }
 
-  const handleStagePointerDown = (evt: React.PointerEvent<HTMLDivElement>): void => {
+  const handleRequestReturnToLauncher = useCallback(() => {
+    if (isRecordingActive || isFinalizing) {
+      setPendingAlert({ kind: 'recording_leave', destination: 'launcher' })
+      return
+    }
+    returnToLauncher()
+  }, [isRecordingActive, isFinalizing, returnToLauncher])
+
+  const handleSafeOpenPedia = useCallback(
+    (deviceId?: string) => {
+      if (isRecordingActive || isFinalizing) {
+        setPendingAlert({ kind: 'recording_leave', destination: 'pedia', pediaDeviceId: deviceId })
+        return
+      }
+      openPedia(deviceId)
+    },
+    [isRecordingActive, isFinalizing, openPedia],
+  )
+
+  const handleStopRecordingAndLeave = useCallback(
+    async (destination: 'launcher' | 'pedia', pediaDeviceId?: string) => {
+      const res = await recorderRef.current?.stopAndSave('completed')
+      if (!res?.saved) return
+      if (destination === 'pedia') openPedia(pediaDeviceId)
+      else returnToLauncher()
+    },
+    [openPedia, returnToLauncher],
+  )
+
+  const handleStagePointerDown = (evt: React.PointerEvent<HTMLElement>): void => {
     if (!clickRippleEnabled || recordingStatus !== 'recording') return
     const rect = evt.currentTarget.getBoundingClientRect()
     const id = rippleIdRef.current++
-    const x = evt.clientX - rect.left
-    const y = evt.clientY - rect.top
-    setRipples((prev) => [...prev.slice(-6), { id, x, y }])
+    setRipples((prev) => [...prev.slice(-6), { id, x: evt.clientX - rect.left, y: evt.clientY - rect.top }])
     window.setTimeout(() => {
       setRipples((prev) => prev.filter((r) => r.id !== id))
     }, 450)
   }
 
-  const isRecordingActive = recordingStatus === 'recording' || recordingStatus === 'paused'
-  const isFinalizing = recordingStatus === 'finalizing'
-  const qf1State = simSnap ? Object.values(simSnap.breakers)[0] : null
+  const selectedWireObj = useMemo(
+    () => (selectedWireId ? effectiveWires.find((w) => w.id === selectedWireId) ?? null : null),
+    [selectedWireId, effectiveWires],
+  )
+
+  const drawerTabsList = isAutomationScene ? AUTOMATION_DRAWER_TABS : ELECTRICAL_DRAWER_TABS
+  const isExternalPlc = activeProject.driver !== 'BUILTIN_IEC'
 
   return (
-    <div className="workbench-root">
-      <header className="titlebar">
-        <div className="tb-group">
-          <button
-            type="button"
-            className="tb-btn"
-            onClick={returnToLauncher}
-            disabled={isRecordingActive || isFinalizing}
-            title="返回实训大厅"
-          >
-            <IconBack />
-            大厅
-          </button>
+    <div className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+      <WorkbenchTopBar
+        activeProject={activeProject}
+        isAutomationScene={isAutomationScene}
+        isSoftIoAutomationMode={isSoftIoAutomationMode}
+        isExternalPlc={isExternalPlc}
+        electricalEntryMode={electricalEntryMode}
+        layoutPreset={layoutPreset}
+        wireCount={effectiveWires.length}
+        qf1State={qf1State}
+        automation={simSnap?.automation ?? null}
+        show3dIoTags={show3dIoTags}
+        recordingStatus={recordingStatus}
+        recordingPreset={recordingPreset}
+        micEnabled={micEnabled}
+        clickRippleEnabled={clickRippleEnabled}
+        recordingElapsedMs={recordingElapsedMs}
+        recordingBytes={recordingBytes}
+        onRequestReturnToLauncher={handleRequestReturnToLauncher}
+        onRequestSwitchElectrical={requestSwitchElectrical}
+        onRequestClearAllWires={handleRequestClearAllWires}
+        onSwitchAutomationScene={(id) => {
+          if (isBenchmarkAutomationSceneId(id)) void handleSwitchAutomationScene(id)
+        }}
+        onOpenProjectFile={() => void onOpenProjectFile()}
+        onSaveProjectFile={() => void onSaveProjectFile()}
+        onApplyLayoutPreset={(p) => {
+          applyLayoutPreset(p)
+          if (p === 'schematic' || p === 'meter_fault') setSchematicOpenedOnce(true)
+        }}
+        onOpenPopoutSchematic={() => void handleOpenPopoutSchematic()}
+        onToggleQf1={(id, closed) => void simClientRef.current?.setBreakerClosed(id, closed)}
+        onToggleBuiltinRun={(run) => void simClientRef.current?.setBuiltinPlcRunning(run)}
+        onToggle3dIoTags={() => setShow3dIoTags((v) => !v)}
+        onOpenIoModal={() => setIoModalOpen(true)}
+        onOpenHmiModal={() => setHmiModalOpen(true)}
+        onStartRecording={() => void handleStartRecording()}
+        onPauseOrResumeRecording={() =>
+          recordingStatus === 'paused'
+            ? recorderRef.current?.resume()
+            : recorderRef.current?.pause()
+        }
+        onStopAndSaveRecording={() => void recorderRef.current?.stopAndSave('completed')}
+        onSetRecordingPreset={setRecordingPreset}
+        onToggleMic={toggleMic}
+        onToggleClickRipple={toggleClickRipple}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+      />
 
-          <span className="tb-divider" />
-
-          <div className="tb-project" title={`${activeProject.sceneId} · ${activeProject.name}`}>
-            <span className="tb-code mono">{activeProject.sceneId}</span>
-            <span className="tb-project-name">{activeProject.name}</span>
-          </div>
-
-          <span className="tb-divider" />
-
-          <button
-            type="button"
-            className="tb-btn"
-            onClick={() => void onOpenProjectFile()}
-            title="打开本地实训工程"
-          >
-            <IconFolder />
-            打开
-          </button>
-          <button
-            type="button"
-            className="tb-btn"
-            onClick={() => void onSaveProjectFile()}
-            title="保存当前实训工程"
-          >
-            <IconSave />
-            保存
-          </button>
-
-          <span className="tb-divider" />
-
-          <button
-            type="button"
-            className={`tb-btn ${cameraState.mode === 'focus' ? 'tb-btn-warn' : ''}`}
-            onClick={handleToggleCameraMode}
-          >
-            <IconCamera />
-            {cameraState.mode === 'fps' ? '工位聚焦' : '退回漫游 (Esc)'}
-          </button>
-        </div>
-
-        <div className="tb-group">
-          {qf1State && (
-            <button
-              type="button"
-              className={`tb-btn ${qf1State.closed ? 'tb-btn-warn' : ''}`}
-              onClick={() => void simClientRef.current?.setBreakerClosed(qf1State.id, !qf1State.closed)}
-              title="主断路器总闸控制"
-            >
-              <span
-                className="status-dot"
-                style={{
-                  background: qf1State.tripped
-                    ? 'var(--signal-err)'
-                    : qf1State.closed
-                      ? 'var(--signal-ok)'
-                      : 'var(--chrome-bar-muted)',
-                }}
-              />
-              <span className="mono">
-                {qf1State.id.toUpperCase()} {qf1State.tripped ? '脱扣' : qf1State.closed ? '合闸' : '分闸'}
-              </span>
-            </button>
-          )}
-
-          {isBenchmarkAutomationSceneId(activeProject.sceneId) && (
-            <button
-              type="button"
-              className="tb-btn"
-              onClick={() => setHmiModalOpen(true)}
-              title="打开内置 800×480 虚拟工业触摸屏"
-            >
-              <IconCpu />
-              HMI 屏
-            </button>
-          )}
-
-          <button
-            type="button"
-            className={`tb-btn ${
-              simSnap?.plcBridge.state === 'BridgeReady'
-                ? 'tb-btn-warn'
-                : ''
-            }`}
-            onClick={() => openDrawerTab('plc')}
-            title="外部 PLC 通讯中心、自由 I/O 与 UPI 实时遥测"
-          >
-            <span
-              className="status-dot"
-              style={{
-                background:
-                  simSnap?.plcBridge.state === 'DisconnectedFrozen'
-                    ? 'var(--signal-err)'
-                    : simSnap?.plcBridge.state === 'BridgeReady'
-                      ? 'var(--signal-warn)'
-                      : simSnap?.plcBridge.state === 'PlcRunSynced' ||
-                          simSnap?.automation?.builtinPlcRunning
-                        ? 'var(--signal-ok)'
-                        : 'var(--chrome-bar-muted)',
-              }}
-            />
-            <span className="mono">
-              {simSnap?.plcBridge.driver && simSnap.plcBridge.driver !== 'BUILTIN_IEC'
-                ? simSnap.plcBridge.state === 'PlcRunSynced'
-                  ? `RUN ${(simSnap.plcBridge.lastRttUs / 1000).toFixed(0)}ms`
-                  : simSnap.plcBridge.state === 'BridgeReady'
-                    ? '待 RUN'
-                    : simSnap.plcBridge.state === 'DisconnectedFrozen'
-                      ? '急停冻结'
-                      : '未连接'
-                : simSnap?.automation?.builtinPlcRunning
-                  ? '软PLC RUN'
-                  : '未连接'}
-            </span>
-          </button>
-
-          <span className="tb-divider" />
-
-          {!isRecordingActive && !isFinalizing ? (
-            <>
-              <select
-                aria-label="录屏分辨率档位"
-                className="tb-select mono"
-                value={recordingPreset}
-                onChange={(e) => setRecordingPreset(e.target.value as RecordingPreset)}
-              >
-                <option value="1080p30">1080p·30</option>
-                <option value="720p24">720p·24</option>
-              </select>
-              <button
-                type="button"
-                className={`tb-btn tb-btn-icon ${micEnabled ? 'tb-btn-warn' : ''}`}
-                onClick={toggleMic}
-                title={micEnabled ? '麦克风已开启，点击静音' : '麦克风静音，点击开启语音混流'}
-                aria-label="切换录屏麦克风"
-              >
-                <IconMic />
-              </button>
-              <button
-                type="button"
-                className="tb-btn"
-                onClick={() => void handleStartRecording()}
-                title="开始流式本地录屏"
-              >
-                <span className="rec-dot-idle" />
-                录屏
-              </button>
-            </>
-          ) : (
-            <>
-              <div
-                className={`rec-live-pill mono ${
-                  recordingStatus === 'paused' ? 'rec-live-pill-paused' : ''
-                }`}
-                aria-live="polite"
-              >
-                <span
-                  className="status-dot"
-                  style={{
-                    background: recordingStatus === 'paused' ? 'var(--signal-warn)' : '#ffffff',
-                  }}
-                />
-                <span>
-                  {isFinalizing ? '修头中...' : `REC ${formatDurationClock(recordingElapsedMs)}`}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="tb-btn tb-btn-icon"
-                disabled={isFinalizing}
-                title={recordingStatus === 'paused' ? '继续录屏' : '暂停录屏'}
-                aria-label={recordingStatus === 'paused' ? '继续录屏' : '暂停录屏'}
-                onClick={() =>
-                  recordingStatus === 'paused'
-                    ? recorderRef.current?.resume()
-                    : recorderRef.current?.pause()
-                }
-              >
-                {recordingStatus === 'paused' ? <IconPlay /> : <IconPause />}
-              </button>
-              <button
-                type="button"
-                className="tb-btn tb-btn-accent"
-                disabled={isFinalizing}
-                onClick={() => void recorderRef.current?.stopAndSave('completed')}
-              >
-                <IconStop />
-                停止保存
-              </button>
-            </>
-          )}
-
-          <span className="tb-divider" />
-
-          <button
-            type="button"
-            className="tb-btn tb-btn-icon"
-            onClick={toggleTheme}
-            title={theme === 'light' ? '切换暗色实训主题' : '切换浅色投影主题'}
-            aria-label="切换明暗主题"
-          >
-            {theme === 'light' ? <IconSun /> : <IconMoon />}
-          </button>
-
-          <button
-            type="button"
-            className={`tb-btn tb-btn-icon ${drawerOpen ? 'tb-btn-active' : ''}`}
-            onClick={() => {
-              autoRecededRef.current = false
-              toggleDrawer()
-            }}
-            title="展开或收起右侧检查面板"
-            aria-label="切换右侧检查面板"
-          >
-            <IconPanel />
-          </button>
-        </div>
-      </header>
-
-      <div className="workbench-main">
-        <section
-          className="workbench-stage"
-          data-testid="workbench-stage"
-          aria-label="三维实训视口"
-          onPointerDown={handleStagePointerDown}
+      <div className="min-h-0 flex-1 overflow-hidden">
+        <ResizablePanelGroup
+          orientation="horizontal"
+          id="plc-workbench-layout"
+          className="h-full w-full"
         >
-          {notice && (
-            <div className={`stage-banner stage-banner-${notice.severity}`} role="status">
-              <span>{notice.message}</span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setNotice(null)}
-                aria-label="关闭提示"
-              >
-                <IconClose />
-              </button>
-            </div>
-          )}
-
-          {!webglReady && (
-            <div
-              className="stage-banner stage-banner-partial"
-              style={{ top: notice ? '52px' : '10px' }}
+          {/* Left Dock: Task Guide | GB/T 4728 Interactive Schematic */}
+          <ResizablePanel
+            panelRef={leftPanelRef}
+            id="wb-left-dock"
+            defaultSize={leftDockOpen ? (leftDockTab === 'schematic' && !isAutomationScene ? 420 : 272) : 0}
+            minSize={240}
+            maxSize={460}
+            collapsible
+            collapsedSize={0}
+            groupResizeBehavior="preserve-pixel-size"
+            onResize={(size) => {
+              const collapsed = size.inPixels <= 4
+              if (collapsed && leftDockOpen) setLeftDockOpen(false)
+              else if (!collapsed && !leftDockOpen) setLeftDockOpen(true)
+            }}
+          >
+            <aside
+              className="flex h-full w-full flex-col overflow-hidden border-r border-border bg-sidebar"
+              aria-label="实训向导与原理图面板"
             >
-              当前未启用 WebGL 硬件上下文（无头预览模式）。
-            </div>
-          )}
-
-          <div ref={stageHostRef} className="stage-canvas-host" />
-
-          {ripples.map((r) => (
-            <span
-              key={r.id}
-              className="click-ripple"
-              style={{ left: `${r.x}px`, top: `${r.y}px` }}
-            />
-          ))}
-
-          {!drawerOpen && (
-            <nav className="edge-drawer-rail" aria-label="右侧面板快捷栏">
-              {DRAWER_TABS.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className="edge-rail-btn"
-                  onClick={() => {
-                    autoRecededRef.current = false
-                    openDrawerTab(t.id)
+              <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-border px-2">
+                <Tabs
+                  value={isAutomationScene ? 'guide' : leftDockTab}
+                  onValueChange={(v) => {
+                    if (v === 'guide' || v === 'schematic') {
+                      setLeftDockTab(v)
+                      if (v === 'schematic') setSchematicOpenedOnce(true)
+                    }
                   }}
                 >
-                  {renderRailIcon(t.id)}
-                  <span>{t.label}</span>
-                </button>
-              ))}
-            </nav>
-          )}
+                  <TabsList className="h-7 p-0.5">
+                    <TabsTrigger value="guide" className="h-6 px-2 text-xs">
+                      {isAutomationScene ? '联调向导' : '步骤向导'}
+                    </TabsTrigger>
+                    {!isAutomationScene && (
+                      <TabsTrigger value="schematic" className="h-6 px-2 text-xs">
+                        原理图
+                      </TabsTrigger>
+                    )}
+                  </TabsList>
+                </Tabs>
 
-          <aside
-            className={`workbench-drawer ${drawerOpen ? '' : 'workbench-drawer-hidden'}`}
-            aria-label="实训工具与检查面板"
-            aria-hidden={!drawerOpen}
-          >
-            <div className="drawer-tabbar">
-              <div className="drawer-tabs" role="tablist" aria-label="检查面板页签">
-                {DRAWER_TABS.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    role="tab"
-                    className="dtab"
-                    aria-selected={drawerTab === t.id}
-                    onClick={() => openDrawerTab(t.id)}
-                  >
-                    {t.label}
-                  </button>
-                ))}
+                <div className="flex items-center gap-0.5">
+                  {!isAutomationScene && leftDockTab === 'schematic' && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={() => void handleOpenPopoutSchematic()}
+                          aria-label="弹出独立原理图窗口"
+                        >
+                          <ExternalLink className="size-3.5" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom">弹出独立原理图窗口</TooltipContent>
+                    </Tooltip>
+                  )}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        onClick={() => setLeftDockOpen(false)}
+                        aria-label="收起左侧栏"
+                      >
+                        <ChevronLeft className="size-3.5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom">收起左侧栏</TooltipContent>
+                  </Tooltip>
+                </div>
               </div>
-              <button
-                type="button"
-                className="drawer-close-btn"
-                onClick={() => {
-                  autoRecededRef.current = false
-                  setDrawerOpen(false)
-                }}
-                aria-label="收起检查面板"
-                title="收起面板"
-              >
-                <IconClose />
-              </button>
-            </div>
 
-            <div className="drawer-body">
-              <WorkbenchInspectorTabs
-                drawerTab={drawerTab}
+              <div className="min-h-0 flex-1 overflow-hidden">
+                {leftDockTab === 'schematic' && !isAutomationScene ? (
+                  <InteractiveSchematicView
+                    sceneId={activeProject.sceneId}
+                    wires={effectiveWires}
+                    simSnap={simSnap}
+                    showCurrentFlow={showCurrentFlow}
+                    activeInteractionMode={
+                      drawerTab === 'meter' ? 'probe' : drawerTab === 'fault' ? 'fault' : 'wire'
+                    }
+                    highlightedComponentId={highlightedComponentId}
+                    hoveredTerminalKey={hoverTerm?.key ?? hoveredSchematicTermKey}
+                    wiringStartKey={
+                      wireStartTerm
+                        ? terminalKey(wireStartTerm.componentId, wireStartTerm.terminalId)
+                        : null
+                    }
+                    dmmRedKey={redProbeKey}
+                    dmmBlackKey={blackProbeKey}
+                    nextWireHint={guidanceEval.nextWireHint}
+                    antiSpoilerLocked={guidanceEval.antiSpoilerLocked}
+                    wrongWireIds={guidanceEval.wrongWireIds}
+                    mountedComponentIds={activeProject.components.map((c) => c.id)}
+                    popoutOpen={popoutOpen}
+                    onToggleCurrentFlow={() => setShowCurrentFlow((v) => !v)}
+                    onHoverDevice={setHighlightedComponentId}
+                    onHoverTerminal={setHoveredSchematicTermKey}
+                    onFocusDevice={(compId) => {
+                      setHighlightedComponentId(compId)
+                      viewportRef.current?.focusComponentById?.(compId)
+                      if (drawerTab === 'fault') setPickedSuspectTargetId(compId)
+                    }}
+                    onClickTerminal={(compId, termId, shift) => {
+                      const des =
+                        activeProject.components.find((c) => c.id === compId)?.designator ??
+                        compId.toUpperCase()
+                      void handleTerminalAction(compId, termId, `${des} · ${termId}`, shift, true)
+                    }}
+                    onOpenPopout={() => void handleOpenPopoutSchematic()}
+                  />
+                ) : (
+                  <ScrollArea className="h-full">
+                    <TaskGuideCard
+                      evaluation={guidanceEval}
+                      electricalEntryMode={electricalEntryMode}
+                      wireHintActive={wireHintActive}
+                      show3dIoTags={show3dIoTags}
+                      onHeroActionClick={handleHeroActionClick}
+                      onClearWireHint={() => setWireHintActive(false)}
+                      onOpenSchematicTab={() => {
+                        setLeftDockTab('schematic')
+                        setSchematicOpenedOnce(true)
+                      }}
+                      onOpenMeterTab={() => {
+                        openDrawerTab('meter')
+                        setActiveTool('select')
+                      }}
+                      onToggle3dIoTags={() => setShow3dIoTags((v) => !v)}
+                      onOpenIoModal={() => setIoModalOpen(true)}
+                    />
+                  </ScrollArea>
+                )}
+              </div>
+            </aside>
+          </ResizablePanel>
+
+          <ResizableHandle aria-label="调整左侧栏宽度" />
+
+          {/* Center 3D Training Stage (strictly >= 640px net width) */}
+          <ResizablePanel id="wb-center-stage" minSize={640}>
+            <section
+              ref={stageSectionRef}
+              className="relative h-full w-full overflow-hidden bg-background"
+              data-testid="workbench-stage"
+              aria-label="三维实训视口"
+              onPointerDown={handleStagePointerDown}
+            >
+              <div ref={stageHostRef} className="stage-canvas-host" />
+
+              <WorkbenchStageOverlays
                 activeProject={activeProject}
-                activeFilePath={activeFilePath}
-                simSnap={simSnap}
-                terminals={terminals}
-                focusedAnchor={focusedAnchor}
+                isAutomationScene={isAutomationScene}
+                isSoftIoAutomationMode={isSoftIoAutomationMode}
+                leftDockOpen={leftDockOpen}
+                drawerOpen={drawerOpen}
+                drawerTab={drawerTab}
                 activeTool={activeTool}
-                constructionMode={constructionMode}
-                meterRange={meterRange}
-                meterReading={meterReading}
-                redProbeKey={redProbeKey}
-                blackProbeKey={blackProbeKey}
-                probePinned={probePinned}
-                voltageProbeKey={voltageProbeKey}
-                voltageProbeLit={voltageProbeLit}
-                clampWireId={clampWireId}
-                clampAmps={clampAmps}
-                tachoMotorId={tachoMotorId}
-                tachoRpm={tachoRpm}
-                pendingMountDevice={pendingMountDevice}
-                motorBoxOpenIds={motorBoxOpenIds}
-                recordingBytes={recordingBytes}
-                clickRippleEnabled={clickRippleEnabled}
-                onToggleClickRipple={toggleClickRipple}
-                onSwitchLab={(id, inc) => void handleSwitchLab(id, inc)}
-                onSetBreakerClosed={(id, closed) =>
-                  void simClientRef.current?.setBreakerClosed(id, closed)
+                webglReady={webglReady}
+                stageBounds={stageBounds}
+                hoverTerm={hoverTerm}
+                resolved3dIoTags={resolved3dIoTags}
+                tuningDeviceId={tuningDeviceId}
+                simSnap={simSnap}
+                ripples={ripples}
+                wireStartTerm={wireStartTerm}
+                terminals={terminals}
+                wireCountByTerminal={wireCountByTerminal}
+                continuousWiring={continuousWiring}
+                showGuidedSuggestion={
+                  electricalEntryMode === 'guided' && !guidanceEval.antiSpoilerLocked
                 }
-                onSetSwitchPressed={(id, pressed) =>
-                  void simClientRef.current?.setSwitchPressed(id, pressed)
-                }
-                onSetMotorBridge={(id, br) => void handleSetMotorBridge(id, br)}
-                onSetMotorLoadTorque={(id, nm) =>
-                  void simClientRef.current?.setMotorLoadTorque(id, nm)
-                }
-                onToggleMotorBox={(id) =>
-                  setMotorBoxOpenIds((prev) => {
-                    const next = new Set(prev)
-                    if (next.has(id)) next.delete(id)
-                    else next.add(id)
-                    return next
-                  })
-                }
-                onSetTimerConfig={(id, patch) => {
-                  void simClientRef.current?.setTimerConfig(id, patch)
-                  updateActiveProject((prev) => ({
-                    ...prev,
-                    components: syncComponentBridgeAndParams(prev.components, id, {
-                      paramsPatch: {
-                        ...(patch.mode ? { timerMode: patch.mode } : {}),
-                        ...(patch.delaySeconds !== undefined
-                          ? { timerDelaySeconds: patch.delaySeconds }
-                          : {}),
-                      },
-                    }),
-                  }))
-                }}
-                onSetThermalConfig={(id, patch) => {
-                  void simClientRef.current?.setThermalRelayConfig(id, patch)
-                  updateActiveProject((prev) => ({
-                    ...prev,
-                    components: syncComponentBridgeAndParams(prev.components, id, {
-                      paramsPatch: {
-                        ...(patch.ratedCurrentAmps !== undefined
-                          ? { ratedCurrentAmps: patch.ratedCurrentAmps }
-                          : {}),
-                        ...(patch.resetMode ? { thermalResetMode: patch.resetMode } : {}),
-                      },
-                    }),
-                  }))
-                }}
-                onTriggerThermalTest={(id) =>
-                  void simClientRef.current?.triggerThermalRelayTest(id)
-                }
+                nextWireHint={guidanceEval.nextWireHint}
+                selectedWireObj={selectedWireObj}
+                rewireMode={rewireMode}
+                tubeEditDraft={tubeEditDraft}
+                onOpenLeftDock={() => setLeftDockOpen(true)}
+                onOpenRightDock={() => setDrawerOpen(true)}
+                onToggle3dIoTagForce={handleToggle3dIoTagForce}
+                onCloseTuning={() => setTuningDeviceId(null)}
+                onSetTimerConfig={handleSetTimerConfig}
+                onSetThermalConfig={handleSetThermalConfig}
+                onTriggerThermalTest={(id) => void simClientRef.current?.triggerThermalRelayTest(id)}
                 onResetThermalRelay={(id) => void simClientRef.current?.resetThermalRelay(id)}
-                onSetVfdParams={(id, patch: Partial<VfdParameters>) => {
-                  void simClientRef.current?.setVfdParameters(id, patch)
-                  const encoded: Record<string, number> = {}
-                  for (const [k, v] of Object.entries(patch)) {
-                    if (typeof v === 'number') encoded[`vfd_${k}`] = v
-                  }
-                  updateActiveProject((prev) => ({
-                    ...prev,
-                    components: syncComponentBridgeAndParams(prev.components, id, {
-                      paramsPatch: encoded,
-                    }),
-                  }))
-                }}
-                onSetVfdExternal={(id, inputs) =>
-                  void simClientRef.current?.setVfdExternalInputs(id, inputs)
-                }
                 onSetVfdPu={(id, cmd) => void simClientRef.current?.setVfdPuCommand(id, cmd)}
-                onSelectMountDevice={(item) => {
-                  setPendingMountDevice(item)
-                  if (item && cameraState.mode !== 'focus') {
-                    viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
-                  }
+                onToggleContinuousWiring={() => setContinuousWiring((v) => !v)}
+                onHoverQuickTarget={(k) => viewportRef.current?.setRubberBandTargetTerminal?.(k)}
+                onSelectQuickTarget={(toCompId, toTermId) => {
+                  const start = wireStartTerm
+                  if (!start) return
+                  if (!continuousWiring) setWireStartTerm(null)
+                  viewportRef.current?.setRubberBandTargetTerminal?.(null)
+                  void handleAddWireBetween(start.componentId, start.terminalId, toCompId, toTermId)
                 }}
-                onQuickAutoMount={(item) => void handleQuickAutoMount(item)}
-                onRemoveComponent={(id) => void handleRemoveComponent(id)}
-                onTerminalClick={(item: KeyboardFocusItem) => {
-                  if (item.terminalId) {
-                    void handleTerminalAction(item.componentId, item.terminalId, item.label)
-                  }
+                onCancelWireStart={() => {
+                  setWireStartTerm(null)
+                  viewportRef.current?.setRubberBandTargetTerminal?.(null)
                 }}
-                onWireClick={(wId) => void handleWireAction(wId)}
-                onWireHover={(wId) => viewportRef.current?.setHighlightedWire(wId)}
-                onSetMeterRange={setMeterRange}
-                onSetRedProbe={setRedProbeKey}
-                onSetBlackProbe={setBlackProbeKey}
-                onToggleProbePinned={() => setProbePinned((v) => !v)}
-                onResetMultimeterFuse={() => {
-                  void simClientRef.current?.resetMultimeterFuse()
-                  setMeterReading(null)
-                  setNotice({
-                    severity: 'ok',
-                    code: 'meter_fuse_replaced',
-                    message: '已更换万用表熔断器，电阻与通断档恢复可用。',
-                  })
+                onSetRewireMode={setRewireMode}
+                onChangeTubeDraft={setTubeEditDraft}
+                onUpdateSelectedWire={(wId, patch) => void handleUpdateSelectedWire(wId, patch)}
+                onRemoveSelectedWire={(wId) => void handleRemoveWireById(wId, 'cutter')}
+                onCloseSelectedWire={() => {
+                  setRewireMode(null)
+                  setSelectedWireId(null)
                 }}
-                onSelectClampWire={setClampWireId}
-                onSelectTachoMotor={setTachoMotorId}
-                onVoltageTestTerminal={(key) => {
-                  const sep = key.indexOf(':')
-                  if (sep > 0) {
-                    void simClientRef.current?.testVoltageProbe(key).then((lit) => {
-                      setVoltageProbeKey(key)
-                      setVoltageProbeLit(lit)
-                    })
-                  }
+              />
+
+              <WorkbenchBottomBar
+                activeProject={activeProject}
+                isAutomationScene={isAutomationScene}
+                isSoftIoAutomationMode={isSoftIoAutomationMode}
+                automation={simSnap?.automation ?? null}
+                activeAutomationDef={activeAutomationDef}
+                activeTool={activeTool}
+                wirePhase={wirePhase}
+                wireCrossSectionMm2={wireCrossSectionMm2}
+                wireFerrule={wireFerrule}
+                wireLabelTube={wireLabelTube}
+                wirePrepState={wirePrepState}
+                showWirePrepStrip={activeTool === 'wire' && !wireStartTerm && !selectedWireObj}
+                constructionMode={constructionMode}
+                canUndo={historyCounts.undoCount > 0}
+                canRedo={historyCounts.redoCount > 0}
+                cameraMode={cameraState.mode}
+                activeCameraPreset={activeCameraPreset}
+                onSelectTool={handleSelectTool}
+                onSelectWirePhase={(ph) => {
+                  setWirePhase(ph)
+                  setWireAutoSpecLocked(true)
                 }}
-                onInjectRandomFault={() => {
-                  void simClientRef.current?.injectRandomPracticeFault().then((res) => {
-                    setNotice({
-                      severity: res.faultCount > 0 ? 'partial' : 'error',
-                      code: 'practice_fault_injected',
-                      message: res.hint,
-                    })
-                  })
+                onSelectCrossSection={(sz) => {
+                  setWireCrossSectionMm2(sz)
+                  setWireAutoSpecLocked(true)
                 }}
-                onUnlockEncryptedExam={async (passphrase) => {
-                  if (!activeProject.encryptedFaults) return
-                  const devices = mountedComponentsToDeviceSpecs(activeProject.components)
-                  const res = await simClientRef.current?.loadEncryptedExamBundle(
-                    {
-                      devices,
-                      wires: activeProject.wires,
-                      constructionMode,
-                    },
-                    activeProject.encryptedFaults,
-                    passphrase,
-                  )
-                  if (!res) return
-                  if (res.ok) {
-                    setNotice({
-                      severity: 'ok',
-                      code: 'exam_unlocked',
-                      message: `考核故障包已解锁并注入 ${res.faultCount} 处隐藏故障，开始排查！`,
-                    })
-                  } else {
-                    setNotice({ severity: 'error', code: 'exam_unlock_failed', message: res.message })
-                  }
-                }}
-                onRepairFaultTarget={async (targetId) => {
-                  const res = await simClientRef.current?.repairFaultTarget(targetId)
-                  if (!res) return
-                  if (!res.ok) {
-                    setNotice({ severity: 'error', code: res.code, message: res.message })
-                    return
-                  }
-                  if (res.value.repairedCount > 0) {
-                    setNotice({
-                      severity: 'ok',
-                      code: 'fault_repaired',
-                      message: `已完成目标 ${targetId} 断电修复，请合闸并使用万用表复测验证后提交工单。`,
-                    })
-                  } else if (res.value.misreplacedHealthy) {
-                    setNotice({
-                      severity: 'partial',
-                      code: 'healthy_target_replaced',
-                      message: `已完成目标 ${targetId} 更换（内核已记录本次操作，请确认故障判断）。`,
-                    })
-                  }
-                }}
-                onSubmitTroubleshootingTicket={async (
-                  diags: readonly TroubleshootingDiagnosisItem[],
-                ): Promise<TroubleshootingScoreReport> => {
-                  const report = await simClientRef.current!.submitTroubleshootingTicket(diags)
-                  setNotice({
-                    severity: report.passed ? 'ok' : 'partial',
-                    code: 'troubleshooting_graded',
-                    message: `工单已评分：${report.score} 分（命中 ${report.hitCount}/${report.totalFaults}，${report.passed ? '考核通过' : '未达标'}）`,
-                  })
-                  return report
-                }}
-                onExportEncryptedExam={handleExportEncryptedExam}
-                onOpenPedia={(id) => openPedia(id)}
-                onNotice={setNotice}
-                plcConfig={effectivePlcConfig}
-                onUpdatePlcConfig={handleUpdatePlcConfig}
-                onSelectDriver={handleSelectDriver}
-                onSwitchAutomationScene={(id) => void handleSwitchAutomationScene(id)}
-                onConnectSidecar={handleConnectSidecar}
-                onConnectMockExternal={handleConnectMockExternal}
-                onToggleMockCpuRun={async (running) => {
-                  const evt = await simClientRef.current?.setMockPlcCpuRunning(running)
-                  if (evt) {
-                    setNotice({
-                      severity: running ? 'ok' : 'partial',
-                      code: evt.code,
-                      message: running
-                        ? 'Mock PLC CPU 已切至 RUN（PlcRunSynced），开始 20ms 双向周期同步。'
-                        : 'Mock PLC CPU 已切至 STOP（BridgeReady），输出安全清零待命。',
-                    })
-                  }
-                }}
-                onSimulateExternalCrash={async () => {
-                  await simClientRef.current?.simulateMockPlcCrash()
-                  setNotice({
-                    severity: 'error',
-                    code: 'watchdog_timeout_frozen',
-                    message: '已触发外部 PLC 断线看门狗急停（DisconnectedFrozen），全部 DO/AO 输出已清零！',
-                  })
-                }}
-                onDisconnectToBuiltin={handleDisconnectToBuiltin}
-                onToggleBuiltinRun={(running) =>
-                  void simClientRef.current?.setBuiltinPlcRunning(running)
-                }
-                onResetAutomationScene={() => void simClientRef.current?.resetAutomationScene()}
-                onSetSimSpeed={(sp: SimSpeedMultiplier) => {
-                  void simClientRef.current?.setSimSpeed(sp)
-                }}
-                onSetOperatorControl={(id, val) =>
+                onSelectFerrule={setWireFerrule}
+                onChangeLabelTube={setWireLabelTube}
+                onOneClickWirePrep={handleOneClickWirePrep}
+                onToggleConstructionMode={() => void handleToggleConstructionMode()}
+                onUndo={() => void handleUndoRedo('undo')}
+                onRedo={() => void handleUndoRedo('redo')}
+                onSetAutomationControl={(id, val) =>
                   void simClientRef.current?.setAutomationOperatorControl(id, val)
                 }
-                onApplyRecommendedTemplate={(brand, prof, area) =>
-                  void handleApplyRecommendedTemplate(brand, prof, area)
-                }
-                onOpenIoModal={() => setIoModalOpen(true)}
-                onOpenHmiModal={() => setHmiModalOpen(true)}
+                onResetAutomationScene={() => void simClientRef.current?.resetAutomationScene()}
+                onSelectCameraPreset={handleSelectCameraPreset}
               />
-            </div>
-          </aside>
+            </section>
+          </ResizablePanel>
 
-          <div className="stage-bottom-bar">
-            <div className="stage-tool-dock" role="toolbar" aria-label="电工实训工具栏">
-              {TOOL_ITEMS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="dock-tool-btn"
-                  aria-pressed={activeTool === item.id}
-                  title={item.title}
-                  onClick={() => {
-                    setActiveTool(item.id)
-                    if (item.id !== 'wire') setWireStartTerm(null)
-                  }}
+          <ResizableHandle aria-label="调整右侧栏宽度" />
+
+          {/* Right Dock: Focused Inspector Tabs */}
+          <ResizablePanel
+            panelRef={rightPanelRef}
+            id="wb-right-dock"
+            defaultSize={drawerOpen ? 296 : 0}
+            minSize={268}
+            maxSize={360}
+            collapsible
+            collapsedSize={0}
+            groupResizeBehavior="preserve-pixel-size"
+            onResize={(size) => {
+              const collapsed = size.inPixels <= 4
+              if (collapsed && drawerOpen) setDrawerOpen(false)
+              else if (!collapsed && !drawerOpen) setDrawerOpen(true)
+            }}
+          >
+            <aside
+              className="flex h-full w-full flex-col overflow-hidden border-l border-border bg-sidebar"
+              aria-label="实训工具与检查面板"
+            >
+              <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-border px-2">
+                <Tabs
+                  value={drawerTab}
+                  onValueChange={(v) => openDrawerTab(v as WorkbenchDrawerTab)}
                 >
-                  {renderToolIcon(item.id)}
-                  <span>{item.label}</span>
-                </button>
-              ))}
+                  <TabsList className="h-7 p-0.5">
+                    {drawerTabsList.map((t) => (
+                      <TabsTrigger key={t.id} value={t.id} className="h-6 px-2 text-xs">
+                        {t.label}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
 
-              <span className="surface-divider" />
-
-              <div className="wire-swatch-group" role="group" aria-label="国标相线色标">
-                {WIRE_PHASES.map((ph) => (
-                  <button
-                    key={ph.code}
-                    type="button"
-                    className="wire-swatch-btn"
-                    aria-pressed={wirePhase === ph.code}
-                    aria-label={ph.label}
-                    title={ph.label}
-                    onClick={() => {
-                      setWirePhase(ph.code)
-                      setActiveTool('wire')
-                    }}
-                  >
-                    <span className={`phase-swatch ${ph.className}`} />
-                  </button>
-                ))}
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      onClick={() => setDrawerOpen(false)}
+                      aria-label="收起右侧栏"
+                    >
+                      <ChevronRight className="size-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">收起右侧栏</TooltipContent>
+                </Tooltip>
               </div>
 
-              <select
-                aria-label="导线线径"
-                className="dock-mini-select mono"
-                value={wireCrossSectionMm2}
-                onChange={(e) =>
-                  setWireCrossSectionMm2(Number(e.target.value) as WireCrossSectionMm2)
-                }
-              >
-                {CROSS_SECTIONS.map((sz) => (
-                  <option key={sz} value={sz}>
-                    {sz}mm²
-                  </option>
-                ))}
-              </select>
-
-              <select
-                aria-label="冷压端子规格"
-                className="dock-mini-select"
-                value={wireFerrule}
-                onChange={(e) => setWireFerrule(e.target.value as WireFerrule)}
-              >
-                <option value="PIN">针形</option>
-                <option value="FORK_U">U型</option>
-                <option value="BARE">裸线</option>
-              </select>
-
-              {activeTool === 'wire' && (
-                <input
-                  type="text"
-                  maxLength={12}
-                  aria-label="号码管编号"
-                  className="dock-label-input mono"
-                  placeholder="号管"
-                  value={wireLabelTube}
-                  onChange={(e) => setWireLabelTube(e.target.value)}
+              <ScrollArea className="min-h-0 flex-1">
+                <WorkbenchInspectorTabs
+                  drawerTab={drawerTab}
+                  activeProject={activeProject}
+                  activeFilePath={activeFilePath}
+                  simSnap={simSnap}
+                  terminals={terminals}
+                  focusedAnchor={focusedAnchor}
+                  activeTool={activeTool}
+                  constructionMode={constructionMode}
+                  meterRange={meterRange}
+                  meterReading={meterReading}
+                  redProbeKey={redProbeKey}
+                  blackProbeKey={blackProbeKey}
+                  probePinned={probePinned}
+                  voltageProbeKey={voltageProbeKey}
+                  voltageProbeLit={voltageProbeLit}
+                  clampWireId={clampWireId}
+                  clampAmps={clampAmps}
+                  tachoMotorId={tachoMotorId}
+                  tachoRpm={tachoRpm}
+                  pendingMountDevice={pendingMountDevice}
+                  motorBoxOpenIds={motorBoxOpenIds}
+                  pickedSuspectTargetId={pickedSuspectTargetId}
+                  isSoftIoTopbarActive={isSoftIoAutomationMode}
+                  onPowerOffAll={() => void powerOffAllBreakers()}
+                  onSetBreakerClosed={(id, closed) =>
+                    void simClientRef.current?.setBreakerClosed(id, closed)
+                  }
+                  onSetSwitchPressed={(id, pressed) =>
+                    void simClientRef.current?.setSwitchPressed(id, pressed)
+                  }
+                  onSetMotorBridge={(id, br) => void handleSetMotorBridge(id, br)}
+                  onSetMotorLoadTorque={(id, nm) =>
+                    void simClientRef.current?.setMotorLoadTorque(id, nm)
+                  }
+                  onToggleMotorBox={(id) =>
+                    setMotorBoxOpenIds((prev) => {
+                      const next = new Set(prev)
+                      if (next.has(id)) next.delete(id)
+                      else next.add(id)
+                      return next
+                    })
+                  }
+                  onSetTimerConfig={handleSetTimerConfig}
+                  onSetThermalConfig={handleSetThermalConfig}
+                  onTriggerThermalTest={(id) =>
+                    void simClientRef.current?.triggerThermalRelayTest(id)
+                  }
+                  onResetThermalRelay={(id) => void simClientRef.current?.resetThermalRelay(id)}
+                  onSetVfdParams={(id, patch: Partial<VfdParameters>) => {
+                    void simClientRef.current?.setVfdParameters(id, patch)
+                    const encoded: Record<string, number> = {}
+                    for (const [k, v] of Object.entries(patch)) {
+                      if (typeof v === 'number') encoded[`vfd_${k}`] = v
+                    }
+                    updateActiveProject((prev) => ({
+                      ...prev,
+                      components: syncComponentBridgeAndParams(prev.components, id, {
+                        paramsPatch: encoded,
+                      }),
+                    }))
+                  }}
+                  onSetVfdExternal={(id, inputs) =>
+                    void simClientRef.current?.setVfdExternalInputs(id, inputs)
+                  }
+                  onSetVfdPu={(id, cmd) => void simClientRef.current?.setVfdPuCommand(id, cmd)}
+                  onSelectMountDevice={(item) => {
+                    setPendingMountDevice(item)
+                    if (item && cameraState.mode !== 'focus') {
+                      viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+                    }
+                  }}
+                  onQuickAutoMount={(item) => void handleQuickAutoMount(item)}
+                  onRemoveComponent={(id) => void handleRemoveComponent(id)}
+                  onTerminalClick={(item: KeyboardFocusItem) => {
+                    if (item.terminalId) {
+                      void handleTerminalAction(item.componentId, item.terminalId, item.label)
+                    }
+                  }}
+                  onWireSelect={(wId) => setSelectedWireId(wId)}
+                  onWireTighten={(wId) =>
+                    void handleUpdateSelectedWire(wId, {
+                      screwTightened: true,
+                      fromScrewTightened: true,
+                      toScrewTightened: true,
+                    })
+                  }
+                  onTightenAllWires={() => void handleTightenAllWires()}
+                  onWireRemove={(wId) => void handleRemoveWireById(wId, 'cutter')}
+                  onWireHover={(wId) => viewportRef.current?.setHighlightedWire(wId)}
+                  onSetMeterRange={setMeterRange}
+                  onSetRedProbe={setRedProbeKey}
+                  onSetBlackProbe={setBlackProbeKey}
+                  onToggleProbePinned={() => setProbePinned((v) => !v)}
+                  onResetMultimeterFuse={() => {
+                    void simClientRef.current?.resetMultimeterFuse()
+                    setMeterReading(null)
+                    resetNotifyEdge('dmm-live-resistance')
+                  }}
+                  onSelectClampWire={setClampWireId}
+                  onSelectTachoMotor={setTachoMotorId}
+                  onVoltageTestTerminal={(key) => {
+                    const sep = key.indexOf(':')
+                    if (sep > 0) {
+                      void simClientRef.current?.testVoltageProbe(key).then((lit) => {
+                        setVoltageProbeKey(key)
+                        setVoltageProbeLit(lit)
+                      })
+                    }
+                  }}
+                  onInjectRandomFault={() => {
+                    void simClientRef.current?.injectRandomPracticeFault().then((res) => {
+                      notify(res.hint, { id: 'practice-fault', severity: 'info' })
+                    })
+                  }}
+                  onUnlockEncryptedExam={async (passphrase) => {
+                    if (!activeProject.encryptedFaults) return
+                    const devices = mountedComponentsToDeviceSpecs(activeProject.components)
+                    const res = await simClientRef.current?.loadEncryptedExamBundle(
+                      { devices, wires: activeProject.wires, constructionMode },
+                      activeProject.encryptedFaults,
+                      passphrase,
+                    )
+                    if (!res) return
+                    if (res.ok) {
+                      notify(`考核故障包已解锁（共 ${res.faultCount} 处隐藏故障）`, {
+                        id: 'exam-unlocked',
+                        severity: 'info',
+                      })
+                    } else {
+                      notify(res.message, { id: 'exam-unlock-err', severity: 'error' })
+                    }
+                  }}
+                  onRepairFaultTarget={async (targetId) => {
+                    const res = await simClientRef.current?.repairFaultTarget(targetId)
+                    if (!res) return
+                    if (!res.ok) {
+                      handleRuleError(res.code, res.message)
+                      return
+                    }
+                    if (res.value.repairedCount > 0) {
+                      setRepairedOnce(true)
+                      notify('已完成断电修复，请合闸并用仪表复测验证后提交工单。', {
+                        id: 'fault-repaired',
+                        severity: 'info',
+                      })
+                    } else if (res.value.misreplacedHealthy) {
+                      notify('已更换该目标（请确认是否误换健康元件）。', {
+                        id: 'fault-misreplaced',
+                        severity: 'warning',
+                      })
+                    }
+                  }}
+                  onSubmitTroubleshootingTicket={async (
+                    diags: readonly TroubleshootingDiagnosisItem[],
+                  ): Promise<TroubleshootingScoreReport> => {
+                    const report = await simClientRef.current!.submitTroubleshootingTicket(diags)
+                    if (report.passed) setTicketSubmittedPassed(true)
+                    return report
+                  }}
+                  onExportEncryptedExam={handleExportEncryptedExam}
+                  onOpenPedia={handleSafeOpenPedia}
+                  plcConfig={effectivePlcConfig}
+                  onUpdatePlcConfig={handleUpdatePlcConfig}
+                  onSelectDriver={handleSelectDriver}
+                  onSwitchAutomationScene={(id) => void handleSwitchAutomationScene(id)}
+                  onConnectSidecar={handleConnectSidecar}
+                  onConnectMockExternal={handleConnectMockExternal}
+                  onToggleMockCpuRun={async (running) => {
+                    await simClientRef.current?.setMockPlcCpuRunning(running)
+                  }}
+                  onSimulateExternalCrash={async () => {
+                    await simClientRef.current?.simulateMockPlcCrash()
+                    notify('已触发断线看门狗急停，全部输出已安全清零！', {
+                      id: 'plc-watchdog',
+                      severity: 'error',
+                    })
+                  }}
+                  onDisconnectToBuiltin={handleDisconnectToBuiltin}
+                  onToggleBuiltinRun={(running) =>
+                    void simClientRef.current?.setBuiltinPlcRunning(running)
+                  }
+                  onResetAutomationScene={() => void simClientRef.current?.resetAutomationScene()}
+                  onSetSimSpeed={(sp: SimSpeedMultiplier) =>
+                    void simClientRef.current?.setSimSpeed(sp)
+                  }
+                  onSetOperatorControl={(id, val) =>
+                    void simClientRef.current?.setAutomationOperatorControl(id, val)
+                  }
+                  onApplyRecommendedTemplate={(brand, prof, area) =>
+                    void handleApplyRecommendedTemplate(brand, prof, area)
+                  }
+                  onOpenIoModal={() => setIoModalOpen(true)}
+                  onOpenHmiModal={() => setHmiModalOpen(true)}
                 />
-              )}
-
-              <span className="surface-divider" />
-
-              <button
-                type="button"
-                className="dock-mode-btn"
-                aria-pressed={constructionMode === 'strict'}
-                onClick={() => void handleToggleConstructionMode()}
-                title="切换规范施工档或高效联调档"
-              >
-                {constructionMode === 'strict' ? '规范施工' : '高效联调'}
-              </button>
-            </div>
-
-            <div className="stage-cam-hud" aria-live="polite">
-              <span className="hud-mode-strong">
-                {cameraState.mode === 'fps' ? '漫游' : '工位聚焦'}
-              </span>
-              <span className="surface-divider" />
-              <span className="mono">
-                X {cameraState.position[0].toFixed(2)} · Y {cameraState.position[1].toFixed(2)} · Z{' '}
-                {cameraState.position[2].toFixed(2)}
-              </span>
-              {wireStartTerm ? (
-                <>
-                  <span className="surface-divider" />
-                  <span className="hud-focus-pill mono">起点 {wireStartTerm.label} → 选终点</span>
-                </>
-              ) : cameraState.mode === 'focus' && focusedAnchor ? (
-                <>
-                  <span className="surface-divider" />
-                  <span className="hud-focus-pill mono">
-                    {focusedAnchor.label}
-                    {pendingWireStart ? ` ← ${pendingWireStart.label}` : ''}
-                  </span>
-                </>
-              ) : (
-                <span className="hud-coords-extra">
-                  <span className="surface-divider" style={{ marginRight: '8px' }} />
-                  {cameraState.mode === 'fps' ? 'WASD 移动 · 点击聚焦' : '点击 3D 端子作业 · Esc 退回'}
-                </span>
-              )}
-            </div>
-          </div>
-        </section>
+              </ScrollArea>
+            </aside>
+          </ResizablePanel>
+        </ResizablePanelGroup>
       </div>
+
+      {/* Preventive AlertDialogs (live switch / live clear / cross-scene / recording leave) */}
+      <WorkbenchAlertDialogs
+        pendingAlert={pendingAlert}
+        onDismiss={() => setPendingAlert(null)}
+        onPowerOffAndSwitch={(sceneId, mode) => void executeSwitchElectrical(sceneId, mode)}
+        onPowerOffAndClearWires={() => void executeClearAllWires()}
+        onConfirmCrossSceneSwitch={(sceneId, mode) => void executeSwitchElectrical(sceneId, mode)}
+        onStopRecordingAndLeave={(dest, pediaId) => void handleStopRecordingAndLeave(dest, pediaId)}
+      />
 
       <IoMappingModal
         open={ioModalOpen}
         activeProject={activeProject}
         automation={simSnap?.automation ?? null}
+        canUndo={historyCounts.undoCount > 0}
+        canRedo={historyCounts.redoCount > 0}
+        onUndo={() => void handleUndoRedo('undo')}
+        onRedo={() => void handleUndoRedo('redo')}
         onClose={() => setIoModalOpen(false)}
         onChangeWiringMode={(m) => void handleChangeWiringMode(m)}
         onUpdateMappings={(entries) => void handleUpdateIoMappings(entries)}
@@ -2149,18 +3181,66 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         onSetForceAnalog={(pid, en, raw) =>
           void simClientRef.current?.setPortForceAnalog(pid, en, raw)
         }
-        onNotice={(msg, severity = 'ok') =>
-          setNotice({ severity, code: 'io_mapping_notice', message: msg })
-        }
+        onNotice={(msg, severity = 'ok') => {
+          notify(msg, {
+            id: 'io-modal-notice',
+            severity: severity === 'error' ? 'error' : severity === 'partial' ? 'warning' : 'info',
+          })
+        }}
       />
 
       <HmiWorkbenchModal
         open={hmiModalOpen}
         activeProject={activeProject}
         automation={simSnap?.automation ?? null}
+        canUndo={historyCounts.undoCount > 0}
+        canRedo={historyCounts.redoCount > 0}
+        onUndo={() => void handleUndoRedo('undo')}
+        onRedo={() => void handleUndoRedo('redo')}
         onClose={() => setHmiModalOpen(false)}
         onChangeHmiProject={handleChangeHmiProject}
         onWriteRegister={(reg, val) => void simClientRef.current?.setHmiRegister(reg, val)}
+      />
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onOpenChange={setCommandPaletteOpen}
+        isWorkbench
+        isAutomationScene={isAutomationScene}
+        canUndo={historyCounts.undoCount > 0}
+        canRedo={historyCounts.redoCount > 0}
+        fontScale={fontScale}
+        theme={theme}
+        onOpenElectricalLab={(id) => requestSwitchElectrical(id, 'guided')}
+        onOpenAutomationScene={(id) => {
+          if (isBenchmarkAutomationSceneId(id)) void handleSwitchAutomationScene(id)
+        }}
+        onOpenPediaDevice={handleSafeOpenPedia}
+        onApplyLayoutPreset={(p) => {
+          applyLayoutPreset(p)
+          if (p === 'schematic' || p === 'meter_fault') setSchematicOpenedOnce(true)
+        }}
+        onSelectTool={handleSelectTool}
+        onOpenMeterTab={() => {
+          openDrawerTab('meter')
+          setActiveTool('select')
+        }}
+        onOpenPopoutSchematic={() => void handleOpenPopoutSchematic()}
+        onOpenIoModal={() => setIoModalOpen(true)}
+        onOpenHmiModal={() => setHmiModalOpen(true)}
+        onUndo={() => void handleUndoRedo('undo')}
+        onRedo={() => void handleUndoRedo('redo')}
+        onToggleTheme={toggleTheme}
+        onToggleFontScale={toggleFontScale}
+        onOpenDiagnostics={() => setDiagnosticsOpen(true)}
+      />
+
+      <SystemDiagnosticsModal
+        open={diagnosticsOpen}
+        onOpenChange={setDiagnosticsOpen}
+        runtimeMode={window.plcDesktop ? 'offline-desktop' : 'browser-preview'}
+        simSnap={simSnap}
+        webglReady={webglReady}
       />
     </div>
   )

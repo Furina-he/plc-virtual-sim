@@ -12,6 +12,7 @@ import {
   type WireInstance,
 } from '@plc-sim/core'
 import {
+  AUTOMATION_ISLAND_FOCUS_TARGET,
   DEFAULT_CABINET_FOCUS_TARGET,
   DualCameraController,
   TERMINAL_PICK_RADIUS_PX,
@@ -27,7 +28,22 @@ import {
 import { createOfflinePmremEnvironment, type OfflinePmremHandle } from '../lighting/offline-pmrem'
 import { loadGlbAssetWithAnchors, type LoadedGlbAsset } from '../loader/glb-loader'
 import {
+  attachSubtleCadEdges,
+  createAluminumExtrusionTexture,
+  createDeviceFaceplateMesh,
+  createEpoxyFloorTexture,
+  createEsdBenchMatTexture,
+  createPerforatedBackplaneTexture,
+  createRadialContactShadowTexture,
+  createSafetyStripeTexture,
+  createSharedTerminalPostAssets,
+  createTerminalPostInstance,
+  updateCadEdgeTheme,
+  type TerminalPostHandle,
+} from '../visuals/industrial-polish'
+import {
   AutomationStageController,
+  type ProjectedAutomationTagAnchor,
   type ViewportAutomationSnapshot,
 } from './automation-stage'
 
@@ -99,6 +115,30 @@ export interface TerminalPickEvent {
   readonly componentId: string
   readonly terminalId: string
   readonly key: string
+  readonly shiftKey?: boolean
+  readonly altKey?: boolean
+}
+
+export interface TerminalHoverInfo {
+  readonly componentId: string
+  readonly terminalId: string
+  readonly key: string
+  readonly designator: string
+  readonly screenX: number
+  readonly screenY: number
+  readonly wireCount: number
+  readonly hasUnfastenedWire: boolean
+}
+
+export interface WirePreviewConfig {
+  readonly startKey: string | null
+  readonly color: WireColor
+}
+
+export interface GuidedWireHintSpec {
+  readonly fromKey: string
+  readonly toKey: string
+  readonly label?: string
 }
 
 export interface DinRailPlaceEvent {
@@ -121,9 +161,12 @@ export interface TrainingRoomViewportOptions {
   readonly onTerminalListChange?: (items: readonly KeyboardFocusItem[]) => void
   readonly onKeyboardConfirm?: (result: KeyboardConfirmResult) => void
   readonly onTerminalPick?: (evt: TerminalPickEvent) => void
+  readonly onTerminalHover?: (info: TerminalHoverInfo | null) => void
+  readonly onContextualTighten?: (evt: TerminalPickEvent) => void
   readonly onWireClick?: (wireId: string) => void
   readonly onComponentClick?: (componentId: string) => void
   readonly onDinRailPlace?: (evt: DinRailPlaceEvent) => void
+  readonly onAutomationTagsUpdate?: (tags: readonly ProjectedAutomationTagAnchor[]) => void
   readonly onAssetStatus?: (status: {
     loaded: boolean
     loadedCount?: number
@@ -138,7 +181,9 @@ export interface TrainingRoomViewportHandle {
   readonly focusRing: KeyboardFocusRing
   enterWorkstationFocus(target?: WorkstationFocusTarget): void
   exitWorkstationFocus(): void
+  cancelPendingOrExitFocus?(): boolean
   focusAnchorById(id: string): void
+  focusComponentById?(componentId: string): void
   syncSceneLayout(
     components: readonly WorkbenchMountedVisual[],
     wires: readonly WireInstance[],
@@ -149,13 +194,24 @@ export interface TrainingRoomViewportHandle {
   setProbeMarkers(state: ProbeMarkerState): void
   setDinPlacementPreview(spec: DinPlacementPreviewSpec | null): void
   setHighlightedWire(wireId: string | null): void
+  setSelectedWire?(wireId: string | null): void
+  setWrongWireIds?(wireIds: readonly string[]): void
+  setRubberBandTargetTerminal?(terminalKey: string | null): void
+  focusAutomationStage?(): void
+  setHighlightedComponent?(componentId: string | null): void
+  setWirePreview?(config: WirePreviewConfig): void
+  setGuidedWireHint?(hint: GuidedWireHintSpec | null): void
+  setShowCurrentFlow?(enabled: boolean): void
   setKeyboardInteractionMode(mode: KeyboardInteractionMode): void
+  setKeyboardEnabled?(enabled: boolean): void
   setTheme(theme: ViewportTheme): void
   dispose(): void
 }
 
 interface RoomLightingPalette {
   readonly background: string
+  readonly exposure: number
+  readonly envIntensity: number
   readonly ambientColor: string
   readonly ambientIntensity: number
   readonly hemiSky: string
@@ -165,64 +221,68 @@ interface RoomLightingPalette {
   readonly keyIntensity: number
   readonly fillColor: string
   readonly fillIntensity: number
-  readonly floorColor: string
   readonly wallColor: string
-  readonly backplaneColor: string
-  readonly frameColor: string
-  readonly standColor: string
-  readonly benchTopColor: string
+  readonly wainscotColor: string
+  readonly cabinetOuterColor: string
+  readonly cabinetBezelColor: string
+  readonly shelfColor: string
+  readonly islandDeckColor: string
   readonly shadowOpacity: number
 }
 
 const LIGHT_ROOM_PALETTE: RoomLightingPalette = {
-  background: '#edf2f6',
+  background: '#e4ecf2',
+  exposure: 1.05,
+  envIntensity: 0.72,
   ambientColor: '#ffffff',
-  ambientIntensity: 0.95,
-  hemiSky: '#ffffff',
-  hemiGround: '#d8e3ec',
-  hemiIntensity: 1.05,
-  keyColor: '#ffffff',
-  keyIntensity: 0.95,
-  fillColor: '#f3f8fc',
-  fillIntensity: 0.52,
-  floorColor: '#dde5ec',
-  wallColor: '#eef3f7',
-  backplaneColor: '#fafcfd',
-  frameColor: '#8d9fae',
-  standColor: '#506475',
-  benchTopColor: '#cbd6df',
-  shadowOpacity: 0.16,
+  ambientIntensity: 0.28,
+  hemiSky: '#f6fbff',
+  hemiGround: '#c8d6e2',
+  hemiIntensity: 0.52,
+  keyColor: '#fffdf8',
+  keyIntensity: 1.65,
+  fillColor: '#d6e9f8',
+  fillIntensity: 0.54,
+  wallColor: '#e8eff5',
+  wainscotColor: '#cfdbe5',
+  cabinetOuterColor: '#667a8c',
+  cabinetBezelColor: '#3f5263',
+  shelfColor: '#4c5f70',
+  islandDeckColor: '#3d4f5f',
+  shadowOpacity: 0.24,
 }
 
 const DARK_ROOM_PALETTE: RoomLightingPalette = {
   background: '#0f1821',
+  exposure: 1.12,
+  envIntensity: 0.92,
   ambientColor: '#a8c3d8',
-  ambientIntensity: 0.5,
-  hemiSky: '#d4e6f4',
-  hemiGround: '#1e3040',
-  hemiIntensity: 0.9,
-  keyColor: '#f4f9fc',
-  keyIntensity: 1.15,
-  fillColor: '#86aec9',
-  fillIntensity: 0.48,
-  floorColor: '#15212d',
-  wallColor: '#121e29',
-  backplaneColor: '#2c3f52',
-  frameColor: '#56728a',
-  standColor: '#243647',
-  benchTopColor: '#364b5f',
-  shadowOpacity: 0.34,
+  ambientIntensity: 0.22,
+  hemiSky: '#cde3f5',
+  hemiGround: '#172533',
+  hemiIntensity: 0.48,
+  keyColor: '#f5faff',
+  keyIntensity: 1.75,
+  fillColor: '#7ea9c9',
+  fillIntensity: 0.50,
+  wallColor: '#131f2b',
+  wainscotColor: '#1a2938',
+  cabinetOuterColor: '#3b5063',
+  cabinetBezelColor: '#233444',
+  shelfColor: '#223344',
+  islandDeckColor: '#243443',
+  shadowOpacity: 0.42,
 }
 
 const WIRE_HEX_BY_COLOR: Readonly<Record<WireColor, string>> = {
-  L1_YELLOW: '#d9a404',
-  L2_GREEN: '#1d8f4e',
-  L3_RED: '#c82828',
-  N_LIGHT_BLUE: '#2d8bd8',
+  L1_YELLOW: '#eab308',
+  L2_GREEN: '#16a34a',
+  L3_RED: '#dc2626',
+  N_LIGHT_BLUE: '#0284c7',
   PE_YELLOW_GREEN: '#c6d61b',
   CTRL_BLACK: '#25313c',
   CTRL_RED: '#b91c1c',
-  DC24_BROWN: '#7c4a21',
+  DC24_BROWN: '#8c5327',
   DC0_BLUE: '#1d4ed8',
   DC_WHITE: '#e2eaf0',
 }
@@ -231,25 +291,29 @@ function createSlottedDuctTexture(theme: ViewportTheme): THREE.CanvasTexture | n
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
   canvas.width = 256
-  canvas.height = 32
+  canvas.height = 48
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
 
-  const base = theme === 'dark' ? '#3d5469' : '#96a8b8'
-  const tooth = theme === 'dark' ? '#56718a' : '#bccad6'
-  const slot = theme === 'dark' ? '#1e2c3a' : '#65788a'
+  const base = theme === 'dark' ? '#364b5e' : '#8598a8'
+  const tooth = theme === 'dark' ? '#4f687f' : '#adbcc9'
+  const slot = theme === 'dark' ? '#15202b' : '#4a5c6d'
+  const lidRim = theme === 'dark' ? '#637f98' : '#c6d3de'
 
   ctx.fillStyle = base
   ctx.fillRect(0, 0, canvas.width, canvas.height)
-  for (let x = 0; x < canvas.width; x += 12) {
+  for (let x = 0; x < canvas.width; x += 14) {
     ctx.fillStyle = tooth
-    ctx.fillRect(x, 3, 7, canvas.height - 6)
+    ctx.fillRect(x, 6, 8, canvas.height - 12)
     ctx.fillStyle = slot
-    ctx.fillRect(x + 7, 5, 5, canvas.height - 10)
+    ctx.fillRect(x + 8, 8, 6, canvas.height - 16)
   }
+  ctx.fillStyle = lidRim
+  ctx.fillRect(0, 0, canvas.width, 5)
+  ctx.fillRect(0, canvas.height - 5, canvas.width, 5)
   ctx.fillStyle = slot
-  ctx.fillRect(0, 0, canvas.width, 3)
-  ctx.fillRect(0, canvas.height - 3, canvas.width, 3)
+  ctx.fillRect(0, 5, canvas.width, 2)
+  ctx.fillRect(0, canvas.height - 7, canvas.width, 2)
 
   const tex = new THREE.CanvasTexture(canvas)
   tex.wrapS = THREE.RepeatWrapping
@@ -263,36 +327,40 @@ function createDinRailTexture(theme: ViewportTheme): THREE.CanvasTexture | null 
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
   canvas.width = 256
-  canvas.height = 32
+  canvas.height = 48
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
 
   const grad = ctx.createLinearGradient(0, 0, 0, canvas.height)
   if (theme === 'dark') {
-    grad.addColorStop(0, '#c0d0de')
-    grad.addColorStop(0.22, '#7d93a6')
-    grad.addColorStop(0.5, '#a8bac9')
-    grad.addColorStop(0.78, '#6f8599')
-    grad.addColorStop(1, '#52677a')
+    grad.addColorStop(0, '#d0dee9')
+    grad.addColorStop(0.18, '#7d93a6')
+    grad.addColorStop(0.5, '#b6c8d6')
+    grad.addColorStop(0.82, '#6f8599')
+    grad.addColorStop(1, '#4b6073')
   } else {
-    grad.addColorStop(0, '#f2f6fa')
-    grad.addColorStop(0.2, '#b5c3cf')
-    grad.addColorStop(0.5, '#dde6ee')
-    grad.addColorStop(0.8, '#9eb0bf')
-    grad.addColorStop(1, '#7c8f9f')
+    grad.addColorStop(0, '#f8fafc')
+    grad.addColorStop(0.18, '#a6b6c4')
+    grad.addColorStop(0.5, '#e2ebf2')
+    grad.addColorStop(0.82, '#91a4b5')
+    grad.addColorStop(1, '#687b8c')
   }
   ctx.fillStyle = grad
   ctx.fillRect(0, 0, canvas.width, canvas.height)
 
-  ctx.fillStyle = theme === 'dark' ? '#36495a' : '#6e8192'
+  // Perforated oblong mounting slots down the center of the DIN35 rail
+  ctx.fillStyle = theme === 'dark' ? '#1c2a37' : '#4f6273'
   for (let x = 10; x < canvas.width; x += 32) {
-    ctx.fillRect(x, 12, 14, 8)
+    ctx.beginPath()
+    ctx.roundRect?.(x, 18, 16, 12, 4)
+    if (!ctx.roundRect) ctx.rect(x, 18, 16, 12)
+    ctx.fill()
   }
 
   const tex = new THREE.CanvasTexture(canvas)
   tex.wrapS = THREE.RepeatWrapping
   tex.wrapT = THREE.ClampToEdgeWrapping
-  tex.repeat.set(4, 1)
+  tex.repeat.set(5, 1)
   tex.colorSpace = THREE.SRGBColorSpace
   return tex
 }
@@ -334,26 +402,26 @@ function createDesignatorSprite(text: string): THREE.Sprite | null {
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
   canvas.width = 160
-  canvas.height = 48
+  canvas.height = 44
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
 
-  ctx.fillStyle = 'rgba(15, 61, 76, 0.9)'
-  ctx.fillRect(4, 4, 152, 40)
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)'
-  ctx.lineWidth = 2
-  ctx.strokeRect(5, 5, 150, 38)
+  ctx.fillStyle = 'rgba(15, 61, 76, 0.94)'
+  ctx.fillRect(4, 4, 152, 36)
+  ctx.strokeStyle = 'rgba(126, 227, 242, 0.85)'
+  ctx.lineWidth = 2.5
+  ctx.strokeRect(5, 5, 150, 34)
   ctx.fillStyle = '#ffffff'
-  ctx.font = 'bold 24px monospace'
+  ctx.font = 'bold 22px monospace'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(text, 80, 25)
+  ctx.fillText(text, 80, 23)
 
   const tex = new THREE.CanvasTexture(canvas)
   tex.colorSpace = THREE.SRGBColorSpace
   const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true })
   const sprite = new THREE.Sprite(mat)
-  sprite.scale.set(0.056, 0.017, 1)
+  sprite.scale.set(0.052, 0.015, 1)
   sprite.renderOrder = 5
   return sprite
 }
@@ -363,6 +431,9 @@ interface MountedDeviceRuntime {
   readonly container: THREE.Group
   readonly asset: LoadedGlbAsset
   readonly labelSprite: THREE.Sprite | null
+  readonly faceplateMesh: THREE.Mesh | null
+  readonly cadEdgeMaterials: THREE.LineBasicMaterial[]
+  readonly terminalPosts: Map<string, TerminalPostHandle>
   readonly pivotRest: Map<string, { pos: THREE.Vector3; rot: THREE.Euler }>
   readonly emitterMeshes: THREE.Mesh[]
   bridgeGroup: THREE.Group | null
@@ -376,16 +447,19 @@ interface WireMeshRuntime {
 }
 
 /**
- * Mounts the calibrated industrial training room 3D viewport with FPS/Focus dual camera,
- * keyboard accessibility focus ring, offline PMREM + soft shadows, multi-device ready-made `.glb`
- * mounting, DIN35 5mm placement preview, A* PVC duct 3D tubular wires, 8px `TERM__*` picking,
- * and SimWorker snapshot-driven device kinematics & probe markers.
+ * Mounts the Scheme-A dual-bay industrial training room 3D viewport:
+ * - Left Bay: Recessed sheet-metal electrical/PLC cabinet, perforated backplane, hat-section DIN35 rails,
+ *   copper PE busbar, LED work-light, industrial silkscreen faceplates & physical 3D terminal screws;
+ * - Overhead Metallic Cable Tray Bridge linking cabinet to Right Bay;
+ * - Right Bay: Spacious 1.96m x 1.16m aluminum-extrusion industrial process island for A-01..A-20;
+ * - Khronos NeutralToneMapping + balanced 3-point studio lighting + 2048px soft shadows + contact shadows;
+ * - Hover terminal tooltips, curved 3D rubber-band wire preview, guided hint arcs, and 3D I/O tag projection.
  */
 export function mountTrainingRoomViewport(
   options: TrainingRoomViewportOptions,
 ): TrainingRoomViewportHandle {
   const { container } = options
-  const initialTheme: ViewportTheme = options.theme ?? 'light'
+  let currentTheme: ViewportTheme = options.theme ?? 'light'
   const reducedMotion =
     options.reducedMotion ??
     (typeof window !== 'undefined' &&
@@ -415,11 +489,17 @@ export function mountTrainingRoomViewport(
   }
 
   const keysHeld = new Set<string>()
-  let rightDragging = false
+  let dragMode: 'none' | 'right' | 'left-orbit' = 'none'
+  let pointerDownButton = -1
+  let pointerDownX = 0
+  let pointerDownY = 0
+  let pointerMovedPx = 0
   let lastPointerX = 0
   let lastPointerY = 0
+  let hoveredTerminal: TerminalHoverInfo | null = null
   let rafId = 0
   let lastTimeMs = performance.now()
+  let lastTagEmitMs = 0
   let disposed = false
 
   const enterWorkstationFocus = (
@@ -432,6 +512,8 @@ export function mountTrainingRoomViewport(
 
   const exitWorkstationFocus = (): void => {
     cameraCtrl.exitFocus({ reducedMotion })
+    hoveredTerminal = null
+    options.onTerminalHover?.(null)
     syncCameraTelemetry()
     syncFocusTelemetry()
   }
@@ -446,7 +528,13 @@ export function mountTrainingRoomViewport(
     syncFocusTelemetry()
   }
 
+  let keyboardEnabled = true
+
   const onKeyDown = (evt: KeyboardEvent): void => {
+    if (!keyboardEnabled || evt.defaultPrevented) return
+    if (typeof document !== 'undefined' && document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+      return
+    }
     const tag = (evt.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
 
@@ -461,6 +549,30 @@ export function mountTrainingRoomViewport(
         }
       }
       return
+    }
+
+    // Contextual quick screwdriver tightening (`E`) on hovered or focused unfastened terminal
+    if ((evt.key === 'e' || evt.key === 'E') && mode === 'focus') {
+      const target = hoveredTerminal
+      if (target) {
+        evt.preventDefault()
+        options.onContextualTighten?.({
+          componentId: target.componentId,
+          terminalId: target.terminalId,
+          key: target.key,
+        })
+        return
+      }
+      const focused = focusRing.getActiveItem()
+      if (focused?.terminalId) {
+        evt.preventDefault()
+        options.onContextualTighten?.({
+          componentId: focused.componentId,
+          terminalId: focused.terminalId,
+          key: focused.id,
+        })
+        return
+      }
     }
 
     if (mode === 'focus') {
@@ -508,6 +620,7 @@ export function mountTrainingRoomViewport(
       enterWorkstationFocus,
       exitWorkstationFocus,
       focusAnchorById,
+      focusComponentById: () => {},
       syncSceneLayout: async () => {},
       syncWires: () => {},
       applySimulationSnapshot: () => {},
@@ -515,12 +628,24 @@ export function mountTrainingRoomViewport(
       setProbeMarkers: () => {},
       setDinPlacementPreview: () => {},
       setHighlightedWire: () => {},
+      setSelectedWire: () => {},
+      setWrongWireIds: () => {},
+      setRubberBandTargetTerminal: () => {},
+      focusAutomationStage: () => {},
+      setHighlightedComponent: () => {},
+      setWirePreview: () => {},
+      setGuidedWireHint: () => {},
+      setShowCurrentFlow: () => {},
       setKeyboardInteractionMode: (nextMode) => {
         keyboardInteractionMode = nextMode
         if (nextMode !== 'wire') {
           focusRing.cancelPending()
           syncFocusTelemetry()
         }
+      },
+      setKeyboardEnabled: (enabled) => {
+        keyboardEnabled = enabled
+        if (!enabled) keysHeld.clear()
       },
       setTheme: () => {},
       dispose: () => {
@@ -531,10 +656,12 @@ export function mountTrainingRoomViewport(
     }
   }
 
+  // Calibrated Khronos Neutral PBR renderer setup (ADR-005 / DESIGN.md)
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
   renderer.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight))
   renderer.outputColorSpace = THREE.SRGBColorSpace
-  renderer.toneMapping = THREE.NoToneMapping
+  renderer.toneMapping = THREE.NeutralToneMapping
+  renderer.toneMappingExposure = currentTheme === 'dark' ? 1.12 : 1.05
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
   renderer.domElement.style.display = 'block'
@@ -544,39 +671,50 @@ export function mountTrainingRoomViewport(
 
   const scene = new THREE.Scene()
   const bgColor = new THREE.Color()
-  const fog = new THREE.Fog('#edf2f6', 11, 22)
+  const fog = new THREE.Fog('#e4ecf2', 14, 28)
   scene.background = bgColor
   scene.fog = fog
 
   const threeCamera = new THREE.PerspectiveCamera(
-    50,
+    48,
     Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
     0.04,
-    40,
+    45,
   )
 
-  const ambient = new THREE.AmbientLight('#ffffff', 0.95)
+  // Balanced three-point industrial workshop lighting
+  const ambient = new THREE.AmbientLight('#ffffff', 0.28)
   scene.add(ambient)
-  const hemi = new THREE.HemisphereLight('#ffffff', '#d8e3ec', 1.05)
+  const hemi = new THREE.HemisphereLight('#f6fbff', '#c8d6e2', 0.52)
   scene.add(hemi)
-  const keyLight = new THREE.DirectionalLight('#ffffff', 0.95)
-  keyLight.position.set(2.2, 3.6, 2.5)
+
+  const keyLight = new THREE.DirectionalLight('#fffdf8', 1.65)
+  keyLight.position.set(2.4, 4.4, 2.8)
+  keyLight.target.position.set(1.1, 1.0, -1.7)
+  scene.add(keyLight.target)
   keyLight.castShadow = true
-  keyLight.shadow.mapSize.width = 1024
-  keyLight.shadow.mapSize.height = 1024
+  keyLight.shadow.mapSize.width = 2048
+  keyLight.shadow.mapSize.height = 2048
   keyLight.shadow.camera.near = 0.5
-  keyLight.shadow.camera.far = 12
-  keyLight.shadow.camera.left = -2.2
-  keyLight.shadow.camera.right = 2.2
-  keyLight.shadow.camera.top = 2.2
-  keyLight.shadow.camera.bottom = -1.6
-  keyLight.shadow.bias = -0.0006
+  keyLight.shadow.camera.far = 14
+  keyLight.shadow.camera.left = -2.8
+  keyLight.shadow.camera.right = 3.2
+  keyLight.shadow.camera.top = 2.6
+  keyLight.shadow.camera.bottom = -1.8
+  keyLight.shadow.bias = -0.0004
+  keyLight.shadow.normalBias = 0.008
   scene.add(keyLight)
-  const fillLight = new THREE.DirectionalLight('#f3f8fc', 0.52)
-  fillLight.position.set(-2.2, 2.4, 3.0)
+
+  const fillLight = new THREE.DirectionalLight('#d6e9f8', 0.54)
+  fillLight.position.set(-2.6, 2.5, 3.2)
   scene.add(fillLight)
 
-  // Offline PMREM environment map
+  // Subtle cool rim/overhead strip wash on cabinet face
+  const cabinetTaskLight = new THREE.PointLight('#eef8ff', 0.42, 2.2, 2)
+  cabinetTaskLight.position.set(0, 1.94, -1.78)
+  scene.add(cabinetTaskLight)
+
+  // Offline PMREM environment map for crisp metallic DIN rails, copper & anodized aluminum
   let pmremHandle: OfflinePmremHandle | null = null
   const pmremAbort = new AbortController()
   void createOfflinePmremEnvironment(renderer, {
@@ -593,190 +731,463 @@ export function mountTrainingRoomViewport(
     })
     .catch(() => {})
 
-  // Architectural room shell
-  const floorGridLight = new THREE.GridHelper(10, 20, '#9db1c2', '#c7d5e0')
-  const floorGridDark = new THREE.GridHelper(10, 20, '#2c4154', '#1b2a37')
-  scene.add(floorGridLight, floorGridDark)
+  // Shared industrial procedural textures
+  const floorTexLight = createEpoxyFloorTexture('light')
+  const floorTexDark = createEpoxyFloorTexture('dark')
+  const backplaneTexLight = createPerforatedBackplaneTexture('light')
+  const backplaneTexDark = createPerforatedBackplaneTexture('dark')
+  const aluTexLight = createAluminumExtrusionTexture('light')
+  const aluTexDark = createAluminumExtrusionTexture('dark')
+  const esdTexLight = createEsdBenchMatTexture('light')
+  const esdTexDark = createEsdBenchMatTexture('dark')
+  const safetyStripeTex = createSafetyStripeTexture()
+  const contactShadowTex = createRadialContactShadowTexture()
+  const railTexLight = createDinRailTexture('light')
+  const railTexDark = createDinRailTexture('dark')
+  const ductTexLight = createSlottedDuctTexture('light')
+  const ductTexDark = createSlottedDuctTexture('dark')
+  const peStripeTex = createPeStripeTexture()
+  const sharedTerminalAssets = createSharedTerminalPostAssets()
 
+  // =========================================================================
+  // 1. Industrial Training Workshop Architectural Shell
+  // =========================================================================
   const floorMaterial = new THREE.MeshStandardMaterial({
-    color: '#dde5ec',
-    roughness: 0.92,
-    metalness: 0.0,
+    color: '#ffffff',
+    map: floorTexLight,
+    roughness: 0.72,
+    metalness: 0.04,
   })
-  const floorPlane = new THREE.Mesh(new THREE.PlaneGeometry(10, 8), floorMaterial)
+  const floorPlane = new THREE.Mesh(new THREE.PlaneGeometry(14, 10), floorMaterial)
   floorPlane.rotation.x = -Math.PI / 2
-  floorPlane.position.y = -0.002
+  floorPlane.position.set(1.0, -0.002, 0.2)
   floorPlane.receiveShadow = true
   scene.add(floorPlane)
 
-  const wallMaterial = new THREE.MeshBasicMaterial({ color: '#eef3f7' })
-  const rearWall = new THREE.Mesh(new THREE.PlaneGeometry(12, 5), wallMaterial)
-  rearWall.position.set(0, 2.4, -2.35)
+  const floorGridLight = new THREE.GridHelper(12, 24, '#9db1c2', '#c7d5e0')
+  floorGridLight.position.set(1.0, 0.0005, 0.0)
+  ;(floorGridLight.material as THREE.Material).transparent = true
+  ;(floorGridLight.material as THREE.Material).opacity = 0.28
+  const floorGridDark = new THREE.GridHelper(12, 24, '#2c4154', '#1b2a37')
+  floorGridDark.position.set(1.0, 0.0005, 0.0)
+  ;(floorGridDark.material as THREE.Material).transparent = true
+  ;(floorGridDark.material as THREE.Material).opacity = 0.35
+  scene.add(floorGridLight, floorGridDark)
+
+  // Lit architectural workshop walls (receiving soft light and shadows)
+  const wallMaterial = new THREE.MeshStandardMaterial({
+    color: '#e8eff5',
+    roughness: 0.92,
+    metalness: 0.0,
+  })
+  const wainscotMaterial = new THREE.MeshStandardMaterial({
+    color: '#cfdbe5',
+    roughness: 0.82,
+    metalness: 0.04,
+  })
+  const rearWall = new THREE.Mesh(new THREE.PlaneGeometry(14, 5.2), wallMaterial)
+  rearWall.position.set(1.0, 2.55, -2.42)
+  rearWall.receiveShadow = true
   scene.add(rearWall)
 
-  // Workstation cabinet frame, DIN35 rails, PVC wire ducts & motor bench
+  const rearWainscot = new THREE.Mesh(new THREE.BoxGeometry(14, 1.08, 0.03), wainscotMaterial)
+  rearWainscot.position.set(1.0, 0.54, -2.41)
+  rearWainscot.receiveShadow = true
+  scene.add(rearWainscot)
+
+  // Safety yellow-black floor zone boundary around the dual-bay training island
+  const safetyMat = new THREE.MeshStandardMaterial({
+    map: safetyStripeTex,
+    roughness: 0.55,
+    metalness: 0.04,
+  })
+  const frontZoneStrip = new THREE.Mesh(new THREE.PlaneGeometry(4.65, 0.055), safetyMat)
+  frontZoneStrip.rotation.x = -Math.PI / 2
+  frontZoneStrip.position.set(1.22, 0.0015, -0.78)
+  scene.add(frontZoneStrip)
+
+  // =========================================================================
+  // 2. Left Bay: Recessed Sheet-Metal Electrical / PLC Control Cabinet & ESD Bench
+  // =========================================================================
   const workstationGroup = new THREE.Group()
   workstationGroup.name = 'Workstation_CabinetMain'
 
   const backplaneMaterial = new THREE.MeshStandardMaterial({
-    color: '#fafcfd',
-    roughness: 0.72,
-    metalness: 0.02,
+    color: '#ffffff',
+    map: backplaneTexLight,
+    roughness: 0.62,
+    metalness: 0.14,
   })
   const backplane = new THREE.Mesh(new THREE.PlaneGeometry(1.44, 1.12), backplaneMaterial)
   backplane.position.set(0, 1.42, -2.06)
   backplane.receiveShadow = true
   workstationGroup.add(backplane)
 
-  const frameMaterial = new THREE.MeshStandardMaterial({
-    color: '#8d9fae',
-    roughness: 0.5,
-    metalness: 0.08,
+  const cabinetOuterMat = new THREE.MeshStandardMaterial({
+    color: '#667a8c',
+    roughness: 0.44,
+    metalness: 0.35,
   })
-  const topFrame = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.03, 0.04), frameMaterial)
-  topFrame.position.set(0, 1.98, -2.05)
-  const bottomFrame = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.03, 0.04), frameMaterial)
-  bottomFrame.position.set(0, 0.86, -2.05)
-  const leftFrame = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.14, 0.04), frameMaterial)
-  leftFrame.position.set(-0.73, 1.42, -2.05)
-  const rightFrame = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.14, 0.04), frameMaterial)
-  rightFrame.position.set(0.73, 1.42, -2.05)
-  workstationGroup.add(topFrame, bottomFrame, leftFrame, rightFrame)
+  const cabinetBezelMat = new THREE.MeshStandardMaterial({
+    color: '#3f5263',
+    roughness: 0.42,
+    metalness: 0.42,
+  })
+  const aluMaterial = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    map: aluTexLight,
+    roughness: 0.32,
+    metalness: 0.72,
+  })
+  const esdBenchMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    map: esdTexLight,
+    roughness: 0.64,
+    metalness: 0.04,
+  })
+  const shelfMaterial = new THREE.MeshStandardMaterial({
+    color: '#4c5f70',
+    roughness: 0.52,
+    metalness: 0.32,
+  })
 
-  const benchTopMaterial = new THREE.MeshStandardMaterial({
-    color: '#cbd6df',
-    roughness: 0.58,
-    metalness: 0.05,
+  // Recessed 22cm-deep sheet-metal enclosure cabinet shell
+  const cabBackShell = new THREE.Mesh(new THREE.BoxGeometry(1.54, 1.22, 0.04), cabinetOuterMat)
+  cabBackShell.position.set(0, 1.42, -2.10)
+  cabBackShell.castShadow = true
+  cabBackShell.receiveShadow = true
+
+  const cabTopCanopy = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.045, 0.24), cabinetOuterMat)
+  cabTopCanopy.position.set(0, 2.01, -1.99)
+  cabTopCanopy.castShadow = true
+  const cabBotSill = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.04, 0.22), cabinetOuterMat)
+  cabBotSill.position.set(0, 0.855, -2.00)
+  const cabLeftWall = new THREE.Mesh(new THREE.BoxGeometry(0.042, 1.18, 0.22), cabinetOuterMat)
+  cabLeftWall.position.set(-0.749, 1.42, -2.00)
+  cabLeftWall.castShadow = true
+  const cabRightWall = new THREE.Mesh(new THREE.BoxGeometry(0.042, 1.18, 0.22), cabinetOuterMat)
+  cabRightWall.position.set(0.749, 1.42, -2.00)
+  cabRightWall.castShadow = true
+
+  // Crisp inner chamfer bezel frame
+  const bezelTop = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.024, 0.032), cabinetBezelMat)
+  bezelTop.position.set(0, 1.985, -1.91)
+  const bezelBot = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.024, 0.032), cabinetBezelMat)
+  bezelBot.position.set(0, 0.865, -1.91)
+  const bezelLeft = new THREE.Mesh(new THREE.BoxGeometry(0.024, 1.14, 0.032), cabinetBezelMat)
+  bezelLeft.position.set(-0.732, 1.42, -1.91)
+  const bezelRight = new THREE.Mesh(new THREE.BoxGeometry(0.024, 1.14, 0.032), cabinetBezelMat)
+  bezelRight.position.set(0.732, 1.42, -1.91)
+
+  // Overhead integrated LED cabinet work-light bar
+  const ledBarFixture = new THREE.Mesh(
+    new THREE.BoxGeometry(0.92, 0.018, 0.035),
+    cabinetBezelMat,
+  )
+  ledBarFixture.position.set(0, 1.978, -1.96)
+  const ledDiffuserMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    emissive: '#e0f4ff',
+    emissiveIntensity: 1.4,
+    roughness: 0.2,
   })
-  const standMaterial = new THREE.MeshStandardMaterial({
-    color: '#506475',
-    roughness: 0.6,
-    metalness: 0.1,
-  })
-  const benchTop = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.04, 0.56), benchTopMaterial)
-  benchTop.position.set(0, 0.83, -1.84)
+  const ledDiffuser = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.008, 0.022), ledDiffuserMat)
+  ledDiffuser.position.set(0, 1.967, -1.96)
+
+  workstationGroup.add(
+    cabBackShell,
+    cabTopCanopy,
+    cabBotSill,
+    cabLeftWall,
+    cabRightWall,
+    bezelTop,
+    bezelBot,
+    bezelLeft,
+    bezelRight,
+    ledBarFixture,
+    ledDiffuser,
+  )
+
+  // ESD Anti-Static Bench Top + 40x40 T-slot aluminum extrusion legs & lower tool shelf
+  const benchTop = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.042, 0.62), esdBenchMat)
+  benchTop.position.set(0, 0.83, -1.82)
   benchTop.receiveShadow = true
   benchTop.castShadow = true
-  const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.82, 0.44), standMaterial)
-  leftLeg.position.set(-0.69, 0.41, -1.85)
-  const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.82, 0.44), standMaterial)
-  rightLeg.position.set(0.69, 0.41, -1.85)
-  const crossBar = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.04, 0.04), standMaterial)
-  crossBar.position.set(0, 0.24, -1.96)
-  workstationGroup.add(benchTop, leftLeg, rightLeg, crossBar)
 
-  const shadowMaterial = new THREE.MeshBasicMaterial({
-    color: '#0f2735',
+  const benchEdgeTrim = new THREE.Mesh(new THREE.BoxGeometry(1.63, 0.044, 0.018), cabinetBezelMat)
+  benchEdgeTrim.position.set(0, 0.83, -1.505)
+
+  // Rubber anti-vibration motor mounting pad on bench center
+  const motorPadMat = new THREE.MeshStandardMaterial({
+    color: '#1f2933',
+    roughness: 0.88,
+    metalness: 0.04,
+  })
+  const motorPad = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.006, 0.28), motorPadMat)
+  motorPad.position.set(0, 0.854, -1.76)
+  motorPad.receiveShadow = true
+
+  const legPositions: readonly [number, number][] = [
+    [-0.73, -2.06],
+    [0.73, -2.06],
+    [-0.73, -1.58],
+    [0.73, -1.58],
+  ]
+  for (const [lx, lz] of legPositions) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.81, 0.046), aluMaterial)
+    leg.position.set(lx, 0.405, lz)
+    leg.castShadow = true
+    leg.receiveShadow = true
+    workstationGroup.add(leg)
+  }
+  const frontBeam = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.042, 0.042), aluMaterial)
+  frontBeam.position.set(0, 0.22, -1.58)
+  const rearBeam = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.042, 0.042), aluMaterial)
+  rearBeam.position.set(0, 0.22, -2.06)
+  const lowerShelf = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.02, 0.46), shelfMaterial)
+  lowerShelf.position.set(0, 0.24, -1.82)
+  lowerShelf.receiveShadow = true
+
+  workstationGroup.add(benchTop, benchEdgeTrim, motorPad, frontBeam, rearBeam, lowerShelf)
+
+  // Soft radial contact shadow under electrical workbench
+  const benchShadowMat = new THREE.MeshBasicMaterial({
+    map: contactShadowTex,
     transparent: true,
-    opacity: 0.16,
+    opacity: 0.28,
     depthWrite: false,
   })
-  const benchShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.66, 0.66), shadowMaterial)
+  const benchShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.05, 1.02), benchShadowMat)
   benchShadow.rotation.x = -Math.PI / 2
-  benchShadow.position.set(0, 0.002, -1.85)
+  benchShadow.position.set(0, 0.002, -1.82)
   workstationGroup.add(benchShadow)
 
-  const railTexLight = createDinRailTexture('light')
-  const railTexDark = createDinRailTexture('dark')
-  const ductTexLight = createSlottedDuctTexture('light')
-  const ductTexDark = createSlottedDuctTexture('dark')
-  const peStripeTex = createPeStripeTexture()
-
+  // Real profiled hat-section DIN35 zinc-plated steel rails
   const railMaterial = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     map: railTexLight,
-    roughness: 0.34,
-    metalness: 0.18,
+    roughness: 0.28,
+    metalness: 0.78,
   })
-  const upperDinRail = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.036, 0.014), railMaterial)
-  upperDinRail.position.set(0, 1.58, -2.048)
-  const lowerDinRail = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.036, 0.014), railMaterial)
-  lowerDinRail.position.set(0, 1.24, -2.048)
-  workstationGroup.add(upperDinRail, lowerDinRail)
+  const railFlangeMat = new THREE.MeshStandardMaterial({
+    color: '#c5d1dc',
+    roughness: 0.26,
+    metalness: 0.84,
+  })
+  const addDin35Rail = (y: number): void => {
+    const web = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.036, 0.014), railMaterial)
+    web.position.set(0, y, -2.048)
+    web.castShadow = true
+    web.receiveShadow = true
+    const topLip = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.005, 0.018), railFlangeMat)
+    topLip.position.set(0, y + 0.0175, -2.046)
+    const botLip = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.005, 0.018), railFlangeMat)
+    botLip.position.set(0, y - 0.0175, -2.046)
+    workstationGroup.add(web, topLip, botLip)
+  }
+  addDin35Rail(1.58)
+  addDin35Rail(1.24)
 
+  // 3D Slotted PVC wire ducts
   const ductMaterial = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     map: ductTexLight,
-    roughness: 0.78,
-    metalness: 0.0,
+    roughness: 0.68,
+    metalness: 0.02,
   })
   for (const yPos of DEFAULT_CABINET_DUCT_LAYOUT.horizontalDuctYs) {
-    const duct = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.044, 0.03), ductMaterial)
-    duct.position.set(0, yPos, -2.04)
+    const duct = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.044, 0.036), ductMaterial)
+    duct.position.set(0, yPos, -2.038)
+    duct.castShadow = true
     duct.receiveShadow = true
     workstationGroup.add(duct)
   }
-  for (const xPos of [-0.62, 0.62]) {
-    const riser = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.84, 0.028), ductMaterial)
-    riser.position.set(xPos, 1.42, -2.04)
+  for (const xPos of [-0.635, 0.635]) {
+    const riser = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.86, 0.034), ductMaterial)
+    riser.position.set(xPos, 1.42, -2.038)
+    riser.castShadow = true
     workstationGroup.add(riser)
   }
 
+  // Bottom brushed electrolytic copper PE grounding busbar
+  const copperBusMat = new THREE.MeshStandardMaterial({
+    color: '#d97706',
+    roughness: 0.24,
+    metalness: 0.90,
+  })
+  const peBusbar = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.018, 0.012), copperBusMat)
+  peBusbar.position.set(-0.22, 0.905, -2.042)
+  peBusbar.castShadow = true
+  const peInsulMat = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.45 })
+  for (const ix of [-0.52, 0.08]) {
+    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.026, 0.018), peInsulMat)
+    stand.position.set(ix, 0.905, -2.046)
+    workstationGroup.add(stand)
+  }
+  workstationGroup.add(peBusbar)
+
+  // =========================================================================
+  // 3. Scheme A: Overhead Metallic Cable Tray Bridge + Right Bay Industrial Process Island
+  // =========================================================================
+  const bridgeTrayGroup = new THREE.Group()
+  bridgeTrayGroup.name = 'DualBayCableTrayBridge'
+
+  const traySteelMat = new THREE.MeshStandardMaterial({
+    color: '#8f9fae',
+    roughness: 0.34,
+    metalness: 0.76,
+  })
+  const cableBundleMat = new THREE.MeshStandardMaterial({
+    color: '#1e293b',
+    roughness: 0.72,
+    metalness: 0.08,
+  })
+
+  // Overhead cable bridge connecting Control Cabinet (+0.76) -> Process Island (+1.45)
+  const bridgeSpan = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.014, 0.14), traySteelMat)
+  bridgeSpan.position.set(1.16, 1.88, -2.02)
+  bridgeSpan.castShadow = true
+  const bridgeRailFront = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.036, 0.01), traySteelMat)
+  bridgeRailFront.position.set(1.16, 1.898, -1.95)
+  const bridgeRailRear = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.036, 0.01), traySteelMat)
+  bridgeRailRear.position.set(1.16, 1.898, -2.09)
+  const bridgeCable = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.86, 10), cableBundleMat)
+  bridgeCable.rotation.z = Math.PI / 2
+  bridgeCable.position.set(1.16, 1.902, -2.02)
+  const islandRiserPost = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1.06, 0.09), traySteelMat)
+  islandRiserPost.position.set(1.52, 1.38, -2.04)
+  islandRiserPost.castShadow = true
+  bridgeTrayGroup.add(bridgeSpan, bridgeRailFront, bridgeRailRear, bridgeCable, islandRiserPost)
+  scene.add(bridgeTrayGroup)
+
+  // Right Bay: Dedicated 1.96m x 1.16m Industrial Aluminum Process Island (X=+2.35, Y=0.86, Z=-1.55)
+  const islandGroup = new THREE.Group()
+  islandGroup.name = 'IndustrialProcessIsland'
+
+  const islandDeckMat = new THREE.MeshStandardMaterial({
+    color: '#3d4f5f',
+    roughness: 0.56,
+    metalness: 0.28,
+  })
+  const islandDeck = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.044, 1.16), islandDeckMat)
+  islandDeck.position.set(2.35, 0.838, -1.55)
+  islandDeck.receiveShadow = true
+  islandDeck.castShadow = true
+  islandGroup.add(islandDeck)
+
+  // Safety hazard front bumper along island edge
+  const islandFrontSafety = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.028, 0.014), safetyMat)
+  islandFrontSafety.position.set(2.35, 0.838, -0.964)
+  islandGroup.add(islandFrontSafety)
+
+  // 40x40 T-slot aluminum extrusion legs & perimeter framing for Process Island
+  const islandLegCoords: readonly [number, number][] = [
+    [1.42, -2.08],
+    [3.28, -2.08],
+    [1.42, -1.02],
+    [3.28, -1.02],
+  ]
+  for (const [lx, lz] of islandLegCoords) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.82, 0.05), aluMaterial)
+    leg.position.set(lx, 0.41, lz)
+    leg.castShadow = true
+    leg.receiveShadow = true
+    islandGroup.add(leg)
+  }
+  const islandFrontRail = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.042, 0.042), aluMaterial)
+  islandFrontRail.position.set(2.35, 0.18, -1.02)
+  const islandRearRail = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.042, 0.042), aluMaterial)
+  islandRearRail.position.set(2.35, 0.18, -2.08)
+  const islandLeftRail = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.042, 1.06), aluMaterial)
+  islandLeftRail.position.set(1.42, 0.18, -1.55)
+  const islandRightRail = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.042, 1.06), aluMaterial)
+  islandRightRail.position.set(3.28, 0.18, -1.55)
+
+  // Low rear & right industrial safety guardrail framing the process bay
+  const rearGuardTop = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.026, 0.026), aluMaterial)
+  rearGuardTop.position.set(2.35, 1.06, -2.11)
+  for (const gx of [1.42, 2.35, 3.28]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.22, 0.028), aluMaterial)
+    post.position.set(gx, 0.96, -2.11)
+    islandGroup.add(post)
+  }
+  islandGroup.add(islandFrontRail, islandRearRail, islandLeftRail, islandRightRail, rearGuardTop)
+
+  // Soft radial contact shadow under industrial process island
+  const islandShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.42, 1.56), benchShadowMat)
+  islandShadow.rotation.x = -Math.PI / 2
+  islandShadow.position.set(2.35, 0.002, -1.55)
+  islandGroup.add(islandShadow)
+
+  const automationStage = new AutomationStageController()
+  islandGroup.add(automationStage.root)
+  scene.add(islandGroup)
+
+  // =========================================================================
+  // 4. Mounted Devices, Wires, Interactive Markers & Guided Visual Helpers
+  // =========================================================================
   const devicesGroup = new THREE.Group()
   devicesGroup.name = 'MountedDevicesGroup'
   const wiresGroup = new THREE.Group()
   wiresGroup.name = 'CabinetWiresGroup'
   const markersGroup = new THREE.Group()
   markersGroup.name = 'ProbeAndPlacementMarkers'
-  const automationStage = new AutomationStageController()
-  workstationGroup.add(devicesGroup, wiresGroup, markersGroup, automationStage.root)
+  workstationGroup.add(devicesGroup, wiresGroup, markersGroup)
 
   const focusHitTarget = backplane
+  const islandHitTarget = islandDeck
   scene.add(workstationGroup)
 
-  const applyTheme = (theme: ViewportTheme): void => {
-    const p = theme === 'dark' ? DARK_ROOM_PALETTE : LIGHT_ROOM_PALETTE
-    bgColor.set(p.background)
-    fog.color.set(p.background)
-    ambient.color.set(p.ambientColor)
-    ambient.intensity = p.ambientIntensity
-    hemi.color.set(p.hemiSky)
-    hemi.groundColor.set(p.hemiGround)
-    hemi.intensity = p.hemiIntensity
-    keyLight.color.set(p.keyColor)
-    keyLight.intensity = p.keyIntensity
-    fillLight.color.set(p.fillColor)
-    fillLight.intensity = p.fillIntensity
-    floorMaterial.color.set(p.floorColor)
-    wallMaterial.color.set(p.wallColor)
-    backplaneMaterial.color.set(p.backplaneColor)
-    frameMaterial.color.set(p.frameColor)
-    benchTopMaterial.color.set(p.benchTopColor)
-    standMaterial.color.set(p.standColor)
-    shadowMaterial.opacity = p.shadowOpacity
-    railMaterial.map = theme === 'dark' ? railTexDark : railTexLight
-    railMaterial.needsUpdate = true
-    ductMaterial.map = theme === 'dark' ? ductTexDark : ductTexLight
-    ductMaterial.needsUpdate = true
-    floorGridLight.visible = theme === 'light'
-    floorGridDark.visible = theme === 'dark'
-  }
-  applyTheme(initialTheme)
-
-  // Highlight ring for focused terminal & pending wire start
+  // Highlight rings: focused terminal (amber), pending start (cyan), hovered terminal (bright teal), guided hints
   const focusMarker = new THREE.Mesh(
-    new THREE.RingGeometry(0.005, 0.0095, 24),
+    new THREE.RingGeometry(0.0055, 0.010, 24),
     new THREE.MeshBasicMaterial({ color: '#d97706', side: THREE.DoubleSide }),
   )
   focusMarker.visible = false
   scene.add(focusMarker)
 
   const pendingStartMarker = new THREE.Mesh(
-    new THREE.RingGeometry(0.006, 0.011, 24),
+    new THREE.RingGeometry(0.0065, 0.0115, 24),
     new THREE.MeshBasicMaterial({ color: '#0284c7', side: THREE.DoubleSide }),
   )
   pendingStartMarker.visible = false
   scene.add(pendingStartMarker)
 
+  const hoverMarkerMat = new THREE.MeshBasicMaterial({
+    color: '#06b6d4',
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.92,
+  })
+  const hoverMarker = new THREE.Mesh(new THREE.RingGeometry(0.0052, 0.0096, 24), hoverMarkerMat)
+  hoverMarker.visible = false
+  scene.add(hoverMarker)
+
+  // Guided next-wire hint dual rings + translucent guide arc
+  const guideStartRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.0075, 0.013, 28),
+    new THREE.MeshBasicMaterial({ color: '#00a8b5', side: THREE.DoubleSide, transparent: true, opacity: 0.95 }),
+  )
+  const guideEndRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.0075, 0.013, 28),
+    new THREE.MeshBasicMaterial({ color: '#f59e0b', side: THREE.DoubleSide, transparent: true, opacity: 0.95 }),
+  )
+  guideStartRing.visible = false
+  guideEndRing.visible = false
+  scene.add(guideStartRing, guideEndRing)
+
+  let guideArcMesh: THREE.Mesh | null = null
+  let rubberBandMesh: THREE.Mesh | null = null
+
   // Probe & voltage tester markers
   const createProbeTipMesh = (colorHex: string): THREE.Mesh => {
-    const geo = new THREE.ConeGeometry(0.0045, 0.032, 12)
+    const geo = new THREE.ConeGeometry(0.0045, 0.036, 12)
     geo.rotateX(Math.PI / 2)
-    geo.translate(0, 0, 0.016)
+    geo.translate(0, 0, 0.018)
     const mat = new THREE.MeshStandardMaterial({
       color: colorHex,
-      roughness: 0.35,
-      metalness: 0.2,
+      roughness: 0.32,
+      metalness: 0.35,
     })
     const mesh = new THREE.Mesh(geo, mat)
     mesh.visible = false
@@ -805,6 +1216,7 @@ export function mountTrainingRoomViewport(
   // Runtime registries
   const mountedDevices = new Map<string, MountedDeviceRuntime>()
   const terminalWorldPos = new Map<string, THREE.Vector3>()
+  const terminalMetaMap = new Map<string, { componentId: string; terminalId: string; designator: string }>()
   let wireRuntimes: WireMeshRuntime[] = []
   let currentWires: readonly WireInstance[] = []
   let latestSnapshot: ViewportSimSnapshot = { devices: {} }
@@ -817,8 +1229,141 @@ export function mountTrainingRoomViewport(
   let dinPreviewSpec: DinPlacementPreviewSpec | null = null
   let lastValidDinPlacement: DinRailPlaceEvent | null = null
   let highlightedWireId: string | null = null
+  let selectedWireId: string | null = null
+  let wrongWireIdSet = new Set<string>()
+  let highlightedComponentId: string | null = null
+  let showCurrentFlow = false
+  let wirePreviewCfg: WirePreviewConfig = { startKey: null, color: 'L1_YELLOW' }
+  let activeGuideHint: GuidedWireHintSpec | null = null
   let layoutGeneration = 0
   let layoutAbort: AbortController | null = null
+
+  const applyTheme = (theme: ViewportTheme): void => {
+    currentTheme = theme
+    const p = theme === 'dark' ? DARK_ROOM_PALETTE : LIGHT_ROOM_PALETTE
+    renderer.toneMappingExposure = p.exposure
+    scene.environmentIntensity = p.envIntensity
+    bgColor.set(p.background)
+    fog.color.set(p.background)
+    ambient.color.set(p.ambientColor)
+    ambient.intensity = p.ambientIntensity
+    hemi.color.set(p.hemiSky)
+    hemi.groundColor.set(p.hemiGround)
+    hemi.intensity = p.hemiIntensity
+    keyLight.color.set(p.keyColor)
+    keyLight.intensity = p.keyIntensity
+    fillLight.color.set(p.fillColor)
+    fillLight.intensity = p.fillIntensity
+    wallMaterial.color.set(p.wallColor)
+    wainscotMaterial.color.set(p.wainscotColor)
+    cabinetOuterMat.color.set(p.cabinetOuterColor)
+    cabinetBezelMat.color.set(p.cabinetBezelColor)
+    shelfMaterial.color.set(p.shelfColor)
+    islandDeckMat.color.set(p.islandDeckColor)
+    benchShadowMat.opacity = p.shadowOpacity
+    floorMaterial.map = theme === 'dark' ? floorTexDark : floorTexLight
+    floorMaterial.needsUpdate = true
+    backplaneMaterial.map = theme === 'dark' ? backplaneTexDark : backplaneTexLight
+    backplaneMaterial.needsUpdate = true
+    aluMaterial.map = theme === 'dark' ? aluTexDark : aluTexLight
+    aluMaterial.needsUpdate = true
+    esdBenchMat.map = theme === 'dark' ? esdTexDark : esdTexLight
+    esdBenchMat.needsUpdate = true
+    railMaterial.map = theme === 'dark' ? railTexDark : railTexLight
+    railMaterial.needsUpdate = true
+    ductMaterial.map = theme === 'dark' ? ductTexDark : ductTexLight
+    ductMaterial.needsUpdate = true
+    floorGridLight.visible = theme === 'light'
+    floorGridDark.visible = theme === 'dark'
+    for (const rt of mountedDevices.values()) {
+      updateCadEdgeTheme(rt.cadEdgeMaterials, theme)
+    }
+  }
+  applyTheme(currentTheme)
+
+  const disposeRubberBand = (): void => {
+    if (rubberBandMesh) {
+      markersGroup.remove(rubberBandMesh)
+      rubberBandMesh.geometry.dispose()
+      if (rubberBandMesh.material instanceof THREE.Material) rubberBandMesh.material.dispose()
+      rubberBandMesh = null
+    }
+  }
+
+  const updateRubberBandToPoint = (targetPoint: THREE.Vector3 | null, invalid = false): void => {
+    disposeRubberBand()
+    if (!wirePreviewCfg.startKey || !targetPoint) return
+    const startPos = terminalWorldPos.get(wirePreviewCfg.startKey)
+    if (!startPos) return
+    const a = startPos.clone().add(new THREE.Vector3(0, 0, 0.008))
+    const b = targetPoint.clone()
+    if (a.distanceTo(b) < 0.004) return
+    const mid = a.clone().lerp(b, 0.5)
+    mid.z += Math.min(0.075, 0.025 + a.distanceTo(b) * 0.14)
+    const curve = new THREE.QuadraticBezierCurve3(a, mid, b)
+    const geo = new THREE.TubeGeometry(curve, 20, 0.0022, 6, false)
+    const mat = new THREE.MeshStandardMaterial({
+      color: invalid ? '#ef4444' : WIRE_HEX_BY_COLOR[wirePreviewCfg.color] ?? '#0284c7',
+      emissive: invalid ? '#dc2626' : '#0284c7',
+      emissiveIntensity: 0.45,
+      transparent: true,
+      opacity: 0.82,
+      roughness: 0.35,
+    })
+    rubberBandMesh = new THREE.Mesh(geo, mat)
+    rubberBandMesh.raycast = () => {}
+    markersGroup.add(rubberBandMesh)
+  }
+
+  const rebuildGuideHintVisuals = (): void => {
+    if (guideArcMesh) {
+      markersGroup.remove(guideArcMesh)
+      guideArcMesh.geometry.dispose()
+      if (guideArcMesh.material instanceof THREE.Material) guideArcMesh.material.dispose()
+      guideArcMesh = null
+    }
+    if (!activeGuideHint) {
+      guideStartRing.visible = false
+      guideEndRing.visible = false
+      return
+    }
+    const fromPos = terminalWorldPos.get(activeGuideHint.fromKey)
+    const toPos = terminalWorldPos.get(activeGuideHint.toKey)
+    if (!fromPos || !toPos) {
+      guideStartRing.visible = false
+      guideEndRing.visible = false
+      return
+    }
+    const a = fromPos.clone().add(new THREE.Vector3(0, 0, 0.009))
+    const b = toPos.clone().add(new THREE.Vector3(0, 0, 0.009))
+    const mid = a.clone().lerp(b, 0.5)
+    mid.z += Math.min(0.11, 0.035 + a.distanceTo(b) * 0.2)
+    const curve = new THREE.QuadraticBezierCurve3(a, mid, b)
+    const geo = new THREE.TubeGeometry(curve, 28, 0.0026, 8, false)
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#00a8b5',
+      transparent: true,
+      opacity: 0.65,
+    })
+    guideArcMesh = new THREE.Mesh(geo, mat)
+    guideArcMesh.raycast = () => {}
+    markersGroup.add(guideArcMesh)
+  }
+
+  const refreshTerminalScrewTightness = (): void => {
+    const looseTerminals = new Set<string>()
+    for (const w of currentWires) {
+      if (!w.screwTightened) {
+        looseTerminals.add(terminalKey(w.fromComponentId, w.fromTerminalId))
+        looseTerminals.add(terminalKey(w.toComponentId, w.toTerminalId))
+      }
+    }
+    for (const [compId, rt] of mountedDevices.entries()) {
+      for (const [termId, post] of rt.terminalPosts.entries()) {
+        post.setLoose(looseTerminals.has(terminalKey(compId, termId)))
+      }
+    }
+  }
 
   const clearWireMeshes = (): void => {
     for (const wr of wireRuntimes) {
@@ -859,8 +1404,8 @@ export function mountTrainingRoomViewport(
     group.name = 'MotorBridgeBars'
     const copperMat = new THREE.MeshStandardMaterial({
       color: '#d97706',
-      roughness: 0.28,
-      metalness: 0.85,
+      roughness: 0.24,
+      metalness: 0.90,
     })
 
     const addBar = (aObj: THREE.Object3D, bObj: THREE.Object3D): void => {
@@ -896,6 +1441,7 @@ export function mountTrainingRoomViewport(
   const refreshTerminalIndexAndFocusRing = (): void => {
     workstationGroup.updateWorldMatrix(true, true)
     terminalWorldPos.clear()
+    terminalMetaMap.clear()
     const focusItems: KeyboardFocusItem[] = []
     const worldPos = new THREE.Vector3()
 
@@ -905,13 +1451,18 @@ export function mountTrainingRoomViewport(
         const termId = anchorName.replace(/^TERM__/, '')
         const key = terminalKey(compId, termId)
         terminalWorldPos.set(key, worldPos.clone())
+        terminalMetaMap.set(key, {
+          componentId: compId,
+          terminalId: termId,
+          designator: rt.spec.designator,
+        })
         focusItems.push({
           id: key,
           kind: 'terminal',
           componentId: compId,
           terminalId: termId,
           label: `${rt.spec.designator} · ${termId}`,
-          worldPosition: [worldPos.x, worldPos.y, worldPos.z + 0.003],
+          worldPosition: [worldPos.x, worldPos.y, worldPos.z + 0.004],
         })
       }
     }
@@ -920,6 +1471,7 @@ export function mountTrainingRoomViewport(
     options.onTerminalListChange?.(focusItems)
     syncFocusTelemetry()
     updateProbeMarkerMeshes()
+    rebuildGuideHintVisuals()
   }
 
   const updateProbeMarkerMeshes = (): void => {
@@ -934,7 +1486,7 @@ export function mountTrainingRoomViewport(
         return
       }
       mesh.visible = true
-      mesh.position.set(pos.x, pos.y, pos.z + 0.004)
+      mesh.position.set(pos.x, pos.y, pos.z + 0.005)
     }
     place(redProbeMesh, probeState.redTerminalKey)
     place(blackProbeMesh, probeState.blackTerminalKey)
@@ -944,11 +1496,74 @@ export function mountTrainingRoomViewport(
     }
   }
 
+  const applyWireEmissives = (): void => {
+    const overSet = new Set(latestSnapshot.overcurrentWireIds ?? [])
+    const energizedSet = new Set(latestSnapshot.energizedWireIds ?? [])
+    const focusTermKey = hoveredTerminal?.key ?? null
+    const focusActive = Boolean(selectedWireId || highlightedWireId || focusTermKey)
+
+    for (const wr of wireRuntimes) {
+      if (wr.mesh.material instanceof THREE.MeshStandardMaterial) {
+        const isOver = overSet.has(wr.wire.id)
+        const isWrong = wrongWireIdSet.has(wr.wire.id)
+        const isSelected = selectedWireId === wr.wire.id
+        const isHi = highlightedWireId === wr.wire.id
+        const touchesHoveredTerm =
+          focusTermKey !== null &&
+          (terminalKey(wr.wire.fromComponentId, wr.wire.fromTerminalId) === focusTermKey ||
+            terminalKey(wr.wire.toComponentId, wr.wire.toTerminalId) === focusTermKey)
+        const isAssociated = isSelected || isHi || touchesHoveredTerm || isWrong || isOver
+        const isLiveFlow = showCurrentFlow && energizedSet.has(wr.wire.id)
+
+        // Subtle non-associated wire translucency when inspecting a terminal or selected wire
+        const targetOpacity = focusActive && !isAssociated ? 0.22 : 1.0
+        const needsTransparent = targetOpacity < 0.99
+        if (wr.mesh.material.transparent !== needsTransparent || Math.abs(wr.mesh.material.opacity - targetOpacity) > 0.01) {
+          wr.mesh.material.transparent = needsTransparent
+          wr.mesh.material.opacity = targetOpacity
+          wr.mesh.material.depthWrite = !needsTransparent
+          wr.mesh.material.needsUpdate = true
+        }
+
+        if (isOver || isWrong) {
+          wr.mesh.material.emissive.set('#dc2626')
+          wr.mesh.material.emissiveIntensity = isOver ? 0.85 : 0.65
+        } else if (isSelected) {
+          wr.mesh.material.emissive.set('#f59e0b')
+          wr.mesh.material.emissiveIntensity = 0.65
+        } else if (isHi || touchesHoveredTerm) {
+          wr.mesh.material.emissive.set('#0284c7')
+          wr.mesh.material.emissiveIntensity = 0.55
+        } else if (isLiveFlow) {
+          wr.mesh.material.emissive.set('#22c55e')
+          wr.mesh.material.emissiveIntensity = 0.36
+        } else {
+          wr.mesh.material.emissive.set('#000000')
+          wr.mesh.material.emissiveIntensity = 0
+        }
+      }
+    }
+  }
+
+  const applyComponentHighlight = (): void => {
+    for (const [compId, rt] of mountedDevices.entries()) {
+      const isTarget = highlightedComponentId === compId
+      rt.asset.root.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh) || obj.name.startsWith('Faceplate_')) return
+        const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : []
+        for (const m of mats) {
+          if (m instanceof THREE.MeshStandardMaterial) {
+            m.emissive.set(isTarget ? '#00798c' : '#000000')
+            m.emissiveIntensity = isTarget ? 0.32 : 0
+          }
+        }
+      })
+    }
+  }
+
   const rebuildWireMeshes = (wires: readonly WireInstance[]): void => {
     currentWires = wires
     clearWireMeshes()
-
-    const overcurrentSet = new Set(latestSnapshot.overcurrentWireIds ?? [])
 
     wires.forEach((wire, idx) => {
       const fromKey = terminalKey(wire.fromComponentId, wire.fromTerminalId)
@@ -957,25 +1572,33 @@ export function mountTrainingRoomViewport(
       const toVec = terminalWorldPos.get(toKey)
       if (!fromVec || !toVec) return
 
-      const fromTuple: Vec3 = [fromVec.x, fromVec.y, fromVec.z + 0.004]
-      const toTuple: Vec3 = [toVec.x, toVec.y, toVec.z + 0.004]
+      const fromTuple: Vec3 = [fromVec.x, fromVec.y, fromVec.z + 0.0045]
+      const toTuple: Vec3 = [toVec.x, toVec.y, toVec.z + 0.0045]
 
-      // Route through PVC ducts (or direct curve if on bench motor)
       const isBenchRoute = fromTuple[1] < 1.05 || toTuple[1] < 1.05
       let waypoints: Vec3[]
       if (wire.waypoints.length >= 2) {
         waypoints = [fromTuple, ...wire.waypoints.slice(1, -1), toTuple]
       } else if (isBenchRoute) {
-        const midX = (fromTuple[0] + toTuple[0]) * 0.5
-        const midY = Math.min(fromTuple[1], toTuple[1]) + 0.14
-        const zOff = -1.96 + (idx % 6) * 0.004
-        waypoints = [
-          fromTuple,
-          [fromTuple[0], Math.max(fromTuple[1], 1.02), zOff],
-          [midX, Math.max(midY, 0.96), zOff + 0.02],
-          [toTuple[0], Math.max(toTuple[1], 0.95), zOff + 0.03],
-          toTuple,
+        // Route cabinet-to-motor wires cleanly through the lower horizontal PVC duct (y=1.02)
+        // and out over the ESD bench surface (never slashing diagonally across DIN devices)
+        const fromIsMotor = fromTuple[1] < 1.05
+        const cabPt = fromIsMotor ? toTuple : fromTuple
+        const motPt = fromIsMotor ? fromTuple : toTuple
+        const lane = ((idx % 6) - 2.5) * 0.0045
+        const ductY = 1.022 + lane * 0.4
+        const ductZ = -2.018 + (idx % 3) * 0.0025
+        const exitX = Math.max(-0.56, Math.min(0.56, motPt[0] + lane))
+        const forwardPts: Vec3[] = [
+          cabPt,
+          [cabPt[0], Math.max(ductY, Math.min(cabPt[1], 1.12)), ductZ],
+          [cabPt[0], ductY, ductZ],
+          [exitX, ductY, ductZ],
+          [exitX, 0.885, ductZ + 0.04],
+          [exitX, 0.885, motPt[2] - 0.03],
+          motPt,
         ]
+        waypoints = fromIsMotor ? forwardPts.reverse() : forwardPts
       } else {
         const routed = routeWireThroughDucts(fromTuple, toTuple, DEFAULT_CABINET_DUCT_LAYOUT)
         const zJitter = ((idx % 7) - 3) * 0.0018
@@ -987,19 +1610,15 @@ export function mountTrainingRoomViewport(
       const curvePoints = waypoints.map((p) => new THREE.Vector3(p[0], p[1], p[2]))
       if (curvePoints.length < 2) return
       const curve = new THREE.CatmullRomCurve3(curvePoints, false, 'catmullrom', 0.18)
-      const radius = Math.min(0.0032, Math.max(0.0014, 0.0011 + Math.sqrt(wire.crossSectionMm2) * 0.0008))
+      const radius = Math.min(0.0032, Math.max(0.0015, 0.0011 + Math.sqrt(wire.crossSectionMm2) * 0.0008))
       const tubularSegments = Math.min(64, Math.max(16, curvePoints.length * 8))
-      const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, 7, false)
+      const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, 8, false)
 
-      const isOvercurrent = overcurrentSet.has(wire.id)
-      const isHighlighted = highlightedWireId === wire.id
       const mat = new THREE.MeshStandardMaterial({
         color: WIRE_HEX_BY_COLOR[wire.color] ?? '#25313c',
         map: wire.color === 'PE_YELLOW_GREEN' ? peStripeTex : null,
-        roughness: 0.46,
+        roughness: 0.38,
         metalness: 0.06,
-        emissive: isOvercurrent ? '#dc2626' : isHighlighted ? '#0284c7' : '#000000',
-        emissiveIntensity: isOvercurrent ? 0.65 : isHighlighted ? 0.45 : 0,
       })
 
       const mesh = new THREE.Mesh(geo, mat)
@@ -1009,7 +1628,7 @@ export function mountTrainingRoomViewport(
 
       const looseRings: THREE.Mesh[] = []
       if (!wire.screwTightened) {
-        const ringGeo = new THREE.RingGeometry(0.0045, 0.008, 16)
+        const ringGeo = new THREE.RingGeometry(0.0048, 0.0085, 16)
         const ringMat = new THREE.MeshBasicMaterial({
           color: '#f59e0b',
           side: THREE.DoubleSide,
@@ -1026,6 +1645,9 @@ export function mountTrainingRoomViewport(
 
       wireRuntimes.push({ wire, mesh, looseRings })
     })
+
+    refreshTerminalScrewTightness()
+    applyWireEmissives()
   }
 
   const disposeMountedDevice = (rt: MountedDeviceRuntime): void => {
@@ -1034,6 +1656,21 @@ export function mountTrainingRoomViewport(
       rt.labelSprite.material.map?.dispose()
       rt.labelSprite.material.dispose()
     }
+    if (rt.faceplateMesh) {
+      rt.faceplateMesh.geometry.dispose()
+      if (rt.faceplateMesh.material instanceof THREE.MeshStandardMaterial) {
+        rt.faceplateMesh.material.map?.dispose()
+        rt.faceplateMesh.material.dispose()
+      }
+    }
+    for (const edgeMat of rt.cadEdgeMaterials) {
+      edgeMat.dispose()
+    }
+    rt.asset.root.traverse((o) => {
+      if (o instanceof THREE.LineSegments) {
+        o.geometry.dispose()
+      }
+    })
     for (const em of rt.emitterMeshes) {
       em.geometry.dispose()
       if (em.material instanceof THREE.Material) em.material.dispose()
@@ -1100,7 +1737,31 @@ export function mountTrainingRoomViewport(
               obj.castShadow = true
               obj.receiveShadow = true
               obj.userData.componentId = spec.id
+              // Calibrate washed-out untextured pale CAD shells on 3-phase motors to realistic cast-iron blue-gray
+              if (spec.engineKind === 'MOTOR_3P') {
+                const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : []
+                for (const m of mats) {
+                  if (
+                    m instanceof THREE.MeshStandardMaterial &&
+                    !m.map &&
+                    m.color.r > 0.45 &&
+                    m.color.g > 0.45 &&
+                    m.color.b > 0.50
+                  ) {
+                    m.color.set('#3b5164')
+                    m.roughness = 0.48
+                    m.metalness = 0.44
+                    m.needsUpdate = true
+                  }
+                }
+              }
             }
+          })
+
+          // Add subtle SolidWorks-grade CAD crease lines so light DIN enclosures pop crisply
+          const cadEdgeMaterials = attachSubtleCadEdges(asset.root, currentTheme, {
+            thresholdAngle: 36,
+            maxMeshTris: 8_500,
           })
 
           const devContainer = new THREE.Group()
@@ -1109,27 +1770,48 @@ export function mountTrainingRoomViewport(
           devContainer.position.set(spec.position[0], spec.position[1], spec.position[2])
           devContainer.rotation.y = spec.rotationY ?? 0
 
-          // Align asset nicely to mount point or bench floor
           asset.root.updateMatrixWorld(true)
           const box = new THREE.Box3().setFromObject(asset.root)
+          const size = box.getSize(new THREE.Vector3())
           const center = box.getCenter(new THREE.Vector3())
           if (spec.engineKind === 'MOTOR_3P') {
-            // Sit feet flat on bench top
             asset.root.position.set(-center.x, -box.min.y, -center.z)
           } else {
-            // Align back flush against DIN rail / backplane
             asset.root.position.set(-center.x, -center.y, -box.min.z)
           }
           devContainer.add(asset.root)
+
+          // Mount crisp industrial faceplate silkscreen decal on rectangular DIN housings
+          const faceplateMesh = createDeviceFaceplateMesh({
+            designator: spec.designator,
+            engineKind: spec.engineKind,
+            catalogId: spec.catalogId,
+            widthM: size.x,
+            heightM: size.y,
+          })
+          if (faceplateMesh) {
+            faceplateMesh.position.set(0, size.y * 0.14, size.z + 0.0014)
+            faceplateMesh.userData.componentId = spec.id
+            devContainer.add(faceplateMesh)
+          }
 
           const labelSprite = createDesignatorSprite(spec.designator)
           if (labelSprite) {
             const topY =
               spec.engineKind === 'MOTOR_3P'
-                ? box.max.y - box.min.y + 0.025
-                : (box.max.y - box.min.y) * 0.5 + 0.018
+                ? size.y + 0.025
+                : size.y * 0.5 + 0.017
             labelSprite.position.set(0, topY, 0.045)
             devContainer.add(labelSprite)
+          }
+
+          // Mount physical 3D nickel-plated recessed screw-clamp terminal posts on every TERM__*
+          const terminalPosts = new Map<string, TerminalPostHandle>()
+          for (const [anchorName, termNode] of asset.anchors.terminals.entries()) {
+            const termId = anchorName.replace(/^TERM__/, '')
+            const post = createTerminalPostInstance(sharedTerminalAssets)
+            termNode.add(post.group)
+            terminalPosts.set(termId, post)
           }
 
           const pivotRest = new Map<string, { pos: THREE.Vector3; rot: THREE.Euler }>()
@@ -1143,7 +1825,7 @@ export function mountTrainingRoomViewport(
           const emitterMeshes: THREE.Mesh[] = []
           for (const [, emitNode] of asset.anchors.emitters.entries()) {
             const orb = new THREE.Mesh(
-              new THREE.SphereGeometry(0.005, 12, 10),
+              new THREE.SphereGeometry(0.0048, 12, 10),
               new THREE.MeshBasicMaterial({ color: '#64748b' }),
             )
             emitNode.add(orb)
@@ -1156,6 +1838,9 @@ export function mountTrainingRoomViewport(
             container: devContainer,
             asset,
             labelSprite,
+            faceplateMesh,
+            cadEdgeMaterials,
+            terminalPosts,
             pivotRest,
             emitterMeshes,
             bridgeGroup: null,
@@ -1174,6 +1859,7 @@ export function mountTrainingRoomViewport(
     if (disposed || myGen !== layoutGeneration) return
     refreshTerminalIndexAndFocusRing()
     rebuildWireMeshes(wires)
+    applyComponentHighlight()
     options.onAssetStatus?.({
       loaded: mountedDevices.size > 0 && !firstError,
       loadedCount: mountedDevices.size,
@@ -1182,7 +1868,6 @@ export function mountTrainingRoomViewport(
     })
   }
 
-  // Backward-compatible single sample asset load (used when Workbench starts without explicit layout)
   if (options.sampleAssetUrl) {
     void syncSceneLayout(
       [
@@ -1202,16 +1887,7 @@ export function mountTrainingRoomViewport(
 
   const applySimulationSnapshot = (snapshot: ViewportSimSnapshot): void => {
     latestSnapshot = snapshot
-    // Update wire overcurrent emissives without recreating geometry
-    const overSet = new Set(snapshot.overcurrentWireIds ?? [])
-    for (const wr of wireRuntimes) {
-      if (wr.mesh.material instanceof THREE.MeshStandardMaterial) {
-        const isOver = overSet.has(wr.wire.id)
-        const isHi = highlightedWireId === wr.wire.id
-        wr.mesh.material.emissive.set(isOver ? '#dc2626' : isHi ? '#0284c7' : '#000000')
-        wr.mesh.material.emissiveIntensity = isOver ? 0.7 : isHi ? 0.45 : 0
-      }
-    }
+    applyWireEmissives()
   }
 
   const stepDeviceKinematics = (dtSec: number): void => {
@@ -1279,17 +1955,34 @@ export function mountTrainingRoomViewport(
     return spans
   }
 
+  const countTerminalWires = (key: string): { wireCount: number; hasUnfastenedWire: boolean } => {
+    let wireCount = 0
+    let hasUnfastenedWire = false
+    for (const w of currentWires) {
+      const k1 = terminalKey(w.fromComponentId, w.fromTerminalId)
+      const k2 = terminalKey(w.toComponentId, w.toTerminalId)
+      if (k1 === key || k2 === key) {
+        wireCount += 1
+        if (!w.screwTightened) hasUnfastenedWire = true
+      }
+    }
+    return { wireCount, hasUnfastenedWire }
+  }
+
   const pickClosestTerminalWithinRadius = (
     clientX: number,
     clientY: number,
     radiusPx: number,
-  ): TerminalPickEvent | null => {
+  ): (TerminalPickEvent & { readonly screenX: number; readonly screenY: number }) | null => {
     const rect = renderer.domElement.getBoundingClientRect()
     const px = clientX - rect.left
     const py = clientY - rect.top
     const proj = new THREE.Vector3()
 
-    let best: { evt: TerminalPickEvent; dist: number } | null = null
+    let best: {
+      evt: TerminalPickEvent & { readonly screenX: number; readonly screenY: number }
+      dist: number
+    } | null = null
     for (const [key, worldPos] of terminalWorldPos.entries()) {
       proj.copy(worldPos).project(threeCamera)
       if (proj.z < -1 || proj.z > 1) continue
@@ -1305,6 +1998,8 @@ export function mountTrainingRoomViewport(
               componentId: key.slice(0, sep),
               terminalId: key.slice(sep + 1),
               key,
+              screenX: sx,
+              screenY: sy,
             },
           }
         }
@@ -1316,14 +2011,31 @@ export function mountTrainingRoomViewport(
   const onContextMenu = (evt: MouseEvent): void => evt.preventDefault()
 
   const onPointerDown = (evt: PointerEvent): void => {
+    pointerDownButton = evt.button
+    pointerDownX = evt.clientX
+    pointerDownY = evt.clientY
+    lastPointerX = evt.clientX
+    lastPointerY = evt.clientY
+    pointerMovedPx = 0
+
     if (evt.button === 2) {
-      rightDragging = true
-      lastPointerX = evt.clientX
-      lastPointerY = evt.clientY
+      dragMode = 'right'
       return
     }
-    if (evt.button !== 0) return
+    if (evt.button === 0 && cameraCtrl.getState().mode === 'focus') {
+      // Allow smooth left-drag orbit if the user drags >6px on non-terminal background
+      const nearTerm = pickClosestTerminalWithinRadius(
+        evt.clientX,
+        evt.clientY,
+        TERMINAL_PICK_RADIUS_PX + 6,
+      )
+      if (!nearTerm && !dinPreviewSpec) {
+        dragMode = 'left-orbit'
+      }
+    }
+  }
 
+  const handlePrimaryClick = (evt: PointerEvent): void => {
     const rect = renderer.domElement.getBoundingClientRect()
     ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
     ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
@@ -1335,6 +2047,13 @@ export function mountTrainingRoomViewport(
         raycaster.intersectObjects(devicesGroup.children, true).length > 0
       ) {
         enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+        return
+      }
+      if (
+        raycaster.intersectObject(islandHitTarget, false).length > 0 ||
+        raycaster.intersectObjects(automationStage.root.children, true).length > 0
+      ) {
+        enterWorkstationFocus(AUTOMATION_ISLAND_FOCUS_TARGET)
       }
       return
     }
@@ -1345,16 +2064,22 @@ export function mountTrainingRoomViewport(
       return
     }
 
-    // 1. Precision 8px screen-space TERM__* picking (F-201 / F-301)
+    // 1. Magnetic screen-space TERM__* picking (F-201 / F-301)
     const termHit = pickClosestTerminalWithinRadius(
       evt.clientX,
       evt.clientY,
-      TERMINAL_PICK_RADIUS_PX + 2,
+      TERMINAL_PICK_RADIUS_PX + 6,
     )
     if (termHit) {
       focusRing.selectById(termHit.key)
       syncFocusTelemetry()
-      options.onTerminalPick?.(termHit)
+      options.onTerminalPick?.({
+        componentId: termHit.componentId,
+        terminalId: termHit.terminalId,
+        key: termHit.key,
+        shiftKey: evt.shiftKey,
+        altKey: evt.altKey,
+      })
       return
     }
 
@@ -1383,23 +2108,55 @@ export function mountTrainingRoomViewport(
   }
 
   const onPointerMove = (evt: PointerEvent): void => {
-    if (rightDragging) {
-      const dx = evt.clientX - lastPointerX
-      const dy = evt.clientY - lastPointerY
-      lastPointerX = evt.clientX
-      lastPointerY = evt.clientY
+    const dx = evt.clientX - lastPointerX
+    const dy = evt.clientY - lastPointerY
+    lastPointerX = evt.clientX
+    lastPointerY = evt.clientY
+
+    if (pointerDownButton !== -1) {
+      pointerMovedPx = Math.hypot(evt.clientX - pointerDownX, evt.clientY - pointerDownY)
+    }
+
+    if (dragMode === 'right' || (dragMode === 'left-orbit' && pointerMovedPx > 5)) {
       const mode = cameraCtrl.getState().mode
       if (mode === 'fps') {
         cameraCtrl.lookFps(-dx * 0.004, -dy * 0.004)
       } else {
-        cameraCtrl.orbitFocus(-dx * 0.005, dy * 0.005, 0)
+        cameraCtrl.orbitFocus(-dx * 0.0055, dy * 0.0055, 0)
       }
       syncCameraTelemetry()
       return
     }
 
-    if (dinPreviewSpec && cameraCtrl.getState().mode === 'focus') {
-      const rect = renderer.domElement.getBoundingClientRect()
+    if (cameraCtrl.getState().mode !== 'focus') {
+      if (hoveredTerminal) {
+        hoveredTerminal = null
+        hoverMarker.visible = false
+        options.onTerminalHover?.(null)
+        applyWireEmissives()
+      }
+      disposeRubberBand()
+      return
+    }
+
+    const rect = renderer.domElement.getBoundingClientRect()
+    const inBounds =
+      evt.clientX >= rect.left &&
+      evt.clientX <= rect.right &&
+      evt.clientY >= rect.top &&
+      evt.clientY <= rect.bottom
+
+    if (!inBounds) {
+      if (hoveredTerminal) {
+        hoveredTerminal = null
+        hoverMarker.visible = false
+        options.onTerminalHover?.(null)
+        applyWireEmissives()
+      }
+      return
+    }
+
+    if (dinPreviewSpec) {
       ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
       ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
       raycaster.setFromCamera(ndc, threeCamera)
@@ -1435,17 +2192,80 @@ export function mountTrainingRoomViewport(
           lastValidDinPlacement = null
         }
       }
+      return
+    }
+
+    // Hover magnetic terminal detection + rubber-band wire preview
+    const hitTerm = pickClosestTerminalWithinRadius(
+      evt.clientX,
+      evt.clientY,
+      TERMINAL_PICK_RADIUS_PX + 7,
+    )
+    if (hitTerm) {
+      const meta = terminalMetaMap.get(hitTerm.key)
+      const counts = countTerminalWires(hitTerm.key)
+      const nextInfo: TerminalHoverInfo = {
+        componentId: hitTerm.componentId,
+        terminalId: hitTerm.terminalId,
+        key: hitTerm.key,
+        designator: meta?.designator ?? hitTerm.componentId.toUpperCase(),
+        screenX: hitTerm.screenX,
+        screenY: hitTerm.screenY,
+        wireCount: counts.wireCount,
+        hasUnfastenedWire: counts.hasUnfastenedWire,
+      }
+      hoveredTerminal = nextInfo
+      options.onTerminalHover?.(nextInfo)
+      applyWireEmissives()
+
+      const pos = terminalWorldPos.get(hitTerm.key)
+      if (pos) {
+        hoverMarker.visible = true
+        hoverMarker.position.set(pos.x, pos.y, pos.z + 0.0055)
+        hoverMarker.lookAt(threeCamera.position)
+        const invalidTarget =
+          wirePreviewCfg.startKey !== null &&
+          (hitTerm.key === wirePreviewCfg.startKey || counts.wireCount >= 2)
+        hoverMarkerMat.color.set(
+          invalidTarget ? '#ef4444' : counts.hasUnfastenedWire ? '#f59e0b' : '#06b6d4',
+        )
+        if (wirePreviewCfg.startKey) {
+          updateRubberBandToPoint(pos.clone().add(new THREE.Vector3(0, 0, 0.008)), invalidTarget)
+        }
+      }
+    } else {
+      if (hoveredTerminal) {
+        hoveredTerminal = null
+        hoverMarker.visible = false
+        options.onTerminalHover?.(null)
+        applyWireEmissives()
+      }
+      if (wirePreviewCfg.startKey) {
+        ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
+        ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+        raycaster.setFromCamera(ndc, threeCamera)
+        if (raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
+          updateRubberBandToPoint(planeHit.clone().add(new THREE.Vector3(0, 0, 0.045)), false)
+        }
+      } else {
+        disposeRubberBand()
+      }
     }
   }
 
-  const onPointerUp = (): void => {
-    rightDragging = false
+  const onPointerUp = (evt: PointerEvent): void => {
+    const wasPrimaryClick = pointerDownButton === 0 && pointerMovedPx <= 6
+    dragMode = 'none'
+    pointerDownButton = -1
+    if (wasPrimaryClick && evt.target === renderer.domElement) {
+      handlePrimaryClick(evt)
+    }
   }
 
   const onWheel = (evt: WheelEvent): void => {
     if (cameraCtrl.getState().mode !== 'focus') return
     evt.preventDefault()
-    cameraCtrl.orbitFocus(0, 0, Math.sign(evt.deltaY) * 0.08)
+    cameraCtrl.orbitFocus(0, 0, Math.sign(evt.deltaY) * 0.09)
     syncCameraTelemetry()
   }
 
@@ -1462,6 +2282,7 @@ export function mountTrainingRoomViewport(
     threeCamera.aspect = w / h
     threeCamera.updateProjectionMatrix()
     renderer.setSize(w, h)
+    renderer.render(scene, threeCamera)
   })
   resizeObserver.observe(container)
 
@@ -1524,7 +2345,59 @@ export function mountTrainingRoomViewport(
       pendingStartMarker.visible = false
     }
 
+    // Gentle scale pulse on guided next-wire hint rings (disabled if reducedMotion)
+    if (activeGuideHint) {
+      const fromPos = terminalWorldPos.get(activeGuideHint.fromKey)
+      const toPos = terminalWorldPos.get(activeGuideHint.toKey)
+      if (fromPos && toPos) {
+        const pulse = reducedMotion ? 1.0 : 1.0 + 0.18 * Math.sin(nowMs * 0.006)
+        guideStartRing.visible = true
+        guideStartRing.position.set(fromPos.x, fromPos.y, fromPos.z + 0.007)
+        guideStartRing.scale.setScalar(pulse)
+        guideStartRing.lookAt(threeCamera.position)
+
+        guideEndRing.visible = true
+        guideEndRing.position.set(toPos.x, toPos.y, toPos.z + 0.007)
+        guideEndRing.scale.setScalar(pulse)
+        guideEndRing.lookAt(threeCamera.position)
+      }
+    }
+
     renderer.render(scene, threeCamera)
+
+    // Project 3D I/O tag anchors for Factory I/O-style overlays at ~16Hz with safe viewport clamping & anti-overlap
+    if (options.onAutomationTagsUpdate && nowMs - lastTagEmitMs >= 64) {
+      lastTagEmitMs = nowMs
+      const w = Math.max(1, container.clientWidth)
+      const h = Math.max(1, container.clientHeight)
+      const rawTags = automationStage.projectTagAnchors(threeCamera, w, h)
+      const padX = Math.min(72, w * 0.14)
+      const placed = rawTags.map((t) => ({
+        ...t,
+        screenX: Math.max(padX, Math.min(w - padX, t.screenX)),
+        screenY: Math.max(36, Math.min(h - 84, t.screenY)),
+      }))
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < placed.length; i++) {
+          const a = placed[i]!
+          if (!a.visible) continue
+          for (let j = i + 1; j < placed.length; j++) {
+            const b = placed[j]!
+            if (!b.visible) continue
+            const dx = Math.abs(a.screenX - b.screenX)
+            const dy = a.screenY - b.screenY
+            if (dx < 96 && Math.abs(dy) < 24) {
+              const push = (24 - Math.abs(dy)) * 0.52
+              const sign = dy >= 0 ? 1 : -1
+              a.screenY = Math.max(36, Math.min(h - 84, a.screenY + sign * push))
+              b.screenY = Math.max(36, Math.min(h - 84, b.screenY - sign * push))
+            }
+          }
+        }
+      }
+      options.onAutomationTagsUpdate(placed)
+    }
+
     rafId = requestAnimationFrame(animate)
   }
 
@@ -1538,6 +2411,21 @@ export function mountTrainingRoomViewport(
     enterWorkstationFocus,
     exitWorkstationFocus,
     focusAnchorById,
+    focusComponentById: (componentId) => {
+      const rt = mountedDevices.get(componentId)
+      if (!rt) return
+      const wp = new THREE.Vector3()
+      rt.container.getWorldPosition(wp)
+      const isMotor = rt.spec.engineKind === 'MOTOR_3P'
+      enterWorkstationFocus({
+        id: `device-${componentId}`,
+        label: `${rt.spec.designator} 近景`,
+        cameraPosition: isMotor
+          ? [wp.x + 0.16, wp.y + 0.28, wp.z + 0.56]
+          : [wp.x, wp.y + 0.02, wp.z + 0.56],
+        lookAt: [wp.x, wp.y + (isMotor ? 0.08 : 0), wp.z],
+      })
+    },
     syncSceneLayout,
     syncWires: (wires) => {
       rebuildWireMeshes(wires)
@@ -1559,7 +2447,66 @@ export function mountTrainingRoomViewport(
     },
     setHighlightedWire: (wireId) => {
       highlightedWireId = wireId
-      applySimulationSnapshot(latestSnapshot)
+      applyWireEmissives()
+    },
+    setSelectedWire: (wireId) => {
+      selectedWireId = wireId
+      applyWireEmissives()
+    },
+    setWrongWireIds: (wireIds) => {
+      wrongWireIdSet = new Set(wireIds)
+      applyWireEmissives()
+    },
+    setRubberBandTargetTerminal: (targetKey) => {
+      if (!targetKey || !wirePreviewCfg.startKey) {
+        if (!hoveredTerminal) disposeRubberBand()
+        return
+      }
+      const pos = terminalWorldPos.get(targetKey)
+      if (!pos) return
+      const counts = countTerminalWires(targetKey)
+      const invalid = targetKey === wirePreviewCfg.startKey || counts.wireCount >= 2
+      updateRubberBandToPoint(pos.clone().add(new THREE.Vector3(0, 0, 0.008)), invalid)
+    },
+    focusAutomationStage: () => {
+      automationStage.root.updateWorldMatrix(true, true)
+      const box = new THREE.Box3().setFromObject(automationStage.root)
+      if (box.isEmpty()) {
+        enterWorkstationFocus(AUTOMATION_ISLAND_FOCUS_TARGET)
+        return
+      }
+      const center = box.getCenter(new THREE.Vector3())
+      const size = box.getSize(new THREE.Vector3())
+      const radius = Math.max(0.55, Math.hypot(size.x, size.y, size.z) * 0.5)
+      const fovRad = THREE.MathUtils.degToRad(threeCamera.fov)
+      const aspect = Math.max(0.9, threeCamera.aspect)
+      const distV = (radius / Math.sin(fovRad / 2)) * 1.12
+      const distH = (radius / Math.sin(Math.atan(Math.tan(fovRad / 2) * aspect))) * 1.05
+      const dist = Math.max(1.45, Math.min(2.65, Math.max(distV, distH)))
+      enterWorkstationFocus({
+        id: 'automation-stage-fit',
+        label: '工艺岛台视角',
+        cameraPosition: [center.x + dist * 0.14, center.y + dist * 0.44, center.z + dist * 0.88],
+        lookAt: [center.x, center.y - 0.04, center.z],
+      })
+    },
+    setHighlightedComponent: (componentId) => {
+      highlightedComponentId = componentId
+      applyComponentHighlight()
+    },
+    setWirePreview: (cfg) => {
+      wirePreviewCfg = cfg
+      if (!cfg.startKey) {
+        disposeRubberBand()
+      }
+    },
+    setGuidedWireHint: (hint) => {
+      activeGuideHint = hint
+      rebuildGuideHintVisuals()
+    },
+    setShowCurrentFlow: (enabled) => {
+      showCurrentFlow = enabled
+      applyWireEmissives()
     },
     setKeyboardInteractionMode: (nextMode) => {
       keyboardInteractionMode = nextMode
@@ -1567,6 +2514,19 @@ export function mountTrainingRoomViewport(
         focusRing.cancelPending()
         syncFocusTelemetry()
       }
+    },
+    setKeyboardEnabled: (enabled) => {
+      keyboardEnabled = enabled
+      if (!enabled) keysHeld.clear()
+    },
+    cancelPendingOrExitFocus: () => {
+      if (cameraCtrl.getState().mode !== 'focus') return false
+      if (focusRing.cancelPending()) {
+        syncFocusTelemetry()
+        return false
+      }
+      exitWorkstationFocus()
+      return true
     },
     setTheme: applyTheme,
     dispose: () => {
@@ -1583,12 +2543,28 @@ export function mountTrainingRoomViewport(
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('wheel', onWheel)
       clearWireMeshes()
+      disposeRubberBand()
+      if (guideArcMesh) {
+        guideArcMesh.geometry.dispose()
+        if (guideArcMesh.material instanceof THREE.Material) guideArcMesh.material.dispose()
+      }
       automationStage.dispose()
       for (const rt of mountedDevices.values()) {
         disposeMountedDevice(rt)
       }
       mountedDevices.clear()
+      sharedTerminalAssets.dispose()
       pmremHandle?.dispose()
+      floorTexLight?.dispose()
+      floorTexDark?.dispose()
+      backplaneTexLight?.dispose()
+      backplaneTexDark?.dispose()
+      aluTexLight?.dispose()
+      aluTexDark?.dispose()
+      esdTexLight?.dispose()
+      esdTexDark?.dispose()
+      safetyStripeTex?.dispose()
+      contactShadowTex?.dispose()
       railTexLight?.dispose()
       railTexDark?.dispose()
       ductTexLight?.dispose()

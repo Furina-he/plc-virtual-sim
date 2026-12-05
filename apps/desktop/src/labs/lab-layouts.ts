@@ -456,7 +456,10 @@ export function buildEffectiveSidecarHmiBindings(
 
 export function buildProjectFromStandardLab(
   sceneId: string,
-  options: { readonly includeReferenceWires?: boolean } = {},
+  options: {
+    readonly includeReferenceWires?: boolean
+    readonly initialBreakerClosed?: boolean
+  } = {},
 ): { readonly project: PlcProject; readonly circuitInit: CircuitEngineInit } {
   // Genuine empty free cabinet: only three-phase power terminal block on DIN rail, zero pre-wired E-01 circuit.
   if (sceneId === 'FREE-CABINET') {
@@ -487,6 +490,7 @@ export function buildProjectFromStandardLab(
   }
 
   const includeWires = options.includeReferenceWires ?? true
+  const breakerClosed = options.initialBreakerClosed ?? (includeWires ? undefined : false)
   const tpl =
     sceneId === 'VFD-BENCH'
       ? buildVfdTestBench()
@@ -494,13 +498,18 @@ export function buildProjectFromStandardLab(
         ? buildStandardElectricalLabNetlist(sceneId)
         : buildStandardElectricalLabNetlist('E-01')
 
+  const effectiveDevices: CircuitDeviceSpec[] =
+    breakerClosed === undefined
+      ? [...tpl.devices]
+      : tpl.devices.map((d) => (d.kind === 'MCB_3P' ? { ...d, initialClosed: breakerClosed } : d))
+
   const labMeta = ELECTRICAL_LABS.find((l) => l.id === sceneId)
   const name =
     sceneId === 'VFD-BENCH'
       ? '通用变频器多段速与加减速调试台'
       : (labMeta?.title ?? `电气实训 ${sceneId}`)
 
-  const components = buildMountedComponentsForDevices(tpl.devices)
+  const components = buildMountedComponentsForDevices(effectiveDevices)
   const wires: WireInstance[] = includeWires ? tpl.wires.map((w) => ({ ...w })) : []
 
   const project: PlcProject = {
@@ -519,7 +528,7 @@ export function buildProjectFromStandardLab(
   return {
     project,
     circuitInit: {
-      devices: tpl.devices,
+      devices: effectiveDevices,
       wires,
       faults: [],
     },

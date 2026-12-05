@@ -71,22 +71,52 @@ export interface DualCameraOptions {
 
 export const DEFAULT_ROOM_BOUNDS: RoomBoundsXZ = {
   minX: -4.2,
-  maxX: 4.2,
+  maxX: 5.4,
   minZ: -3.2,
-  maxZ: 3.6,
+  maxZ: 3.8,
   playerRadius: 0.35,
 }
 
 export const DEFAULT_WORKSTATION_COLLIDERS: readonly AabbColliderXZ[] = [
-  // Main control cabinet bench along north wall
-  { id: 'cabinet-bench', minX: -1.6, maxX: 1.6, minZ: -2.8, maxZ: -1.65 },
+  // Left bay: main electrical / PLC control cabinet bench along north wall
+  { id: 'cabinet-bench', minX: -1.0, maxX: 1.0, minZ: -2.8, maxZ: -1.65 },
+  // Right bay (Scheme A): dedicated industrial automation process island
+  { id: 'automation-island', minX: 1.32, maxX: 3.38, minZ: -2.2, maxZ: -0.92 },
 ]
 
 export const DEFAULT_CABINET_FOCUS_TARGET: WorkstationFocusTarget = {
   id: 'cabinet-main',
   label: '主配电控制柜工位',
-  cameraPosition: [0, 1.42, -0.78],
-  lookAt: [0, 1.42, -2.05],
+  cameraPosition: [0, 1.38, -0.46],
+  lookAt: [0, 1.32, -2.05],
+}
+
+export const MOTOR_BENCH_FOCUS_TARGET: WorkstationFocusTarget = {
+  id: 'motor-bench',
+  label: '电机接线盒与台面',
+  cameraPosition: [0.24, 1.18, -1.14],
+  lookAt: [0, 0.96, -1.78],
+}
+
+export const AUTOMATION_ISLAND_FOCUS_TARGET: WorkstationFocusTarget = {
+  id: 'automation-island',
+  label: '工业工艺岛台全景',
+  cameraPosition: [2.35, 1.88, 0.14],
+  lookAt: [2.35, 1.05, -1.55],
+}
+
+export const AUTOMATION_TOP_FOCUS_TARGET: WorkstationFocusTarget = {
+  id: 'automation-top',
+  label: '工艺岛台俯视监控',
+  cameraPosition: [2.35, 2.58, -0.78],
+  lookAt: [2.35, 0.94, -1.55],
+}
+
+export const DUAL_BAY_OVERVIEW_TARGET: WorkstationFocusTarget = {
+  id: 'dual-bay-overview',
+  label: '双工位实训岛总览',
+  cameraPosition: [1.18, 2.08, 1.48],
+  lookAt: [1.16, 1.16, -1.76],
 }
 
 function easeOutCubic(t: number): number {
@@ -366,9 +396,9 @@ export class DualCameraController {
     if (this.mode !== 'focus' || !this.focusedTarget || this.transition !== null) {
       return this.getState()
     }
-    this.orbitAzimuth = clamp(this.orbitAzimuth + deltaAzimuthRad, -1.1, 1.1)
-    this.orbitElevation = clamp(this.orbitElevation + deltaElevationRad, -0.55, 0.55)
-    this.orbitDistance = clamp(this.orbitDistance + deltaDistance, 0.45, 2.2)
+    this.orbitAzimuth = clamp(this.orbitAzimuth + deltaAzimuthRad, -2.6, 2.6)
+    this.orbitElevation = clamp(this.orbitElevation + deltaElevationRad, -0.35, 1.15)
+    this.orbitDistance = clamp(this.orbitDistance + deltaDistance, 0.36, 3.6)
 
     const cosE = Math.cos(this.orbitElevation)
     const cx = this.focusedTarget.lookAt[0] + Math.sin(this.orbitAzimuth) * cosE * this.orbitDistance

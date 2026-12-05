@@ -621,6 +621,88 @@ export class CircuitSimulationEngine {
     return result
   }
 
+  /**
+   * Atomically replaces user-editable device and wire topology (used by Undo/Redo)
+   * strictly while main power is off. Preserves kernel-owned faults, construction mode,
+   * and multimeter fuse/violation audit state without side effects.
+   */
+  replaceEditableTopology(
+    devices: readonly CircuitDeviceSpec[],
+    wires: readonly WireInstance[],
+  ): ElectricalRuleResult<{
+    readonly devices: readonly CircuitDeviceSpec[]
+    readonly wires: readonly WireInstance[]
+  }> {
+    if (this.isMainPowerEnergized()) {
+      return {
+        ok: false,
+        code: 'live_wiring_forbidden',
+        message: '主断路器 QF 合闸带电期间禁止撤销或变更电路接线与元器件，请先拉闸断电。',
+      }
+    }
+
+    const nextIds = new Set(devices.map((d) => d.id))
+    for (const prevDev of this.devices) {
+      if (!nextIds.has(prevDev.id)) {
+        this.breakers.delete(prevDev.id)
+        this.contactors.delete(prevDev.id)
+        this.timers.delete(prevDev.id)
+        this.thermals.delete(prevDev.id)
+        this.switchesPressed.delete(prevDev.id)
+        this.motors.delete(prevDev.id)
+        this.vfds.delete(prevDev.id)
+        this.rectifiers.delete(prevDev.id)
+        this.lamps.delete(prevDev.id)
+      }
+    }
+
+    const prevIds = new Set(this.devices.map((d) => d.id))
+    this.devices = devices.map((d) => ({ ...d }))
+    this.deviceMap.clear()
+    this.deviceContacts.clear()
+    for (const dev of this.devices) {
+      this.deviceMap.set(dev.id, dev)
+      this.deviceContacts.set(dev.id, defaultContactsForDevice(dev))
+      if (!prevIds.has(dev.id)) {
+        this.initDeviceState(dev)
+        if (dev.kind === 'MCB_3P') {
+          const b = this.breakers.get(dev.id)
+          if (b) b.closed = false
+        }
+      } else {
+        // Synchronize editable configuration (motor bridge, timer/thermal/VFD settings) on existing devices
+        if (dev.kind === 'MOTOR_3P') {
+          const m = this.motors.get(dev.id)
+          if (m) m.bridge = dev.motorBridge ?? 'Y'
+        } else if (dev.kind === 'TIMER_RELAY') {
+          const t = this.timers.get(dev.id)
+          if (t) {
+            if (dev.timerMode) t.mode = dev.timerMode
+            if (dev.timerDelaySeconds !== undefined) {
+              t.delaySeconds = Math.max(0.1, Math.min(600, dev.timerDelaySeconds))
+            }
+          }
+        } else if (dev.kind === 'THERMAL_RELAY') {
+          const fr = this.thermals.get(dev.id)
+          if (fr) {
+            if (dev.ratedCurrentAmps !== undefined) {
+              fr.ratedCurrentAmps = Math.max(0.2, dev.ratedCurrentAmps)
+            }
+            if (dev.thermalResetMode) fr.resetMode = dev.thermalResetMode
+          }
+        } else if (dev.kind === 'VFD' && dev.vfdParams) {
+          const v = this.vfds.get(dev.id)
+          if (v) v.params = { ...DEFAULT_VFD_PARAMETERS, ...dev.vfdParams }
+        }
+      }
+    }
+
+    this.wires = wires.map((w) => ({ ...w }))
+    this.rebuildTopology()
+    this.invalidateSnapshot()
+    return { ok: true, value: { devices: this.devices, wires: this.wires } }
+  }
+
   setFaults(faults: readonly FaultDecorator[]): void {
     this.faults = faults.map((f) => ({ ...f }))
     this.invalidateSnapshot()

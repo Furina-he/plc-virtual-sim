@@ -1,0 +1,600 @@
+import {
+  isWireFullyTightened,
+  type PlcProject,
+  type WireColor,
+  type WireInstance,
+} from '@plc-sim/core'
+import type { KeyboardFocusItem, TerminalHoverInfo } from '@plc-sim/scene-3d'
+import { PanelLeft, PanelRight, X } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Slider } from '@/components/ui/slider'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import type { GuidedNextWireHint } from '@/guidance/guidance-engine'
+import { cn } from '@/lib/utils'
+import type { ActiveWorkbenchTool, WorkbenchDrawerTab } from '@/store/workbench-store'
+import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
+import { QuickTargetWiringDock } from './QuickTargetWiringDock'
+
+export interface Resolved3dIoTag {
+  readonly key: string
+  readonly portId: string
+  readonly label: string
+  readonly address: string
+  readonly direction: 'DI' | 'DO' | 'AI' | 'AO'
+  readonly active: boolean
+  readonly forced: boolean
+  readonly analogText?: string
+  readonly screenX: number
+  readonly screenY: number
+}
+
+export interface ClickRipplePoint {
+  readonly id: number
+  readonly x: number
+  readonly y: number
+}
+
+export interface WorkbenchStageOverlaysProps {
+  readonly activeProject: PlcProject
+  readonly isAutomationScene: boolean
+  readonly isSoftIoAutomationMode: boolean
+  readonly leftDockOpen: boolean
+  readonly drawerOpen: boolean
+  readonly drawerTab: WorkbenchDrawerTab
+  readonly activeTool: ActiveWorkbenchTool
+  readonly webglReady: boolean
+  readonly stageBounds: { readonly width: number; readonly height: number }
+  readonly hoverTerm: TerminalHoverInfo | null
+  readonly resolved3dIoTags: readonly Resolved3dIoTag[]
+  readonly tuningDeviceId: string | null
+  readonly simSnap: SerializedCircuitSnapshot | null
+  readonly ripples: readonly ClickRipplePoint[]
+  readonly wireStartTerm: {
+    readonly componentId: string
+    readonly terminalId: string
+    readonly label: string
+  } | null
+  readonly terminals: readonly KeyboardFocusItem[]
+  readonly wireCountByTerminal: ReadonlyMap<string, number>
+  readonly continuousWiring: boolean
+  readonly showGuidedSuggestion: boolean
+  readonly nextWireHint: GuidedNextWireHint | null
+  readonly selectedWireObj: WireInstance | null
+  readonly rewireMode: { readonly wireId: string; readonly end: 'from' | 'to' } | null
+  readonly tubeEditDraft: string
+  readonly onOpenLeftDock: () => void
+  readonly onOpenRightDock: () => void
+  readonly onToggle3dIoTagForce: (
+    portId: string,
+    label: string,
+    address: string,
+    dir: 'DI' | 'DO',
+    forced: boolean,
+    currentVal: boolean,
+  ) => void
+  readonly onCloseTuning: () => void
+  readonly onSetTimerConfig: (
+    id: string,
+    patch: Partial<{ mode: 'ON_DELAY' | 'OFF_DELAY'; delaySeconds: number }>,
+  ) => void
+  readonly onSetThermalConfig: (
+    id: string,
+    patch: Partial<{ ratedCurrentAmps: number; resetMode: 'H' | 'A' }>,
+  ) => void
+  readonly onTriggerThermalTest: (id: string) => void
+  readonly onResetThermalRelay: (id: string) => void
+  readonly onSetVfdPu: (
+    id: string,
+    cmd: Partial<{ run: boolean; reverse: boolean; freqHz: number }>,
+  ) => void
+  readonly onToggleContinuousWiring: () => void
+  readonly onHoverQuickTarget: (terminalKeyOrNull: string | null) => void
+  readonly onSelectQuickTarget: (componentId: string, terminalId: string) => void
+  readonly onCancelWireStart: () => void
+  readonly onSetRewireMode: (mode: { wireId: string; end: 'from' | 'to' } | null) => void
+  readonly onChangeTubeDraft: (val: string) => void
+  readonly onUpdateSelectedWire: (
+    wireId: string,
+    patch: Partial<
+      Pick<
+        WireInstance,
+        | 'color'
+        | 'labelTube'
+        | 'screwTightened'
+        | 'fromScrewTightened'
+        | 'toScrewTightened'
+      >
+    >,
+  ) => void
+  readonly onRemoveSelectedWire: (wireId: string) => void
+  readonly onCloseSelectedWire: () => void
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v))
+}
+
+/**
+ * Central 3D viewport overlays (`DESIGN.md` Principles 1, 5, 8).
+ * All transient notifications route through Sonner bottom-right; overlays use shadcn/ui + Motion.
+ */
+export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
+  const { activeProject, simSnap, tuningDeviceId, selectedWireObj, stageBounds } = props
+  const tuningTimer = tuningDeviceId ? simSnap?.timers[tuningDeviceId] : undefined
+  const tuningThermal = tuningDeviceId ? simSnap?.thermalRelays[tuningDeviceId] : undefined
+  const tuningVfd = tuningDeviceId ? simSnap?.vfds[tuningDeviceId] : undefined
+
+  const maxX = Math.max(320, stageBounds.width)
+  const maxY = Math.max(240, stageBounds.height)
+
+  return (
+    <>
+      {/* Side dock quick-expand triggers when collapsed */}
+      {!props.leftDockOpen && (
+        <Button
+          type="button"
+          variant="secondary"
+          size="xs"
+          onClick={props.onOpenLeftDock}
+          className="absolute top-2.5 left-2.5 z-10 h-7 gap-1 border border-border bg-card/90 shadow-sm"
+        >
+          <PanelLeft className="size-3.5" />
+          <span>{props.isAutomationScene ? '向导' : '向导/图'}</span>
+        </Button>
+      )}
+
+      {!props.drawerOpen && (
+        <Button
+          type="button"
+          variant="secondary"
+          size="xs"
+          onClick={props.onOpenRightDock}
+          className="absolute top-2.5 right-2.5 z-10 h-7 gap-1 border border-border bg-card/90 shadow-sm"
+        >
+          <PanelRight className="size-3.5" />
+          <span>面板</span>
+        </Button>
+      )}
+
+      {!props.webglReady && (
+        <Badge
+          variant="secondary"
+          className="pointer-events-none absolute top-2.5 left-1/2 z-10 -translate-x-1/2 border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]"
+        >
+          无头兼容预览（未启用硬件 3D）
+        </Badge>
+      )}
+
+      {/* 3D Terminal Hover Tooltip (clamped safely within viewport) */}
+      {props.hoverTerm && (
+        <div
+          className={cn(
+            'pointer-events-none absolute z-20 flex flex-col gap-0.5 rounded-sm border px-2 py-1 text-xs shadow-md',
+            props.hoverTerm.hasUnfastenedWire
+              ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]'
+              : 'border-border bg-popover/95 text-popover-foreground',
+          )}
+          style={{
+            left: `${clamp(Math.round(props.hoverTerm.screenX + 14), 10, maxX - 180)}px`,
+            top: `${clamp(Math.round(props.hoverTerm.screenY - 12), 10, maxY - 84)}px`,
+          }}
+          role="tooltip"
+        >
+          <div className="mono flex items-center gap-2 text-[11px]">
+            <strong>
+              {props.hoverTerm.designator} · {props.hoverTerm.terminalId}
+            </strong>
+            <span className="text-muted-foreground">已接 {props.hoverTerm.wireCount}/2</span>
+          </div>
+          {props.hoverTerm.hasUnfastenedWire ? (
+            <span className="text-[11px] font-semibold">未紧固 · 按 E 键快捷拧紧</span>
+          ) : props.activeTool === 'wire' ? (
+            <span className="text-[11px] text-muted-foreground">
+              {props.wireStartTerm ? '点击完成接线' : '点击设为布线起点'}
+            </span>
+          ) : props.drawerTab === 'meter' ? (
+            <span className="text-[11px] text-muted-foreground">
+              左键红笔(+) · Shift+左键黑笔(COM)
+            </span>
+          ) : null}
+        </div>
+      )}
+
+      {/* 3D I/O Tags for Automation Scenes (edge-clamped so right dock never clips tags) */}
+      {props.resolved3dIoTags.length > 0 && (
+        <div
+          className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+          aria-label="3D 设备 I/O 悬浮标签"
+        >
+          {props.resolved3dIoTags.map((tag) => {
+            const clampedX = clamp(Math.round(tag.screenX), 76, maxX - 88)
+            const clampedY = clamp(Math.round(tag.screenY), 44, maxY - 68)
+            return (
+              <Tooltip key={tag.key}>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="secondary"
+                    style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
+                    className={cn(
+                      'mono pointer-events-auto absolute h-6 -translate-x-1/2 -translate-y-1/2 gap-1.5 border px-2 text-[11px] shadow-sm',
+                      tag.forced
+                        ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]'
+                        : tag.active
+                          ? 'border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)] text-[var(--signal-ok-text)]'
+                          : 'border-border bg-card/90 text-foreground',
+                    )}
+                    onClick={() => {
+                      if (tag.direction === 'DI' || tag.direction === 'DO') {
+                        props.onToggle3dIoTagForce(
+                          tag.portId,
+                          tag.label,
+                          tag.address,
+                          tag.direction,
+                          tag.forced,
+                          tag.active,
+                        )
+                      }
+                    }}
+                  >
+                    <span
+                      className={cn(
+                        'size-1.5 shrink-0 rounded-full',
+                        tag.active ? 'bg-[var(--signal-ok)]' : 'bg-muted-foreground/50',
+                      )}
+                    />
+                    <span className="font-bold">{tag.address}</span>
+                    <span className="max-w-[78px] truncate font-sans font-normal">{tag.label}</span>
+                    {tag.analogText && <span className="font-semibold">{tag.analogText}</span>}
+                    {tag.forced && (
+                      <Badge variant="outline" className="h-4 px-1 text-[9px]">
+                        强
+                      </Badge>
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top">
+                  {tag.direction === 'DI' || tag.direction === 'DO'
+                    ? `${tag.address} · ${tag.label} — 单击切换在线强制`
+                    : `${tag.address} · ${tag.label} = ${tag.analogText}`}
+                </TooltipContent>
+              </Tooltip>
+            )
+          })}
+        </div>
+      )}
+
+      {/* In-Place Mini Parameter Popover when clicking KT / FR / VFD in 3D */}
+      <AnimatePresence>
+        {tuningDeviceId && (tuningTimer || tuningThermal || tuningVfd) && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: -6 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: -6 }}
+            transition={{ duration: 0.15, ease: 'easeOut' }}
+            className="pointer-events-auto absolute top-11 right-3 z-20 w-60"
+            role="region"
+            aria-label="就地参数整定"
+          >
+            <Card className="gap-2 py-2.5 shadow-lg">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 px-3 py-0">
+                <CardTitle className="mono text-xs font-semibold">
+                  {activeProject.components.find((c) => c.id === tuningDeviceId)?.designator ??
+                    tuningDeviceId.toUpperCase()}{' '}
+                  · 就地整定
+                </CardTitle>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={props.onCloseTuning}
+                  aria-label="关闭调参浮窗"
+                >
+                  <X className="size-3.5" />
+                </Button>
+              </CardHeader>
+
+              <CardContent className="flex flex-col gap-2.5 px-3 py-0">
+                {tuningTimer && (
+                  <>
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[11px] text-muted-foreground">延时模式</span>
+                      <Select
+                        value={tuningTimer.mode}
+                        onValueChange={(v) =>
+                          props.onSetTimerConfig(tuningTimer.id, {
+                            mode: v as 'ON_DELAY' | 'OFF_DELAY',
+                          })
+                        }
+                      >
+                        <SelectTrigger className="h-7 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="ON_DELAY" className="text-xs">
+                            通电延时
+                          </SelectItem>
+                          <SelectItem value="OFF_DELAY" className="text-xs">
+                            断电延时
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-muted-foreground">延时设定</span>
+                        <span className="mono tabular">{tuningTimer.delaySeconds.toFixed(1)} s</span>
+                      </div>
+                      <Slider
+                        min={0.5}
+                        max={15}
+                        step={0.5}
+                        value={[tuningTimer.delaySeconds]}
+                        onValueChange={([v]) => {
+                          if (v !== undefined)
+                            props.onSetTimerConfig(tuningTimer.id, { delaySeconds: v })
+                        }}
+                      />
+                    </div>
+                  </>
+                )}
+
+                {tuningThermal && (
+                  <>
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-muted-foreground">整定电流</span>
+                        <span className="mono tabular">
+                          {tuningThermal.ratedCurrentAmps.toFixed(1)} A
+                        </span>
+                      </div>
+                      <Slider
+                        min={1.0}
+                        max={20.0}
+                        step={0.5}
+                        value={[tuningThermal.ratedCurrentAmps]}
+                        onValueChange={([v]) => {
+                          if (v !== undefined)
+                            props.onSetThermalConfig(tuningThermal.id, { ratedCurrentAmps: v })
+                        }}
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => props.onTriggerThermalTest(tuningThermal.id)}
+                      >
+                        测试脱扣
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="default"
+                        onClick={() => props.onResetThermalRelay(tuningThermal.id)}
+                      >
+                        复位
+                      </Button>
+                    </div>
+                  </>
+                )}
+
+                {tuningVfd && (
+                  <>
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-muted-foreground">目标频率</span>
+                        <span className="mono tabular">{tuningVfd.outputFreqHz.toFixed(1)} Hz</span>
+                      </div>
+                      <Slider
+                        min={0}
+                        max={50}
+                        step={1}
+                        value={[Math.round(tuningVfd.outputFreqHz)]}
+                        onValueChange={([v]) => {
+                          if (v !== undefined)
+                            props.onSetVfdPu(tuningVfd.id, { run: true, freqHz: v })
+                        }}
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="default"
+                        onClick={() => props.onSetVfdPu(tuningVfd.id, { run: true })}
+                      >
+                        启动
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => props.onSetVfdPu(tuningVfd.id, { run: false })}
+                      >
+                        停机
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </CardContent>
+            </Card>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Recording Click Ripples (driven by Motion, zero CSS @keyframes) */}
+      {props.ripples.map((r) => (
+        <motion.span
+          key={r.id}
+          initial={{ scale: 0.2, opacity: 0.9 }}
+          animate={{ scale: 2.2, opacity: 0 }}
+          transition={{ duration: 0.42, ease: 'easeOut' }}
+          className="pointer-events-none absolute z-30 size-8 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-primary"
+          style={{ left: `${r.x}px`, top: `${r.y}px` }}
+        />
+      ))}
+
+      {/* Floating Quick-Target Wiring Dock */}
+      <AnimatePresence>
+        {props.wireStartTerm && !props.isSoftIoAutomationMode && (
+          <QuickTargetWiringDock
+            startTerminal={props.wireStartTerm}
+            terminals={props.terminals}
+            wireCountByTerminal={props.wireCountByTerminal}
+            continuousMode={props.continuousWiring}
+            showGuidedSuggestion={props.showGuidedSuggestion}
+            nextWireHint={props.nextWireHint}
+            onToggleContinuous={props.onToggleContinuousWiring}
+            onHoverTarget={props.onHoverQuickTarget}
+            onSelectTarget={props.onSelectQuickTarget}
+            onCancel={props.onCancelWireStart}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Selected-Wire Inline Floating Action Bar */}
+      <AnimatePresence>
+        {selectedWireObj && !props.wireStartTerm && !props.isSoftIoAutomationMode && (
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            transition={{ duration: 0.15, ease: 'easeOut' }}
+            className="pointer-events-auto absolute bottom-14 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-sm border border-border bg-popover/95 px-2.5 py-1.5 shadow-lg"
+            role="toolbar"
+            aria-label="导线快捷操作栏"
+          >
+            <Badge variant="secondary" className="mono h-6 px-1.5 text-[11px]">
+              {activeProject.components.find((c) => c.id === selectedWireObj.fromComponentId)
+                ?.designator ?? selectedWireObj.fromComponentId.toUpperCase()}
+              :{selectedWireObj.fromTerminalId} →{' '}
+              {activeProject.components.find((c) => c.id === selectedWireObj.toComponentId)
+                ?.designator ?? selectedWireObj.toComponentId.toUpperCase()}
+              :{selectedWireObj.toTerminalId}
+            </Badge>
+
+            {props.rewireMode ? (
+              <span className="text-xs font-medium text-primary">
+                请点击新的{props.rewireMode.end === 'from' ? '起点' : '终点'}端子...
+              </span>
+            ) : (
+              <>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => props.onSetRewireMode({ wireId: selectedWireObj.id, end: 'from' })}
+                >
+                  改起点
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => props.onSetRewireMode({ wireId: selectedWireObj.id, end: 'to' })}
+                >
+                  改终点
+                </Button>
+
+                <Select
+                  value={selectedWireObj.color}
+                  onValueChange={(v) =>
+                    props.onUpdateSelectedWire(selectedWireObj.id, { color: v as WireColor })
+                  }
+                >
+                  <SelectTrigger aria-label="修改导线相色" className="h-6.5 w-[74px] px-1.5 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="L1_YELLOW" className="text-xs">
+                      黄 L1
+                    </SelectItem>
+                    <SelectItem value="L2_GREEN" className="text-xs">
+                      绿 L2
+                    </SelectItem>
+                    <SelectItem value="L3_RED" className="text-xs">
+                      红 L3
+                    </SelectItem>
+                    <SelectItem value="N_LIGHT_BLUE" className="text-xs">
+                      蓝 N
+                    </SelectItem>
+                    <SelectItem value="CTRL_RED" className="text-xs">
+                      控红
+                    </SelectItem>
+                    <SelectItem value="CTRL_BLACK" className="text-xs">
+                      控黑
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <Input
+                  type="text"
+                  maxLength={12}
+                  placeholder="号管"
+                  value={props.tubeEditDraft}
+                  onChange={(e) => props.onChangeTubeDraft(e.target.value)}
+                  onBlur={() =>
+                    props.onUpdateSelectedWire(selectedWireObj.id, {
+                      labelTube: props.tubeEditDraft.trim() || undefined,
+                    })
+                  }
+                  className="mono h-6.5 w-16 px-1.5 text-xs"
+                />
+
+                {!isWireFullyTightened(selectedWireObj) && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="default"
+                    onClick={() =>
+                      props.onUpdateSelectedWire(selectedWireObj.id, {
+                        screwTightened: true,
+                        fromScrewTightened: true,
+                        toScrewTightened: true,
+                      })
+                    }
+                  >
+                    紧固
+                  </Button>
+                )}
+
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="destructive"
+                  onClick={() => props.onRemoveSelectedWire(selectedWireObj.id)}
+                >
+                  拆线
+                </Button>
+              </>
+            )}
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              onClick={props.onCloseSelectedWire}
+              aria-label="关闭导线操作栏"
+            >
+              <X className="size-3.5" />
+            </Button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  )
+}

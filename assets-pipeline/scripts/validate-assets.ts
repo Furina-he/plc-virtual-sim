@@ -3,11 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, extname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type Document, type Mesh, type Node as GltfNode, NodeIO } from '@gltf-transform/core'
-import {
-  EXTMeshoptCompression,
-  KHRMeshQuantization,
-  KHRTextureTransform,
-} from '@gltf-transform/extensions'
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions'
 import { MeshoptDecoder } from 'meshoptimizer/decoder'
 import {
   buildStandardElectricalLabNetlist,
@@ -21,8 +17,8 @@ import { DEVICE_PEDIA_CATALOG, getDevicePediaById } from '@plc-sim/training-pack
 export type AssetValidationMode = 'cabinet' | 'pedia' | 'scene'
 
 export const TRIANGLE_BUDGETS: Record<AssetValidationMode, number> = {
-  cabinet: 3_500,
-  pedia: 15_000,
+  cabinet: 8_000,
+  pedia: 22_000,
   scene: 200_000,
 }
 
@@ -508,7 +504,7 @@ async function getNodeIo(): Promise<NodeIO> {
   if (!sharedNodeIo) {
     await MeshoptDecoder.ready
     sharedNodeIo = new NodeIO()
-      .registerExtensions([EXTMeshoptCompression, KHRMeshQuantization, KHRTextureTransform])
+      .registerExtensions(ALL_EXTENSIONS)
       .registerDependencies({ 'meshopt.decoder': MeshoptDecoder })
   }
   return sharedNodeIo

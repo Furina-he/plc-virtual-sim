@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import {
   resolveDriverIoProfile,
-  UPI_BYTE_LENGTH,
   type PlcBrand,
   type PlcConnectionConfig,
   type PlcDriverKind,
@@ -15,7 +14,28 @@ import {
   type SimSpeedMultiplier,
 } from '@plc-sim/sim-worker'
 import { AUTOMATION_SCENES, buildPlcOfflineTemplatePackage } from '@plc-sim/training-packs'
-import type { SerializedCircuitSnapshot } from '../../worker/sim-protocol'
+import { AlertTriangle, ChevronDown, ChevronRight, Download, Pause, Play, RotateCcw } from 'lucide-react'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Separator } from '@/components/ui/separator'
+import { Slider } from '@/components/ui/slider'
+import { Switch } from '@/components/ui/switch'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { notify } from '@/lib/notify'
+import { cn } from '@/lib/utils'
+import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 
 function downloadTemplateArtifact(filename: string, content: string, mime: string): void {
   const blob = new Blob([content], { type: mime })
@@ -28,9 +48,11 @@ function downloadTemplateArtifact(filename: string, content: string, mime: strin
 }
 
 export interface PlcGatewayTabProps {
+  readonly section?: 'plc' | 'monitor'
   readonly activeProject: PlcProject
   readonly simSnap: SerializedCircuitSnapshot | null
   readonly plcConfig: PlcConnectionConfig
+  readonly isSoftIoTopbarActive?: boolean
   readonly onUpdatePlcConfig: (patch: Partial<PlcConnectionConfig>) => void
   readonly onSelectDriver: (driver: PlcDriverKind) => void
   readonly onSwitchAutomationScene: (sceneId: BenchmarkAutomationSceneId) => void
@@ -52,12 +74,12 @@ export interface PlcGatewayTabProps {
   readonly onOpenHmiModal: () => void
 }
 
-const DRIVER_OPTIONS: readonly { id: PlcDriverKind; label: string; hint: string }[] = [
-  { id: 'BUILTIN_IEC', label: '内置教学软 PLC (IEC 61131-3 ST)', hint: '零外部软件，开放 1x/2x/5x 加速' },
-  { id: 'SIEMENS_PLCSIM', label: '西门子 TIA 仿真 (PLCSIM / NetToPLCSim)', hint: 'S7-1500 Adv 或 S7-1200 G1 桥接' },
-  { id: 'SIEMENS_S7_TCP', label: '西门子真实 PLC 以太网 (S7NetPlus)', hint: '实体 S7-1200/1500/200 SMART' },
-  { id: 'MITSUBISHI_GX_SIM2', label: '三菱 GX Simulator2 (MX v5 x64 / v4 x86 STA)', hint: '自动探测 64/32 位 MX Component' },
-  { id: 'MITSUBISHI_MC_TCP', label: '三菱真实 PLC 以太网 (MC 3E / Modbus TCP)', hint: '实体 FX5U / FX3U-ENET / Q' },
+const DRIVER_OPTIONS: readonly { id: PlcDriverKind; label: string }[] = [
+  { id: 'BUILTIN_IEC', label: '内置教学软 PLC（免外部软件）' },
+  { id: 'SIEMENS_PLCSIM', label: '西门子博途仿真（PLCSIM / NetToPLCSim）' },
+  { id: 'SIEMENS_S7_TCP', label: '西门子实体 PLC 以太网（S7 协议）' },
+  { id: 'MITSUBISHI_GX_SIM2', label: '三菱 GX Simulator2（MX Component）' },
+  { id: 'MITSUBISHI_MC_TCP', label: '三菱实体 PLC 以太网（MC 3E / Modbus）' },
 ]
 
 function connectionBadge(
@@ -73,11 +95,11 @@ function connectionBadge(
   }
   switch (state) {
     case 'PlcRunSynced':
-      return { label: `RUN · ${(rttUs / 1000).toFixed(1)} ms`, tone: 'ok' }
+      return { label: `已同步 RUN · ${(rttUs / 1000).toFixed(1)} ms`, tone: 'ok' }
     case 'BridgeReady':
-      return { label: '已连接 · 等待 CPU 切至 RUN', tone: 'warn' }
+      return { label: '已连接 · 等待外部 CPU 切至 RUN', tone: 'warn' }
     case 'DisconnectedFrozen':
-      return { label: '断线急停冻结 (DO/AO=0)', tone: 'err' }
+      return { label: '断线急停冻结（输出已清零）', tone: 'err' }
     default:
       return { label: '未连接外部 PLC', tone: 'idle' }
   }
@@ -85,8 +107,9 @@ function connectionBadge(
 
 export function PlcGatewayTab(props: PlcGatewayTabProps) {
   const { activeProject, simSnap, plcConfig } = props
+  const section = props.section ?? 'plc'
   const [showSource, setShowSource] = useState(false)
-  const [showWatch, setShowWatch] = useState(false)
+  const [showWatch, setShowWatch] = useState(true)
 
   const automation = simSnap?.automation ?? null
   const bridge = simSnap?.plcBridge
@@ -116,566 +139,801 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
     [automation?.builtinWatch],
   )
 
-  return (
-    <>
-      {/* 1. Automation Scene Switcher & Quick Entry to I/O + HMI */}
-      <div className="drawer-section">
-        <h3 className="panel-heading">自动化实训场景与离线模板（20 项全量）</h3>
-        <select
-          aria-label="切换自动化实训场景"
-          className="wb-select"
-          value={isBenchmarkAutomationSceneId(activeProject.sceneId) ? activeProject.sceneId : ''}
-          onChange={(e) => {
-            if (isBenchmarkAutomationSceneId(e.target.value)) {
-              props.onSwitchAutomationScene(e.target.value)
-            }
-          }}
-        >
-          {!isBenchmarkAutomationSceneId(activeProject.sceneId) && (
-            <option value="">当前为电工柜 ({activeProject.sceneId}) · 切至自动化场景...</option>
-          )}
-          {benchmarkScenes.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.id} · {s.title} {s.includesHmi ? '[含 HMI]' : ''}
-            </option>
-          ))}
-        </select>
+  const dotToneClass =
+    badge.tone === 'ok'
+      ? 'bg-[var(--signal-ok)]'
+      : badge.tone === 'warn'
+        ? 'bg-[var(--signal-warn)]'
+        : badge.tone === 'err'
+          ? 'bg-[var(--signal-err)]'
+          : 'bg-muted-foreground/60'
 
-        <div className="wb-btn-pair">
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={props.onOpenIoModal}
-          >
-            自由 I/O 映射台
-          </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${sceneDef?.includesHmi ? 'btn-primary' : ''}`}
-            onClick={props.onOpenHmiModal}
-          >
-            800×480 HMI 屏
-          </button>
+  if (section === 'monitor') {
+    if (!automation || !sceneDef) {
+      return (
+        <div className="flex flex-col gap-2 p-3">
+          <h3 className="text-xs font-semibold text-foreground">工艺运行监控</h3>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            请先加载一项 PLC 自动化场景（A-01 ~ A-20）查看实时工艺与变量监控。
+          </p>
         </div>
+      )
+    }
 
-        {automation && sceneDef && (
-          <div className="wb-btn-pair" style={{ marginTop: 4 }}>
-            <button
-              type="button"
-              className="btn btn-sm"
-              title="一键导出西门子博途 TIA Portal SCL 模板、变量表 CSV 与配置清单"
-              onClick={() => {
-                const pkg = buildPlcOfflineTemplatePackage({
-                  sceneId: sceneDef.id,
-                  title: sceneDef.title,
-                  brand: 'SIEMENS',
-                  targetProfile: profile.brand === 'SIEMENS' ? profile.targetProfile : 'SIMULATOR',
-                  ports: sceneDef.ports,
-                  hmiBindings: sceneDef.hmiBindings,
-                  demoStSource: sceneDef.demoStSource,
-                })
-                downloadTemplateArtifact(pkg.tagTableCsvFile.filename, pkg.tagTableCsvFile.content, pkg.tagTableCsvFile.mime)
-                downloadTemplateArtifact(pkg.programFile.filename, pkg.programFile.content, pkg.programFile.mime)
-                downloadTemplateArtifact(pkg.setupChecklistFile.filename, pkg.setupChecklistFile.content, pkg.setupChecklistFile.mime)
-              }}
-            >
-              导出博途 TIA 模板
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              title="一键导出三菱 GX Works2/3 ST 模板、八进制软元件注释 CSV 与配置清单"
-              onClick={() => {
-                const pkg = buildPlcOfflineTemplatePackage({
-                  sceneId: sceneDef.id,
-                  title: sceneDef.title,
-                  brand: 'MITSUBISHI',
-                  targetProfile: profile.brand === 'MITSUBISHI' ? profile.targetProfile : 'SIMULATOR',
-                  ports: sceneDef.ports,
-                  hmiBindings: sceneDef.hmiBindings,
-                  demoStSource: sceneDef.demoStSource,
-                })
-                downloadTemplateArtifact(pkg.tagTableCsvFile.filename, pkg.tagTableCsvFile.content, pkg.tagTableCsvFile.mime)
-                downloadTemplateArtifact(pkg.programFile.filename, pkg.programFile.content, pkg.programFile.mime)
-                downloadTemplateArtifact(pkg.setupChecklistFile.filename, pkg.setupChecklistFile.content, pkg.setupChecklistFile.mime)
-              }}
-            >
-              导出三菱 GX 模板
-            </button>
-          </div>
-        )}
-      </div>
+    const metrics = automation.sceneSnapshot.metrics
 
-      {/* 2. Honest 3-State PLC Connection & 5-Channel Driver Center */}
-      <div className="drawer-section">
-        <h3 className="panel-heading">五通道虚实 PLC 通讯中心</h3>
-
-        <div className={`plc-state-strip plc-state-${badge.tone}`} data-testid="plc-connection-status">
-          <span className="plc-state-dot" />
-          <span className="mono">{badge.label}</span>
-        </div>
-
-        <label className="wb-mini-label">
-          <span>通讯驱动通道</span>
-          <select
-            aria-label="PLC 通讯驱动通道"
-            className="wb-select"
-            value={activeDriver}
-            onChange={(e) => props.onSelectDriver(e.target.value as PlcDriverKind)}
-          >
-            {DRIVER_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        {/* Physical PLC Hardware Overwrite Warning Banner (AC-6) */}
-        {profile.isPhysicalPlc && (
-          <div className="plc-template-alert" data-testid="physical-plc-template-banner">
-            <p style={{ margin: '0 0 5px', fontSize: '11px', lineHeight: 1.4 }}>
-              {profile.brand === 'SIEMENS'
-                ? '真机防护提示：实体西门子 PLC 会周期清零板载 I0.0~I1.7 及 S7-1200 板载 IW64/IW66，建议一键套用免覆盖真机模板（DI=I10.0+，AI=IW96+）。'
-                : '真机防护提示：实体三菱 FX PLC 会周期清零物理 X000~X017，建议虚拟输入偏移至 M100+ 或未插扩展 X100+。'}
-            </p>
-            <div className="wb-btn-pair">
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                onClick={() => props.onApplyRecommendedTemplate(profile.brand, 'PHYSICAL_PLC', 'M')}
-              >
-                {profile.brand === 'SIEMENS' ? '套用 I10.0+ / IW96+' : '套用 M100+ 模板'}
-              </button>
-              {profile.brand === 'MITSUBISHI' && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => props.onApplyRecommendedTemplate('MITSUBISHI', 'PHYSICAL_PLC', 'X_EXT')}
-                >
-                  套用 X100+ 八进制
-                </button>
+    return (
+      <div className="flex flex-col gap-3 p-3">
+        <section className="flex flex-col gap-2">
+          <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+            实时工艺指标与联锁
+          </h3>
+          <div className="grid grid-cols-2 gap-1.5">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="flex">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={automation.builtinPlcRunning ? 'destructive' : 'default'}
+                    disabled={isExternal}
+                    className="w-full gap-1"
+                    onClick={() => props.onToggleBuiltinRun(!automation.builtinPlcRunning)}
+                  >
+                    {automation.builtinPlcRunning ? (
+                      <Pause className="size-3" />
+                    ) : (
+                      <Play className="size-3" />
+                    )}
+                    <span>{automation.builtinPlcRunning ? '暂停扫描' : '启动示范'}</span>
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              {isExternal && (
+                <TooltipContent side="top">外联 PLC 模式下由外部控制器驱动扫描</TooltipContent>
               )}
-            </div>
-          </div>
-        )}
-
-        {/* Driver-specific connection parameters */}
-        {(activeDriver === 'SIEMENS_PLCSIM' || activeDriver === 'SIEMENS_S7_TCP') && (
-          <div className="wb-device-card">
-            {activeDriver === 'SIEMENS_PLCSIM' && (
-              <label className="wb-mini-label">
-                <span>博途仿真机型通道</span>
-                <select
-                  className="wb-select"
-                  value={plcConfig.plcsimVariant ?? 'S7_1200_G1_NETTOPLCSIM'}
-                  onChange={(e) =>
-                    props.onUpdatePlcConfig({
-                      plcsimVariant: e.target.value as 'S7_1500_ADV' | 'S7_1200_G1_NETTOPLCSIM',
-                    })
-                  }
-                >
-                  <option value="S7_1200_G1_NETTOPLCSIM">S7-1200 (G1) · NetToPLCSim 桥接</option>
-                  <option value="S7_1500_ADV">S7-1500 / 1200 G2 · PLCSIM Adv 直连</option>
-                </select>
-              </label>
-            )}
-            <div className="wb-btn-pair">
-              <label className="wb-mini-label">
-                <span>目标 IP</span>
-                <input
-                  type="text"
-                  className="wb-text-input mono"
-                  value={plcConfig.host ?? (activeDriver === 'SIEMENS_PLCSIM' ? '127.0.0.1' : '192.168.0.1')}
-                  onChange={(e) => props.onUpdatePlcConfig({ host: e.target.value })}
-                />
-              </label>
-              <label className="wb-mini-label">
-                <span>Rack / Slot</span>
-                <input
-                  type="text"
-                  className="wb-text-input mono"
-                  value={`${plcConfig.rack ?? 0}/${plcConfig.slot ?? 1}`}
-                  onChange={(e) => {
-                    const [r, s] = e.target.value.split('/')
-                    props.onUpdatePlcConfig({
-                      rack: Number(r) || 0,
-                      slot: Number(s) || 1,
-                    })
-                  }}
-                />
-              </label>
-            </div>
-          </div>
-        )}
-
-        {activeDriver === 'MITSUBISHI_GX_SIM2' && (
-          <div className="wb-device-card">
-            <label className="wb-mini-label">
-              <span>MX Component 逻辑站号 (Station#)</span>
-              <input
-                type="number"
-                min={1}
-                max={1023}
-                className="wb-num-input mono"
-                value={plcConfig.logicalStationNumber ?? 1}
-                onChange={(e) =>
-                  props.onUpdatePlcConfig({ logicalStationNumber: Number(e.target.value) || 1 })
-                }
-              />
-            </label>
-          </div>
-        )}
-
-        {activeDriver === 'MITSUBISHI_MC_TCP' && (
-          <div className="wb-device-card">
-            <label className="wb-mini-label">
-              <span>以太网协议</span>
-              <select
-                className="wb-select"
-                value={plcConfig.mcProtocol ?? 'MC_3E'}
-                onChange={(e) =>
-                  props.onUpdatePlcConfig({ mcProtocol: e.target.value as 'MC_3E' | 'MODBUS_TCP' })
-                }
-              >
-                <option value="MC_3E">MC 3E (SLMP Binary · 默认 5000)</option>
-                <option value="MODBUS_TCP">Modbus TCP (默认 502)</option>
-              </select>
-            </label>
-            <div className="wb-btn-pair">
-              <label className="wb-mini-label">
-                <span>PLC IP</span>
-                <input
-                  type="text"
-                  className="wb-text-input mono"
-                  value={plcConfig.host ?? '192.168.3.39'}
-                  onChange={(e) => props.onUpdatePlcConfig({ host: e.target.value })}
-                />
-              </label>
-              <label className="wb-mini-label">
-                <span>端口</span>
-                <input
-                  type="number"
-                  className="wb-num-input mono"
-                  value={plcConfig.port ?? (plcConfig.mcProtocol === 'MODBUS_TCP' ? 502 : 5000)}
-                  onChange={(e) => props.onUpdatePlcConfig({ port: Number(e.target.value) || 5000 })}
-                />
-              </label>
-            </div>
-          </div>
-        )}
-
-        {isExternal && (
-          <>
-            <div className="wb-btn-pair">
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                onClick={() => void props.onConnectSidecar()}
-              >
-                连接本地 Sidecar
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void props.onConnectMockExternal(true)}
-                title="使用内存态 Loopback Mock Sidecar 联调 20ms 双向通讯，不连接局域网真机"
-              >
-                Mock 环回联调
-              </button>
-            </div>
-
-            {(bridge?.state === 'BridgeReady' || bridge?.state === 'PlcRunSynced') && (
-              <div className="wb-btn-pair">
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => void props.onToggleMockCpuRun(bridge.state !== 'PlcRunSynced')}
-                >
-                  {bridge.state === 'PlcRunSynced' ? '模拟 CPU STOP' : '模拟 CPU RUN'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-danger"
-                  onClick={() => void props.onSimulateExternalCrash()}
-                >
-                  模拟断线急停
-                </button>
-              </div>
-            )}
-
-            <button
+            </Tooltip>
+            <Button
               type="button"
-              className="btn btn-sm"
-              onClick={() => void props.onDisconnectToBuiltin()}
+              size="xs"
+              variant="outline"
+              className="gap-1"
+              onClick={props.onResetAutomationScene}
             >
-              断开并一键切回内置软 PLC
-            </button>
+              <RotateCcw className="size-3" />
+              <span>复位场景</span>
+            </Button>
+          </div>
+
+          <dl className="grid grid-cols-[92px_minmax(0,1fr)] gap-y-1.5 rounded-sm border border-border bg-card p-2.5 text-xs">
+            <dt className="text-muted-foreground">当前工艺阶段</dt>
+            <dd className="truncate font-medium text-foreground">{metrics.phaseLabel}</dd>
+            <dt className="text-muted-foreground">完成循环数</dt>
+            <dd className="mono tabular text-foreground">{metrics.completedCycles} 次</dd>
+            {metrics.towerLevelPct !== undefined && (
+              <>
+                <dt className="text-muted-foreground">
+                  {metrics.poolLevelPct !== undefined ? '水塔 / 水池' : '容器液位'}
+                </dt>
+                <dd className="mono tabular text-foreground">
+                  {metrics.towerLevelPct}%
+                  {metrics.poolLevelPct !== undefined ? ` / ${metrics.poolLevelPct}%` : ''}
+                </dd>
+              </>
+            )}
+            {metrics.reactorTempC !== undefined && (
+              <>
+                <dt className="text-muted-foreground">反应釜温压</dt>
+                <dd className="mono tabular text-foreground">
+                  {metrics.reactorTempC.toFixed(1)} ℃ ·{' '}
+                  {metrics.reactorPressureMpa?.toFixed(3)} MPa
+                </dd>
+              </>
+            )}
+            {metrics.pipePressureMpa !== undefined && (
+              <>
+                <dt className="text-muted-foreground">母管压力 / 泵组</dt>
+                <dd className="mono tabular text-foreground">
+                  {metrics.pipePressureMpa.toFixed(3)} MPa · {metrics.activePumpCount ?? 0} 泵
+                </dd>
+              </>
+            )}
+            {metrics.elevatorFloor !== undefined && (
+              <>
+                <dt className="text-muted-foreground">轿厢楼层 / 门位</dt>
+                <dd className="mono tabular text-foreground">
+                  {metrics.elevatorFloor}F · 门开度{' '}
+                  {Math.round((metrics.elevatorDoorOpen01 ?? 0) * 100)}%
+                </dd>
+              </>
+            )}
+            {metrics.cartStation !== undefined && (
+              <>
+                <dt className="text-muted-foreground">小车工位</dt>
+                <dd className="mono tabular text-foreground">{metrics.cartStation}# 工位</dd>
+              </>
+            )}
+            {metrics.packedBoxCount !== undefined && (
+              <>
+                <dt className="text-muted-foreground">装箱计数</dt>
+                <dd className="mono tabular text-foreground">
+                  {metrics.packedBoxCount} 箱（当前 {metrics.itemsInCurrentBox ?? 0} 件）
+                </dd>
+              </>
+            )}
+            {metrics.grinderChuckActive !== undefined && (
+              <>
+                <dt className="text-muted-foreground">电磁吸盘状态</dt>
+                <dd className="mono text-foreground">
+                  {metrics.grinderChuckActive ? '吸合安全' : '未充磁 / 欠流'}
+                </dd>
+              </>
+            )}
+            {metrics.mailSortedCounts !== undefined && (
+              <>
+                <dt className="text-muted-foreground">分拣计数 A/B/C</dt>
+                <dd className="mono tabular text-foreground">
+                  {metrics.mailSortedCounts.join(' / ')}
+                </dd>
+              </>
+            )}
+            {metrics.motorRpm !== undefined && (
+              <>
+                <dt className="text-muted-foreground">电机转速</dt>
+                <dd className="mono tabular text-foreground">
+                  {metrics.motorRpm} rpm
+                  {metrics.vfdOutputFreqHz !== undefined
+                    ? ` (${metrics.vfdOutputFreqHz.toFixed(1)} Hz)`
+                    : ''}
+                </dd>
+              </>
+            )}
+          </dl>
+
+          {automation.sceneSnapshot.safety.activeAlarms.length > 0 ? (
+            <div className="flex flex-col gap-1.5" data-testid="safety-monitor-alarms">
+              {automation.sceneSnapshot.safety.activeAlarms.map((alarm) => (
+                <Alert key={alarm.ruleId} variant="destructive" className="px-2.5 py-2">
+                  <AlertTriangle className="size-3.5" />
+                  <AlertTitle className="text-xs font-semibold">安全联锁告警</AlertTitle>
+                  <AlertDescription className="text-xs">{alarm.message}</AlertDescription>
+                </Alert>
+              ))}
+            </div>
+          ) : (
+            <div className="flex items-center justify-between rounded-sm border border-border bg-card px-2.5 py-1.5 text-xs">
+              <span className="text-muted-foreground">安全联锁监控</span>
+              <span className="font-medium text-[var(--signal-ok)]">运行正常 · 零告警</span>
+            </div>
+          )}
+        </section>
+
+        {sceneDef.operatorControls.length > 0 && (
+          <>
+            <Separator />
+            <section className="flex flex-col gap-2">
+              <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+                现场按钮与工况调节
+              </h3>
+              <Card className="gap-2.5 py-2.5 shadow-none">
+                <CardContent className="flex flex-col gap-2.5 px-2.5 py-0">
+                  {sceneDef.operatorControls.map((ctrl) => {
+                    const val =
+                      automation.sceneSnapshot.operatorControls[ctrl.id] ?? ctrl.defaultValue
+                    if (ctrl.kind === 'slider') {
+                      const numVal = Number(val)
+                      return (
+                        <div key={ctrl.id} className="flex flex-col gap-1.5">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-foreground">{ctrl.label}</span>
+                            <span className="mono tabular text-muted-foreground">{numVal}</span>
+                          </div>
+                          <Slider
+                            min={ctrl.min ?? 0}
+                            max={ctrl.max ?? 100}
+                            step={ctrl.step ?? 5}
+                            value={[numVal]}
+                            onValueChange={([next]) => {
+                              if (next !== undefined) props.onSetOperatorControl(ctrl.id, next)
+                            }}
+                            aria-label={ctrl.label}
+                          />
+                        </div>
+                      )
+                    }
+                    if (ctrl.kind === 'momentary') {
+                      return (
+                        <Button
+                          key={ctrl.id}
+                          type="button"
+                          size="xs"
+                          variant={val ? 'default' : 'outline'}
+                          onPointerDown={() => props.onSetOperatorControl(ctrl.id, true)}
+                          onPointerUp={() => props.onSetOperatorControl(ctrl.id, false)}
+                          onPointerLeave={() =>
+                            Boolean(val) && props.onSetOperatorControl(ctrl.id, false)
+                          }
+                        >
+                          {ctrl.label}
+                        </Button>
+                      )
+                    }
+                    return (
+                      <div key={ctrl.id} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-foreground">{ctrl.label}</span>
+                        <Switch
+                          checked={Boolean(val)}
+                          onCheckedChange={(checked) =>
+                            props.onSetOperatorControl(ctrl.id, checked)
+                          }
+                          aria-label={ctrl.label}
+                        />
+                      </div>
+                    )
+                  })}
+                </CardContent>
+              </Card>
+            </section>
           </>
         )}
 
+        <Separator />
+
+        <section className="flex flex-col gap-2">
+          <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+            内置软 PLC 变量与示范程序
+          </h3>
+
+          <Collapsible open={showWatch} onOpenChange={setShowWatch}>
+            <CollapsibleTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="h-6.5 w-full justify-between px-1.5 text-xs text-muted-foreground"
+              >
+                <span className="flex items-center gap-1">
+                  {showWatch ? (
+                    <ChevronDown className="size-3.5" />
+                  ) : (
+                    <ChevronRight className="size-3.5" />
+                  )}
+                  <span>变量监视表</span>
+                </span>
+                <Badge variant="secondary" className="mono h-4.5 px-1.5 text-[10px]">
+                  {watchEntries.length}
+                </Badge>
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="pt-1">
+              {watchEntries.length === 0 ? (
+                <p className="px-1.5 text-xs text-muted-foreground">暂无变量数据</p>
+              ) : (
+                <div className="flex max-h-40 flex-col divide-y divide-border/60 overflow-y-auto rounded-sm border border-border bg-card">
+                  {watchEntries.map(([name, val]) => (
+                    <div
+                      key={name}
+                      className="mono flex items-center justify-between px-2 py-1 text-[11px]"
+                    >
+                      <span className="truncate text-muted-foreground">{name}</span>
+                      <span className="font-semibold text-foreground">{String(val)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CollapsibleContent>
+          </Collapsible>
+
+          <Collapsible open={showSource} onOpenChange={setShowSource}>
+            <CollapsibleTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="h-6.5 w-full justify-between px-1.5 text-xs text-muted-foreground"
+              >
+                <span className="flex items-center gap-1">
+                  {showSource ? (
+                    <ChevronDown className="size-3.5" />
+                  ) : (
+                    <ChevronRight className="size-3.5" />
+                  )}
+                  <span>示范 ST 源码</span>
+                </span>
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="pt-1">
+              <pre className="mono max-h-48 overflow-auto rounded-sm border border-border bg-muted/50 p-2 text-[10.5px] leading-relaxed text-foreground">
+                {automation.builtinPlcSource}
+              </pre>
+            </CollapsibleContent>
+          </Collapsible>
+        </section>
+      </div>
+    )
+  }
+
+  // Default section === 'plc': 联调
+  return (
+    <div className="flex flex-col gap-3 p-3">
+      <section className="flex flex-col gap-2">
+        <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+          自动化实训场景（20 项）
+        </h3>
+
+        <Select
+          value={isBenchmarkAutomationSceneId(activeProject.sceneId) ? activeProject.sceneId : ''}
+          onValueChange={(val) => {
+            if (isBenchmarkAutomationSceneId(val)) {
+              props.onSwitchAutomationScene(val)
+            }
+          }}
+        >
+          <SelectTrigger aria-label="切换自动化实训场景" className="h-7.5 w-full text-xs">
+            <SelectValue placeholder="选择自动化场景..." />
+          </SelectTrigger>
+          <SelectContent>
+            {benchmarkScenes.map((s) => (
+              <SelectItem key={s.id} value={s.id} className="text-xs">
+                {s.id} · {s.title} {s.includesHmi ? '[含触摸屏]' : ''}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        {/* Deduplicate I/O & HMI entry buttons when already exposed in the Automation topbar */}
+        {!props.isSoftIoTopbarActive && (
+          <div className="grid grid-cols-2 gap-1.5">
+            <Button type="button" size="xs" variant="default" onClick={props.onOpenIoModal}>
+              自由 I/O 映射表
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant={sceneDef?.includesHmi ? 'default' : 'outline'}
+              onClick={props.onOpenHmiModal}
+            >
+              7 寸工业触摸屏
+            </Button>
+          </div>
+        )}
+
+        {automation && sceneDef && (
+          <div className="grid grid-cols-2 gap-1.5">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="gap-1"
+                  onClick={() => {
+                    const pkg = buildPlcOfflineTemplatePackage({
+                      sceneId: sceneDef.id,
+                      title: sceneDef.title,
+                      brand: 'SIEMENS',
+                      targetProfile:
+                        profile.brand === 'SIEMENS' ? profile.targetProfile : 'SIMULATOR',
+                      ports: sceneDef.ports,
+                      hmiBindings: sceneDef.hmiBindings,
+                      demoStSource: sceneDef.demoStSource,
+                    })
+                    downloadTemplateArtifact(
+                      pkg.tagTableCsvFile.filename,
+                      pkg.tagTableCsvFile.content,
+                      pkg.tagTableCsvFile.mime,
+                    )
+                    downloadTemplateArtifact(
+                      pkg.programFile.filename,
+                      pkg.programFile.content,
+                      pkg.programFile.mime,
+                    )
+                    downloadTemplateArtifact(
+                      pkg.setupChecklistFile.filename,
+                      pkg.setupChecklistFile.content,
+                      pkg.setupChecklistFile.mime,
+                    )
+                    notify(`已导出 ${sceneDef.id} 西门子博途 TIA 离线模板包`, {
+                      id: 'export-tia-tpl',
+                      severity: 'info',
+                    })
+                  }}
+                >
+                  <Download className="size-3" />
+                  <span>博途模板</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">导出西门子博途 TIA Portal 变量表与程序模板</TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="gap-1"
+                  onClick={() => {
+                    const pkg = buildPlcOfflineTemplatePackage({
+                      sceneId: sceneDef.id,
+                      title: sceneDef.title,
+                      brand: 'MITSUBISHI',
+                      targetProfile:
+                        profile.brand === 'MITSUBISHI' ? profile.targetProfile : 'SIMULATOR',
+                      ports: sceneDef.ports,
+                      hmiBindings: sceneDef.hmiBindings,
+                      demoStSource: sceneDef.demoStSource,
+                    })
+                    downloadTemplateArtifact(
+                      pkg.tagTableCsvFile.filename,
+                      pkg.tagTableCsvFile.content,
+                      pkg.tagTableCsvFile.mime,
+                    )
+                    downloadTemplateArtifact(
+                      pkg.programFile.filename,
+                      pkg.programFile.content,
+                      pkg.programFile.mime,
+                    )
+                    downloadTemplateArtifact(
+                      pkg.setupChecklistFile.filename,
+                      pkg.setupChecklistFile.content,
+                      pkg.setupChecklistFile.mime,
+                    )
+                    notify(`已导出 ${sceneDef.id} 三菱 GX Works2/3 离线模板包`, {
+                      id: 'export-gx-tpl',
+                      severity: 'info',
+                    })
+                  }}
+                >
+                  <Download className="size-3" />
+                  <span>三菱模板</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">导出三菱 GX Works2/3 程序模板与软元件注释</TooltipContent>
+            </Tooltip>
+          </div>
+        )}
+      </section>
+
+      <Separator />
+
+      <section className="flex flex-col gap-2">
+        <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+          虚实 PLC 通讯连接
+        </h3>
+
+        <div
+          className={cn(
+            'flex items-center gap-2 rounded-sm border px-2.5 py-1.5 text-xs font-medium',
+            badge.tone === 'ok'
+              ? 'border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)]/60 text-[var(--signal-ok-text)]'
+              : badge.tone === 'warn'
+                ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)]/60 text-[var(--signal-warn-text)]'
+                : badge.tone === 'err'
+                  ? 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)]/60 text-[var(--signal-err-text)]'
+                  : 'border-border bg-card text-muted-foreground',
+          )}
+          data-testid="plc-connection-status"
+        >
+          <span className={cn('size-2 shrink-0 rounded-full', dotToneClass)} />
+          <span className="mono truncate">{badge.label}</span>
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <span className="text-[11px] text-muted-foreground">通讯通道</span>
+          <Select
+            value={activeDriver}
+            onValueChange={(val) => props.onSelectDriver(val as PlcDriverKind)}
+          >
+            <SelectTrigger aria-label="PLC 通讯驱动通道" className="h-7.5 w-full text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {DRIVER_OPTIONS.map((opt) => (
+                <SelectItem key={opt.id} value={opt.id} className="text-xs">
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {profile.isPhysicalPlc && (
+          <Alert
+            className="border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)]/50 px-2.5 py-2"
+            data-testid="physical-plc-template-banner"
+          >
+            <AlertTriangle className="size-3.5 text-[var(--signal-warn)]" />
+            <AlertDescription className="flex flex-col gap-1.5 text-[11px] leading-relaxed text-[var(--signal-warn-text)]">
+              <p>
+                {profile.brand === 'SIEMENS'
+                  ? '实体西门子 PLC 会清零板载 I0.0~I1.7 与 IW64/IW66，建议套用免覆盖真机模板（DI=I10.0+，AI=IW96+）。'
+                  : '实体三菱 FX PLC 会清零物理 X000~X017，建议将虚拟输入偏移至 M100+ 或扩展 X100+。'}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="default"
+                  onClick={() => props.onApplyRecommendedTemplate(profile.brand, 'PHYSICAL_PLC', 'M')}
+                >
+                  {profile.brand === 'SIEMENS' ? '套用 I10.0+ / IW96+' : '套用 M100+ 模板'}
+                </Button>
+                {profile.brand === 'MITSUBISHI' && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() =>
+                      props.onApplyRecommendedTemplate('MITSUBISHI', 'PHYSICAL_PLC', 'X_EXT')
+                    }
+                  >
+                    套用 X100+ 八进制
+                  </Button>
+                )}
+              </div>
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {(activeDriver === 'SIEMENS_PLCSIM' || activeDriver === 'SIEMENS_S7_TCP') && (
+          <Card className="gap-2 py-2.5 shadow-none">
+            <CardContent className="flex flex-col gap-2 px-2.5 py-0">
+              {activeDriver === 'SIEMENS_PLCSIM' && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-[11px] text-muted-foreground">博途仿真机型通道</span>
+                  <Select
+                    value={plcConfig.plcsimVariant ?? 'S7_1200_G1_NETTOPLCSIM'}
+                    onValueChange={(v) =>
+                      props.onUpdatePlcConfig({
+                        plcsimVariant: v as 'S7_1500_ADV' | 'S7_1200_G1_NETTOPLCSIM',
+                      })
+                    }
+                  >
+                    <SelectTrigger className="h-7 w-full text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="S7_1200_G1_NETTOPLCSIM" className="text-xs">
+                        S7-1200 (G1) · NetToPLCSim
+                      </SelectItem>
+                      <SelectItem value="S7_1500_ADV" className="text-xs">
+                        S7-1500 / 1200 G2 · PLCSIM Adv
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-1.5">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-muted-foreground">目标 IP</span>
+                  <Input
+                    type="text"
+                    className="mono h-7 px-2 text-xs"
+                    value={
+                      plcConfig.host ??
+                      (activeDriver === 'SIEMENS_PLCSIM' ? '127.0.0.1' : '192.168.0.1')
+                    }
+                    onChange={(e) => props.onUpdatePlcConfig({ host: e.target.value })}
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-muted-foreground">机架 / 槽位</span>
+                  <Input
+                    type="text"
+                    className="mono h-7 px-2 text-xs"
+                    value={`${plcConfig.rack ?? 0}/${plcConfig.slot ?? 1}`}
+                    onChange={(e) => {
+                      const [r, s] = e.target.value.split('/')
+                      props.onUpdatePlcConfig({
+                        rack: Number(r) || 0,
+                        slot: Number(s) || 1,
+                      })
+                    }}
+                  />
+                </label>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {activeDriver === 'MITSUBISHI_GX_SIM2' && (
+          <Card className="py-2.5 shadow-none">
+            <CardContent className="px-2.5 py-0">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted-foreground">MX Component 逻辑站号</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={1023}
+                  className="mono h-7 px-2 text-xs"
+                  value={plcConfig.logicalStationNumber ?? 1}
+                  onChange={(e) =>
+                    props.onUpdatePlcConfig({ logicalStationNumber: Number(e.target.value) || 1 })
+                  }
+                />
+              </label>
+            </CardContent>
+          </Card>
+        )}
+
+        {activeDriver === 'MITSUBISHI_MC_TCP' && (
+          <Card className="gap-2 py-2.5 shadow-none">
+            <CardContent className="flex flex-col gap-2 px-2.5 py-0">
+              <div className="flex flex-col gap-1">
+                <span className="text-[11px] text-muted-foreground">以太网协议</span>
+                <Select
+                  value={plcConfig.mcProtocol ?? 'MC_3E'}
+                  onValueChange={(v) =>
+                    props.onUpdatePlcConfig({ mcProtocol: v as 'MC_3E' | 'MODBUS_TCP' })
+                  }
+                >
+                  <SelectTrigger className="h-7 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="MC_3E" className="text-xs">
+                      MC 3E（SLMP · 默认端口 5000）
+                    </SelectItem>
+                    <SelectItem value="MODBUS_TCP" className="text-xs">
+                      Modbus TCP（默认端口 502）
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-muted-foreground">PLC IP</span>
+                  <Input
+                    type="text"
+                    className="mono h-7 px-2 text-xs"
+                    value={plcConfig.host ?? '192.168.3.39'}
+                    onChange={(e) => props.onUpdatePlcConfig({ host: e.target.value })}
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-muted-foreground">端口</span>
+                  <Input
+                    type="number"
+                    className="mono h-7 px-2 text-xs"
+                    value={plcConfig.port ?? (plcConfig.mcProtocol === 'MODBUS_TCP' ? 502 : 5000)}
+                    onChange={(e) => props.onUpdatePlcConfig({ port: Number(e.target.value) || 5000 })}
+                  />
+                </label>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {isExternal && (
+          <div className="flex flex-col gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                onClick={() => void props.onConnectSidecar()}
+              >
+                连接本机服务
+              </Button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => void props.onConnectMockExternal(true)}
+                  >
+                    本地环回测试
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top">使用内置模拟环回测试 20 ms 双向联调</TooltipContent>
+              </Tooltip>
+            </div>
+
+            {(bridge?.state === 'BridgeReady' || bridge?.state === 'PlcRunSynced') && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => void props.onToggleMockCpuRun(bridge.state !== 'PlcRunSynced')}
+                >
+                  {bridge.state === 'PlcRunSynced' ? '切至 CPU STOP' : '切至 CPU RUN'}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="destructive"
+                  onClick={() => void props.onSimulateExternalCrash()}
+                >
+                  模拟断线急停
+                </Button>
+              </div>
+            )}
+
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => void props.onDisconnectToBuiltin()}
+            >
+              断开并切回内置软 PLC
+            </Button>
+          </div>
+        )}
+
         {bridge && bridge.diagnosticCode !== 'ok' && (
-          <p className="wb-warn-text" style={{ margin: '2px 0 0' }}>
+          <p className="text-[11px] leading-relaxed text-[var(--signal-warn-text)]">
             {bridge.diagnosticMessage}
           </p>
         )}
-      </div>
+      </section>
 
-      {/* 3. Simulation Speed Lock & UPI Telemetry */}
-      <div className="drawer-section">
-        <h3 className="panel-heading">仿真倍速与 UPI 遥测</h3>
-        <div className="wb-inline-field">
-          <span>仿真倍速</span>
-          <div className="segmented-row" role="group" aria-label="仿真倍速选择">
-            {([1, 2, 5] as const).map((sp) => (
-              <button
-                key={sp}
-                type="button"
-                className="seg-btn mono"
-                disabled={isExternal && sp !== 1}
-                aria-pressed={effectiveSpeed === sp}
-                onClick={() => props.onSetSimSpeed(sp)}
-                title={isExternal && sp !== 1 ? '外部 PLC 会话激活期间强制锁死 1.0x 实时速率' : `${sp}.0x 仿真速率`}
-              >
-                {sp}x
-              </button>
-            ))}
-          </div>
+      <Separator />
+
+      <section className="flex flex-col gap-2">
+        <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+          仿真速率与控制方式
+        </h3>
+
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-muted-foreground">仿真倍速</span>
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            spacing={0}
+            value={String(effectiveSpeed)}
+            onValueChange={(v) => {
+              const num = Number(v)
+              if (num === 1 || num === 2 || num === 5) props.onSetSimSpeed(num)
+            }}
+            aria-label="仿真倍速选择"
+          >
+            {([1, 2, 5] as const).map((sp) => {
+              const blocked = isExternal && sp !== 1
+              return (
+                <Tooltip key={sp}>
+                  <TooltipTrigger asChild>
+                    <span className="inline-flex">
+                      <ToggleGroupItem
+                        value={String(sp)}
+                        disabled={blocked}
+                        className="mono h-6.5 px-2 text-xs data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
+                      >
+                        {sp}x
+                      </ToggleGroupItem>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">
+                    {blocked ? '外联 PLC 期间强制锁定 1.0x 实时速率' : `${sp}.0x 仿真速率`}
+                  </TooltipContent>
+                </Tooltip>
+              )
+            })}
+          </ToggleGroup>
         </div>
+
         {isExternal && (
-          <p style={{ margin: 0, fontSize: '11px', color: 'var(--text-muted)' }}>
-            外联 PLC 实时联调期间已强制锁定 1.0x（防止外部定时器漂移）。
+          <p className="text-[11px] text-muted-foreground">
+            外联 PLC 期间自动锁定 1.0x 实时速率，防止定时器偏差。
           </p>
         )}
 
-        <dl className="kv-list">
-          <dt>接线事实源</dt>
-          <dd className="mono">
-            {activeProject.wiringMode === 'FULL_CABINET_WIRING' ? '3D 柜线 (2D只读)' : '2D 自由 I/O'}
+        <dl className="grid grid-cols-[84px_minmax(0,1fr)] gap-y-1 rounded-sm border border-border bg-card p-2 text-xs">
+          <dt className="text-muted-foreground">控制信号方式</dt>
+          <dd className="text-foreground">
+            {activeProject.wiringMode === 'FULL_CABINET_WIRING'
+              ? '3D 控制柜硬接线'
+              : '2D 自由 I/O 映射'}
           </dd>
-          <dt>会话代次</dt>
-          <dd className="mono tabular">Epoch #{bridge?.sessionEpoch ?? 0}</dd>
-          <dt>同步往返</dt>
-          <dd className="mono tabular">
-            {bridge?.lastRttUs ? `${(bridge.lastRttUs / 1000).toFixed(2)} ms (p95 ${(bridge.p95RttUs / 1000).toFixed(2)} ms)` : '---'}
-          </dd>
-          <dt>过程映像</dt>
-          <dd className="mono tabular">
-            {UPI_BYTE_LENGTH} B · Tick #{simSnap?.upiHeader.tick ?? 0}
+          <dt className="text-muted-foreground">通信往返</dt>
+          <dd className="mono tabular text-foreground">
+            {bridge?.lastRttUs ? `${(bridge.lastRttUs / 1000).toFixed(1)} ms` : '本地直驱'}
           </dd>
         </dl>
-      </div>
-
-      {/* 4. Built-in IEC Soft PLC Demo & Live Scene Controls */}
-      {automation && sceneDef && (
-        <>
-          <div className="drawer-section">
-            <h3 className="panel-heading">内置软 PLC 示范与实时工艺</h3>
-
-            <div className="wb-btn-pair">
-              <button
-                type="button"
-                className={`btn btn-sm ${automation.builtinPlcRunning ? 'btn-danger' : 'btn-primary'}`}
-                disabled={isExternal}
-                onClick={() => props.onToggleBuiltinRun(!automation.builtinPlcRunning)}
-              >
-                {automation.builtinPlcRunning ? '停止示范扫描' : '启动内置示范'}
-              </button>
-              <button type="button" className="btn btn-sm" onClick={props.onResetAutomationScene}>
-                复位工艺场景
-              </button>
-            </div>
-
-            <dl className="kv-list">
-              <dt>当前阶段</dt>
-              <dd>{automation.sceneSnapshot.metrics.phaseLabel}</dd>
-              <dt>完成循环</dt>
-              <dd className="mono tabular">{automation.sceneSnapshot.metrics.completedCycles} 次</dd>
-              {automation.sceneSnapshot.metrics.towerLevelPct !== undefined && (
-                <>
-                  <dt>{automation.sceneSnapshot.metrics.poolLevelPct !== undefined ? '水塔 / 水池' : '容器液位'}</dt>
-                  <dd className="mono tabular">
-                    {automation.sceneSnapshot.metrics.towerLevelPct}%
-                    {automation.sceneSnapshot.metrics.poolLevelPct !== undefined
-                      ? ` / ${automation.sceneSnapshot.metrics.poolLevelPct}%`
-                      : ''}
-                  </dd>
-                </>
-              )}
-              {automation.sceneSnapshot.metrics.reactorTempC !== undefined && (
-                <>
-                  <dt>反应釜温压</dt>
-                  <dd className="mono tabular">
-                    {automation.sceneSnapshot.metrics.reactorTempC.toFixed(1)} ℃ ·{' '}
-                    {automation.sceneSnapshot.metrics.reactorPressureMpa?.toFixed(3)} MPa
-                  </dd>
-                </>
-              )}
-              {automation.sceneSnapshot.metrics.pipePressureMpa !== undefined && (
-                <>
-                  <dt>母管压力 / 泵组</dt>
-                  <dd className="mono tabular">
-                    {automation.sceneSnapshot.metrics.pipePressureMpa.toFixed(3)} MPa ·{' '}
-                    {automation.sceneSnapshot.metrics.activePumpCount ?? 0} 泵
-                  </dd>
-                </>
-              )}
-              {automation.sceneSnapshot.metrics.elevatorFloor !== undefined && (
-                <>
-                  <dt>轿厢楼层 / 门位</dt>
-                  <dd className="mono tabular">
-                    {automation.sceneSnapshot.metrics.elevatorFloor}F · 门开度{' '}
-                    {Math.round((automation.sceneSnapshot.metrics.elevatorDoorOpen01 ?? 0) * 100)}%
-                  </dd>
-                </>
-              )}
-              {automation.sceneSnapshot.metrics.cartStation !== undefined && (
-                <>
-                  <dt>小车当前工位</dt>
-                  <dd className="mono tabular">{automation.sceneSnapshot.metrics.cartStation}# 工位</dd>
-                </>
-              )}
-              {automation.sceneSnapshot.metrics.packedBoxCount !== undefined && (
-                <>
-                  <dt>装箱进度</dt>
-                  <dd className="mono tabular">
-                    已完成 {automation.sceneSnapshot.metrics.packedBoxCount} 箱（当前{' '}
-                    {automation.sceneSnapshot.metrics.itemsInCurrentBox ?? 0} 件）
-                  </dd>
-                </>
-              )}
-              {automation.sceneSnapshot.metrics.grinderChuckActive !== undefined && (
-                <>
-                  <dt>电磁吸盘 KA</dt>
-                  <dd className="mono">
-                    {automation.sceneSnapshot.metrics.grinderChuckActive ? '吸合达标 (SAFE)' : '未充磁 / 欠流'}
-                  </dd>
-                </>
-              )}
-              {automation.sceneSnapshot.metrics.mailSortedCounts !== undefined && (
-                <>
-                  <dt>分拣计数 A/B/C</dt>
-                  <dd className="mono tabular">
-                    {automation.sceneSnapshot.metrics.mailSortedCounts.join(' / ')}
-                  </dd>
-                </>
-              )}
-              {automation.sceneSnapshot.metrics.motorRpm !== undefined && (
-                <>
-                  <dt>电机转速</dt>
-                  <dd className="mono tabular">
-                    {automation.sceneSnapshot.metrics.motorRpm} rpm
-                    {automation.sceneSnapshot.metrics.vfdOutputFreqHz !== undefined
-                      ? ` (${automation.sceneSnapshot.metrics.vfdOutputFreqHz.toFixed(1)} Hz)`
-                      : ''}
-                  </dd>
-                </>
-              )}
-            </dl>
-
-            {/* SafetyRuleMonitor live status */}
-            {automation.sceneSnapshot.safety.activeAlarms.length > 0 ? (
-              <div className="plc-alarm-list" data-testid="safety-monitor-alarms">
-                {automation.sceneSnapshot.safety.activeAlarms.map((alarm) => (
-                  <div key={alarm.ruleId} className="plc-alarm-item">
-                    <strong className="mono">{alarm.ruleId}</strong>
-                    <span>{alarm.message}</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="standby-row">
-                <span>SafetyRuleMonitor</span>
-                <span style={{ color: 'var(--signal-ok)' }}>零安全告警</span>
-              </div>
-            )}
-
-            {/* Scene Operator Controls */}
-            {sceneDef.operatorControls.length > 0 && (
-              <div className="wb-device-card">
-                <p className="wb-mini-title">现场按钮与工况干扰</p>
-                {sceneDef.operatorControls.map((ctrl) => {
-                  const val = automation.sceneSnapshot.operatorControls[ctrl.id] ?? ctrl.defaultValue
-                  if (ctrl.kind === 'slider') {
-                    return (
-                      <label key={ctrl.id} className="wb-slider-row">
-                        <span>{ctrl.label}</span>
-                        <input
-                          type="range"
-                          min={ctrl.min ?? 0}
-                          max={ctrl.max ?? 100}
-                          step={ctrl.step ?? 5}
-                          value={Number(val)}
-                          onChange={(e) =>
-                            props.onSetOperatorControl(ctrl.id, Number(e.target.value))
-                          }
-                        />
-                        <span className="mono tabular">{Number(val)}</span>
-                      </label>
-                    )
-                  }
-                  if (ctrl.kind === 'momentary') {
-                    return (
-                      <button
-                        key={ctrl.id}
-                        type="button"
-                        className={`btn btn-sm ${val ? 'btn-primary' : ''}`}
-                        onPointerDown={() => props.onSetOperatorControl(ctrl.id, true)}
-                        onPointerUp={() => props.onSetOperatorControl(ctrl.id, false)}
-                        onPointerLeave={() => Boolean(val) && props.onSetOperatorControl(ctrl.id, false)}
-                      >
-                        {ctrl.label}
-                      </button>
-                    )
-                  }
-                  return (
-                    <label key={ctrl.id} className="wb-op-row" style={{ cursor: 'pointer' }}>
-                      <span>{ctrl.label}</span>
-                      <input
-                        type="checkbox"
-                        checked={Boolean(val)}
-                        onChange={(e) => props.onSetOperatorControl(ctrl.id, e.target.checked)}
-                      />
-                    </label>
-                  )
-                })}
-              </div>
-            )}
-
-            <div className="wb-btn-pair">
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setShowSource((v) => !v)}
-              >
-                {showSource ? '收起 ST 源码' : '查看示范 ST 源码'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setShowWatch((v) => !v)}
-              >
-                {showWatch ? '收起变量监控' : `在线监控 (${watchEntries.length})`}
-              </button>
-            </div>
-
-            {showSource && (
-              <pre className="plc-st-code mono">{automation.builtinPlcSource}</pre>
-            )}
-
-            {showWatch && watchEntries.length > 0 && (
-              <div className="wb-compact-list">
-                {watchEntries.map(([name, val]) => (
-                  <div key={name} className="wb-list-item mono">
-                    <span>{name}</span>
-                    <span>{String(val)}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </>
-      )}
-    </>
+      </section>
+    </div>
   )
 }

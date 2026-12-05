@@ -1,0 +1,913 @@
+import { useMemo, useRef, useState, type PointerEvent, type WheelEvent } from 'react'
+import { isWireFullyTightened, terminalKey, type WireColor, type WireInstance } from '@plc-sim/core'
+import { ExternalLink, Maximize2, Minus, Plus, Zap } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import type { GuidedNextWireHint } from '@/guidance/guidance-engine'
+import { cn } from '@/lib/utils'
+import {
+  getElectricalSchematicDocument,
+  hasAuthoredSchematic,
+  type ElectricalSchematicDocument,
+  type SchematicSymbolPlacement,
+} from '@/schematics/electrical-schematics'
+import {
+  SymbolBridgeRectifier,
+  SymbolCoil,
+  SymbolContactorMain3P,
+  SymbolControlContact,
+  SymbolFuse1P,
+  SymbolFuse3P,
+  SymbolIndicatorLamp,
+  SymbolMcb3P,
+  SymbolMotor3P,
+  SymbolResistor,
+  SymbolThermalHeater3P,
+  SymbolTransformer,
+  SymbolVfd,
+  type SymbolRenderContext,
+} from '@/schematics/gb-symbols'
+import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
+
+export interface InteractiveSchematicViewProps {
+  readonly sceneId: string
+  readonly wires: readonly WireInstance[]
+  readonly simSnap: SerializedCircuitSnapshot | null
+  readonly showCurrentFlow: boolean
+  readonly interactive?: boolean
+  readonly compact?: boolean
+  readonly activeInteractionMode?: 'wire' | 'probe' | 'fault' | 'inspect'
+  readonly highlightedComponentId?: string | null
+  readonly hoveredTerminalKey?: string | null
+  readonly wiringStartKey?: string | null
+  readonly dmmRedKey?: string | null
+  readonly dmmBlackKey?: string | null
+  readonly nextWireHint?: GuidedNextWireHint | null
+  readonly antiSpoilerLocked?: boolean
+  readonly wrongWireIds?: readonly string[]
+  readonly mountedComponentIds?: readonly string[]
+  readonly popoutOpen?: boolean
+  readonly hidePopoutButton?: boolean
+  readonly onToggleCurrentFlow?: () => void
+  readonly onHoverDevice?: (componentId: string | null) => void
+  readonly onHoverTerminal?: (key: string | null) => void
+  readonly onFocusDevice?: (componentId: string) => void
+  readonly onClickTerminal?: (componentId: string, terminalId: string, shiftKey: boolean) => void
+  readonly onOpenPopout?: () => void
+}
+
+function edgeKey(a: string, b: string): string {
+  return a < b ? `${a}<->${b}` : `${b}<->${a}`
+}
+
+function wireColorToCss(color: WireColor): string {
+  switch (color) {
+    case 'L1_YELLOW':
+      return 'var(--phase-l1)'
+    case 'L2_GREEN':
+      return 'var(--phase-l2)'
+    case 'L3_RED':
+      return 'var(--phase-l3)'
+    case 'N_LIGHT_BLUE':
+      return 'var(--phase-n)'
+    case 'PE_YELLOW_GREEN':
+      return 'var(--phase-pe)'
+    case 'DC24_BROWN':
+      return 'var(--phase-dc24)'
+    case 'DC0_BLUE':
+      return 'var(--phase-dc0)'
+    case 'CTRL_RED':
+      return 'var(--phase-ctrl-r)'
+    default:
+      return 'var(--bp-ink)'
+  }
+}
+
+function pointsToSvgString(pts: readonly (readonly [number, number])[]): string {
+  return pts.map(([x, y]) => `${x},${y}`).join(' ')
+}
+
+function midpointOfPolyline(pts: readonly (readonly [number, number])[]): readonly [number, number] {
+  if (pts.length < 2) return pts[0] ?? [0, 0]
+  const idx = Math.floor((pts.length - 1) / 2)
+  const [x1, y1] = pts[idx]!
+  const [x2, y2] = pts[idx + 1]!
+  return [(x1 + x2) / 2, (y1 + y2) / 2]
+}
+
+function buildSymbolContext(
+  sym: SchematicSymbolPlacement,
+  simSnap: SerializedCircuitSnapshot | null,
+  highlightedComponentId: string | null | undefined,
+  showCurrentFlow: boolean,
+): SymbolRenderContext {
+  const id = sym.componentId
+  const highlighted = highlightedComponentId === id
+  const powerOn = Boolean(simSnap?.mainPowerEnergized)
+  const contactor = simSnap?.contactors[id]
+  const timer = simSnap?.timers[id]
+  const thermal = simSnap?.thermalRelays[id]
+  const motor = simSnap?.motors[id]
+  const vfd = simSnap?.vfds[id]
+
+  if (sym.kind === 'MCB_3P') {
+    return { closed: powerOn, energized: powerOn, highlighted, showCurrentFlow }
+  }
+  if (sym.kind === 'CONTACTOR_MAIN_3P') {
+    return {
+      energized: Boolean(contactor?.energized),
+      closed: Boolean(contactor?.energized),
+      highlighted,
+      showCurrentFlow,
+    }
+  }
+  if (sym.kind === 'THERMAL_HEATER_3P') {
+    return { tripped: Boolean(thermal?.tripped), highlighted, showCurrentFlow }
+  }
+  if (sym.kind === 'COIL') {
+    const energized = Boolean(contactor?.energized || timer?.energized)
+    return { energized, highlighted, showCurrentFlow }
+  }
+  if (sym.kind === 'CONTACT_NO' || sym.kind === 'CONTACT_NC') {
+    const switchPressed = Boolean(simSnap?.switchesPressed[id])
+    const active = Boolean(
+      switchPressed ||
+        contactor?.energized ||
+        thermal?.tripped ||
+        (sym.variant === 'timer_on_nc' || sym.variant === 'timer_on_no' ? timer?.timedOut : false),
+    )
+    return { active, tripped: Boolean(thermal?.tripped), highlighted, showCurrentFlow }
+  }
+  if (sym.kind === 'MOTOR_3P') {
+    return { rpm: motor?.rpm, active: Math.abs(motor?.rpm ?? 0) > 20, highlighted, showCurrentFlow }
+  }
+  if (sym.kind === 'VFD') {
+    return { freqHz: vfd?.outputFreqHz, active: (vfd?.outputFreqHz ?? 0) > 0.2, highlighted, showCurrentFlow }
+  }
+  if (sym.kind === 'LAMP') {
+    return { energized: Boolean(simSnap?.lamps[id]?.lit), highlighted, showCurrentFlow }
+  }
+  return { highlighted, showCurrentFlow }
+}
+
+function renderSymbol(sym: SchematicSymbolPlacement, ctx: SymbolRenderContext) {
+  switch (sym.kind) {
+    case 'MCB_3P':
+      return <SymbolMcb3P x={sym.x} y={sym.y} designator={sym.designator} poleSpacing={sym.poleSpacing} ctx={ctx} />
+    case 'FUSE_3P':
+      return <SymbolFuse3P x={sym.x} y={sym.y} designator={sym.designator} poleSpacing={sym.poleSpacing} ctx={ctx} />
+    case 'FUSE_1P':
+      return (
+        <SymbolFuse1P
+          x={sym.x}
+          y={sym.y}
+          designator={sym.designator}
+          orientation={sym.orientation}
+          ctx={ctx}
+        />
+      )
+    case 'CONTACTOR_MAIN_3P':
+      return (
+        <SymbolContactorMain3P
+          x={sym.x}
+          y={sym.y}
+          designator={sym.designator}
+          poleSpacing={sym.poleSpacing}
+          labelSide={sym.labelSide}
+          ctx={ctx}
+        />
+      )
+    case 'THERMAL_HEATER_3P':
+      return (
+        <SymbolThermalHeater3P
+          x={sym.x}
+          y={sym.y}
+          designator={sym.designator}
+          poleSpacing={sym.poleSpacing}
+          ctx={ctx}
+        />
+      )
+    case 'CONTACT_NO':
+      return (
+        <SymbolControlContact
+          x={sym.x}
+          y={sym.y}
+          designator={sym.designator}
+          contactType="NO"
+          variant={sym.variant}
+          labelSide={sym.labelSide}
+          ctx={ctx}
+        />
+      )
+    case 'CONTACT_NC':
+      return (
+        <SymbolControlContact
+          x={sym.x}
+          y={sym.y}
+          designator={sym.designator}
+          contactType="NC"
+          variant={sym.variant}
+          labelSide={sym.labelSide}
+          ctx={ctx}
+        />
+      )
+    case 'COIL':
+      return (
+        <SymbolCoil
+          x={sym.x}
+          y={sym.y}
+          designator={sym.designator}
+          isTimer={sym.isTimer}
+          crossRef={sym.crossRef}
+          ctx={ctx}
+        />
+      )
+    case 'LAMP':
+      return (
+        <SymbolIndicatorLamp
+          x={sym.x}
+          y={sym.y}
+          designator={sym.designator}
+          colorTone={sym.colorTone}
+          ctx={ctx}
+        />
+      )
+    case 'MOTOR_3P':
+      return (
+        <SymbolMotor3P
+          x={sym.x}
+          y={sym.y}
+          designator={sym.designator}
+          sixTerminal={sym.sixTerminal}
+          poleSpacing={sym.poleSpacing}
+          ctx={ctx}
+        />
+      )
+    case 'TRANSFORMER':
+      return <SymbolTransformer x={sym.x} y={sym.y} designator={sym.designator} ctx={ctx} />
+    case 'BRIDGE_RECTIFIER':
+      return <SymbolBridgeRectifier x={sym.x} y={sym.y} designator={sym.designator} ctx={ctx} />
+    case 'RESISTOR':
+      return <SymbolResistor x={sym.x} y={sym.y} designator={sym.designator} ctx={ctx} />
+    case 'VFD':
+      return <SymbolVfd x={sym.x} y={sym.y} designator={sym.designator} ctx={ctx} />
+  }
+}
+
+export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
+  const interactive = props.interactive ?? true
+  const compact = props.compact ?? false
+  const authored = hasAuthoredSchematic(props.sceneId)
+  const doc: ElectricalSchematicDocument = useMemo(
+    () => getElectricalSchematicDocument(props.sceneId),
+    [props.sceneId],
+  )
+  const mountedIdSet = useMemo(
+    () => (props.mountedComponentIds ? new Set(props.mountedComponentIds) : null),
+    [props.mountedComponentIds],
+  )
+
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const dragRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    origX: 0,
+    origY: 0,
+  })
+
+  const wiredEdgeMap = useMemo(() => {
+    const map = new Map<string, WireInstance>()
+    for (const w of props.wires) {
+      const k = edgeKey(
+        terminalKey(w.fromComponentId, w.fromTerminalId),
+        terminalKey(w.toComponentId, w.toTerminalId),
+      )
+      map.set(k, w)
+    }
+    return map
+  }, [props.wires])
+
+  const anchorByKey = useMemo(() => {
+    const map = new Map<string, { x: number; y: number; componentId: string; terminalId: string }>()
+    for (const a of doc.anchors) {
+      map.set(a.key, a)
+    }
+    return map
+  }, [doc.anchors])
+
+  const refEdgeSet = useMemo(() => {
+    const s = new Set<string>()
+    for (const w of doc.wires) {
+      s.add(edgeKey(w.fromKey, w.toKey))
+    }
+    return s
+  }, [doc.wires])
+
+  const wrongWireIdSet = useMemo(() => new Set(props.wrongWireIds ?? []), [props.wrongWireIds])
+
+  const extraUserWires = useMemo(() => {
+    if (compact) return []
+    return props.wires.filter((w) => {
+      const ek = edgeKey(
+        terminalKey(w.fromComponentId, w.fromTerminalId),
+        terminalKey(w.toComponentId, w.toTerminalId),
+      )
+      return !refEdgeSet.has(ek) || wrongWireIdSet.has(w.id)
+    })
+  }, [compact, props.wires, refEdgeSet, wrongWireIdSet])
+
+  const nextHintEdge =
+    !props.antiSpoilerLocked && props.nextWireHint
+      ? edgeKey(props.nextWireHint.fromKey, props.nextWireHint.toKey)
+      : null
+
+  const matchedCount = useMemo(() => {
+    let c = 0
+    for (const w of doc.wires) {
+      if (wiredEdgeMap.has(edgeKey(w.fromKey, w.toKey))) c += 1
+    }
+    return c
+  }, [doc.wires, wiredEdgeMap])
+
+  const energizedNow = Boolean(props.simSnap?.mainPowerEnergized)
+  const flowOn = props.showCurrentFlow && energizedNow
+  const energizedNodeSet = useMemo(
+    () => new Set(props.simSnap?.energizedNodeIds ?? []),
+    [props.simSnap?.energizedNodeIds],
+  )
+
+  const clampZoom = (next: number) => Math.max(0.5, Math.min(3.0, Math.round(next * 100) / 100))
+
+  const handleWheel = (e: WheelEvent<HTMLDivElement>) => {
+    if (!interactive || compact) return
+    e.preventDefault()
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12
+    setZoom((z) => clampZoom(z * factor))
+  }
+
+  const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (!interactive || compact) return
+    const target = e.target as HTMLElement | null
+    if (target?.closest('[data-terminal]') || target?.closest('.gb-symbol-hit')) return
+    dragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pan.x,
+      origY: pan.y,
+    }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+
+  const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current.active) return
+    setPan({
+      x: dragRef.current.origX + (e.clientX - dragRef.current.startX),
+      y: dragRef.current.origY + (e.clientY - dragRef.current.startY),
+    })
+  }
+
+  const handlePointerUp = () => {
+    dragRef.current.active = false
+  }
+
+  const resetView = () => {
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
+  }
+
+  const modeHintText =
+    props.activeInteractionMode === 'probe'
+      ? '左键放红笔 · Shift+左键放黑笔'
+      : props.activeInteractionMode === 'fault'
+        ? '点击器件快速填入疑似故障目标'
+        : '点击两端子直接接线 · 滚轮缩放'
+
+  if (!authored) {
+    return (
+      <div
+        className={cn(
+          'flex w-full items-center justify-center p-4',
+          compact ? 'h-auto' : 'h-full',
+        )}
+        data-testid="interactive-schematic"
+        data-lab-id={props.sceneId}
+      >
+        <Card className="max-w-xs border-dashed shadow-none">
+          <CardHeader className="pb-1">
+            <CardTitle className="text-xs font-semibold">自由配电柜 · 自主拓扑设计</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-2 text-xs text-muted-foreground">
+            <p className="leading-relaxed">
+              自由配电柜无固定标准原理图模板。请先在右侧「装调」面板装配 DIN35 导轨器件，再直接在 3D 配电柜中点选端子接线。
+            </p>
+            <div className="mono flex items-center gap-2 text-[11px] font-semibold text-foreground">
+              <span>已装器件 {mountedIdSet?.size ?? 0} 件</span>
+              <span>·</span>
+              <span>已接导线 {props.wires.length} 根</span>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
+  return (
+    <div
+      className={cn(
+        'flex w-full flex-col overflow-hidden bg-[var(--bp-bg)]',
+        compact ? 'h-auto' : 'h-full',
+      )}
+      data-testid="interactive-schematic"
+      data-lab-id={doc.labId}
+    >
+      {!compact && interactive && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border bg-sidebar px-2 py-1">
+          <div className="flex items-center gap-1">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-xs"
+                  onClick={() => setZoom((z) => clampZoom(z - 0.2))}
+                  aria-label="缩小原理图"
+                >
+                  <Minus className="size-3" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">缩小原理图</TooltipContent>
+            </Tooltip>
+
+            <Badge variant="secondary" className="mono h-5.5 min-w-11 justify-center px-1 text-[11px]">
+              {Math.round(zoom * 100)}%
+            </Badge>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-xs"
+                  onClick={() => setZoom((z) => clampZoom(z + 0.2))}
+                  aria-label="放大原理图"
+                >
+                  <Plus className="size-3" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">放大原理图</TooltipContent>
+            </Tooltip>
+
+            <Button type="button" variant="outline" size="xs" onClick={resetView} className="gap-1">
+              <Maximize2 className="size-3" />
+              <span>适配</span>
+            </Button>
+          </div>
+
+          <div className="flex items-center gap-1">
+            {props.onToggleCurrentFlow && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant={props.showCurrentFlow ? 'default' : 'outline'}
+                    size="xs"
+                    onClick={props.onToggleCurrentFlow}
+                    className="gap-1"
+                  >
+                    <Zap className="size-3" />
+                    <span>电流</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">高亮实时带电回路</TooltipContent>
+              </Tooltip>
+            )}
+            {!props.hidePopoutButton && props.onOpenPopout && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant={props.popoutOpen ? 'default' : 'outline'}
+                    size="xs"
+                    onClick={props.onOpenPopout}
+                    className="gap-1"
+                  >
+                    <ExternalLink className="size-3" />
+                    <span>独立窗</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">在独立窗口打开原理图（支持双屏对照）</TooltipContent>
+              </Tooltip>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div
+        className={cn(
+          'relative min-h-0 flex-1 overflow-hidden',
+          interactive && !compact && 'cursor-grab active:cursor-grabbing',
+        )}
+        onWheel={handleWheel}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+      >
+        <svg
+          className={cn('gb-schematic-svg', compact && 'h-[162px]')}
+          viewBox={doc.viewBox.join(' ')}
+          role="img"
+          aria-label={doc.title}
+          style={
+            compact
+              ? undefined
+              : {
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                  transformOrigin: 'center center',
+                }
+          }
+        >
+          <defs>
+            <pattern id={`gb-grid-${doc.labId}`} width="24" height="24" patternUnits="userSpaceOnUse">
+              <path d="M 24 0 L 0 0 0 24" fill="none" stroke="var(--bp-grid)" strokeWidth="0.6" />
+            </pattern>
+          </defs>
+
+          <rect x="0" y="0" width="960" height="560" fill="var(--bp-bg)" />
+          <rect x="0" y="0" width="960" height="560" fill={`url(#gb-grid-${doc.labId})`} />
+
+          <rect
+            x="24"
+            y="18"
+            width="912"
+            height="524"
+            fill="none"
+            stroke="var(--bp-ink)"
+            strokeWidth="1.4"
+          />
+
+          <rect
+            x="24"
+            y="18"
+            width="912"
+            height="22"
+            fill="var(--bp-node)"
+            stroke="var(--bp-ink)"
+            strokeWidth="1"
+          />
+          {doc.columns.map((c, idx) => (
+            <g key={c.col}>
+              {idx > 0 && (
+                <line x1={c.x} y1="18" x2={c.x} y2="40" stroke="var(--bp-divider)" strokeWidth="0.8" />
+              )}
+              <text x={c.x + c.width / 2} y="33" textAnchor="middle" className="gb-ruler-num">
+                {c.col}
+              </text>
+            </g>
+          ))}
+
+          <text x="42" y="58" className="gb-section-hdr">
+            主回路 · 380V~ 50Hz 三相动力线
+          </text>
+          <text x={doc.dividerX + 18} y="58" className="gb-section-hdr">
+            控制回路 · 220V~ 逻辑联锁与保护
+          </text>
+
+          <line
+            x1={doc.dividerX}
+            y1="44"
+            x2={doc.dividerX}
+            y2="508"
+            stroke="var(--bp-divider)"
+            strokeWidth="1.2"
+            strokeDasharray="6 4"
+          />
+
+          {(['L1', 'L2', 'L3'] as const).map((phase, idx) => {
+            const by = doc.busbarY[idx]!
+            const stroke =
+              phase === 'L1'
+                ? 'var(--phase-l1)'
+                : phase === 'L2'
+                  ? 'var(--phase-l2)'
+                  : 'var(--phase-l3)'
+            return (
+              <g key={phase}>
+                <line
+                  x1="54"
+                  y1={by}
+                  x2={doc.dividerX - 24}
+                  y2={by}
+                  stroke={stroke}
+                  strokeWidth={flowOn ? 2.5 : 2.0}
+                />
+                <text x="48" y={by + 3.5} textAnchor="end" className="gb-phase-lbl">
+                  {phase}
+                </text>
+              </g>
+            )
+          })}
+
+          <line
+            x1={doc.dividerX + 20}
+            y1={doc.neutralRailY}
+            x2="914"
+            y2={doc.neutralRailY}
+            stroke="var(--phase-n)"
+            strokeWidth="1.8"
+          />
+          <text x="920" y={doc.neutralRailY + 4} textAnchor="start" className="gb-phase-lbl">
+            N
+          </text>
+
+          {doc.mechanicalLinks.map((lnk, idx) => {
+            const t = idx % 2 === 0 ? 0.34 : 0.66
+            const lx = lnk.x1 + (lnk.x2 - lnk.x1) * t
+            const ly = lnk.y1 + (lnk.y2 - lnk.y1) * t + (idx % 2 === 0 ? -6 : 12)
+            return (
+              <g key={idx}>
+                <line
+                  x1={lnk.x1}
+                  y1={lnk.y1}
+                  x2={lnk.x2}
+                  y2={lnk.y2}
+                  stroke="var(--bp-divider)"
+                  strokeWidth="1.1"
+                  strokeDasharray="4 3"
+                />
+                {lnk.label && (
+                  <g>
+                    <rect
+                      x={lx - 30}
+                      y={ly - 9}
+                      width="60"
+                      height="12"
+                      rx="2"
+                      fill="var(--bp-bg)"
+                      opacity="0.92"
+                    />
+                    <text x={lx} y={ly} textAnchor="middle" className="gb-link-lbl">
+                      {lnk.label}
+                    </text>
+                  </g>
+                )}
+              </g>
+            )
+          })}
+
+          {doc.wires.map((w) => {
+            const ek = edgeKey(w.fromKey, w.toKey)
+            const matched = wiredEdgeMap.get(ek)
+            const isGuided = nextHintEdge === ek
+            const isLoose = Boolean(matched && !isWireFullyTightened(matched))
+            const isWired = Boolean(matched) || compact
+
+            const wireTelemetry = matched ? props.simSnap?.wires[matched.id] : undefined
+            const isEnergized =
+              flowOn &&
+              isWired &&
+              !isLoose &&
+              ((energizedNodeSet.has(w.fromKey) && energizedNodeSet.has(w.toKey)) ||
+                Math.abs(wireTelemetry?.currentRmsA ?? 0) > 0.015)
+
+            const baseWidth = w.circuitGroup === 'power' ? 2.2 : 1.5
+            let stroke = wireColorToCss(w.color)
+            let dashArray: string | undefined
+            let strokeWidth = baseWidth
+            let opacity = 1
+
+            if (!isWired) {
+              stroke = isGuided ? 'var(--bp-accent)' : 'var(--bp-unwired)'
+              dashArray = isGuided ? '6 3' : '5 4'
+              strokeWidth = isGuided ? baseWidth + 1.1 : baseWidth
+              opacity = isGuided ? 1 : 0.72
+            } else if (isLoose) {
+              stroke = 'var(--bp-warn)'
+              dashArray = '5 3'
+              strokeWidth = baseWidth + 0.8
+            } else if (isEnergized) {
+              stroke = 'var(--bp-live)'
+              strokeWidth = baseWidth + 0.7
+            }
+
+            const [mx, my] = midpointOfPolyline(w.points)
+            return (
+              <g key={w.refWireId} data-wire-edge={ek} data-wired={isWired ? '1' : '0'}>
+                <polyline
+                  points={pointsToSvgString(w.points)}
+                  fill="none"
+                  stroke={stroke}
+                  strokeWidth={strokeWidth}
+                  strokeDasharray={dashArray}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  opacity={opacity}
+                />
+                {w.wireNumber && !compact && (
+                  <g transform={`translate(${mx}, ${my})`}>
+                    <rect
+                      x="-8"
+                      y="-6"
+                      width="16"
+                      height="12"
+                      rx="2"
+                      fill="var(--bp-bg)"
+                      stroke="var(--bp-divider)"
+                      strokeWidth="0.6"
+                    />
+                    <text x="0" y="3.5" textAnchor="middle" className="gb-wire-num">
+                      {w.wireNumber}
+                    </text>
+                  </g>
+                )}
+                {isLoose && !compact && (
+                  <circle cx={mx} cy={my} r="5" fill="var(--bp-warn)" stroke="var(--bp-bg)" strokeWidth="1.2" />
+                )}
+              </g>
+            )
+          })}
+
+          {extraUserWires.map((w) => {
+            const fk = terminalKey(w.fromComponentId, w.fromTerminalId)
+            const tk = terminalKey(w.toComponentId, w.toTerminalId)
+            const a = anchorByKey.get(fk)
+            const z = anchorByKey.get(tk)
+            if (!a || !z) return null
+            return (
+              <line
+                key={`extra_${w.id}`}
+                x1={a.x}
+                y1={a.y}
+                x2={z.x}
+                y2={z.y}
+                stroke="var(--signal-err)"
+                strokeWidth="2.4"
+                strokeDasharray="6 3"
+              />
+            )
+          })}
+
+          {doc.symbols.map((sym) => {
+            const ctx = buildSymbolContext(sym, props.simSnap, props.highlightedComponentId, flowOn)
+            return (
+              <g
+                key={sym.id}
+                className="gb-symbol-hit"
+                data-symbol-component={sym.componentId}
+                onMouseEnter={interactive ? () => props.onHoverDevice?.(sym.componentId) : undefined}
+                onMouseLeave={interactive ? () => props.onHoverDevice?.(null) : undefined}
+                onClick={interactive ? () => props.onFocusDevice?.(sym.componentId) : undefined}
+                style={interactive ? { cursor: 'pointer' } : undefined}
+              >
+                {renderSymbol(sym, ctx)}
+              </g>
+            )
+          })}
+
+          {doc.anchors.map((a) => {
+            const isMounted = mountedIdSet ? mountedIdSet.has(a.componentId) : true
+            const canClickAnchor = interactive && isMounted
+            const isStart = props.wiringStartKey === a.key
+            const isHovered = props.hoveredTerminalKey === a.key
+            const isGuidedEndpoint =
+              !props.antiSpoilerLocked &&
+              props.nextWireHint &&
+              (props.nextWireHint.fromKey === a.key || props.nextWireHint.toKey === a.key)
+            const isRedProbe = props.dmmRedKey === a.key
+            const isBlackProbe = props.dmmBlackKey === a.key
+
+            return (
+              <g
+                key={a.key}
+                data-terminal={a.key}
+                data-mounted={isMounted ? '1' : '0'}
+                transform={`translate(${a.x}, ${a.y})`}
+                opacity={isMounted ? 1 : 0.35}
+                onMouseEnter={
+                  canClickAnchor
+                    ? () => {
+                        props.onHoverTerminal?.(a.key)
+                        props.onHoverDevice?.(a.componentId)
+                      }
+                    : undefined
+                }
+                onMouseLeave={
+                  canClickAnchor
+                    ? () => {
+                        props.onHoverTerminal?.(null)
+                        props.onHoverDevice?.(null)
+                      }
+                    : undefined
+                }
+                onClick={
+                  canClickAnchor
+                    ? (e) => {
+                        e.stopPropagation()
+                        props.onClickTerminal?.(a.componentId, a.terminalId, e.shiftKey)
+                      }
+                    : undefined
+                }
+                style={canClickAnchor ? { cursor: 'pointer' } : { cursor: 'not-allowed' }}
+              >
+                <circle r={compact ? 5 : 10} fill="transparent" />
+
+                {(isStart || isGuidedEndpoint || isHovered) && !compact && (
+                  <circle
+                    r={isStart ? 8.5 : 7.5}
+                    fill="none"
+                    stroke={isStart ? 'var(--bp-warn)' : 'var(--bp-accent)'}
+                    strokeWidth="2"
+                  />
+                )}
+
+                <circle
+                  r={compact ? 2.1 : isStart || isHovered ? 4 : 3}
+                  fill={
+                    isStart
+                      ? 'var(--bp-warn)'
+                      : isRedProbe
+                        ? 'var(--signal-err)'
+                        : isBlackProbe
+                          ? 'var(--bp-ink)'
+                          : isGuidedEndpoint
+                            ? 'var(--bp-accent)'
+                            : 'var(--bp-bg)'
+                  }
+                  stroke={isStart ? 'var(--bp-warn)' : 'var(--bp-ink)'}
+                  strokeWidth="1.2"
+                />
+
+                {!compact && a.label && (
+                  <text
+                    x={a.labelDx ?? 8}
+                    y={a.labelDy ?? 3}
+                    textAnchor={(a.labelDx ?? 8) < 0 ? 'end' : 'start'}
+                    className="gb-term-num"
+                  >
+                    {a.label}
+                  </text>
+                )}
+
+                {isRedProbe && !compact && (
+                  <g transform="translate(8, -10)">
+                    <rect x="0" y="-7" width="16" height="12" rx="2" fill="var(--signal-err)" />
+                    <text x="8" y="2" textAnchor="middle" fill="#ffffff" fontSize="8" fontWeight="700">
+                      红+
+                    </text>
+                  </g>
+                )}
+                {isBlackProbe && !compact && (
+                  <g transform="translate(-24, -10)">
+                    <rect x="0" y="-7" width="16" height="12" rx="2" fill="var(--bp-ink)" />
+                    <text x="8" y="2" textAnchor="middle" fill="var(--bp-bg)" fontSize="8" fontWeight="700">
+                      黑-
+                    </text>
+                  </g>
+                )}
+              </g>
+            )
+          })}
+
+          {/* Bottom Title Block (GB/T 4728 Standard Title Strip) */}
+          <rect
+            x="24"
+            y="508"
+            width="912"
+            height="34"
+            fill="var(--bp-node)"
+            stroke="var(--bp-ink)"
+            strokeWidth="1"
+          />
+          <text x="36" y="528" className="gb-titleblock-code">
+            {doc.labId}
+          </text>
+          <text x="98" y="528" className="gb-titleblock-title">
+            {doc.title}
+          </text>
+          <text x="510" y="528" className="gb-titleblock-sub">
+            {doc.subtitle}
+          </text>
+          {!compact && (
+            <text x="924" y="528" textAnchor="end" className="gb-titleblock-code">
+              已接 {matchedCount}/{doc.wires.length} 线
+            </text>
+          )}
+        </svg>
+      </div>
+
+      {!compact && interactive && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-sidebar px-2.5 py-1 text-[11px] text-muted-foreground">
+          <span className="truncate">{modeHintText}</span>
+          <span className="mono tabular shrink-0 text-foreground">
+            {matchedCount}/{doc.wires.length}
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}

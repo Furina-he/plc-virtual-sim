@@ -185,104 +185,93 @@
   },
   {
     "key": "traffic-light",
-    "filename": "semaforo.glb",
+    "filename": "vertical-traffic-light.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/mobiliario/semaforo.glb",
-    "vendor": "kayquer / kit-cidade-lowpoly",
-    "model": "Traffic Signal Post & 3-Aspect Lantern (semaforo.glb)",
+    "url": "https://www.innerscene.com/api/library/vertical-traffic-light-43d1737b/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Industrial Vertical 3-Aspect Traffic Signal Light (vertical-traffic-light-43d1737b)",
     "license": "CC0-1.0",
-    "sha256": "1a4daab17ac22e9129d712d90531f2e1754c2c324dc91eabaecdf49002d27db0"
+    "sha256": "9eb2196f67ab918d0de75071cdd28ee26734cd3c14d1e12df0037d59debc6ebd"
   },
   {
     "key": "traffic-intersection",
-    "filename": "asfalto_cruzamento.glb",
+    "filename": "four-way-road-intersection.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/ruas/asfalto_cruzamento.glb",
-    "vendor": "kayquer / kit-cidade-lowpoly",
-    "model": "4-Way Asphalt Road Intersection (asfalto_cruzamento.glb)",
+    "url": "https://www.innerscene.com/api/library/four-way-road-intersection-cb4fe8f9/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "4-Way Marked Road Intersection (four-way-road-intersection-cb4fe8f9)",
     "license": "CC0-1.0",
-    "sha256": "74c246b13ad17d9bac21b9e20f380272098f2df27e98ec4ee3437c528f1420be"
+    "sha256": "f7539a8c9863a19ab0b50e4b8dd390fda7d77f2485b63316c83977adfd60d06e"
   },
   {
     "key": "traffic-car",
-    "filename": "carro.glb",
+    "filename": "generic-electric-hatchback.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/veiculos/carro.glb",
-    "vendor": "kayquer / kit-cidade-lowpoly",
-    "model": "Passenger Vehicle Low-Poly Mesh (carro.glb)",
+    "url": "https://www.innerscene.com/api/library/generic-electric-hatchback-6f7e33fa/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Modern Electric Hatchback Vehicle (generic-electric-hatchback-6f7e33fa)",
     "license": "CC0-1.0",
-    "sha256": "afa83ecff4816aa555eee328df47047e71816111bcb090a88502152341a481ca"
+    "sha256": "0b280bd0d7e401537b386d666a646598fa0baa348440e095dce0c5c30cb169a4"
   },
   {
     "key": "traffic-taxi",
-    "filename": "taxi.glb",
+    "filename": "generic-city-taxi.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/veiculos/taxi.glb",
-    "vendor": "kayquer / kit-cidade-lowpoly",
-    "model": "City Taxi Vehicle Low-Poly Mesh (taxi.glb)",
+    "url": "https://www.innerscene.com/api/library/generic-city-taxi-with-taxi-roof-sign-394afe2b/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "City Taxi Vehicle with Roof Sign (generic-city-taxi-with-taxi-roof-sign-394afe2b)",
     "license": "CC0-1.0",
-    "sha256": "9f6d0071b80a59fddd2bf38f9ec350b6ad745150136c9c94198c6fcbc4cae708"
+    "sha256": "8ea6c8e99096bf17b57ca80e2b0340b6d7faba8f6d5c70ad28444d509ae88293"
   },
   {
     "key": "water-tower",
-    "filename": "caixa_dagua.glb",
+    "filename": "silo-with-legs.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/agua/caixa_dagua.glb",
-    "vendor": "kayquer / kit-cidade-lowpoly",
-    "model": "Elevated Industrial Water Tower Tank (caixa_dagua.glb)",
+    "url": "https://www.innerscene.com/api/library/silo-with-legs-a52efa8a/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Elevated Industrial Water Silo Tower on Steel Legs (silo-with-legs-a52efa8a)",
     "license": "CC0-1.0",
-    "sha256": "a86c28dff8e442f3e4f8e91e006f89c48b825dd6c89c028de72eac6bbac914c1"
+    "sha256": "eff9d112ee6ba3b14317346a0a91aea5676f2c6cbdd77cd51f40fa66f524d322"
   },
   {
     "key": "water-reservoir",
-    "filename": "reservatorio.glb",
+    "filename": "buffer-tank-2000l.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/agua/reservatorio.glb",
-    "vendor": "kayquer / kit-cidade-lowpoly",
-    "model": "Ground Water Reservoir Basin (reservatorio.glb)",
+    "url": "https://www.innerscene.com/api/library/buffer-tank-2000-l-insulated-generic-314cb1f6/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Industrial 2000L Insulated Buffer Water Tank (buffer-tank-2000-l-insulated-generic-314cb1f6)",
     "license": "CC0-1.0",
-    "sha256": "af106c4930f3ff10b2847a6ff21ded1369985d22da902330c8963ca558d2779e"
+    "sha256": "518ad49958019b5c762d3534f8c40dc551c385dc275237ea601ba7873c1764b0"
   },
   {
     "key": "water-pump",
-    "filename": "bomba_agua.glb",
+    "filename": "centrifugal-water-pump.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/kayquer/kit-cidade-lowpoly/d9de7e25d476d8b8572971840b129c28a68e9cf7/models/agua/bomba_agua.glb",
-    "vendor": "kayquer / kit-cidade-lowpoly",
-    "model": "Centrifugal Water Transfer Pump (bomba_agua.glb)",
+    "url": "https://www.innerscene.com/api/library/end-suction-chilled-water-pump-on-inertia-base-generic-a285fe62/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "End-Suction Industrial Centrifugal Water Pump on Inertia Base (a285fe62)",
     "license": "CC0-1.0",
-    "sha256": "c830ef52bbb369d79a76d4eb8e3dbc0fcf3ecd8cf5cddad64698b353579b0f28"
+    "sha256": "1596b06fd5b1590b4d933aae8d413a2dba47bc804c4ca96a34f62e7633f999b4"
   },
   {
     "key": "conveyor-belt",
-    "filename": "conveyor-long-stripe-sides.glb",
+    "filename": "flat-belt-conveyor-1500x500.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/levinzonr/godot-asset-placer/854c0b8b2ad7cbf1673e25f4d49d100530ff907c/demo/assets/kenney_factory_kit/GLB%20format/conveyor-long-stripe-sides.glb",
-    "vendor": "Kenney (Factory Kit 3.0, mirrored via levinzonr/godot-asset-placer)",
-    "model": "Industrial Striped Side-Rail Conveyor Belt (conveyor-long-stripe-sides.glb)",
+    "url": "https://www.innerscene.com/api/library/flat-belt-conveyor-1500-mm-belt-500-mm-end-drive-2f36b525/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Industrial 1500mm x 500mm End-Drive Flat Belt Conveyor (2f36b525)",
     "license": "CC0-1.0",
-    "sha256": "727a56dfae9a04d12437123b7b051ef76327887f02c837090178b9781fa56534"
+    "sha256": "c308c7eb4210a1625b6354e552cd23c91f1c28c1e53764578c434b559d566182"
   },
   {
     "key": "workpiece-crate",
-    "filename": "box-large.glb",
+    "filename": "lidded-storage-tote.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/levinzonr/godot-asset-placer/854c0b8b2ad7cbf1673e25f4d49d100530ff907c/demo/assets/kenney_factory_kit/GLB%20format/box-large.glb",
-    "vendor": "Kenney (Factory Kit 3.0, mirrored via levinzonr/godot-asset-placer)",
-    "model": "Industrial Material Handling Crate (box-large.glb)",
+    "url": "https://www.innerscene.com/api/library/carry-tote-storage-bin-66182ec7/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Industrial Lidded Logistics Tote Crate (carry-tote-storage-bin-66182ec7)",
     "license": "CC0-1.0",
-    "sha256": "f5c7a7b4d7ec48c2695dc5241d62a38dbb54b487e6be0f089548582c91bacdfd"
-  },
-  {
-    "key": "kenney-factory-colormap",
-    "filename": "colormap.png",
-    "format": "texture",
-    "targetRelativeRawPath": "Textures/colormap.png",
-    "url": "https://raw.githubusercontent.com/levinzonr/godot-asset-placer/854c0b8b2ad7cbf1673e25f4d49d100530ff907c/demo/assets/kenney_factory_kit/GLB%20format/Textures/colormap.png",
-    "vendor": "Kenney (Factory Kit 3.0, mirrored via levinzonr/godot-asset-placer)",
-    "model": "Kenney Factory Kit Shared PBR Colormap Texture",
-    "license": "CC0-1.0",
-    "sha256": "35d7bd6900dde0208429eeaec87fa17fbf024ed59f3f4eab54bc92802eba9dd7"
+    "sha256": "f5ecc1070a934140dd183acfa162a808d71381a17610366e6f2b08db82c52bea"
   },
   {
     "key": "selector-switch-sa",
@@ -692,52 +681,52 @@
   },
   {
     "key": "pneumatic-pusher",
-    "filename": "piston-round.glb",
+    "filename": "iso-15552-cylinder-63x160.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/levinzonr/godot-asset-placer/854c0b8b2ad7cbf1673e25f4d49d100530ff907c/demo/assets/kenney_factory_kit/GLB%20format/piston-round.glb",
-    "vendor": "Kenney (Factory Kit 3.0, mirrored via levinzonr/godot-asset-placer)",
-    "model": "Industrial Pneumatic Pusher Station (piston-round.glb)",
+    "url": "https://www.innerscene.com/api/library/iso-15552-tie-rod-pneumatic-cylinder-63-mm-bore-x-160-mm-str-de99225a/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "ISO 15552 Tie-Rod Pneumatic Pusher Cylinder 63x160mm (de99225a)",
     "license": "CC0-1.0",
-    "sha256": "cd67c755d4ea6f53b5a5583447f45e9abb5d87f344d9f053820d1b09d719fcdd"
+    "sha256": "5e90effebf72ed4ba0cef7fcfaff9924384e85d5ce26fff5d5a9ab1bc4fd40b9"
   },
   {
     "key": "optical-scanner",
-    "filename": "scanner-high.glb",
+    "filename": "industrial-scanner-arch.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/levinzonr/godot-asset-placer/854c0b8b2ad7cbf1673e25f4d49d100530ff907c/demo/assets/kenney_factory_kit/GLB%20format/scanner-high.glb",
-    "vendor": "Kenney (Factory Kit 3.0, mirrored via levinzonr/godot-asset-placer)",
-    "model": "Industrial Overhead Optical Scanner Gate (scanner-high.glb)",
+    "url": "https://www.innerscene.com/api/library/walk-through-metal-detector-security-arch-df418638/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Industrial Overhead Inspection & Scanner Portal Arch (df418638)",
     "license": "CC0-1.0",
-    "sha256": "b71d8ab86fe1a12542eac14e4185e17babf15ac086c3343acf8600a080ed985a"
+    "sha256": "89a53aeb105ee613fb5ea696757833593573302779b9781704581ba96a6dedd9"
   },
   {
     "key": "feed-hopper",
-    "filename": "hopper-high-round.glb",
+    "filename": "pellet-hopper.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/levinzonr/godot-asset-placer/854c0b8b2ad7cbf1673e25f4d49d100530ff907c/demo/assets/kenney_factory_kit/GLB%20format/hopper-high-round.glb",
-    "vendor": "Kenney (Factory Kit 3.0, mirrored via levinzonr/godot-asset-placer)",
-    "model": "Industrial Material Feed Hopper (hopper-high-round.glb)",
+    "url": "https://www.innerscene.com/api/library/pellet-hopper-23a01c7f/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Industrial Stainless Conical Material Feed Hopper (pellet-hopper-23a01c7f)",
     "license": "CC0-1.0",
-    "sha256": "b07d0f43ce8e2c007cc298abcefd577672625edd3323ef3a99c6d8dec6521975"
+    "sha256": "9bb015116c53c21f432bf99ef98d82d6beeac57f494592296e8fd590dc6e99cb"
   },
   {
     "key": "buzzer-podium",
-    "filename": "button-floor-round.glb",
+    "filename": "operator-control-pedestal.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/levinzonr/godot-asset-placer/854c0b8b2ad7cbf1673e25f4d49d100530ff907c/demo/assets/kenney_factory_kit/GLB%20format/button-floor-round.glb",
-    "vendor": "Kenney (Factory Kit 3.0, mirrored via levinzonr/godot-asset-placer)",
-    "model": "Industrial Floor/Desk Push-Button Pedestal (button-floor-round.glb)",
+    "url": "https://www.innerscene.com/api/library/robot-controller-cabinet-with-teach-pendant-6e2eeaff/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Industrial Operator Control Pedestal & Pendant Console (6e2eeaff)",
     "license": "CC0-1.0",
-    "sha256": "154e93fa4613e5fcec4c0c4804ff3d0e4422b638385e1b9e08a6c39b9cd5fd5f"
+    "sha256": "38fd2198b360c7162d80f47d404058e74373d1f50472c642a3455448f354c330"
   },
   {
     "key": "shaft-structure",
-    "filename": "structure-tall.glb",
+    "filename": "steel-tower-frame.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/levinzonr/godot-asset-placer/854c0b8b2ad7cbf1673e25f4d49d100530ff907c/demo/assets/kenney_factory_kit/GLB%20format/structure-tall.glb",
-    "vendor": "Kenney (Factory Kit 3.0, mirrored via levinzonr/godot-asset-placer)",
-    "model": "Industrial Structural Steel Tower Frame (structure-tall.glb)",
+    "url": "https://www.innerscene.com/api/library/frame-scaffold-tower-two-lifts-16dce245/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Two-Lift Structural Steel Elevator Shaft Frame (frame-scaffold-tower-two-lifts-16dce245)",
     "license": "CC0-1.0",
-    "sha256": "b019fde05396ab9474a36b8923fd014a88122cda3d0c2f7aa3d89ddf41745167"
+    "sha256": "8d8659b30d394bb871cf16813d4ed16bc18f1cb9224cce6895d3a73a2c1d8feb"
   }
 ]

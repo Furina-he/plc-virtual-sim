@@ -1,5 +1,6 @@
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { extname, normalize, resolve } from 'node:path'
+import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
@@ -83,6 +84,11 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(__dirname, 'src'),
+    resolve: {
+      alias: {
+        '@': resolve(__dirname, 'src'),
+      },
+    },
     worker: {
       format: 'es',
     },
@@ -98,6 +104,6 @@ export default defineConfig({
         'Cross-Origin-Embedder-Policy': 'require-corp',
       },
     },
-    plugins: [react(), serveOfflineAssetsPlugin()],
+    plugins: [tailwindcss(), react(), serveOfflineAssetsPlugin()],
   },
 })

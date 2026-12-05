@@ -21,6 +21,8 @@ jobs:
           python-version: '3.13'
       - name: Run mechanical docs check
         run: python scripts/check_docs.py --root . --check-code-refs
+      - name: Run UI dependency & component anti-regression guard
+        run: python scripts/check_ui_deps.py --root .
 
   typescript-and-electron:
     name: TypeScript, Vitest, GLB Assets & Electron COI

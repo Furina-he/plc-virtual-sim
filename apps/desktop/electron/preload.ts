@@ -65,16 +65,27 @@ export interface DesktopBridgeApi {
   recorder: {
     start(projectName: string): Promise<{ sessionId: string }>
     appendChunk(sessionId: string, chunk: Uint8Array): Promise<RecorderAppendResult>
+    pickSavePath(projectName: string): Promise<{ canceled: boolean; filePath?: string }>
     finalizeAndSave(
       sessionId: string,
       durationMs: number,
       stoppedReason?: 'completed' | 'disk_space_exhausted',
+      targetFilePath?: string,
     ): Promise<RecorderFinalizeIpcResult>
     discard(sessionId: string): Promise<{ ok: boolean }>
   }
   project: {
     save(project: PlcProject, filePath?: string): Promise<ProjectSaveIpcResult>
     open(): Promise<ProjectOpenIpcResult>
+  }
+  schematic: {
+    openPopout(sceneId: string, theme: 'light' | 'dark'): Promise<{ ok: boolean }>
+    closePopout(): Promise<{ ok: boolean }>
+    syncState(state: unknown): Promise<{ ok: boolean }>
+    sendAction(action: unknown): Promise<{ ok: boolean }>
+    onState(listener: (state: unknown) => void): () => void
+    onAction(listener: (action: unknown) => void): () => void
+    onClosed(listener: () => void): () => void
   }
 }
 
@@ -90,13 +101,40 @@ const bridge: DesktopBridgeApi = {
     start: (projectName) => ipcRenderer.invoke('recorder:start', { projectName }),
     appendChunk: (sessionId, chunk) =>
       ipcRenderer.invoke('recorder:appendChunk', { sessionId, chunk }),
-    finalizeAndSave: (sessionId, durationMs, stoppedReason) =>
-      ipcRenderer.invoke('recorder:finalizeAndSave', { sessionId, durationMs, stoppedReason }),
+    pickSavePath: (projectName) => ipcRenderer.invoke('recorder:pickSavePath', { projectName }),
+    finalizeAndSave: (sessionId, durationMs, stoppedReason, targetFilePath) =>
+      ipcRenderer.invoke('recorder:finalizeAndSave', {
+        sessionId,
+        durationMs,
+        stoppedReason,
+        targetFilePath,
+      }),
     discard: (sessionId) => ipcRenderer.invoke('recorder:discard', sessionId),
   },
   project: {
     save: (project, filePath) => ipcRenderer.invoke('project:save', { project, filePath }),
     open: () => ipcRenderer.invoke('project:open'),
+  },
+  schematic: {
+    openPopout: (sceneId, theme) => ipcRenderer.invoke('schematic:openPopout', { sceneId, theme }),
+    closePopout: () => ipcRenderer.invoke('schematic:closePopout'),
+    syncState: (state) => ipcRenderer.invoke('schematic:syncState', state),
+    sendAction: (action) => ipcRenderer.invoke('schematic:sendAction', action),
+    onState: (listener) => {
+      const handler = (_evt: Electron.IpcRendererEvent, payload: unknown) => listener(payload)
+      ipcRenderer.on('schematic:state', handler)
+      return () => ipcRenderer.removeListener('schematic:state', handler)
+    },
+    onAction: (listener) => {
+      const handler = (_evt: Electron.IpcRendererEvent, payload: unknown) => listener(payload)
+      ipcRenderer.on('schematic:action', handler)
+      return () => ipcRenderer.removeListener('schematic:action', handler)
+    },
+    onClosed: (listener) => {
+      const handler = () => listener()
+      ipcRenderer.on('schematic:closed', handler)
+      return () => ipcRenderer.removeListener('schematic:closed', handler)
+    },
   },
 }
 

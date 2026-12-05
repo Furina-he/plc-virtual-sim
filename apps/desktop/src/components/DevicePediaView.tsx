@@ -15,6 +15,32 @@ import {
   type DevicePediaEntry,
 } from '@plc-sim/training-packs'
 import {
+  AlertTriangle,
+  ArrowLeft,
+  Box,
+  Eye,
+  Play,
+  RotateCcw,
+  Search,
+  Square,
+  Tag,
+  X,
+} from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Input } from '@/components/ui/input'
+import { Kbd } from '@/components/ui/kbd'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Separator } from '@/components/ui/separator'
+import { Slider } from '@/components/ui/slider'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useScopedHotkey } from '@/lib/hotkeys'
+import { cn } from '@/lib/utils'
+import {
   DEFAULT_PEDIA_DEVICE_ID,
   filterPediaCatalog,
   findRelatedElectricalLabs,
@@ -23,27 +49,21 @@ import {
   type PediaFamilyFilter,
 } from '../pedia/pedia-helpers'
 import { useWorkbenchStore } from '../store/workbench-store'
+import { AppTitleBar } from './AppTitleBar'
 import { DeviceSymbolSvg } from './DeviceSymbolSvg'
-import {
-  IconBack,
-  IconClose,
-  IconCube,
-  IconMoon,
-  IconPlay,
-  IconSearch,
-  IconSun,
-} from './Icons'
 
 type KnowledgeTab = 'structure' | 'specs' | 'application'
 
 const FAMILY_FILTERS: readonly { id: PediaFamilyFilter; label: string }[] = [
   { id: 'all', label: `全部 ${DEVICE_PEDIA_CATALOG.length}` },
-  ...DEVICE_PEDIA_FAMILIES.map((f) => ({ id: f.id as PediaFamilyFilter, label: f.name.replace(/类$/, '') })),
+  ...DEVICE_PEDIA_FAMILIES.map((f) => ({
+    id: f.id as PediaFamilyFilter,
+    label: f.name.replace(/类$/, ''),
+  })),
 ]
 
 export function DevicePediaView() {
   const theme = useWorkbenchStore((s) => s.theme)
-  const toggleTheme = useWorkbenchStore((s) => s.toggleTheme)
   const selectedPediaId = useWorkbenchStore((s) => s.selectedPediaId)
   const setSelectedPediaId = useWorkbenchStore((s) => s.setSelectedPediaId)
   const returnToLauncher = useWorkbenchStore((s) => s.returnToLauncher)
@@ -56,6 +76,7 @@ export function DevicePediaView() {
   const [xrayEnabled, setXrayEnabled] = useState(false)
   const [showTerminals, setShowTerminals] = useState(true)
   const [actionPreview, setActionPreview] = useState(false)
+  const [highlightedPartNode, setHighlightedPartNode] = useState<string | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
 
   const [loadStatus, setLoadStatus] = useState<PediaLoadStatus>({
@@ -94,7 +115,10 @@ export function DevicePediaView() {
   })
   const relatedLabs = useMemo(() => findRelatedElectricalLabs(activeEntry), [activeEntry])
 
-  // Mount dedicated 3D Device Pedia viewport once
+  useScopedHotkey('r', 'global', () => {
+    viewportRef.current?.resetView()
+  })
+
   useEffect(() => {
     const container = viewportContainerRef.current
     if (!container) return
@@ -108,7 +132,6 @@ export function DevicePediaView() {
     })
     viewportRef.current = handle
 
-    // Warm offline template cache for all installed pedia `.glb` models gently in idle time
     const installedUrls = DEVICE_PEDIA_CATALOG.filter((e) => hasInstalledPediaModel(e.id)).map(
       (e) => `/${e.pediaGlbPath.replace(/^\/+/, '')}`,
     )
@@ -125,12 +148,10 @@ export function DevicePediaView() {
     }
   }, [])
 
-  // Sync light/dark theme to 3D viewport
   useEffect(() => {
     viewportRef.current?.setTheme(theme)
   }, [theme])
 
-  // Load selected device model (or clear cleanly for P4-pending entries)
   useEffect(() => {
     const vp = viewportRef.current
     if (!vp) return
@@ -157,7 +178,6 @@ export function DevicePediaView() {
     })
   }, [activeEntry, reloadNonce])
 
-  // Sync inspection controls to 3D viewport
   useEffect(() => {
     viewportRef.current?.setExplosion(activeEntry.supportsExplosion ? explosionPct / 100 : 0)
   }, [explosionPct, activeEntry.supportsExplosion])
@@ -174,8 +194,13 @@ export function DevicePediaView() {
     viewportRef.current?.setActionPreview(actionPreview)
   }, [actionPreview])
 
+  useEffect(() => {
+    viewportRef.current?.setHighlightedPart?.(highlightedPartNode)
+  }, [highlightedPartNode])
+
   const handleSelectDevice = (entry: DevicePediaEntry): void => {
     setReloadNonce(0)
+    setHighlightedPartNode(null)
     setSelectedPediaId(entry.id)
   }
 
@@ -186,145 +211,195 @@ export function DevicePediaView() {
 
   return (
     <div
-      className="pedia-root"
+      className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground"
       data-surface="pedia"
       data-view-mode={viewMode}
       data-load-state={loadStatus.state}
       data-loaded-device-id={loadStatus.deviceId ?? ''}
     >
-      <header className="chrome-bar">
-        <div className="chrome-left">
-          <button
-            type="button"
-            className="chrome-btn"
-            onClick={returnToLauncher}
-            title="返回实训大厅"
-          >
-            <IconBack />
-            大厅
-          </button>
-          <span className="chrome-divider" />
-          <span className="chrome-brand">
-            <IconCube />
-            <span>3D 元器件拆解百科</span>
-          </span>
-          <span className="chrome-code mono">
-            {INSTALLED_PEDIA_ASSET_IDS.size}/{DEVICE_PEDIA_CATALOG.length} 已入库
-          </span>
-        </div>
-
-        <div className="chrome-right">
-          <button
-            type="button"
-            className="chrome-btn"
-            onClick={() => openScene('E-01', '三相异步电动机点动与自锁控制', 'FULL_CABINET_WIRING')}
-          >
-            <IconPlay />
-            进入实训工作台
-          </button>
-          <button
-            type="button"
-            className="chrome-btn chrome-icon-btn"
-            onClick={toggleTheme}
-            aria-label={theme === 'light' ? '切换深色实验主题' : '切换亮色教室主题'}
-            title={theme === 'light' ? '切换深色实验主题' : '切换亮色教室主题'}
-          >
-            {theme === 'light' ? <IconMoon /> : <IconSun />}
-          </button>
-        </div>
-      </header>
-
-      <div className="pedia-body">
-        {/* Left Catalog Rail (244px) */}
-        <aside className="pedia-catalog-rail" aria-label="元器件分类目录">
-          <div className="pedia-search-wrap">
-            <IconSearch />
-            <input
-              type="text"
-              className="pedia-search-input"
-              placeholder="检索名称 / GB 代号 / 型号"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                className="pedia-clear-btn"
-                aria-label="清空搜索"
-                onClick={() => setSearchQuery('')}
-              >
-                <IconClose />
-              </button>
-            )}
-          </div>
-
-          <div className="pedia-family-pills" role="tablist" aria-label="元器件大类筛选">
-            {FAMILY_FILTERS.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                role="tab"
-                aria-selected={familyFilter === f.id}
-                className={`pedia-pill ${familyFilter === f.id ? 'pedia-pill-active' : ''}`}
-                onClick={() => setFamilyFilter(f.id)}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="pedia-catalog-list" role="listbox" aria-label="元器件列表">
-            {filteredEntries.length === 0 ? (
-              <div className="pedia-empty-box" data-testid="pedia-empty-state">
-                <p className="pedia-empty-title">未找到匹配的元器件</p>
-                <p className="pedia-empty-desc">右侧 3D 视口已保留上次检视的模型，可随时清空筛选恢复目录。</p>
-                <button
+      {/* Unified 40px Neutral Titlebar */}
+      <AppTitleBar
+        left={
+          <>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
                   type="button"
-                  className="btn btn-primary"
-                  onClick={handleClearSearch}
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 gap-1 px-2 text-xs"
+                  onClick={returnToLauncher}
                 >
-                  清空筛选
-                </button>
-              </div>
-            ) : (
-              filteredEntries.map((entry) => {
-                const installed = hasInstalledPediaModel(entry.id)
-                const selected = entry.id === activeEntry.id
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    data-device-id={entry.id}
-                    className={`pedia-catalog-item ${selected ? 'pedia-catalog-item-active' : ''}`}
-                    onClick={() => handleSelectDevice(entry)}
-                  >
-                    <div className="pedia-item-top">
-                      <span className="pedia-item-sym mono">{entry.gbSymbol}</span>
-                      <span className="pedia-item-name">{entry.name}</span>
-                      <span
-                        className={`pedia-badge mono ${installed ? 'pedia-badge-ready' : 'pedia-badge-p4'}`}
-                      >
-                        {installed ? '3D' : '待装'}
-                      </span>
-                    </div>
-                    <span className="pedia-item-model mono">{entry.typicalModel}</span>
-                  </button>
-                )
-              })
-            )}
+                  <ArrowLeft className="size-3.5" />
+                  <span>大厅</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">返回实训大厅</TooltipContent>
+            </Tooltip>
+
+            <Separator orientation="vertical" className="mx-0.5 h-4" />
+
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Box className="size-4 shrink-0 text-primary" />
+              <span className="truncate text-xs font-semibold">3D 元器件拆解百科</span>
+            </div>
+
+            <Badge variant="secondary" className="mono h-5 shrink-0 px-1.5 text-[11px] font-medium">
+              {INSTALLED_PEDIA_ASSET_IDS.size} / {DEVICE_PEDIA_CATALOG.length} 种器件
+            </Badge>
+          </>
+        }
+        right={
+          <Button
+            type="button"
+            size="sm"
+            className="h-7 gap-1.5 px-2.5 text-xs"
+            onClick={() =>
+              openScene('E-01', '三相异步电动机自锁控制实训', 'FULL_CABINET_WIRING', 'guided')
+            }
+          >
+            <Play className="size-3.5" />
+            <span>进入电工实训</span>
+          </Button>
+        }
+      />
+
+      {/* Main 3-Column Inspection Layout (256px Catalog + >=640px 3D Stage + 300px Knowledge) */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Catalog Rail (256px) */}
+        <aside
+          className="flex w-[256px] shrink-0 flex-col border-r border-border bg-sidebar"
+          aria-label="元器件分类目录"
+        >
+          <div className="flex flex-col gap-2 border-b border-border p-2.5">
+            <div className="relative flex items-center">
+              <Search className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground" />
+              <Input
+                type="text"
+                className="h-7 bg-card pr-7 pl-7 text-xs"
+                placeholder="检索名称 / GB 代号 / 型号"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {searchQuery && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="absolute right-1 size-5"
+                  aria-label="清空搜索"
+                  onClick={() => setSearchQuery('')}
+                >
+                  <X className="size-3" />
+                </Button>
+              )}
+            </div>
+
+            <ToggleGroup
+              type="single"
+              value={familyFilter}
+              onValueChange={(val) => {
+                if (val) setFamilyFilter(val as PediaFamilyFilter)
+              }}
+              spacing={1}
+              className="flex w-full flex-wrap justify-start gap-1"
+              aria-label="元器件大类筛选"
+            >
+              {FAMILY_FILTERS.map((f) => (
+                <ToggleGroupItem
+                  key={f.id}
+                  value={f.id}
+                  size="sm"
+                  variant="outline"
+                  className="h-6 rounded-sm px-2 text-[11px] font-medium data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                >
+                  {f.label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
           </div>
+
+          <ScrollArea className="min-h-0 flex-1">
+            <div
+              className="flex flex-col gap-1 p-2"
+              role="listbox"
+              aria-label="元器件列表"
+            >
+              {filteredEntries.length === 0 ? (
+                <Empty className="border-0 p-4" data-testid="pedia-empty-state">
+                  <EmptyHeader>
+                    <EmptyTitle className="text-xs font-semibold">未找到匹配的元器件</EmptyTitle>
+                    <EmptyDescription className="text-[11px]">
+                      右侧 3D 视口保留上次检视的模型，可随时清空筛选恢复目录。
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button type="button" size="sm" onClick={handleClearSearch}>
+                      清空筛选
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              ) : (
+                filteredEntries.map((entry) => {
+                  const installed = hasInstalledPediaModel(entry.id)
+                  const selected = entry.id === activeEntry.id
+                  return (
+                    <Button
+                      key={entry.id}
+                      type="button"
+                      variant="ghost"
+                      role="option"
+                      aria-selected={selected}
+                      data-device-id={entry.id}
+                      onClick={() => handleSelectDevice(entry)}
+                      className={cn(
+                        'pedia-catalog-item h-auto w-full flex-col items-start justify-start gap-0.5 rounded-sm border px-2.5 py-2 text-left whitespace-normal',
+                        selected
+                          ? 'border-primary/50 bg-accent text-accent-foreground hover:bg-accent'
+                          : 'border-transparent bg-transparent text-foreground hover:border-border hover:bg-card',
+                      )}
+                    >
+                      <div className="flex w-full items-start gap-1.5">
+                        <Badge
+                          variant={selected ? 'default' : 'secondary'}
+                          className="mono mt-0.5 h-4 shrink-0 rounded-xs px-1 text-[10px] font-bold"
+                        >
+                          {entry.gbSymbol}
+                        </Badge>
+                        <span className="line-clamp-2 flex-1 text-xs leading-snug font-medium">
+                          {entry.name}
+                        </span>
+                        {!installed && (
+                          <Badge
+                            variant="outline"
+                            className="mono h-4 shrink-0 px-1 text-[10px] text-muted-foreground"
+                          >
+                            待装
+                          </Badge>
+                        )}
+                      </div>
+                      <span className="mono w-full truncate pl-0.5 text-[10.5px] text-muted-foreground">
+                        {entry.typicalModel}
+                      </span>
+                    </Button>
+                  )
+                })
+              )}
+            </div>
+          </ScrollArea>
         </aside>
 
         {/* Center 3D Inspection Stage (>= 640px net width at 1280x720) */}
-        <section className="pedia-stage" aria-label="3D 元器件检视区">
+        <section
+          className="pedia-stage relative flex min-w-[640px] flex-1 flex-col overflow-hidden bg-background"
+          aria-label="3D 元器件检视区"
+        >
           <div ref={viewportContainerRef} className="stage-canvas-host" />
 
-          {/* 2D Projected Leader Lines + Part Callouts + Terminal Labels */}
+          {/* 2D Projected Leader Lines + Part Callouts + Persistent Terminal Labels */}
           {viewMode !== 'unavailable' && viewMode !== 'corrupted' && overlays.length > 0 && (
-            <div className="pedia-overlay-layer" aria-hidden="true">
-              <svg className="pedia-leader-svg">
+            <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden" aria-hidden="true">
+              <svg className="h-full w-full">
                 {overlays
                   .filter((o) => o.visible && o.kind === 'part')
                   .map((o) => (
@@ -334,9 +409,11 @@ export function DevicePediaView() {
                         y1={o.anchorY}
                         x2={o.labelX}
                         y2={o.labelY}
-                        className="pedia-leader-line"
+                        stroke="var(--primary)"
+                        strokeWidth={1.25}
+                        strokeDasharray="3 2"
                       />
-                      <circle cx={o.anchorX} cy={o.anchorY} r={3} className="pedia-leader-dot" />
+                      <circle cx={o.anchorX} cy={o.anchorY} r={3} fill="var(--primary)" />
                     </g>
                   ))}
               </svg>
@@ -346,16 +423,16 @@ export function DevicePediaView() {
                   o.kind === 'part' ? (
                     <div
                       key={o.id}
-                      className="pedia-part-tag"
+                      className="absolute flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-xs border border-primary/40 bg-popover/95 px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-popover-foreground shadow-sm"
                       style={{ left: `${o.labelX}px`, top: `${o.labelY}px` }}
                     >
-                      <span className="mono pedia-part-level">{o.subtext}</span>
+                      <span className="mono font-bold text-primary">{o.subtext}</span>
                       <span>{o.text}</span>
                     </div>
                   ) : (
                     <div
                       key={o.id}
-                      className="pedia-term-tag mono"
+                      className="mono absolute -translate-x-1/2 -translate-y-1/2 rounded-xs border border-border bg-card/95 px-1 py-0.25 text-[10px] font-bold whitespace-nowrap text-foreground shadow-xs"
                       style={{ left: `${o.labelX}px`, top: `${o.labelY}px` }}
                       title={o.subtext}
                     >
@@ -366,288 +443,416 @@ export function DevicePediaView() {
             </div>
           )}
 
-          {/* Top-Left Non-Blocking Telemetry / Loading Status */}
-          <div className="pedia-stage-hud">
-            <span className="mono pedia-hud-chip">
+          {/* Top-Left Clean Stage HUD */}
+          <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 flex flex-wrap items-center gap-1.5">
+            <Badge
+              variant="secondary"
+              className="mono border border-border bg-card/90 px-2 py-0.5 text-[11px] font-semibold text-foreground shadow-xs"
+            >
               {activeEntry.gbSymbol} · {activeEntry.name}
-            </span>
+            </Badge>
             {loadStatus.state === 'loading' && (
-              <span className="mono pedia-hud-chip pedia-hud-loading">
+              <Badge
+                variant="secondary"
+                className="mono border border-primary/40 bg-accent/95 px-2 py-0.5 text-[11px] font-medium text-accent-foreground"
+              >
                 加载模型 {Math.round(loadStatus.progress * 100)}%
-              </span>
+              </Badge>
             )}
-            {loadStatus.state === 'ready' && modelInstalled && (
-              <span className="mono pedia-hud-chip">
-                {loadStatus.triangleCount.toLocaleString()} tris · {Math.round(loadStatus.loadDurationMs)}ms ·{' '}
-                {loadStatus.terminalAnchorCount} 端子
-              </span>
+            {loadStatus.state === 'ready' && modelInstalled && loadStatus.terminalAnchorCount > 0 && (
+              <Badge
+                variant="secondary"
+                className="mono border border-border bg-card/90 px-2 py-0.5 text-[11px] text-muted-foreground"
+              >
+                {loadStatus.terminalAnchorCount} 个电气端子
+              </Badge>
             )}
             {viewMode === 'partial' && (
-              <span className="pedia-hud-chip pedia-hud-partial">一体式结构 · 无爆炸层级</span>
+              <Badge
+                variant="outline"
+                className="border-amber-500/40 bg-card/90 px-2 py-0.5 text-[11px] text-amber-700 dark:text-amber-300"
+              >
+                一体式结构 · 无爆炸层级
+              </Badge>
             )}
           </div>
 
-          {/* Corrupted / Missing GLB Inline Recovery Banner */}
+          {/* Corrupted Model Fallback */}
           {viewMode === 'corrupted' && (
-            <div className="pedia-state-card pedia-state-error" role="alert">
-              <p className="pedia-state-title mono">asset_corrupted · 模型加载异常</p>
-              <p className="pedia-state-desc">
-                元器件「{activeEntry.name}」的离线模型文件读取或解析失败（{loadStatus.errorDetail ?? '未知错误'}）。可尝试重新加载或点击左侧切换其他元器件恢复视口。
-              </p>
-              <div className="pedia-state-actions">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => setReloadNonce((n) => n + 1)}
-                >
-                  重试加载
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setSelectedPediaId(DEFAULT_PEDIA_DEVICE_ID)}
-                >
-                  切回交流接触器
-                </button>
-              </div>
+            <div className="absolute inset-0 z-20 flex items-center justify-center p-6">
+              <Card className="w-full max-w-md border-destructive/40 bg-card shadow-md" role="alert">
+                <CardContent className="flex flex-col gap-3 p-4">
+                  <div className="flex items-center gap-2 text-destructive">
+                    <AlertTriangle className="size-4 shrink-0" />
+                    <p className="text-sm font-semibold">三维模型加载异常</p>
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    元器件「{activeEntry.name}」的离线模型文件读取失败，可重试加载或切换其他元器件。
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Button type="button" size="sm" onClick={() => setReloadNonce((n) => n + 1)}>
+                      重试加载
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setSelectedPediaId(DEFAULT_PEDIA_DEVICE_ID)}
+                    >
+                      切回交流接触器
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
             </div>
           )}
 
-          {/* Honest Unavailable Notice when model asset is absent */}
+          {/* Model Unavailable Fallback */}
           {viewMode === 'unavailable' && (
-            <div className="pedia-state-card" role="status">
-              <p className="pedia-state-title">
-                {activeEntry.gbSymbol} · {activeEntry.name}（高精 CAD 模型未安装）
-              </p>
-              <p className="pedia-state-desc">
-                P2b 首批已入库 11 种核心低压配电、变频器与电机 CAD 模型；本元器件的右侧结构原理、GB 电气图形符号、铭牌参数与端子定义已完整开放查阅。
-              </p>
-              <div className="pedia-state-actions">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => setSelectedPediaId('contactor-ac')}
-                >
-                  检视交流接触器 KM
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setSelectedPediaId('motor-3ph')}
-                >
-                  检视三相异步电动机 M
-                </button>
-              </div>
+            <div className="absolute inset-0 z-20 flex items-center justify-center p-6">
+              <Card className="w-full max-w-md border-border bg-card shadow-md" role="status">
+                <CardContent className="flex flex-col gap-3 p-4">
+                  <p className="text-sm font-semibold">
+                    {activeEntry.gbSymbol} · {activeEntry.name}（三维模型未安装）
+                  </p>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    右侧结构原理、GB 电气图形符号、铭牌参数与端子定义已完整开放查阅。
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => setSelectedPediaId('contactor-ac')}
+                    >
+                      检视交流接触器 KM
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setSelectedPediaId('motor-3ph')}
+                    >
+                      检视三相异步电动机 M
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
             </div>
           )}
 
           {/* Bottom Floating CAD Inspection Bar */}
           {modelInstalled && viewMode !== 'corrupted' && (
-            <div className="pedia-control-dock" aria-label="3D 检视控制条">
+            <div
+              className="absolute bottom-3 left-1/2 z-10 flex max-w-[calc(100%-20px)] -translate-x-1/2 items-center justify-center gap-1.5 rounded-sm border border-border bg-card/95 px-2.5 py-1.5 shadow-sm"
+              aria-label="3D 检视控制条"
+            >
               {activeEntry.supportsExplosion ? (
-                <label className="pedia-explode-control">
-                  <span>爆炸视图</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={explosionPct}
-                    onChange={(e) => setExplosionPct(Number(e.target.value))}
-                    aria-label="爆炸视图滑块"
-                  />
-                  <span className="mono tabular pedia-explode-val">{explosionPct}%</span>
-                </label>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="shrink-0 text-xs font-medium text-muted-foreground">爆炸视图</span>
+                  <div className="w-24">
+                    <Slider
+                      value={[explosionPct]}
+                      min={0}
+                      max={100}
+                      step={1}
+                      onValueChange={(vals) => setExplosionPct(vals[0] ?? 0)}
+                      aria-label="爆炸视图滑块"
+                    />
+                  </div>
+                  <span className="mono tabular w-8 text-right text-xs font-semibold text-foreground">
+                    {explosionPct}%
+                  </span>
+                </div>
               ) : (
-                <span className="pedia-partial-pill" data-testid="pedia-partial-badge">
-                  一体式结构元件（无爆炸层级）
-                </span>
-              )}
-
-              <span className="dock-sep" />
-
-              <button
-                type="button"
-                className={`dock-chip ${xrayEnabled ? 'dock-chip-active' : ''}`}
-                onClick={() => setXrayEnabled((v) => !v)}
-              >
-                外壳透视
-              </button>
-              <button
-                type="button"
-                className={`dock-chip ${showTerminals ? 'dock-chip-active' : ''}`}
-                onClick={() => setShowTerminals((v) => !v)}
-              >
-                端子标注
-              </button>
-              {activeEntry.supportsActionPreview && (
-                <button
-                  type="button"
-                  className={`dock-chip ${actionPreview ? 'dock-chip-active' : ''}`}
-                  onClick={() => setActionPreview((v) => !v)}
-                  title={activeEntry.actionLabel ?? '模拟典型机构动作'}
+                <Badge
+                  variant="secondary"
+                  className="shrink-0 text-[11px] font-medium"
+                  data-testid="pedia-partial-badge"
                 >
-                  {actionPreview ? '停止模拟动作' : '模拟动作'}
-                </button>
+                  一体式结构元件（无爆炸层级）
+                </Badge>
               )}
-              <button
-                type="button"
-                className="dock-chip"
-                onClick={() => viewportRef.current?.resetView()}
-                title="快捷键 R 或双击画布复位视角"
-              >
-                复位视角 R
-              </button>
+
+              <Separator orientation="vertical" className="h-4 shrink-0" />
+
+              <div className="flex shrink-0 items-center gap-1">
+                <Button
+                  type="button"
+                  variant={xrayEnabled ? 'default' : 'outline'}
+                  size="xs"
+                  className="gap-1"
+                  onClick={() => setXrayEnabled((v) => !v)}
+                >
+                  <Eye className="size-3" />
+                  <span>外壳透视</span>
+                </Button>
+
+                <Button
+                  type="button"
+                  variant={showTerminals ? 'default' : 'outline'}
+                  size="xs"
+                  className="gap-1"
+                  onClick={() => setShowTerminals((v) => !v)}
+                >
+                  <Tag className="size-3" />
+                  <span>端子标注</span>
+                </Button>
+
+                {activeEntry.supportsActionPreview && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant={actionPreview ? 'default' : 'outline'}
+                        size="xs"
+                        className="gap-1"
+                        onClick={() => setActionPreview((v) => !v)}
+                      >
+                        {actionPreview ? (
+                          <Square className="size-3" />
+                        ) : (
+                          <Play className="size-3" />
+                        )}
+                        <span>{actionPreview ? '停止动作' : '模拟动作'}</span>
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top">
+                      {activeEntry.actionLabel ?? '模拟典型机构动作'}
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      className="gap-1"
+                      onClick={() => viewportRef.current?.resetView()}
+                    >
+                      <RotateCcw className="size-3" />
+                      <span>复位视角</span>
+                      <Kbd className="ml-0.5 text-[10px]">R</Kbd>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">快捷键 R 或双击画布复位视角</TooltipContent>
+                </Tooltip>
+              </div>
             </div>
           )}
         </section>
 
-        {/* Right 3-Tab Knowledge Panel (298px) */}
-        <aside className="pedia-knowledge-panel" aria-label="元器件知识面板">
-          <div className="pedia-kp-header">
-            <div className="pedia-kp-title-row">
-              <span className="inspector-code mono">{activeEntry.gbSymbol}</span>
-              <h2 className="pedia-kp-title">{activeEntry.name}</h2>
+        {/* Right 3-Tab Knowledge Panel (300px) */}
+        <aside
+          className="flex w-[300px] shrink-0 flex-col border-l border-border bg-sidebar"
+          aria-label="元器件知识面板"
+        >
+          <div className="border-b border-border px-3 py-2.5">
+            <div className="flex items-start gap-2">
+              <Badge className="mono mt-0.5 shrink-0 px-1.5 text-[11px] font-bold">
+                {activeEntry.gbSymbol}
+              </Badge>
+              <h2 className="min-w-0 flex-1 text-sm leading-snug font-semibold text-foreground">
+                {activeEntry.name}
+              </h2>
             </div>
-            <p className="pedia-kp-model mono">{activeEntry.typicalModel}</p>
+            <p className="mono mt-1 truncate text-[11px] text-muted-foreground">
+              {activeEntry.typicalModel}
+            </p>
           </div>
 
-          <div className="pedia-kp-tabs" role="tablist" aria-label="知识卡片标签页">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={knowledgeTab === 'structure'}
-              className={`dtab ${knowledgeTab === 'structure' ? 'dtab-active' : ''}`}
-              onClick={() => setKnowledgeTab('structure')}
-            >
-              结构与原理
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={knowledgeTab === 'specs'}
-              className={`dtab ${knowledgeTab === 'specs' ? 'dtab-active' : ''}`}
-              onClick={() => setKnowledgeTab('specs')}
-            >
-              技术参数
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={knowledgeTab === 'application'}
-              className={`dtab ${knowledgeTab === 'application' ? 'dtab-active' : ''}`}
-              onClick={() => setKnowledgeTab('application')}
-            >
-              应用场景
-            </button>
-          </div>
+          <Tabs
+            value={knowledgeTab}
+            onValueChange={(v) => setKnowledgeTab(v as KnowledgeTab)}
+            className="flex min-h-0 flex-1 flex-col gap-0"
+          >
+            <div className="border-b border-border px-2.5 py-2">
+              <TabsList className="grid w-full grid-cols-3" aria-label="知识卡片标签页">
+                <TabsTrigger value="structure" className="text-xs">
+                  结构与原理
+                </TabsTrigger>
+                <TabsTrigger value="specs" className="text-xs">
+                  技术参数
+                </TabsTrigger>
+                <TabsTrigger value="application" className="text-xs">
+                  应用场景
+                </TabsTrigger>
+              </TabsList>
+            </div>
 
-          <div className="pedia-kp-scroll">
-            {knowledgeTab === 'structure' && (
-              <>
-                <div className="inspector-section">
-                  <p className="inspector-label">GB/T 4728 电气图形符号</p>
-                  <div className="blueprint-frame">
+            <ScrollArea className="min-h-0 flex-1">
+              <TabsContent value="structure" className="mt-0 flex flex-col gap-3 p-3">
+                <section className="flex flex-col gap-1.5">
+                  <p className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+                    GB/T 4728 电气图形符号
+                  </p>
+                  <div className="overflow-hidden rounded-sm border border-border bg-card p-1">
                     <DeviceSymbolSvg entry={activeEntry} actionActive={actionPreview} />
                   </div>
                   {activeEntry.supportsActionPreview && (
-                    <p className="pedia-kp-hint">
+                    <p className="text-[11px] text-muted-foreground">
                       当前动作：{activeEntry.actionLabel ?? '典型机构动作'}（
                       {actionPreview ? '动作中' : '静态复位'}）
                     </p>
                   )}
-                </div>
+                </section>
 
-                <div className="inspector-section">
-                  <p className="inspector-label">结构组成与工作原理</p>
-                  <p className="inspector-rule">{activeEntry.structureDesc}</p>
-                </div>
+                <Separator />
 
-                <div className="inspector-section">
-                  <p className="inspector-label">
+                <section className="flex flex-col gap-1.5">
+                  <p className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+                    结构组成与工作原理
+                  </p>
+                  <p className="text-xs leading-relaxed text-foreground/90">
+                    {activeEntry.structureDesc}
+                  </p>
+                </section>
+
+                <Separator />
+
+                <section className="flex flex-col gap-1.5">
+                  <p className="text-[11px] font-semibold tracking-wide text-muted-foreground">
                     内部爆炸拆解层级（{activeEntry.explosionParts.length} 层）
                   </p>
                   {activeEntry.supportsExplosion && activeEntry.explosionParts.length > 0 ? (
-                    <ul className="pedia-part-list">
-                      {activeEntry.explosionParts.map((part) => (
-                        <li key={part.nodeName} className="pedia-part-row">
-                          <span className="mono pedia-part-depth">L{part.depth}</span>
-                          <span>{part.label}</span>
-                        </li>
-                      ))}
+                    <ul className="flex flex-col gap-1">
+                      {activeEntry.explosionParts.map((part) => {
+                        const isActive = highlightedPartNode === part.nodeName
+                        return (
+                          <li key={part.nodeName}>
+                            <Button
+                              type="button"
+                              variant={isActive ? 'secondary' : 'outline'}
+                              size="sm"
+                              className={cn(
+                                'h-auto w-full justify-start gap-2 px-2 py-1.5 text-left text-xs font-normal whitespace-normal',
+                                isActive && 'border-primary bg-accent text-accent-foreground',
+                              )}
+                              onMouseEnter={() => setHighlightedPartNode(part.nodeName)}
+                              onMouseLeave={() =>
+                                setHighlightedPartNode((cur) =>
+                                  cur === part.nodeName ? null : cur,
+                                )
+                              }
+                              onClick={() => {
+                                if (explosionPct < 40) setExplosionPct(65)
+                                setHighlightedPartNode((cur) =>
+                                  cur === part.nodeName ? null : part.nodeName,
+                                )
+                              }}
+                              title="悬停或点击高亮对应 3D 结构层"
+                            >
+                              <Badge
+                                variant={isActive ? 'default' : 'secondary'}
+                                className="mono h-4 shrink-0 px-1 text-[10px]"
+                              >
+                                L{part.depth}
+                              </Badge>
+                              <span className="flex-1 leading-snug">{part.label}</span>
+                            </Button>
+                          </li>
+                        )
+                      })}
                     </ul>
                   ) : (
-                    <p className="pedia-kp-hint">
+                    <p className="text-xs leading-relaxed text-muted-foreground">
                       一体式封装元器件，内部无独立可拆解层级，支持 360° 检视与端子定位。
                     </p>
                   )}
-                </div>
-              </>
-            )}
+                </section>
+              </TabsContent>
 
-            {knowledgeTab === 'specs' && (
-              <>
-                <div className="inspector-section">
-                  <p className="inspector-label">典型铭牌与额定技术参数</p>
-                  <dl className="kv-list">
+              <TabsContent value="specs" className="mt-0 flex flex-col gap-3 p-3">
+                <section className="flex flex-col gap-1.5">
+                  <p className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+                    典型铭牌与额定技术参数
+                  </p>
+                  <dl className="divide-y divide-border overflow-hidden rounded-sm border border-border bg-card">
                     {activeEntry.specsTable.map((row) => (
-                      <div key={row.label} className="pedia-kv-pair">
-                        <dt>{row.label}</dt>
-                        <dd className="mono tabular">{row.value}</dd>
+                      <div
+                        key={row.label}
+                        className="flex items-baseline justify-between gap-2 px-2.5 py-1.5 text-xs"
+                      >
+                        <dt className="shrink-0 text-muted-foreground">{row.label}</dt>
+                        <dd className="mono tabular text-right font-medium text-foreground">
+                          {row.value}
+                        </dd>
                       </div>
                     ))}
                   </dl>
-                </div>
+                </section>
 
-                <div className="inspector-section">
-                  <p className="inspector-label">
+                <Separator />
+
+                <section className="flex flex-col gap-1.5">
+                  <p className="text-[11px] font-semibold tracking-wide text-muted-foreground">
                     端子排与额定载流（{activeEntry.terminals.length} 端子）
                   </p>
-                  <div className="pedia-term-table">
+                  <div className="divide-y divide-border overflow-hidden rounded-sm border border-border bg-card">
                     {activeEntry.terminals.map((term) => (
-                      <div key={term.anchorName} className="pedia-term-row">
-                        <span className="mono pedia-term-id">{term.terminalId}</span>
-                        <span className="pedia-term-desc">{term.label}</span>
-                        <span className="mono tabular pedia-term-amp">{term.ratedCurrentAmps}A</span>
+                      <div
+                        key={term.anchorName}
+                        className="grid grid-cols-[52px_minmax(0,1fr)_48px] items-center gap-1.5 px-2 py-1.5 text-xs"
+                      >
+                        <span className="mono font-bold text-primary">{term.terminalId}</span>
+                        <span className="truncate text-foreground/90" title={term.label}>
+                          {term.label}
+                        </span>
+                        <span className="mono tabular text-right text-[11px] text-muted-foreground">
+                          {term.ratedCurrentAmps} A
+                        </span>
                       </div>
                     ))}
                   </div>
-                </div>
-              </>
-            )}
+                </section>
+              </TabsContent>
 
-            {knowledgeTab === 'application' && (
-              <>
-                <div className="inspector-section">
-                  <p className="inspector-label">工程应用与选型规范</p>
-                  <p className="inspector-rule">{activeEntry.applicationScope}</p>
-                </div>
+              <TabsContent value="application" className="mt-0 flex flex-col gap-3 p-3">
+                <section className="flex flex-col gap-1.5">
+                  <p className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+                    工程应用与选型规范
+                  </p>
+                  <p className="text-xs leading-relaxed text-foreground/90">
+                    {activeEntry.applicationScope}
+                  </p>
+                </section>
 
-                <div className="inspector-section">
-                  <p className="inspector-label">关联电气实训项目</p>
+                <Separator />
+
+                <section className="flex flex-col gap-1.5">
+                  <p className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+                    关联电气实训项目
+                  </p>
                   {relatedLabs.length > 0 ? (
-                    <div className="pedia-lab-links">
+                    <div className="flex flex-col gap-1.5">
                       {relatedLabs.map((lab) => (
-                        <button
+                        <Button
                           key={lab.id}
                           type="button"
-                          className="pedia-lab-btn"
-                          onClick={() => openScene(lab.id, lab.title, 'FULL_CABINET_WIRING')}
+                          variant="outline"
+                          size="sm"
+                          className="h-auto w-full justify-start gap-2 px-2.5 py-2 text-left text-xs whitespace-normal"
+                          onClick={() =>
+                            openScene(lab.id, lab.title, 'FULL_CABINET_WIRING', 'guided')
+                          }
                         >
-                          <span className="mono pedia-lab-code">{lab.id}</span>
-                          <span className="pedia-lab-title">{lab.title}</span>
-                        </button>
+                          <Badge variant="secondary" className="mono shrink-0 px-1.5 text-[10px]">
+                            {lab.id}
+                          </Badge>
+                          <span className="flex-1 leading-snug font-medium">{lab.title}</span>
+                        </Button>
                       ))}
                     </div>
                   ) : (
-                    <p className="pedia-kp-hint">
+                    <p className="text-xs leading-relaxed text-muted-foreground">
                       可在实训工作台自由装调模式中选用本类器件开展综合控制接线。
                     </p>
                   )}
-                </div>
-              </>
-            )}
-          </div>
+                </section>
+              </TabsContent>
+            </ScrollArea>
+          </Tabs>
         </aside>
       </div>
     </div>

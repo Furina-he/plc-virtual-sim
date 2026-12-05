@@ -3,16 +3,11 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Document, NodeIO, type Mesh, type Node as GltfNode, type Texture } from '@gltf-transform/core'
-import {
-  EXTMeshoptCompression,
-  KHRMeshQuantization,
-  KHRTextureTransform,
-} from '@gltf-transform/extensions'
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions'
 import {
   dedup,
   join,
   meshopt,
-  normals,
   prune,
   quantize,
   simplify,
@@ -738,8 +733,8 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     targetHeightM: 0.28,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 1_500,
-    pediaTargetTris: 1_500,
+    cabinetTargetTris: 2_800,
+    pediaTargetTris: 2_800,
   },
   {
     outputStem: 'traffic-intersection',
@@ -747,11 +742,11 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    targetWidthM: 0.74,
+    targetWidthM: 0.78,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 1_500,
-    pediaTargetTris: 1_500,
+    cabinetTargetTris: 4_500,
+    pediaTargetTris: 4_500,
   },
   {
     outputStem: 'traffic-car',
@@ -759,11 +754,11 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    maxDimensionM: 0.095,
-    rotation: 'none',
+    maxDimensionM: 0.105,
+    rotation: 'rotY90',
     originMode: 'bottom-center',
-    cabinetTargetTris: 1_500,
-    pediaTargetTris: 1_500,
+    cabinetTargetTris: 3_200,
+    pediaTargetTris: 3_200,
   },
   {
     outputStem: 'traffic-taxi',
@@ -771,11 +766,11 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    maxDimensionM: 0.095,
-    rotation: 'none',
+    maxDimensionM: 0.105,
+    rotation: 'rotY90',
     originMode: 'bottom-center',
-    cabinetTargetTris: 1_500,
-    pediaTargetTris: 1_500,
+    cabinetTargetTris: 3_200,
+    pediaTargetTris: 3_200,
   },
   {
     outputStem: 'water-tower',
@@ -786,8 +781,8 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     targetHeightM: 0.44,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 2_500,
-    pediaTargetTris: 2_500,
+    cabinetTargetTris: 4_500,
+    pediaTargetTris: 4_500,
   },
   {
     outputStem: 'water-reservoir',
@@ -795,11 +790,11 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    targetHeightM: 0.24,
+    targetHeightM: 0.28,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 2_000,
-    pediaTargetTris: 2_000,
+    cabinetTargetTris: 3_000,
+    pediaTargetTris: 3_000,
   },
   {
     outputStem: 'water-pump',
@@ -807,11 +802,11 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    targetHeightM: 0.14,
+    targetHeightM: 0.16,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 1_500,
-    pediaTargetTris: 1_500,
+    cabinetTargetTris: 2_500,
+    pediaTargetTris: 2_500,
   },
   {
     outputStem: 'conveyor-belt',
@@ -822,8 +817,8 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     targetWidthM: 0.27,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 1_500,
-    pediaTargetTris: 1_500,
+    cabinetTargetTris: 4_000,
+    pediaTargetTris: 4_000,
   },
   {
     outputStem: 'workpiece-crate',
@@ -831,11 +826,11 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    maxDimensionM: 0.048,
+    maxDimensionM: 0.052,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 500,
-    pediaTargetTris: 500,
+    cabinetTargetTris: 1_800,
+    pediaTargetTris: 1_800,
   },
   /* --- P4 Batch: 15 Ready-Made Scene GLBs for Remaining 14 Automation Scenes --- */
   {
@@ -964,11 +959,11 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    maxDimensionM: 0.15,
+    maxDimensionM: 0.16,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 2_000,
-    pediaTargetTris: 2_000,
+    cabinetTargetTris: 3_500,
+    pediaTargetTris: 3_500,
   },
   {
     outputStem: 'optical-scanner',
@@ -976,11 +971,11 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    maxDimensionM: 0.18,
+    maxDimensionM: 0.22,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 2_000,
-    pediaTargetTris: 2_000,
+    cabinetTargetTris: 2_500,
+    pediaTargetTris: 2_500,
   },
   {
     outputStem: 'feed-hopper',
@@ -988,11 +983,11 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    maxDimensionM: 0.16,
+    maxDimensionM: 0.18,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 2_000,
-    pediaTargetTris: 2_000,
+    cabinetTargetTris: 3_200,
+    pediaTargetTris: 3_200,
   },
   {
     outputStem: 'buzzer-podium',
@@ -1000,11 +995,11 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    maxDimensionM: 0.11,
+    maxDimensionM: 0.15,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 1_500,
-    pediaTargetTris: 1_500,
+    cabinetTargetTris: 2_200,
+    pediaTargetTris: 2_200,
   },
   {
     outputStem: 'shaft-structure',
@@ -1015,8 +1010,8 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     targetHeightM: 0.56,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 2_000,
-    pediaTargetTris: 2_000,
+    cabinetTargetTris: 4_500,
+    pediaTargetTris: 4_500,
   },
 ]
 
@@ -1300,26 +1295,24 @@ function bakeNodeTransformsIntoMeshes(doc: Document): void {
 }
 
 /**
- * Keeps GPU texture VRAM strictly inside the 350 MiB cross-project budget by dropping
- * oversized secondary PBR texture maps (>256px) and large procedural tiling maps (>512px)
- * while retaining compact authored albedo/UI textures (e.g. DMM/clamp displays, Kenney palette).
+ * Keeps GPU texture VRAM strictly inside the 350 MiB cross-project budget while
+ * preserving crisp industrial UI/albedo maps (<=1024px) and PBR micro-detail maps (<=512px).
  */
 function optimizeTexturesForVramBudget(doc: Document): void {
   const isOversizedSecondary = (tex: Texture | null): boolean => {
     if (!tex) return false
     const size = tex.getSize()
     const bytes = tex.getImage()?.byteLength ?? 0
-    if (size && (size[0] > 256 || size[1] > 256)) return true
-    return bytes > 120 * 1024
+    if (size && (size[0] > 512 || size[1] > 512)) return true
+    return bytes > 320 * 1024
   }
   const isOversizedPrimary = (tex: Texture | null): boolean => {
     if (!tex) return false
     const size = tex.getSize()
     const bytes = tex.getImage()?.byteLength ?? 0
-    // Keep small indexed palettes (e.g., Kenney colormap.png ~2-30KB) and compact <=512px textures
-    if (bytes <= 64 * 1024 && (!size || (size[0] <= 1024 && size[1] <= 1024))) return false
-    if (size && (size[0] > 512 || size[1] > 512)) return true
-    return bytes > 260 * 1024
+    if (bytes <= 128 * 1024 && (!size || (size[0] <= 1024 && size[1] <= 1024))) return false
+    if (size && (size[0] > 1024 || size[1] > 1024)) return true
+    return bytes > 640 * 1024
   }
 
   for (const mat of doc.getRoot().listMaterials()) {
@@ -1339,9 +1332,202 @@ function optimizeTexturesForVramBudget(doc: Document): void {
       mat.setBaseColorTexture(null)
       const f = mat.getBaseColorFactor()
       if (f[0] > 0.96 && f[1] > 0.96 && f[2] > 0.96) {
-        // Avoid blown-out pure white when stripping a metal/industrial albedo map
         mat.setBaseColorFactor(mat.getMetallicFactor() > 0.4 ? [0.74, 0.78, 0.82, f[3]] : [0.58, 0.62, 0.66, f[3]])
       }
+    }
+  }
+}
+
+const METALLIC_EQUIPMENT_STEMS = new Set([
+  'sensor-inductive',
+  'sensor-capacitive',
+  'sensor-level',
+  'sensor-pt100',
+  'sensor-pressure',
+  'sensor-encoder',
+  'cylinder-double',
+  'valve-5-2',
+  'valve-water',
+  'mixing-tank',
+  'reactor-vessel',
+  'gantry-frame',
+])
+
+const CAST_ENAMEL_MOTOR_STEMS = new Set([
+  'motor-3ph',
+  'motor-brake',
+  'motor-dc-gear',
+  'motor-stepper-drive',
+  'surface-grinder',
+  'water-pump',
+])
+
+const DIN_HOUSING_STEMS = new Set([
+  'mcb-3p',
+  'fuse-rt18',
+  'fuse-rt18-1p',
+  'contactor-ac',
+  'relay-ka',
+  'timer-kt',
+  'thermal-relay-fr',
+  'psu-24v',
+  'meter-power-3p',
+  'transformer-tc',
+  'terminal-block-xt',
+  'source-pwr',
+  'rectifier-vc',
+  'plc-s7-1214c',
+  'plc-fx3u',
+  'vfd-general',
+  'hmi-7inch',
+])
+
+/**
+ * Classifies flat STEP/CAD default materials (which arrive with uniform roughness=0.48,
+ * metallic=0.18) into physically authentic industrial PBR finishes: flame-retardant PA66
+ * enclosures, brushed stainless/galvanized hardware, copper terminals, powder-coated motors,
+ * and satin safety plastics.
+ */
+function enhanceIndustrialPbrMaterials(doc: Document, recipe: AssetRecipe): void {
+  const isMetallicEquip = METALLIC_EQUIPMENT_STEMS.has(recipe.outputStem)
+  const isCastMotor = CAST_ENAMEL_MOTOR_STEMS.has(recipe.outputStem)
+  const isDinHousing = DIN_HOUSING_STEMS.has(recipe.outputStem)
+  const isSceneAsset = recipe.outputCategory === 'scene'
+
+  for (const mat of doc.getRoot().listMaterials()) {
+    // Preserve authored metallic-roughness maps on textured GLBs
+    if (mat.getMetallicRoughnessTexture()) continue
+
+    const base = mat.getBaseColorFactor()
+    let r = base[0]
+    let g = base[1]
+    let b = base[2]
+    const a = base[3]
+    const maxC = Math.max(r, g, b)
+    const minC = Math.min(r, g, b)
+    const sat = maxC > 1e-4 ? (maxC - minC) / maxC : 0
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    // Skip glass/transparent covers except giving them smooth clear optical roughness
+    if (a < 0.92) {
+      mat.setMetallicFactor(0.05)
+      mat.setRoughnessFactor(0.14)
+      continue
+    }
+
+    // If the material has an authored albedo map (e.g. Kenney palette or DMM screen), tune gently
+    if (mat.getBaseColorTexture()) {
+      if (isSceneAsset) {
+        mat.setMetallicFactor(Math.max(0.18, mat.getMetallicFactor()))
+        mat.setRoughnessFactor(Math.min(0.62, Math.max(0.38, mat.getRoughnessFactor())))
+      }
+      continue
+    }
+
+    // Lift pitch-black CAD solids to rich industrial graphite so bevels catch HDR highlights
+    if (lum < 0.045) {
+      r = 0.085
+      g = 0.098
+      b = 0.115
+      mat.setBaseColorFactor([r, g, b, a])
+      mat.setMetallicFactor(isCastMotor || isSceneAsset ? 0.24 : 0.06)
+      mat.setRoughnessFactor(isSceneAsset ? 0.62 : 0.52)
+      continue
+    }
+
+    // Copper / brass / gold screw clamps and contacts
+    if (r > 0.42 && g > 0.16 && b < 0.26 && r > g * 1.15 && g > b * 1.2) {
+      mat.setMetallicFactor(0.88)
+      mat.setRoughnessFactor(0.26)
+      continue
+    }
+
+    if (isMetallicEquip) {
+      if (sat < 0.16 && lum >= 0.24) {
+        // Brushed stainless / anodized aluminum
+        mat.setBaseColorFactor([
+          Math.min(0.86, r * 1.02),
+          Math.min(0.88, g * 1.03),
+          Math.min(0.91, b * 1.05),
+          a,
+        ])
+        mat.setMetallicFactor(0.84)
+        mat.setRoughnessFactor(0.28)
+      } else if (sat >= 0.24) {
+        // Industrial sensor cap / valve solenoid coil
+        mat.setMetallicFactor(0.06)
+        mat.setRoughnessFactor(0.36)
+      } else {
+        // Dark anodized mount / rubber seal
+        mat.setMetallicFactor(0.18)
+        mat.setRoughnessFactor(0.58)
+      }
+      continue
+    }
+
+    if (isCastMotor) {
+      if (sat < 0.14 && lum > 0.46) {
+        // Machined steel drive shaft & nameplate bolts
+        mat.setMetallicFactor(0.88)
+        mat.setRoughnessFactor(0.24)
+      } else {
+        // Industrial powder-coated iron motor housing
+        if (sat < 0.12 && lum > 0.28 && lum <= 0.46) {
+          // Subtle steel-blue industrial enamel tint instead of dead gray
+          mat.setBaseColorFactor([r * 0.86, g * 0.96, Math.min(1, b * 1.12), a])
+        }
+        mat.setMetallicFactor(0.36)
+        mat.setRoughnessFactor(0.40)
+      }
+      continue
+    }
+
+    if (isDinHousing) {
+      if (sat >= 0.24) {
+        // Saturated brand fascia / red-green-yellow toggles / blue Lenze enclosure
+        mat.setMetallicFactor(0.05)
+        mat.setRoughnessFactor(0.35)
+      } else if (lum > 0.78) {
+        // Calibrate chalk-white CAD shells to RAL 7035 flame-retardant PA66 light cool gray
+        // so housings read crisply against the light industrial backplane
+        mat.setBaseColorFactor([0.78, 0.81, 0.85, a])
+        mat.setMetallicFactor(0.03)
+        mat.setRoughnessFactor(0.54)
+      } else if (lum >= 0.42 && lum <= 0.68 && sat < 0.1) {
+        // Galvanized steel DIN clips, heatsinks, and screw hardware
+        mat.setMetallicFactor(0.76)
+        mat.setRoughnessFactor(0.30)
+      } else if (lum < 0.26) {
+        // Matte dark polycarbonate / industrial charcoal chassis
+        mat.setBaseColorFactor([
+          Math.max(0.10, r * 1.05),
+          Math.max(0.12, g * 1.08),
+          Math.max(0.15, b * 1.14),
+          a,
+        ])
+        mat.setMetallicFactor(0.08)
+        mat.setRoughnessFactor(0.52)
+      } else {
+        // Mid-tone industrial enclosure plastic
+        mat.setMetallicFactor(0.04)
+        mat.setRoughnessFactor(0.50)
+      }
+      continue
+    }
+
+    // Default industrial calibration (push buttons, limit switches, meters, scene props)
+    if (sat >= 0.26) {
+      mat.setMetallicFactor(isSceneAsset ? 0.12 : 0.05)
+      mat.setRoughnessFactor(0.36)
+    } else if (lum > 0.56) {
+      mat.setMetallicFactor(0.68)
+      mat.setRoughnessFactor(0.32)
+    } else if (lum < 0.22) {
+      mat.setMetallicFactor(0.12)
+      mat.setRoughnessFactor(0.58)
+    } else {
+      mat.setMetallicFactor(0.28)
+      mat.setRoughnessFactor(0.44)
     }
   }
 }
@@ -2023,6 +2209,195 @@ function voxelClusterDecimate(doc: Document, gridStepM: number): void {
   }
 }
 
+/**
+ * Computes crisp industrial crease-angle split normals (default 38°):
+ * - Flat enclosure panels and 90° CAD edges split vertices cleanly for razor-sharp highlights;
+ * - Smooth cylinders, shafts, button caps, and chamfers stay welded with area-weighted smooth normals.
+ */
+function computeCreaseAngleNormals(doc: Document, creaseAngleDeg = 38): void {
+  const cosThreshold = Math.cos((creaseAngleDeg * Math.PI) / 180)
+  const buffer = doc.getRoot().listBuffers()[0] ?? doc.createBuffer()
+
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      if (prim.getMode() !== 4) continue
+      const posAcc = prim.getAttribute('POSITION')
+      if (!posAcc) continue
+      const pos = posAcc.getArray() as Float32Array
+      const vCount = Math.floor(pos.length / 3)
+      if (vCount < 3) continue
+
+      const indAcc = prim.getIndices()
+      const rawInd: Uint32Array = indAcc
+        ? Uint32Array.from(indAcc.getArray() as ArrayLike<number>)
+        : Uint32Array.from({ length: vCount }, (_, i) => i)
+      const triCount = Math.floor(rawInd.length / 3)
+      if (triCount <= 0) continue
+
+      const uvAcc = prim.getAttribute('TEXCOORD_0')
+      const uvArr = uvAcc ? (uvAcc.getArray() as Float32Array) : null
+      const colorAcc = prim.getAttribute('COLOR_0')
+      const colorArr = colorAcc ? (colorAcc.getArray() as Float32Array) : null
+      const colorElems = colorAcc ? colorAcc.getElementSize() : 0
+
+      // 1. Precompute area-weighted face normals & unit face normals
+      const faceWeighted = new Float32Array(triCount * 3)
+      const faceUnit = new Float32Array(triCount * 3)
+      const vertIncident: number[][] = Array.from({ length: vCount }, () => [])
+
+      for (let t = 0; t < triCount; t++) {
+        const i0 = rawInd[t * 3]!
+        const i1 = rawInd[t * 3 + 1]!
+        const i2 = rawInd[t * 3 + 2]!
+        const ax = pos[i0 * 3]!, ay = pos[i0 * 3 + 1]!, az = pos[i0 * 3 + 2]!
+        const e1x = pos[i1 * 3]! - ax, e1y = pos[i1 * 3 + 1]! - ay, e1z = pos[i1 * 3 + 2]! - az
+        const e2x = pos[i2 * 3]! - ax, e2y = pos[i2 * 3 + 1]! - ay, e2z = pos[i2 * 3 + 2]! - az
+        const nx = e1y * e2z - e1z * e2y
+        const ny = e1z * e2x - e1x * e2z
+        const nz = e1x * e2y - e1y * e2x
+        const len = Math.hypot(nx, ny, nz)
+        if (len > 1e-12) {
+          faceWeighted[t * 3] = nx
+          faceWeighted[t * 3 + 1] = ny
+          faceWeighted[t * 3 + 2] = nz
+          faceUnit[t * 3] = nx / len
+          faceUnit[t * 3 + 1] = ny / len
+          faceUnit[t * 3 + 2] = nz / len
+        } else {
+          faceUnit[t * 3 + 1] = 1
+        }
+        vertIncident[i0]!.push(t * 3)
+        vertIncident[i1]!.push(t * 3 + 1)
+        vertIncident[i2]!.push(t * 3 + 2)
+      }
+
+      // 2. Partition incident corners per vertex into smooth clusters within creaseAngleDeg
+      const newPos: number[] = []
+      const newNorm: number[] = []
+      const newUv: number[] = []
+      const newColor: number[] = []
+      const newIndices = new Uint32Array(triCount * 3)
+
+      for (let v = 0; v < vCount; v++) {
+        const corners = vertIncident[v]!
+        if (corners.length === 0) continue
+
+        interface SmoothCluster {
+          seedX: number
+          seedY: number
+          seedZ: number
+          sumX: number
+          sumY: number
+          sumZ: number
+          corners: number[]
+        }
+        const clusters: SmoothCluster[] = []
+
+        for (const cornerIdx of corners) {
+          const t = Math.floor(cornerIdx / 3)
+          const ux = faceUnit[t * 3]!
+          const uy = faceUnit[t * 3 + 1]!
+          const uz = faceUnit[t * 3 + 2]!
+          const wx = faceWeighted[t * 3]!
+          const wy = faceWeighted[t * 3 + 1]!
+          const wz = faceWeighted[t * 3 + 2]!
+
+          let bestCluster: SmoothCluster | null = null
+          let bestDot = cosThreshold
+          for (const cl of clusters) {
+            const seedDot = ux * cl.seedX + uy * cl.seedY + uz * cl.seedZ
+            if (seedDot < cosThreshold) continue
+            const clLen = Math.hypot(cl.sumX, cl.sumY, cl.sumZ) || 1
+            const avgDot = (ux * cl.sumX + uy * cl.sumY + uz * cl.sumZ) / clLen
+            if (avgDot >= bestDot) {
+              bestDot = avgDot
+              bestCluster = cl
+            }
+          }
+
+          if (bestCluster) {
+            bestCluster.sumX += wx
+            bestCluster.sumY += wy
+            bestCluster.sumZ += wz
+            bestCluster.corners.push(cornerIdx)
+          } else {
+            clusters.push({
+              seedX: ux,
+              seedY: uy,
+              seedZ: uz,
+              sumX: wx,
+              sumY: wy,
+              sumZ: wz,
+              corners: [cornerIdx],
+            })
+          }
+        }
+
+        const px = pos[v * 3]!, py = pos[v * 3 + 1]!, pz = pos[v * 3 + 2]!
+        for (const cl of clusters) {
+          const outVertIdx = newPos.length / 3
+          newPos.push(px, py, pz)
+          const len = Math.hypot(cl.sumX, cl.sumY, cl.sumZ)
+          if (len > 1e-12) {
+            newNorm.push(cl.sumX / len, cl.sumY / len, cl.sumZ / len)
+          } else {
+            newNorm.push(cl.seedX, cl.seedY, cl.seedZ)
+          }
+          if (uvArr) {
+            newUv.push(uvArr[v * 2]!, uvArr[v * 2 + 1]!)
+          }
+          if (colorArr && colorElems > 0) {
+            for (let k = 0; k < colorElems; k++) {
+              newColor.push(colorArr[v * colorElems + k]!)
+            }
+          }
+          for (const cIdx of cl.corners) {
+            newIndices[cIdx] = outVertIdx
+          }
+        }
+      }
+
+      const outVertCount = newPos.length / 3
+      prim.setAttribute(
+        'POSITION',
+        doc.createAccessor().setType('VEC3').setArray(new Float32Array(newPos)).setBuffer(buffer),
+      )
+      prim.setAttribute(
+        'NORMAL',
+        doc.createAccessor().setType('VEC3').setArray(new Float32Array(newNorm)).setBuffer(buffer),
+      )
+      if (uvArr) {
+        prim.setAttribute(
+          'TEXCOORD_0',
+          doc.createAccessor().setType('VEC2').setArray(new Float32Array(newUv)).setBuffer(buffer),
+        )
+      }
+      if (colorAcc && colorArr && colorElems > 0) {
+        prim.setAttribute(
+          'COLOR_0',
+          doc
+            .createAccessor()
+            .setType(colorAcc.getType())
+            .setNormalized(colorAcc.getNormalized())
+            .setArray(new Float32Array(newColor))
+            .setBuffer(buffer),
+        )
+      }
+      // Remove any mismatched extra attributes (e.g. TANGENT) before compression
+      for (const sem of prim.listSemantics()) {
+        if (sem !== 'POSITION' && sem !== 'NORMAL' && sem !== 'TEXCOORD_0' && sem !== 'COLOR_0') {
+          prim.setAttribute(sem, null)
+        }
+      }
+      const idxArray =
+        outVertCount < 65535 ? Uint16Array.from(newIndices) : newIndices
+      prim.setIndices(
+        doc.createAccessor().setType('SCALAR').setArray(idxArray).setBuffer(buffer),
+      )
+    }
+  }
+}
+
 async function simplifyToBudget(
   doc: Document,
   targetTris: number,
@@ -2030,10 +2405,11 @@ async function simplifyToBudget(
   bounds: BBox3,
   mode: AssetValidationMode,
 ): Promise<number> {
-  // Low-poly ready-made scene meshes already under budget keep their authored normals & UV seams intact.
+  // Low-poly ready-made scene meshes already under budget keep crisp crease normals & UV seams intact.
   const initialTris = countDocumentTriangles(doc)
   if (mode === 'scene' && initialTris <= targetTris) {
     await doc.transform(dedup())
+    computeCreaseAngleNormals(doc, 38)
     return initialTris
   }
 
@@ -2045,53 +2421,70 @@ async function simplifyToBudget(
       node.setName('')
     }
   }
-  // Strip CAD per-face normals so coincident BREP face edges weld into manifold shells
+  // Temporarily strip per-face normals so coincident BREP face edges weld cleanly before simplification,
+  // then restore razor-sharp 38° crease-angle normals afterwards.
   stripNormalsForWelding(doc)
   await doc.transform(dedup(), join({ keepNamed: true }), weld())
 
   let tris = countDocumentTriangles(doc)
   if (tris <= targetTris) {
-    await doc.transform(normals({ overwrite: true }))
+    computeCreaseAngleNormals(doc, 38)
     return tris
   }
 
   const effectiveLimit =
-    mode === 'scene' ? Math.min(hardMaxTris, Math.max(targetTris * 2, 12_000)) : hardMaxTris
+    mode === 'scene' ? Math.min(hardMaxTris, Math.max(targetTris * 2, 16_000)) : hardMaxTris
 
-  let ratio = Math.max(0.01, Math.min(0.92, (targetTris / tris) * 0.9))
-  let error = 0.004
+  // First try gentle border-locked simplification passes to preserve CAD silhouettes & chamfers
+  let ratio = Math.max(0.04, Math.min(0.95, (targetTris / tris) * 0.96))
+  let error = 0.0025
 
-  for (let pass = 0; pass < 7 && tris > effectiveLimit; pass++) {
+  for (let pass = 0; pass < 3 && tris > effectiveLimit; pass++) {
     await doc.transform(
       simplify({
         simplifier: MeshoptSimplifier,
         ratio,
+        error,
+        lockBorder: true,
+      }),
+    )
+    tris = countDocumentTriangles(doc)
+    if (tris <= effectiveLimit) break
+    ratio = Math.max(0.02, (targetTris / Math.max(1, tris)) * 0.8)
+    error = Math.min(0.05, error * 2.5)
+  }
+
+  // Relax border lock only if dense CAD fillets/threads still exceed the hard budget
+  for (let pass = 0; pass < 6 && tris > effectiveLimit; pass++) {
+    await doc.transform(
+      simplify({
+        simplifier: MeshoptSimplifier,
+        ratio: Math.max(0.015, (targetTris / Math.max(1, tris)) * 0.72),
         error,
         lockBorder: false,
       }),
     )
     tris = countDocumentTriangles(doc)
     if (tris <= effectiveLimit) break
-    ratio = Math.max(0.008, (targetTris / Math.max(1, tris)) * 0.6)
-    error = Math.min(0.5, error * 2.8)
+    error = Math.min(0.45, error * 2.4)
   }
 
-  // Fallback voxel clustering only for ultra-dense multi-solid CAD fillets/screws
+  // Last-resort voxel clustering only for extreme multi-solid CAD threads
   const maxSpan = Math.max(
     1e-4,
     bounds.max[0] - bounds.min[0],
     bounds.max[1] - bounds.min[1],
     bounds.max[2] - bounds.min[2],
   )
-  let gridFrac = 0.006
+  let gridFrac = 0.005
   for (let vPass = 0; vPass < 8 && tris > effectiveLimit; vPass++) {
     voxelClusterDecimate(doc, maxSpan * gridFrac)
     await doc.transform(
       weld(),
       simplify({
         simplifier: MeshoptSimplifier,
-        ratio: Math.max(0.05, (targetTris / Math.max(1, countDocumentTriangles(doc))) * 0.8),
-        error: 0.25,
+        ratio: Math.max(0.05, (targetTris / Math.max(1, countDocumentTriangles(doc))) * 0.85),
+        error: 0.2,
         lockBorder: false,
       }),
     )
@@ -2099,7 +2492,7 @@ async function simplifyToBudget(
     gridFrac *= 1.45
   }
 
-  await doc.transform(normals({ overwrite: true }))
+  computeCreaseAngleNormals(doc, 38)
   return tris
 }
 
@@ -2115,9 +2508,10 @@ async function buildSingleOutput(params: {
   const { io, rawGlbPath, outPath, recipe, mode, sourceInfo, repoRoot } = params
   const doc = await io.read(rawGlbPath)
 
-  // Flatten nested glTF transforms & strip oversized PBR maps before metric normalization
+  // Flatten nested glTF transforms, optimize VRAM, and classify industrial PBR materials
   bakeNodeTransformsIntoMeshes(doc)
   optimizeTexturesForVramBudget(doc)
+  enhanceIndustrialPbrMaterials(doc, recipe)
 
   // Cleanly normalize CAD geometry into physical meters
   const bounds = normalizeGeometryInPlace(doc, recipe)
@@ -2125,8 +2519,13 @@ async function buildSingleOutput(params: {
   // Organize real CAD multi-part hierarchy & attach PIVOT / MOUNT / EMIT anchors
   attachExplosionAndPivotHierarchy(doc, recipe, mode, bounds)
 
-  // Decimate strictly within mode budget while preserving PART__L* and PIVOT__* hierarchy
-  const targetTris = mode === 'pedia' ? recipe.pediaTargetTris : recipe.cabinetTargetTris
+  // Decimate strictly within upgraded R1 quality budget while preserving sharp CAD creases
+  const targetTris =
+    mode === 'pedia'
+      ? Math.min(20_500, Math.round(recipe.pediaTargetTris * 1.6))
+      : mode === 'cabinet'
+        ? Math.min(7_200, Math.round(recipe.cabinetTargetTris * 2.6))
+        : Math.min(16_000, Math.round(recipe.cabinetTargetTris * 1.5))
   const hardMax = TRIANGLE_BUDGETS[mode]
   await simplifyToBudget(doc, targetTris, hardMax, bounds, mode)
 
@@ -2228,7 +2627,7 @@ async function main(): Promise<void> {
   await MeshoptSimplifier.ready
 
   const io = new NodeIO()
-    .registerExtensions([EXTMeshoptCompression, KHRMeshQuantization, KHRTextureTransform])
+    .registerExtensions(ALL_EXTENSIONS)
     .registerDependencies({
       'meshopt.decoder': MeshoptDecoder,
       'meshopt.encoder': MeshoptEncoder,

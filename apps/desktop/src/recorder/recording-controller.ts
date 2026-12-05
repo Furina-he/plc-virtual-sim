@@ -40,8 +40,16 @@ export interface RecordingControllerCallbacks {
   onNotice(notice: InlineBannerNotice | null): void
 }
 
+export interface StopAndSaveResult {
+  readonly saved: boolean
+  readonly canceled?: boolean
+  readonly filePath?: string
+  readonly error?: string
+}
+
 export class StreamingRecordingController {
   private readonly callbacks: RecordingControllerCallbacks
+  private projectName = 'PLC实训录制'
   private sessionId: string | null = null
   private recorder: MediaRecorder | null = null
   private displayStream: MediaStream | null = null
@@ -83,6 +91,7 @@ export class StreamingRecordingController {
     }
 
     const spec = PRESET_SPECS[options.preset]
+    this.projectName = options.projectName
     this.stopping = false
     this.accumulatedMs = 0
     this.bytesWritten = 0
@@ -181,9 +190,37 @@ export class StreamingRecordingController {
 
   async stopAndSave(
     stoppedReason: 'completed' | 'disk_space_exhausted' = 'completed',
-  ): Promise<void> {
-    if (!this.recorder || !this.sessionId || this.stopping) return
+  ): Promise<StopAndSaveResult> {
+    if (!this.recorder || !this.sessionId || this.stopping) {
+      return { saved: false, error: 'not_recording' }
+    }
+    const api = window.plcDesktop?.recorder
+    if (!api) {
+      return { saved: false, error: 'desktop_bridge_unavailable' }
+    }
+
     this.stopping = true
+    let targetFilePath: string | undefined
+
+    // For normal stop-and-save, pause first and ask for save destination BEFORE stopping
+    // MediaRecorder or cleaning temp chunks — canceling the save dialog preserves the recording!
+    if (stoppedReason === 'completed' && typeof api.pickSavePath === 'function') {
+      if (this.recorder.state === 'recording') {
+        this.pause()
+      }
+      const pick = await api.pickSavePath(this.projectName)
+      if (pick.canceled || !pick.filePath) {
+        this.stopping = false
+        this.callbacks.onNotice({
+          severity: 'partial',
+          code: 'recording_save_canceled',
+          message: '已取消保存，录屏已暂停且未丢弃，可继续录制或重新保存。',
+        })
+        return { saved: false, canceled: true }
+      }
+      targetFilePath = pick.filePath
+    }
+
     const finalDurationMs = Math.round(this.getCurrentElapsedMs())
     const activeId = this.sessionId
 
@@ -205,34 +242,37 @@ export class StreamingRecordingController {
     await this.chunkQueue
     this.releaseMediaTracks()
 
-    const api = window.plcDesktop?.recorder
-    if (api) {
-      const res = await api.finalizeAndSave(activeId, finalDurationMs, stoppedReason)
-      if (res.saved && res.filePath) {
-        this.callbacks.onNotice({
-          severity: 'ok',
-          code: 'recording_saved',
-          message: `视频已封尾保存至 ${res.filePath}（已写入 EBML 时长与可拖动索引）`,
-        })
-      } else if (res.canceled) {
-        this.callbacks.onNotice({
-          severity: 'partial',
-          code: 'recording_save_canceled',
-          message: '已取消导出保存，临时录屏缓存已清理。',
-        })
-      } else if (res.error) {
-        this.callbacks.onNotice({
-          severity: 'error',
-          code: 'recording_finalize_failed',
-          message: `录屏封尾保存失败：${res.error}`,
-        })
-      }
+    const res = await api.finalizeAndSave(activeId, finalDurationMs, stoppedReason, targetFilePath)
+    if (res.saved && res.filePath) {
+      this.callbacks.onNotice({
+        severity: 'ok',
+        code: 'recording_saved',
+        message: `视频已封尾保存至 ${res.filePath}（已写入 EBML 时长与可拖动索引）`,
+      })
+    } else if (res.canceled) {
+      this.callbacks.onNotice({
+        severity: 'partial',
+        code: 'recording_save_canceled',
+        message: '已取消保存，录屏内容未丢弃，可重新导出或放弃。',
+      })
+    } else if (res.error) {
+      this.callbacks.onNotice({
+        severity: 'error',
+        code: 'recording_finalize_failed',
+        message: `录屏封尾保存失败：${res.error}`,
+      })
     }
 
     this.sessionId = null
     this.recorder = null
     this.stopping = false
     this.callbacks.onStatusChange('idle')
+    return {
+      saved: Boolean(res.saved),
+      canceled: res.canceled,
+      filePath: res.filePath,
+      error: res.error,
+    }
   }
 
   dispose(): void {

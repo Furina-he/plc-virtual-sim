@@ -5,6 +5,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, sessi
 import type { PlcProject } from '@plc-sim/core'
 import { loadPlcProjectFile, savePlcProjectFile } from './project-storage'
 import {
+  buildSuggestedRecordingFileName,
   createRecorderSession,
   type RecorderChunkHeader,
   type RecorderSessionHandle,
@@ -26,7 +27,7 @@ export const STRICT_CSP = [
   "style-src 'self' 'unsafe-inline' app:",
   "img-src 'self' app: data: blob:",
   "font-src 'self' app:",
-  "connect-src 'self' app: ws://127.0.0.1:*",
+  "connect-src 'self' app: blob: ws://127.0.0.1:*",
   "worker-src 'self' app: blob:",
 ].join('; ')
 
@@ -60,6 +61,8 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 let mainWindow: BrowserWindow | null = null
+let schematicWindow: BrowserWindow | null = null
+let currentWindowTheme: 'light' | 'dark' = 'light'
 const activeRecorders = new Map<string, RecorderSessionHandle>()
 const sidecarSupervisor = new SidecarSupervisor({
   testMode: process.env.PLC_SIM_MODE === 'mock' || process.env.NODE_ENV === 'test',
@@ -227,16 +230,98 @@ function registerIpcHandlers(): void {
   ipcMain.handle('sidecar:status', () => sidecarSupervisor.getStatus())
 
   ipcMain.handle('window:setTitleBarTheme', (_evt, theme: 'light' | 'dark') => {
-    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false }
-    if (typeof mainWindow.setTitleBarOverlay === 'function') {
-      mainWindow.setTitleBarOverlay(
-        theme === 'dark'
-          ? { color: '#0a2530', symbolColor: '#eaf3f7', height: 40 }
-          : { color: '#0f3d4c', symbolColor: '#f3f7fa', height: 40 },
-      )
+    currentWindowTheme = theme
+    const overlay =
+      theme === 'dark'
+        ? { color: '#101821', symbolColor: '#e6eef5', height: 40 }
+        : { color: '#f7f9fb', symbolColor: '#0f172a', height: 40 }
+    const bg = theme === 'dark' ? '#0c1218' : '#f1f5f9'
+    for (const win of [mainWindow, schematicWindow]) {
+      if (!win || win.isDestroyed()) continue
+      if (typeof win.setTitleBarOverlay === 'function') {
+        win.setTitleBarOverlay(overlay)
+      }
+      win.setBackgroundColor(bg)
     }
-    mainWindow.setBackgroundColor(theme === 'dark' ? '#0d151d' : '#edf2f6')
     return { ok: true }
+  })
+
+  // Independent Pop-out GB/T 4728 Schematic Window IPC
+  ipcMain.handle(
+    'schematic:openPopout',
+    (_evt, payload: { sceneId: string; theme?: 'light' | 'dark' }) => {
+      const theme = payload.theme ?? currentWindowTheme
+      currentWindowTheme = theme
+      if (schematicWindow && !schematicWindow.isDestroyed()) {
+        schematicWindow.focus()
+        return { ok: true }
+      }
+      const preloadPath = resolve(__dirname, '../preload/preload.cjs')
+      const icon = resolveAppIcon()
+      const overlay =
+        theme === 'dark'
+          ? { color: '#101821', symbolColor: '#e6eef5', height: 40 }
+          : { color: '#f7f9fb', symbolColor: '#0f172a', height: 40 }
+      const win = new BrowserWindow({
+        width: 1024,
+        height: 680,
+        minWidth: 760,
+        minHeight: 520,
+        show: true,
+        autoHideMenuBar: true,
+        titleBarStyle: 'hidden',
+        titleBarOverlay: overlay,
+        ...(icon ? { icon } : {}),
+        backgroundColor: theme === 'dark' ? '#0c1218' : '#f1f5f9',
+        title: `${payload.sceneId} · GB/T 4728 交互电气原理图`,
+        webPreferences: {
+          preload: preloadPath,
+          contextIsolation: true,
+          sandbox: true,
+          nodeIntegration: false,
+          webSecurity: true,
+        },
+      })
+      win.setMenuBarVisibility(false)
+      const q = `?view=schematic-popout&scene=${encodeURIComponent(payload.sceneId)}`
+      if (process.env.ELECTRON_RENDERER_URL) {
+        void win.loadURL(`${process.env.ELECTRON_RENDERER_URL}${q}`)
+      } else {
+        void win.loadURL(`${APP_ORIGIN}/index.html${q}`)
+      }
+      win.on('closed', () => {
+        schematicWindow = null
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('schematic:closed')
+        }
+      })
+      schematicWindow = win
+      return { ok: true }
+    },
+  )
+
+  ipcMain.handle('schematic:closePopout', () => {
+    if (schematicWindow && !schematicWindow.isDestroyed()) {
+      schematicWindow.close()
+    }
+    schematicWindow = null
+    return { ok: true }
+  })
+
+  ipcMain.handle('schematic:syncState', (_evt, state: unknown) => {
+    if (schematicWindow && !schematicWindow.isDestroyed()) {
+      schematicWindow.webContents.send('schematic:state', state)
+      return { ok: true }
+    }
+    return { ok: false }
+  })
+
+  ipcMain.handle('schematic:sendAction', (_evt, action: unknown) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('schematic:action', action)
+      return { ok: true }
+    }
+    return { ok: false }
   })
 
   // ★(1) Streaming local WebM recorder IPC
@@ -260,6 +345,24 @@ function registerIpcHandlers(): void {
   )
 
   ipcMain.handle(
+    'recorder:pickSavePath',
+    async (_evt, payload: { projectName: string }) => {
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        return { canceled: true as const }
+      }
+      const dialogRes = await dialog.showSaveDialog(mainWindow, {
+        title: '保存实训录屏视频',
+        defaultPath: buildSuggestedRecordingFileName(payload.projectName),
+        filters: [{ name: 'WebM 视频文件', extensions: ['webm'] }],
+      })
+      if (dialogRes.canceled || !dialogRes.filePath) {
+        return { canceled: true as const }
+      }
+      return { canceled: false as const, filePath: dialogRes.filePath }
+    },
+  )
+
+  ipcMain.handle(
     'recorder:finalizeAndSave',
     async (
       _evt,
@@ -267,43 +370,44 @@ function registerIpcHandlers(): void {
         sessionId: string
         durationMs: number
         stoppedReason?: 'completed' | 'disk_space_exhausted'
+        targetFilePath?: string
       },
     ) => {
       const rec = activeRecorders.get(payload.sessionId)
       if (!rec) {
         return { saved: false, error: 'session_not_found' }
       }
-      activeRecorders.delete(payload.sessionId)
 
       try {
-        const finalized = await rec.finalize(payload.durationMs, payload.stoppedReason)
-        if (!mainWindow || mainWindow.isDestroyed()) {
-          rec.cleanup()
-          return { saved: false, error: 'window_closed' }
-        }
-
-        const dialogRes = await dialog.showSaveDialog(mainWindow, {
-          title: '保存实训录屏视频',
-          defaultPath: finalized.suggestedFileName,
-          filters: [{ name: 'WebM 视频文件', extensions: ['webm'] }],
-        })
-
-        if (dialogRes.canceled || !dialogRes.filePath) {
-          rec.cleanup()
-          return {
-            saved: false,
-            canceled: true,
-            durationMs: finalized.durationMs,
-            bytesWritten: finalized.bytesWritten,
-            ebmlPatched: finalized.ebmlPatched,
+        let destPath = payload.targetFilePath
+        if (!destPath) {
+          if (!mainWindow || mainWindow.isDestroyed()) {
+            activeRecorders.delete(payload.sessionId)
+            rec.cleanup()
+            return { saved: false, error: 'window_closed' }
           }
+          const dialogRes = await dialog.showSaveDialog(mainWindow, {
+            title: '保存实训录屏视频',
+            defaultPath: buildSuggestedRecordingFileName('PLC实训录制'),
+            filters: [{ name: 'WebM 视频文件', extensions: ['webm'] }],
+          })
+          if (dialogRes.canceled || !dialogRes.filePath) {
+            return {
+              saved: false,
+              canceled: true,
+              durationMs: payload.durationMs,
+            }
+          }
+          destPath = dialogRes.filePath
         }
 
-        rec.exportTo(dialogRes.filePath)
+        const finalized = await rec.finalize(payload.durationMs, payload.stoppedReason)
+        rec.exportTo(destPath)
+        activeRecorders.delete(payload.sessionId)
         rec.cleanup()
         return {
           saved: true,
-          filePath: dialogRes.filePath,
+          filePath: destPath,
           durationMs: finalized.durationMs,
           bytesWritten: finalized.bytesWritten,
           clusterCount: finalized.clusterCount,
@@ -312,6 +416,7 @@ function registerIpcHandlers(): void {
           stoppedReason: finalized.stoppedReason,
         }
       } catch (err) {
+        activeRecorders.delete(payload.sessionId)
         rec.cleanup()
         return { saved: false, error: err instanceof Error ? err.message : String(err) }
       }
@@ -408,12 +513,12 @@ function createMainWindow(verifyCoi: boolean): BrowserWindow {
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
     titleBarOverlay: {
-      color: '#0f3d4c',
-      symbolColor: '#f3f7fa',
+      color: '#f7f9fb',
+      symbolColor: '#0f172a',
       height: 40,
     },
     ...(icon ? { icon } : {}),
-    backgroundColor: '#edf2f6',
+    backgroundColor: '#f1f5f9',
     title: '电气控制与PLC应用技术虚拟仿真教学软件',
     webPreferences: {
       preload: preloadPath,
@@ -447,6 +552,13 @@ app.whenReady().then(async () => {
   registerIpcHandlers()
 
   mainWindow = createMainWindow(isVerifyCoi)
+  mainWindow.on('closed', () => {
+    if (schematicWindow && !schematicWindow.isDestroyed()) {
+      schematicWindow.close()
+    }
+    schematicWindow = null
+    mainWindow = null
+  })
 
   if (isVerifyCoi) {
     mainWindow.webContents.once('did-finish-load', async () => {

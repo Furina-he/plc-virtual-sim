@@ -1,0 +1,593 @@
+import { useState } from 'react'
+import type { PlcProject } from '@plc-sim/core'
+import type { AutomationRuntimeStatus } from '@plc-sim/sim-worker'
+import { AUTOMATION_SCENES, ELECTRICAL_LABS } from '@plc-sim/training-packs'
+import {
+  ArrowLeft,
+  ChevronDown,
+  Cpu,
+  ExternalLink,
+  FolderOpen,
+  LayoutGrid,
+  Mic,
+  Pause,
+  Play,
+  Save,
+  Search,
+  Square,
+  Tag,
+  Trash2,
+} from 'lucide-react'
+import { AppTitleBar } from '@/components/AppTitleBar'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Kbd } from '@/components/ui/kbd'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Separator } from '@/components/ui/separator'
+import { Switch } from '@/components/ui/switch'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { formatDurationClock } from '@/recorder/recording-controller'
+import { cn } from '@/lib/utils'
+import type {
+  ElectricalEntryMode,
+  RecordingPreset,
+  RecordingStatus,
+  WorkbenchLayoutPreset,
+} from '@/store/workbench-store'
+
+export interface WorkbenchTopBarProps {
+  readonly activeProject: PlcProject
+  readonly isAutomationScene: boolean
+  readonly isSoftIoAutomationMode: boolean
+  readonly isExternalPlc: boolean
+  readonly electricalEntryMode: ElectricalEntryMode
+  readonly layoutPreset: WorkbenchLayoutPreset
+  readonly wireCount: number
+  readonly qf1State: { readonly id: string; readonly closed: boolean; readonly tripped: boolean } | null
+  readonly automation: AutomationRuntimeStatus | null
+  readonly show3dIoTags: boolean
+  readonly recordingStatus: RecordingStatus
+  readonly recordingPreset: RecordingPreset
+  readonly micEnabled: boolean
+  readonly clickRippleEnabled: boolean
+  readonly recordingElapsedMs: number
+  readonly recordingBytes: number
+  readonly onRequestReturnToLauncher: () => void
+  readonly onRequestSwitchElectrical: (sceneId: string, mode: ElectricalEntryMode) => void
+  readonly onRequestClearAllWires: () => void
+  readonly onSwitchAutomationScene: (sceneId: string) => void
+  readonly onOpenProjectFile: () => void
+  readonly onSaveProjectFile: () => void
+  readonly onApplyLayoutPreset: (preset: WorkbenchLayoutPreset) => void
+  readonly onOpenPopoutSchematic: () => void
+  readonly onToggleQf1: (breakerId: string, nextClosed: boolean) => void
+  readonly onToggleBuiltinRun: (nextRunning: boolean) => void
+  readonly onToggle3dIoTags: () => void
+  readonly onOpenIoModal: () => void
+  readonly onOpenHmiModal: () => void
+  readonly onStartRecording: () => void
+  readonly onPauseOrResumeRecording: () => void
+  readonly onStopAndSaveRecording: () => void
+  readonly onSetRecordingPreset: (preset: RecordingPreset) => void
+  readonly onToggleMic: () => void
+  readonly onToggleClickRipple: () => void
+  readonly onOpenCommandPalette: () => void
+}
+
+function formatEntryModeTag(mode: ElectricalEntryMode): string {
+  switch (mode) {
+    case 'guided':
+      return '引导接线'
+    case 'autonomous':
+      return '自主接线'
+    case 'demo':
+      return '标准示范'
+    case 'troubleshoot':
+      return '排故练手'
+  }
+}
+
+/**
+ * Compact Workbench Titlebar strictly capped at `<= 9` visible primary buttons
+ * across both Electrical and Automation modes (`DESIGN.md` Section 1 & R6 Gate 2).
+ */
+export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false)
+  const { activeProject, isAutomationScene, isSoftIoAutomationMode, qf1State, automation } = props
+  const isRecordingActive =
+    props.recordingStatus === 'recording' || props.recordingStatus === 'paused'
+  const isFinalizing = props.recordingStatus === 'finalizing'
+
+  return (
+    <AppTitleBar
+      left={
+        <div className="flex min-w-0 items-center gap-1.5">
+          {/* 1. Back to Launcher — NEVER silently disabled during recording; opens AlertDialog */}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={props.onRequestReturnToLauncher}
+                className="h-7 shrink-0 gap-1 px-2 text-xs"
+              >
+                <ArrowLeft className="size-3.5" />
+                <span>大厅</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              {isRecordingActive ? '录屏中返回大厅（将询问停止保存）' : '返回实训大厅'}
+            </TooltipContent>
+          </Tooltip>
+
+          {/* 2. Project & Mode Switcher Popover (full title visible, no truncation at 1280x720) */}
+          <Popover open={projectMenuOpen} onOpenChange={setProjectMenuOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 min-w-0 max-w-[390px] gap-1.5 px-2 text-xs font-medium"
+                data-testid="topbar-project-trigger"
+              >
+                <Badge
+                  variant="secondary"
+                  className="mono h-4.5 shrink-0 px-1 text-[10.5px] font-bold text-primary"
+                >
+                  {activeProject.sceneId}
+                </Badge>
+                <span className="truncate text-foreground">{activeProject.name}</span>
+                {!isAutomationScene && (
+                  <Badge variant="outline" className="h-4.5 shrink-0 px-1 text-[10px] font-normal">
+                    {formatEntryModeTag(props.electricalEntryMode)}
+                  </Badge>
+                )}
+                <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-72 p-3" align="start" sideOffset={6}>
+              <div className="flex flex-col gap-3">
+                {!isAutomationScene && (
+                  <div className="flex flex-col gap-1.5">
+                    <p className="text-[11px] font-semibold text-muted-foreground">当前实训模式</p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          ['guided', '引导接线（空线）'],
+                          ['autonomous', '自主接线（空线）'],
+                          ['demo', '标准示范（满线）'],
+                          ['troubleshoot', '排故练手（注障）'],
+                        ] as const
+                      ).map(([m, label]) => (
+                        <Button
+                          key={m}
+                          type="button"
+                          size="xs"
+                          variant={props.electricalEntryMode === m ? 'default' : 'outline'}
+                          onClick={() => {
+                            setProjectMenuOpen(false)
+                            props.onRequestSwitchElectrical(activeProject.sceneId, m)
+                          }}
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-1.5">
+                  <p className="text-[11px] font-semibold text-muted-foreground">
+                    {isAutomationScene ? '切换自动化场景' : '快速切换电工实训'}
+                  </p>
+                  {isAutomationScene ? (
+                    <Select
+                      value={activeProject.sceneId}
+                      onValueChange={(v) => {
+                        setProjectMenuOpen(false)
+                        props.onSwitchAutomationScene(v)
+                      }}
+                    >
+                      <SelectTrigger className="h-7.5 w-full text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {AUTOMATION_SCENES.map((sc) => (
+                          <SelectItem key={sc.id} value={sc.id} className="text-xs">
+                            {sc.id} · {sc.title}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Select
+                      value={activeProject.sceneId}
+                      onValueChange={(v) => {
+                        setProjectMenuOpen(false)
+                        props.onRequestSwitchElectrical(v, 'guided')
+                      }}
+                    >
+                      <SelectTrigger aria-label="快速切换电工实训" className="h-7.5 w-full text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {ELECTRICAL_LABS.map((lab) => (
+                          <SelectItem key={lab.id} value={lab.id} className="text-xs">
+                            {lab.id} · {lab.title}
+                          </SelectItem>
+                        ))}
+                        <SelectItem value="VFD-BENCH" className="text-xs">
+                          VFD-BENCH · 通用变频器调试台
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
+                </div>
+
+                {!isAutomationScene && props.wireCount > 0 && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="w-full justify-start gap-1.5 text-destructive hover:text-destructive"
+                    onClick={() => {
+                      setProjectMenuOpen(false)
+                      props.onRequestClearAllWires()
+                    }}
+                  >
+                    <Trash2 className="size-3.5" />
+                    <span>清空当前柜内全部导线 ({props.wireCount} 根)</span>
+                  </Button>
+                )}
+
+                <Separator />
+
+                <div className="flex flex-col gap-2">
+                  <p className="text-[11px] font-semibold text-muted-foreground">录屏采集设置</p>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-muted-foreground">分辨率</span>
+                    <Select
+                      value={props.recordingPreset}
+                      onValueChange={(v) => props.onSetRecordingPreset(v as RecordingPreset)}
+                    >
+                      <SelectTrigger className="mono h-6.5 w-32 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="1080p30" className="mono text-xs">
+                          1080p · 30 fps
+                        </SelectItem>
+                        <SelectItem value="720p24" className="mono text-xs">
+                          720p · 24 fps
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="flex items-center gap-1 text-muted-foreground">
+                      <Mic className="size-3" /> 麦克风混音
+                    </span>
+                    <Switch checked={props.micEnabled} onCheckedChange={props.onToggleMic} />
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-muted-foreground">点击波纹标注</span>
+                    <Switch
+                      checked={props.clickRippleEnabled}
+                      onCheckedChange={props.onToggleClickRipple}
+                    />
+                  </div>
+                  {props.recordingBytes > 0 && (
+                    <span className="mono text-[11px] text-muted-foreground">
+                      上次写入 {(props.recordingBytes / (1024 * 1024)).toFixed(2)} MiB
+                    </span>
+                  )}
+                </div>
+
+                <Separator />
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="gap-1"
+                    onClick={() => {
+                      setProjectMenuOpen(false)
+                      props.onOpenProjectFile()
+                    }}
+                  >
+                    <FolderOpen className="size-3" />
+                    <span>打开工程</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="default"
+                    className="gap-1"
+                    onClick={() => {
+                      setProjectMenuOpen(false)
+                      props.onSaveProjectFile()
+                    }}
+                  >
+                    <Save className="size-3" />
+                    <span>保存工程</span>
+                  </Button>
+                </div>
+              </div>
+            </PopoverContent>
+          </Popover>
+
+          {/* 3. Electrical-only View Menu Dropdown (houses the 4 manual layout overrides + popout) */}
+          {!isAutomationScene && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 shrink-0 gap-1 px-2 text-xs"
+                >
+                  <LayoutGrid className="size-3.5" />
+                  <span>视图</span>
+                  <ChevronDown className="size-3 text-muted-foreground" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-52">
+                <DropdownMenuLabel className="text-xs">工作台布局预设</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={props.layoutPreset}
+                  onValueChange={(v) => props.onApplyLayoutPreset(v as WorkbenchLayoutPreset)}
+                >
+                  <DropdownMenuRadioItem value="wiring" className="text-xs">
+                    装调接线视图（向导 + 3D）
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="schematic" className="text-xs">
+                    原理对照视图（宽原理图 + 3D）
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="meter_fault" className="text-xs">
+                    仪表排故视图（3D + 万用表）
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="focus_3d" className="text-xs">
+                    专注 3D 视口（收起双侧栏）
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="gap-1.5 text-xs"
+                  onClick={props.onOpenPopoutSchematic}
+                >
+                  <ExternalLink className="size-3.5" />
+                  <span>弹出独立原理图对照窗口</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuCheckboxItem
+                  checked={props.micEnabled}
+                  onCheckedChange={props.onToggleMic}
+                  className="text-xs"
+                >
+                  录屏开启麦克风混音
+                </DropdownMenuCheckboxItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+      }
+      right={
+        <div className="flex items-center gap-1">
+          {isSoftIoAutomationMode && automation ? (
+            <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={automation.builtinPlcRunning ? 'destructive' : 'default'}
+                      disabled={props.isExternalPlc}
+                      onClick={() => props.onToggleBuiltinRun(!automation.builtinPlcRunning)}
+                      className="h-7 gap-1 px-2.5 text-xs"
+                    >
+                      {automation.builtinPlcRunning ? (
+                        <Pause className="size-3.5" />
+                      ) : (
+                        <Play className="size-3.5" />
+                      )}
+                      <span>{automation.builtinPlcRunning ? '暂停' : '运行'}</span>
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  {props.isExternalPlc
+                    ? '外联 PLC 模式下由外部控制器驱动运行'
+                    : automation.builtinPlcRunning
+                      ? '暂停内置软 PLC 扫描'
+                      : '启动内置示范程序运行'}
+                </TooltipContent>
+              </Tooltip>
+
+              <Button
+                type="button"
+                size="sm"
+                variant={props.show3dIoTags ? 'secondary' : 'ghost'}
+                onClick={props.onToggle3dIoTags}
+                className={cn(
+                  'h-7 gap-1 px-2 text-xs',
+                  props.show3dIoTags && 'bg-accent text-accent-foreground',
+                )}
+              >
+                <Tag className="size-3.5" />
+                <span>3D I/O</span>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={props.onOpenIoModal}
+                className="h-7 px-2 text-xs"
+              >
+                I/O 映射
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={props.onOpenHmiModal}
+                className="h-7 gap-1 px-2 text-xs"
+              >
+                <Cpu className="size-3.5" />
+                <span>触摸屏</span>
+              </Button>
+            </>
+          ) : (
+            qf1State && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={qf1State.closed ? 'default' : 'outline'}
+                    onClick={() => props.onToggleQf1(qf1State.id, !qf1State.closed)}
+                    className={cn(
+                      'mono h-7 gap-1.5 px-2.5 text-xs',
+                      qf1State.closed &&
+                        'border-destructive bg-destructive text-white hover:bg-destructive/90',
+                    )}
+                    data-testid="topbar-qf1-btn"
+                  >
+                    <span
+                      className={cn(
+                        'size-2 rounded-full',
+                        qf1State.tripped
+                          ? 'bg-[var(--signal-err)]'
+                          : qf1State.closed
+                            ? 'bg-white'
+                            : 'bg-muted-foreground/50',
+                      )}
+                    />
+                    <span>
+                      QF1 {qf1State.tripped ? '脱扣' : qf1State.closed ? '合闸' : '分闸'}
+                    </span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">切换总断路器 QF1 合闸 / 分闸</TooltipContent>
+              </Tooltip>
+            )
+          )}
+
+          {/* Recording Controls */}
+          {!isRecordingActive && !isFinalizing ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={props.onStartRecording}
+                  className="h-7 gap-1.5 px-2 text-xs"
+                >
+                  <span className="size-2 rounded-full bg-[var(--signal-err)]" />
+                  <span>录屏</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                开始本地流式高清录屏（在项目菜单可调分辨率与麦克风）
+              </TooltipContent>
+            </Tooltip>
+          ) : (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isFinalizing}
+                  data-testid="topbar-rec-active-btn"
+                  className={cn(
+                    'mono h-7 gap-1.5 px-2 text-xs font-semibold text-white',
+                    props.recordingStatus === 'paused'
+                      ? 'bg-[var(--signal-warn)] hover:bg-[var(--signal-warn)]/90'
+                      : 'bg-[var(--signal-err)] hover:bg-[var(--signal-err)]/90',
+                  )}
+                  aria-live="polite"
+                >
+                  <span className="size-1.5 rounded-full bg-white" />
+                  <span>
+                    {isFinalizing
+                      ? '保存中...'
+                      : `REC ${formatDurationClock(props.recordingElapsedMs)}`}
+                  </span>
+                  <ChevronDown className="size-3 opacity-85" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuLabel className="text-xs">
+                  {props.recordingStatus === 'paused' ? '录屏已暂停' : '本地流式录屏进行中'}
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="gap-2 text-xs"
+                  onClick={props.onPauseOrResumeRecording}
+                >
+                  {props.recordingStatus === 'paused' ? (
+                    <Play className="size-3.5" />
+                  ) : (
+                    <Pause className="size-3.5" />
+                  )}
+                  <span>{props.recordingStatus === 'paused' ? '继续录屏' : '暂停录屏'}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="gap-2 text-xs font-medium text-primary"
+                  onClick={props.onStopAndSaveRecording}
+                >
+                  <Square className="size-3.5 fill-current" />
+                  <span>停止并保存视频</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+
+          {/* Command Palette trigger (shown in Electrical mode; accessible via Ctrl+K everywhere) */}
+          {!isSoftIoAutomationMode && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={props.onOpenCommandPalette}
+                  aria-label="打开全局命令面板"
+                >
+                  <Search className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="flex items-center gap-1.5">
+                <span>全局命令面板</span>
+                <Kbd>Ctrl+K</Kbd>
+              </TooltipContent>
+            </Tooltip>
+          )}
+        </div>
+      }
+    />
+  )
+}

@@ -1,6 +1,9 @@
 {
   "docsDir": "docs",
   "checkCodeRefs": true,
+  "externalLivingDocs": [
+    "DESIGN.md"
+  ],
   "bannedTerms": [
     "FILE_ATTRIBUTE_REPARSE_POINT",
     "PLCSIM_HOME",

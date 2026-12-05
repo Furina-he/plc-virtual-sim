@@ -137,6 +137,31 @@ export type SimRpcPayload =
       readonly activeTool: WorkbenchElectricalTool
     }
   | {
+      readonly method: 'updateWire'
+      readonly wireId: string
+      readonly patch: Partial<
+        Pick<
+          WireInstance,
+          | 'fromComponentId'
+          | 'fromTerminalId'
+          | 'toComponentId'
+          | 'toTerminalId'
+          | 'color'
+          | 'crossSectionMm2'
+          | 'ferrule'
+          | 'labelTube'
+          | 'screwTightened'
+          | 'fromScrewTightened'
+          | 'toScrewTightened'
+        >
+      >
+    }
+  | {
+      readonly method: 'syncEditableTopology'
+      readonly devices: readonly CircuitDeviceSpec[]
+      readonly wires: readonly WireInstance[]
+    }
+  | {
       readonly method: 'tightenTerminal'
       readonly componentId: string
       readonly terminalId: string

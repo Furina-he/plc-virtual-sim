@@ -15,7 +15,7 @@
 | **新会话接力 / 推进当前阶段** | `docs/plan/ROADMAP.md` → `docs/plan/current-phase.md` → 关联的 `docs/specs/*` |
 | **理解产品目标、受众与 Non-Goals** | `PRODUCT.md` |
 | **确认技术选型、许可证边界与架构约定** | `docs/specs/stack-and-rules.md` |
-| **修改前端界面、双主题 Token、工作台浮窗或新增抽屉面板** | `DESIGN.md` |
+| **修改前端界面、双主题 Token、shadcn/ui 组件或工作台交互** | `DESIGN.md` |
 | **修改领域概念、`UPI` 映像、Sidecar 协议或 `.glb` 锚点** | `docs/specs/domain-and-contracts.md` |
 | **实现 3D 元器件拆解学习模块 (`3.2.1 ▲`)** | `docs/specs/feature-device-pedia.md` |
 | **实现三维漫游、导轨装配、`★`工具库与`★`流式录屏** | `docs/specs/feature-workbench-and-tools.md` |
@@ -42,9 +42,11 @@ pnpm dev:mock                              # 本机仅按需启动交互式三�
 
 ## 4. 项目红线与关键环境约束
 
-- **开源合规与商业驱动红线：** 软件本体仅允许引入 `MIT / Apache-2.0 / BSD / ISC` 宽松协议依赖（三维模型允许 `MIT / CC0 / CC-BY` 及原厂公开免费产品 CAD 转换并登记于 `THIRD_PARTY_NOTICES.md`）；严禁从 `GPL/AGPL` 或无许可证仓库拷贝代码；严禁将西门子（`S7ONLINE`）或三菱（`MX Component`）私有商业 DLL 打包分发进安装包。
+- **开源合规与商业驱动红线：** 软件本体仅允许引入 `MIT / Apache-2.0 / BSD / ISC` 宽松协议依赖（字体允许 `SIL OFL 1.1`，三维模型允许 `MIT / CC0 / CC-BY` 及原厂公开免费产品 CAD 转换，并统一登记于 `THIRD_PARTY_NOTICES.md`；团队自有姊妹仓 `Furina-he/virtual` 经项目所有者授权可跨仓复用设计及组件思路，详见 `ADR-006`）；严禁从外部 `GPL/AGPL` 或无许可证第三方仓库拷贝代码；严禁将西门子（`S7ONLINE`）或三菱（`MX Component`）私有商业 DLL 打包分发进安装包。
+- **前端成熟组件库与零重复造轮子红线（详见 `ADR-007`、`docs/specs/stack-and-rules.md` 与 `DESIGN.md`）：** UI 一律使用锁定单一成熟库——`Tailwind CSS v4` + `shadcn/ui`（Nova 风格 · Radix 底座，源码拷入 `apps/desktop/src/components/ui/` 可控维护）+ `lucide-react` + `motion` + `react-resizable-panels` + `@dnd-kit` + `zustand/zundo` + `cmdk` + `sonner` + `react-hotkeys-hook`；**严禁在已有依赖可以正确表达的情况下自行设计实现组件和行为**（新增基础控件先用 `pnpm dlx shadcn add`），严禁引入同类第二套依赖（如 `framer-motion` / 第二套图标库 / MUI / Antd / CSS-in-JS），业务层严禁手写原生 `<button>` / `<select>` / `<input type="range">` / 手写模态遮罩、手写全局 `keydown` 或直接调用 `toast.success` / `.stage-banner`。
 - **3D 模型现成资产优先（禁止从零手建）：** 所有工业元器件、传感器、电机、PLC 与场景设备模型**一律优先复用现成资产**（开源仿真仓现成 `.glb`、西门子/三菱/施耐德/正泰/SMC/嘉立创 FA 等原厂免费 `STEP` CAD 转 `.glb`、以及 `CC0/CC-BY` 公开模型库），仅通过管线做减面压缩与补挂 `TERM__* / PIVOT__*` 锚点；**严禁从零手工建模或用简陋基础几何体堆砌冒充元器件**（仅实时动态导线、液面与粒子允许程序化生成）。
-- **GitHub 云端测试优先：** 凡无需连接本机原厂软件与物理 PLC 的校验任务（`typecheck`、`Vitest` 单测、`.glb` 资产校验、`.NET` Sidecar 构建与 Mock 单测、无头冒烟及打包验证），**一律优先通过 GitHub Actions 云端运行器执行**，避免占用本机算力；仅零成本纯文本自检（如 `check_docs.py`）、本地交互预览及 `P5` 博途/GX Works2/实体 PLC 硬件在环联调在本机执行。
+- **GitHub 云端测试优先：** 凡无需连接本机原厂软件与物理 PLC 的校验任务（`typecheck`、`Vitest` 单测、`.glb` 资产校验、`.NET` Sidecar 构建与 Mock 单测、无头冒烟及打包验证），**一律优先通过 GitHub Actions 云端运行器执行**，避免占用本机算力；仅零成本纯文本自检（如 `check_docs.py`）、UI/3D 实机截屏视觉验收、本地交互预览及 `P5` 博途/GX Works2/实体 PLC 硬件在环联调在本机执行。
+- **UI / 3D 改动必做实机截屏视觉验收：** 凡改动前端页面布局、主题样式/Token、内置 HMI 画面、`.glb` 三维资产或 Three.js 视口/工艺舞台，在宣告完成或提交收口前**必须在本机启动真实渲染环境（`1280×720`，涉及主题/样式改动时覆盖亮/暗双主题）截取实机 PNG 图并用读图工具逐张检查**（详见 `DESIGN.md` 视觉验收项），严禁仅凭 `verify:coi` / `validate:assets` / `Vitest` 等无头数值门禁代替视觉验收；如环境受限无法截屏，必须在汇报中明确列为「未视觉验证项」。
 - **真实工业硬件测试隔离：** 单元与自动化测试**严禁**连接局域网真实 PLC（TCP 102 / SLMP / Modbus），**严禁**激活宿主机真实 `MX Component` / `S7ProSim` COM 组件或启停系统服务，一律注入内存态 Mock 适配器。
 - **仿真确定性与实时性边界：** 电路求解、PLC 周期与刚体物理必须运行在独立 `100Hz` `SimWorker` 中（与渲染帧解耦）；一旦连接外部仿真器或实体 PLC，仿真速率强制锁定为 `1.0x`。
 - **关键工业客观约束（详见 `docs/lessons/pitfalls.md`）：** ① 三菱 FX `X/Y` 为纯八进制编址（无 `8/9`）；② 连接实体西门子/三菱真机时物理扫描会清零板载 `%I0.0 / X000`，虚拟传感器默认须走真机偏移模板；③ 32位 `MX Component v4` 必须由独立 `x86 STA` 子进程隔离串行调用。

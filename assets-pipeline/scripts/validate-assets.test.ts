@@ -31,7 +31,7 @@ function buildSyntheticDoc(triangleCount: number, nodeNames: string[]): Document
 }
 
 describe('.glb asset validator', () => {
-  it('passes valid cabinet component within 3,500 triangle budget and valid semantic anchors', () => {
+  it('passes valid cabinet component within 8,000 triangle budget and valid semantic anchors', () => {
     const doc = buildSyntheticDoc(120, [
       'TERM__L1',
       'TERM__T1',
@@ -54,8 +54,8 @@ describe('.glb asset validator', () => {
     const buffer = doc.createBuffer()
     const scene = doc.createScene('Scene')
 
-    // One 400-tri screw mesh instanced 10 times => 4,000 rendered triangles (> 3,500 cabinet budget)
-    const screwPos = new Float32Array(400 * 3 * 3)
+    // One 900-tri screw mesh instanced 10 times => 9,000 rendered triangles (> 8,000 cabinet budget)
+    const screwPos = new Float32Array(900 * 3 * 3)
     const screwAcc = doc.createAccessor('screwPos').setType('VEC3').setArray(screwPos).setBuffer(buffer)
     const screwMesh = doc.createMesh('Screw').addPrimitive(doc.createPrimitive().setAttribute('POSITION', screwAcc))
     for (let i = 0; i < 10; i++) {
@@ -70,10 +70,10 @@ describe('.glb asset validator', () => {
     scene.addChild(doc.createNode('TERM__L1'))
     scene.addChild(doc.createNode('MOUNT__DIN35'))
 
-    expect(countDocumentTriangles(doc)).toBe(4_000)
+    expect(countDocumentTriangles(doc)).toBe(9_000)
     const report = validateGlbDocument(doc, 'instanced-screws.glb', { mode: 'cabinet' })
     expect(report.ok).toBe(false)
-    expect(report.triangleCount).toBe(4_000)
+    expect(report.triangleCount).toBe(9_000)
     expect(report.issues.some((i) => i.code === 'triangle_budget_exceeded')).toBe(true)
   })
 
@@ -98,8 +98,8 @@ describe('.glb asset validator', () => {
     expect(inferAssetModeFromPath('D:/repo/packages/scene-3d/A-03.scene.glb')).toBe('scene')
   })
 
-  it('rejects cabinet model exceeding 3,500 triangles while allowing pedia high-poly <= 15,000', () => {
-    const doc = buildSyntheticDoc(4_000, ['TERM__L1', 'MOUNT__DIN35'])
+  it('rejects cabinet model exceeding 8,000 triangles while allowing pedia high-poly <= 22,000', () => {
+    const doc = buildSyntheticDoc(9_000, ['TERM__L1', 'MOUNT__DIN35'])
     const cabinetReport = validateGlbDocument(doc, 'heavy.glb', { mode: 'cabinet' })
     expect(cabinetReport.ok).toBe(false)
     expect(cabinetReport.issues.some((i) => i.code === 'triangle_budget_exceeded')).toBe(true)

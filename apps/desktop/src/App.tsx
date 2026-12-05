@@ -1,29 +1,43 @@
 import { useEffect, useState } from 'react'
+import { MotionConfig } from 'motion/react'
+import { Toaster } from '@/components/ui/sonner'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { HotkeysProvider, INITIAL_HOTKEY_SCOPES } from '@/lib/hotkeys'
+import { dismissAllNotifications, notify } from '@/lib/notify'
 import { DevicePediaView } from './components/DevicePediaView'
 import { LauncherHall } from './components/LauncherHall'
+import { SchematicPopoutView } from './components/workbench/SchematicPopoutView'
 import { WorkbenchShell } from './components/WorkbenchShell'
-import { useWorkbenchStore } from './store/workbench-store'
+import { FONT_SCALE_STORAGE_KEY, useWorkbenchStore } from './store/workbench-store'
 
 export function App() {
   const [runtimeMode, setRuntimeMode] = useState<string>('loading')
   const surface = useWorkbenchStore((s) => s.surface)
   const theme = useWorkbenchStore((s) => s.theme)
+  const fontScale = useWorkbenchStore((s) => s.fontScale)
   const activeProject = useWorkbenchStore((s) => s.activeProject)
   const activeFilePath = useWorkbenchStore((s) => s.activeFilePath)
   const loadProject = useWorkbenchStore((s) => s.loadProject)
   const markSaved = useWorkbenchStore((s) => s.markSaved)
-  const setNotice = useWorkbenchStore((s) => s.setNotice)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
+    document.documentElement.classList.toggle('dark', theme === 'dark')
+    document.documentElement.dataset.fontScale = fontScale
     document.documentElement.dataset.desktopShell = window.plcDesktop ? 'electron' : 'browser'
     void window.plcDesktop?.setTitleBarTheme?.(theme)
     try {
       window.localStorage.setItem('plc-sim-theme', theme)
+      window.localStorage.setItem(FONT_SCALE_STORAGE_KEY, fontScale)
     } catch {
       // Ignore storage errors under strict sandbox policies
     }
-  }, [theme])
+  }, [theme, fontScale])
+
+  // Dismiss stale notifications whenever switching surface or scene (DESIGN.md Principle 1)
+  useEffect(() => {
+    dismissAllNotifications()
+  }, [surface, activeProject.sceneId, activeProject.projectId])
 
   useEffect(() => {
     if (!window.plcDesktop) {
@@ -39,10 +53,9 @@ export function App() {
   const handleOpenProjectFile = async (): Promise<void> => {
     const api = window.plcDesktop?.project
     if (!api) {
-      setNotice({
+      notify('打开本地工程文件需在桌面端运行。', {
+        id: 'desktop-bridge-unavailable',
         severity: 'error',
-        code: 'desktop_bridge_unavailable',
-        message: '打开本地 .plcproj 文件需在 Electron 桌面端运行。',
       })
       return
     }
@@ -50,10 +63,9 @@ export function App() {
     if (res.opened && res.project) {
       loadProject(res.project, res.filePath ?? null)
     } else if (res.error) {
-      setNotice({
+      notify(`无法打开工程文件：${res.error}`, {
+        id: 'project-open-failed',
         severity: 'error',
-        code: 'project_open_failed',
-        message: `无法打开工程文件：${res.error}`,
       })
     }
   }
@@ -61,39 +73,46 @@ export function App() {
   const handleSaveProjectFile = async (): Promise<void> => {
     const api = window.plcDesktop?.project
     if (!api) {
-      setNotice({
+      notify('保存本地工程文件需在桌面端运行。', {
+        id: 'desktop-bridge-unavailable',
         severity: 'error',
-        code: 'desktop_bridge_unavailable',
-        message: '保存本地 .plcproj 文件需在 Electron 桌面端运行。',
       })
       return
     }
     const res = await api.save(activeProject, activeFilePath ?? undefined)
     if (res.saved && res.filePath && res.project) {
       markSaved(res.filePath, res.project)
+      notify(`工程已保存至 ${res.filePath}`, {
+        id: 'project-saved',
+        severity: 'info',
+      })
     } else if (res.error) {
-      setNotice({
+      notify(`保存工程失败：${res.error}`, {
+        id: 'project-save-failed',
         severity: 'error',
-        code: 'project_save_failed',
-        message: `保存工程失败：${res.error}`,
       })
     }
   }
 
-  if (surface === 'launcher') {
-    return (
-      <LauncherHall runtimeMode={runtimeMode} onOpenProjectFile={handleOpenProjectFile} />
-    )
-  }
-
-  if (surface === 'pedia') {
-    return <DevicePediaView />
-  }
-
   return (
-    <WorkbenchShell
-      onOpenProjectFile={handleOpenProjectFile}
-      onSaveProjectFile={handleSaveProjectFile}
-    />
+    <MotionConfig reducedMotion="user">
+      <HotkeysProvider initiallyActiveScopes={[...INITIAL_HOTKEY_SCOPES]}>
+        <TooltipProvider delayDuration={250}>
+          <Toaster theme={theme} position="bottom-right" />
+          {surface === 'schematic-popout' ? (
+            <SchematicPopoutView />
+          ) : surface === 'launcher' ? (
+            <LauncherHall runtimeMode={runtimeMode} onOpenProjectFile={handleOpenProjectFile} />
+          ) : surface === 'pedia' ? (
+            <DevicePediaView />
+          ) : (
+            <WorkbenchShell
+              onOpenProjectFile={handleOpenProjectFile}
+              onSaveProjectFile={handleSaveProjectFile}
+            />
+          )}
+        </TooltipProvider>
+      </HotkeysProvider>
+    </MotionConfig>
   )
 }

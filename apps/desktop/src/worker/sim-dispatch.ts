@@ -104,6 +104,16 @@ export async function dispatchSimKernelCommand(
       k.stepOnce()
       return { data: res, mutated: true }
     }
+    case 'updateWire': {
+      const res = k.updateWire(cmd.wireId, cmd.patch)
+      k.stepOnce()
+      return { data: res, mutated: true }
+    }
+    case 'syncEditableTopology': {
+      const res = k.syncEditableTopology({ devices: cmd.devices, wires: cmd.wires })
+      k.stepOnce()
+      return { data: res, mutated: true }
+    }
     case 'tightenTerminal': {
       const res = k.tightenTerminal(cmd.componentId, cmd.terminalId, cmd.activeTool)
       k.stepOnce()
