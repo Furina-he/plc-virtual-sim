@@ -111,6 +111,8 @@ interface PreparedPediaStageEntry {
   readonly pivotEntries: PivotRuntimeEntry[]
   readonly emitterOrbs: THREE.Mesh[]
   readonly cadEdgeMaterials: THREE.LineBasicMaterial[]
+  cadEdgesAttached: boolean
+  disposed: boolean
   readonly materialOriginals: Map<THREE.Material, OriginalMaterialState>
   readonly outerLayerMaterials: Set<THREE.Material>
 }
@@ -292,8 +294,9 @@ export function mountDevicePediaViewport(
   const keyLight = new THREE.DirectionalLight('#fffdf8', 1.72)
   keyLight.position.set(1.25, 2.05, 1.55)
   keyLight.castShadow = true
-  keyLight.shadow.mapSize.width = 2048
-  keyLight.shadow.mapSize.height = 2048
+  // 1024x1024 over a ±0.52m pedestal frustum gives ~1.0mm/texel precision at 4x lower fill cost
+  keyLight.shadow.mapSize.width = 1024
+  keyLight.shadow.mapSize.height = 1024
   keyLight.shadow.camera.near = 0.2
   keyLight.shadow.camera.far = 6
   keyLight.shadow.camera.left = -0.52
@@ -421,7 +424,32 @@ export function mountDevicePediaViewport(
   }
   applyTheme(currentTheme)
 
+  const pendingEdgeTimers = new Set<number>()
+
+  const scheduleDeferredCadEdges = (entry: PreparedPediaStageEntry): void => {
+    if (entry.cadEdgesAttached || entry.disposed || disposed) return
+    const timer = window.setTimeout(() => {
+      pendingEdgeTimers.delete(timer)
+      // Only spend CPU hashing crease edges if the user is still inspecting this device,
+      // avoiding wasted EdgesGeometry work during rapid catalog browsing.
+      if (disposed || entry.disposed || entry.cadEdgesAttached || activeStageEntry !== entry) {
+        return
+      }
+      entry.cadEdgesAttached = true
+      const mats = attachSubtleCadEdges(entry.asset.root, currentTheme, {
+        thresholdAngle: 36,
+        maxMeshTris: 22_000,
+      })
+      if (mats.length > 0) {
+        entry.cadEdgeMaterials.push(...mats)
+        needsRender = true
+      }
+    }, 120)
+    pendingEdgeTimers.add(timer)
+  }
+
   const disposePreparedEntry = (entry: PreparedPediaStageEntry): void => {
+    entry.disposed = true
     for (const orb of entry.emitterOrbs) {
       orb.parent?.remove(orb)
       orb.geometry.dispose()
@@ -752,6 +780,10 @@ export function mountDevicePediaViewport(
       terminalAnchorCount: entry.asset.anchors.terminals.size,
       pivotCount: entry.pivotEntries.length,
     })
+
+    if (!entry.cadEdgesAttached) {
+      scheduleDeferredCadEdges(entry)
+    }
   }
 
   const resetView = (): void => {
@@ -957,11 +989,6 @@ export function mountDevicePediaViewport(
         entryEmitterOrbs.push(orb)
       }
 
-      const entryCadEdgeMaterials = attachSubtleCadEdges(loaded.root, currentTheme, {
-        thresholdAngle: 36,
-        maxMeshTris: 22_000,
-      })
-
       const preparedEntry: PreparedPediaStageEntry = {
         cacheKey,
         asset: loaded,
@@ -970,7 +997,9 @@ export function mountDevicePediaViewport(
         partEntries: entryPartEntries,
         pivotEntries: entryPivotEntries,
         emitterOrbs: entryEmitterOrbs,
-        cadEdgeMaterials: entryCadEdgeMaterials,
+        cadEdgeMaterials: [],
+        cadEdgesAttached: false,
+        disposed: false,
         materialOriginals: entryMaterialOriginals,
         outerLayerMaterials: entryOuterLayerMaterials,
       }
@@ -1208,6 +1237,8 @@ export function mountDevicePediaViewport(
     resetView,
     dispose: () => {
       disposed = true
+      for (const t of pendingEdgeTimers) window.clearTimeout(t)
+      pendingEdgeTimers.clear()
       envAbort.abort()
       activeAbort?.abort()
       cancelAnimationFrame(rafId)
