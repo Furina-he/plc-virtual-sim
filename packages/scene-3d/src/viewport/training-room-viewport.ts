@@ -41,6 +41,9 @@ import {
   createSafetyStripeTexture,
   createSharedTerminalPostAssets,
   createTerminalPostInstance,
+  resolveSilkscreenAnisotropy,
+  scheduleCanvasTextureFontRedraw,
+  SILKSCREEN_MONO_FONT,
   updateCadEdgeTheme,
   type TerminalPostHandle,
 } from '../visuals/industrial-polish'
@@ -688,27 +691,36 @@ function createPeStripeTexture(): THREE.CanvasTexture | null {
   return tex
 }
 
-function createDesignatorSprite(text: string): THREE.Sprite | null {
+function createDesignatorSprite(text: string, maxAnisotropy?: number): THREE.Sprite | null {
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
-  canvas.width = 160
-  canvas.height = 44
+  canvas.width = 320
+  canvas.height = 88
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
 
-  ctx.fillStyle = 'rgba(15, 61, 76, 0.94)'
-  ctx.fillRect(4, 4, 152, 36)
-  ctx.strokeStyle = 'rgba(126, 227, 242, 0.85)'
-  ctx.lineWidth = 2.5
-  ctx.strokeRect(5, 5, 150, 34)
-  ctx.fillStyle = '#ffffff'
-  ctx.font = 'bold 22px monospace'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(text, 80, 23)
+  const paintLabel = (): void => {
+    ctx.save()
+    ctx.setTransform(2, 0, 0, 2, 0, 0)
+    ctx.clearRect(0, 0, 160, 44)
+    ctx.fillStyle = 'rgba(15, 61, 76, 0.94)'
+    ctx.fillRect(4, 4, 152, 36)
+    ctx.strokeStyle = 'rgba(126, 227, 242, 0.85)'
+    ctx.lineWidth = 2.5
+    ctx.strokeRect(5, 5, 150, 34)
+    ctx.fillStyle = '#ffffff'
+    ctx.font = `700 20px ${SILKSCREEN_MONO_FONT}`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(text, 80, 23)
+    ctx.restore()
+  }
+  paintLabel()
 
   const tex = new THREE.CanvasTexture(canvas)
   tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = resolveSilkscreenAnisotropy(maxAnisotropy)
+  scheduleCanvasTextureFontRedraw(tex, paintLabel)
   const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true })
   const sprite = new THREE.Sprite(mat)
   sprite.scale.set(0.052, 0.015, 1)
@@ -2083,22 +2095,31 @@ export function mountTrainingRoomViewport(
               obj.castShadow = true
               obj.receiveShadow = true
               obj.userData.componentId = spec.id
-              // Calibrate washed-out untextured pale CAD shells on 3-phase motors to realistic cast-iron blue-gray
-              if (spec.engineKind === 'MOTOR_3P') {
-                const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : []
-                for (const m of mats) {
-                  if (
-                    m instanceof THREE.MeshStandardMaterial &&
-                    !m.map &&
-                    m.color.r > 0.45 &&
-                    m.color.g > 0.45 &&
-                    m.color.b > 0.50
-                  ) {
-                    m.color.set('#3b5164')
-                    m.roughness = 0.48
-                    m.metalness = 0.44
-                    m.needsUpdate = true
-                  }
+              const mats = Array.isArray(obj.material)
+                ? obj.material
+                : obj.material
+                  ? [obj.material]
+                  : []
+              for (const m of mats) {
+                // Calibrate washed-out untextured pale CAD shells on 3-phase motors to realistic cast-iron blue-gray
+                if (
+                  spec.engineKind === 'MOTOR_3P' &&
+                  m instanceof THREE.MeshStandardMaterial &&
+                  !m.map &&
+                  m.color.r > 0.45 &&
+                  m.color.g > 0.45 &&
+                  m.color.b > 0.50
+                ) {
+                  m.color.set('#3b5164')
+                  m.roughness = 0.48
+                  m.metalness = 0.44
+                  m.needsUpdate = true
+                }
+                if (m.transparent || m.opacity < 0.99) {
+                  m.transparent = true
+                  m.depthWrite = false
+                  obj.renderOrder = 2
+                  m.needsUpdate = true
                 }
               }
             }
@@ -2128,12 +2149,14 @@ export function mountTrainingRoomViewport(
           devContainer.add(asset.root)
 
           // Mount crisp industrial faceplate silkscreen decal on rectangular DIN housings
+          const gpuMaxAnisotropy = renderer.capabilities.getMaxAnisotropy()
           const faceplateMesh = createDeviceFaceplateMesh({
             designator: spec.designator,
             engineKind: spec.engineKind,
             catalogId: spec.catalogId,
             widthM: size.x,
             heightM: size.y,
+            maxAnisotropy: gpuMaxAnisotropy,
           })
           if (faceplateMesh) {
             faceplateMesh.position.set(0, size.y * 0.14, size.z + 0.0014)
@@ -2141,7 +2164,7 @@ export function mountTrainingRoomViewport(
             devContainer.add(faceplateMesh)
           }
 
-          const labelSprite = createDesignatorSprite(spec.designator)
+          const labelSprite = createDesignatorSprite(spec.designator, gpuMaxAnisotropy)
           if (labelSprite) {
             const topY =
               spec.engineKind === 'MOTOR_3P'

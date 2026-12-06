@@ -16,4 +16,16 @@
 
 ## 2. 实测暗坑记录
 
-- **【待记录】** 暂无（当前处于立项规格阶段，后续编码与机房联调中按「现象 → 根因 → 固定做法」追加真实踩坑记录）。
+1. **glTF `baseColorFactor` 线性空间误填 sRGB 导致 CAD 器件发白失真（R8c）：**
+   - **现象：** 无贴图原厂 STEP 经转换后在亮色视口（`#f4f4f5`）下呈现惨白素模轮廓，`RAL 7035` 外壳与白底融为一体。
+   - **根因：** glTF 2.0 规范要求 `baseColorFactor` 存储 **线性 RGB** 而非 sRGB；直接写入 `0.78~0.85` 经伽马编码后对应 sRGB `#e4e7ec` 近乎纯白。
+   - **固定做法：** 在 `assets-pipeline/scripts/process-assets.ts` 中一律使用真实线性色值（如 `RAL 7035` 对应 `[0.42, 0.46, 0.50]`、西门子/三菱深灰对应 `[0.045, 0.055, 0.068]`），对透明防尘罩/灯罩配置 `alphaMode: 'BLEND'` 并在渲染端配齐 `depthWrite = false` 与 `renderOrder = 2`。
+2. **`30 Hz` 仿真快照直推 React 根组件触发 3D 导线重建雪崩（R8a）：**
+   - **现象：** `SimWorker` 每 `33 ms` 推送含新引用 `wireInstances` 的快照至 `WorkbenchShell`，导致每帧销毁重建 3D `TubeGeometry`、清空线号管输入草稿并高频重绑弹出窗 IPC。
+   - **固定做法：** 经 `sim-telemetry-store.ts` 拆离低频稳定引用 `topologyWires` 与 `<= 10 Hz` UI 切片，3D 视口在 Worker 订阅回调中 `30 Hz` 直推，并在 `syncWires` 入口通过拓扑签名守卫跳过无变更重建。
+3. **Windows 子进程管道未排空导致 `.NET` Sidecar 握手后死锁（R8b）：**
+   - **现象：** Electron 主进程在 `sidecar-supervisor.ts` 握手完成后调用 `rl.close()`，随后 `.NET` Sidecar 持续写日志占满 Windows 匿名管道缓冲区而阻塞挂起。
+   - **固定做法：** 握手完成后立即挂载持续消费监听排空 `stdout / stderr` 并写入限长环形日志缓冲，同时监听非主动退出事件推送 UI 断线告警。
+4. **单实体 STEP 器件强行切三角面伪造爆炸与 `overflow-hidden` 焦距滚偏（R8b / R8c）：**
+   - **现象：** 单实体原厂 STEP 强行按质心切片会出现锯齿断口；非滚动外壳使用 `overflow-hidden` 时 Chromium 焦点 `scrollIntoView` 会把 `40px` 顶栏滚偏出画。
+   - **固定做法：** 仅真实多部件 CAD 启用 `supportsExplosion: true`，单实体器件诚实标为一体式并配合 XYZ 三轴实时剖切检视；非滚动页面壳体统一使用 `overflow-clip`。

@@ -2,6 +2,43 @@ import * as THREE from 'three'
 
 export type VisualTheme = 'light' | 'dark'
 
+export const SILKSCREEN_MONO_FONT =
+  '"JetBrains Mono Variable", "Consolas", ui-monospace, monospace'
+export const SILKSCREEN_SANS_FONT =
+  '"Noto Sans SC Variable", "Microsoft YaHei UI", system-ui, sans-serif'
+
+export function resolveSilkscreenAnisotropy(maxAnisotropy?: number): number {
+  if (typeof maxAnisotropy !== 'number' || !Number.isFinite(maxAnisotropy)) {
+    return 4
+  }
+  return Math.max(1, Math.min(8, Math.floor(maxAnisotropy)))
+}
+
+/**
+ * Redraws a CanvasTexture once offline `@fontsource-variable/*` fonts settle via
+ * `document.fonts.ready`, guarded against texture disposal to prevent stale uploads.
+ */
+export function scheduleCanvasTextureFontRedraw(
+  tex: THREE.CanvasTexture,
+  redraw: () => void,
+): void {
+  if (typeof document === 'undefined') return
+  const fontSet = (document as Document & { fonts?: FontFaceSet }).fonts
+  if (!fontSet || typeof fontSet.ready?.then !== 'function') return
+  let textureDisposed = false
+  const onDispose = (): void => {
+    textureDisposed = true
+  }
+  tex.addEventListener('dispose', onDispose)
+  void fontSet.ready
+    .then(() => {
+      if (textureDisposed) return
+      redraw()
+      tex.needsUpdate = true
+    })
+    .catch(() => {})
+}
+
 const isDomAvailable = (): boolean => typeof document !== 'undefined'
 
 function makeCanvas(width: number, height: number): {
@@ -274,6 +311,7 @@ export interface DeviceFaceplateSpec {
   readonly catalogId: string
   readonly widthM: number
   readonly heightM: number
+  readonly maxAnisotropy?: number
 }
 
 function resolveFaceplateMeta(engineKind: string, catalogId: string): {
@@ -369,7 +407,6 @@ function resolveFaceplateMeta(engineKind: string, catalogId: string): {
         botPins: 'U  V  W | STF STR',
       }
     case 'DC_POWER_SUPPLY':
-    case 'BRIDGE_RECTIFIER':
       return {
         accent: '#15803d',
         bg: '#e9eff4',
@@ -377,6 +414,15 @@ function resolveFaceplateMeta(engineKind: string, catalogId: string): {
         modelCode: 'DR-120-24  24V⎓',
         topPins: 'L   N   PE',
         botPins: '+V   +V   -V   -V',
+      }
+    case 'BRIDGE_RECTIFIER':
+      return {
+        accent: '#15803d',
+        bg: '#e9eff4',
+        ink: '#14202b',
+        modelCode: 'BRIDGE-30A  AC/DC',
+        topPins: 'AC1 (~)   AC2 (~)',
+        botPins: '+DC         -DC',
       }
     case 'TRANSFORMER':
       return {
@@ -409,83 +455,102 @@ function resolveFaceplateMeta(engineKind: string, catalogId: string): {
 }
 
 export function createDeviceFaceplateMesh(spec: DeviceFaceplateSpec): THREE.Mesh | null {
-  // Only apply flush front silkscreen plates on rectangular DIN/panel modules
+  // Only apply flush front silkscreen plates on rectangular DIN/panel modules;
+  // leave open PCB/axial/cylindrical devices unobstructed so genuine 3D hardware shows cleanly.
   if (
     spec.engineKind === 'MOTOR_3P' ||
     spec.engineKind === 'PUSH_BUTTON' ||
     spec.engineKind === 'SELECTOR_SWITCH' ||
     spec.engineKind === 'INDICATOR_LAMP' ||
     spec.engineKind === 'LIMIT_SWITCH' ||
-    spec.engineKind === 'TERMINAL_BLOCK'
+    spec.engineKind === 'TERMINAL_BLOCK' ||
+    spec.engineKind === 'BRIDGE_RECTIFIER' ||
+    spec.engineKind === 'RESISTOR'
   ) {
     return null
   }
-  const c = makeCanvas(256, 160)
+  // 2x HiDPI canvas (512x320) for razor-sharp industrial silkscreen typography
+  const c = makeCanvas(512, 320)
   if (!c) return null
   const { canvas, ctx } = c
   const meta = resolveFaceplateMeta(spec.engineKind, spec.catalogId)
 
-  // Plate background with chamfered metallic border
-  ctx.fillStyle = meta.bg
-  ctx.fillRect(0, 0, 256, 160)
-  ctx.strokeStyle = 'rgba(120, 145, 165, 0.55)'
-  ctx.lineWidth = 4
-  ctx.strokeRect(2, 2, 252, 156)
+  const paintFaceplate = (): void => {
+    ctx.save()
+    ctx.setTransform(2, 0, 0, 2, 0, 0)
+    ctx.clearRect(0, 0, 256, 160)
 
-  // Brand top accent bar
-  ctx.fillStyle = meta.accent
-  ctx.fillRect(4, 4, 248, 28)
+    // Plate background with chamfered metallic border
+    ctx.fillStyle = meta.bg
+    ctx.fillRect(0, 0, 256, 160)
+    ctx.strokeStyle = 'rgba(120, 145, 165, 0.55)'
+    ctx.lineWidth = 4
+    ctx.strokeRect(2, 2, 252, 156)
 
-  // Designator pill on accent bar
-  ctx.fillStyle = '#ffffff'
-  ctx.font = 'bold 18px monospace'
-  ctx.textAlign = 'left'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(spec.designator, 12, 19)
+    // Brand top accent bar
+    ctx.fillStyle = meta.accent
+    ctx.fillRect(4, 4, 248, 28)
 
-  // IEC certification mark on right
-  ctx.fillStyle = 'rgba(255,255,255,0.85)'
-  ctx.font = 'bold 12px monospace'
-  ctx.textAlign = 'right'
-  ctx.fillText('IEC 60947', 244, 19)
+    // Designator pill on accent bar
+    ctx.fillStyle = '#ffffff'
+    ctx.font = `700 17px ${SILKSCREEN_MONO_FONT}`
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(spec.designator, 12, 19)
 
-  // Top terminal silkscreen
-  if (meta.topPins) {
+    // IEC certification mark on right
+    ctx.fillStyle = 'rgba(255,255,255,0.88)'
+    ctx.font = `600 11px ${SILKSCREEN_MONO_FONT}`
+    ctx.textAlign = 'right'
+    ctx.fillText('IEC 60947', 244, 19)
+
+    // Top terminal silkscreen
+    if (meta.topPins) {
+      ctx.fillStyle = meta.ink
+      ctx.globalAlpha = 0.82
+      ctx.font = `600 13px ${SILKSCREEN_MONO_FONT}`
+      ctx.textAlign = 'center'
+      ctx.fillText(meta.topPins, 128, 52)
+      ctx.globalAlpha = 1
+    }
+
+    // Center model nameplate box
+    ctx.fillStyle =
+      meta.bg === '#f2f6f9' ||
+      meta.bg === '#eef3f7' ||
+      meta.bg === '#f3f6f8' ||
+      meta.bg === '#e9eff4'
+        ? 'rgba(15, 61, 76, 0.08)'
+        : 'rgba(255, 255, 255, 0.08)'
+    ctx.fillRect(14, 68, 228, 42)
+    ctx.strokeStyle = meta.accent
+    ctx.lineWidth = 2
+    ctx.strokeRect(14, 68, 228, 42)
+
     ctx.fillStyle = meta.ink
-    ctx.globalAlpha = 0.78
-    ctx.font = 'bold 14px monospace'
+    ctx.font = `700 15px ${SILKSCREEN_MONO_FONT}`
     ctx.textAlign = 'center'
-    ctx.fillText(meta.topPins, 128, 52)
-    ctx.globalAlpha = 1
+    ctx.fillText(meta.modelCode, 128, 90)
+
+    // Bottom terminal silkscreen
+    if (meta.botPins) {
+      ctx.fillStyle = meta.ink
+      ctx.globalAlpha = 0.85
+      ctx.font = `600 13px ${SILKSCREEN_MONO_FONT}`
+      ctx.textAlign = 'center'
+      ctx.fillText(meta.botPins, 128, 134)
+      ctx.globalAlpha = 1
+    }
+
+    ctx.restore()
   }
 
-  // Center model nameplate box
-  ctx.fillStyle = meta.bg === '#f2f6f9' || meta.bg === '#eef3f7' || meta.bg === '#f3f6f8' || meta.bg === '#e9eff4'
-    ? 'rgba(15, 61, 76, 0.08)'
-    : 'rgba(255, 255, 255, 0.08)'
-  ctx.fillRect(14, 68, 228, 42)
-  ctx.strokeStyle = meta.accent
-  ctx.lineWidth = 2
-  ctx.strokeRect(14, 68, 228, 42)
-
-  ctx.fillStyle = meta.ink
-  ctx.font = 'bold 17px monospace'
-  ctx.textAlign = 'center'
-  ctx.fillText(meta.modelCode, 128, 90)
-
-  // Bottom terminal silkscreen
-  if (meta.botPins) {
-    ctx.fillStyle = meta.ink
-    ctx.globalAlpha = 0.82
-    ctx.font = 'bold 14px monospace'
-    ctx.textAlign = 'center'
-    ctx.fillText(meta.botPins, 128, 134)
-    ctx.globalAlpha = 1
-  }
+  paintFaceplate()
 
   const tex = new THREE.CanvasTexture(canvas)
   tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 4
+  tex.anisotropy = resolveSilkscreenAnisotropy(spec.maxAnisotropy)
+  scheduleCanvasTextureFontRedraw(tex, paintFaceplate)
 
   const plateW = Math.min(spec.widthM * 0.84, 0.092)
   const plateH = Math.min(spec.heightM * 0.34, 0.044)

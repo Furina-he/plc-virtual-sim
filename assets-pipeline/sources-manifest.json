@@ -145,13 +145,13 @@
   },
   {
     "key": "rectifier-vc",
-    "filename": "Switching power supply.step",
-    "format": "step",
-    "url": "https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/master/Electrical%20Parts/Power%20Supplies/Switching%20power%20supply/Switching%20power%20supply.step",
-    "vendor": "FreeCAD-library Contributors",
-    "model": "Industrial Rectifier / Switching Power Supply Module",
-    "license": "CC-BY-3.0",
-    "sha256": "62fc3f33f51a56efaef6eee5bc565b77fcf1831a33a36c34c74c3dafddb0e04e"
+    "filename": "single-high-current-h-bridge-board-30a.glb",
+    "format": "glb",
+    "url": "https://www.innerscene.com/api/library/single-high-current-h-bridge-board-30-a-2bc42c46/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "High-Current 4-Device Power Bridge Rectifier & Filter Board (single-high-current-h-bridge-board-30-a-2bc42c46)",
+    "license": "CC0-1.0",
+    "sha256": "67dfcbf7cfbd7988c96f11a83938f1535df5f311623f28faae76e8ae9ada2f28"
   },
   {
     "key": "resistor-r",
@@ -455,13 +455,16 @@
   },
   {
     "key": "meter-tachometer",
-    "filename": "barcode-handheld-scanner.glb",
-    "format": "glb",
-    "url": "https://www.innerscene.com/api/library/scan-grip-barcode-scanner-fc41ed60/download",
-    "vendor": "Innerscene 3D Parts Library",
-    "model": "Handheld Optical Laser Tachometer / Scanner Gun (scan-grip-barcode-scanner-fc41ed60)",
-    "license": "CC0-1.0",
-    "sha256": "48eab7b169e6cf2a6fbe79f6088b8696c9861928118348dbe91eb2c84cc93520"
+    "filename": "optoNCDT-ILR-1171--STEP.zip",
+    "format": "zip-step",
+    "zipEntryChain": [
+      "ILR1171-125.stp"
+    ],
+    "url": "https://www.micro-epsilon.com/fileadmin/download/cad/optoNCDT-ILR-1171--STEP.zip",
+    "vendor": "Micro-Epsilon Messtechnik GmbH",
+    "model": "optoNCDT ILR1171-125 Dual-Aperture Industrial Optical Laser Meter",
+    "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
+    "sha256": "3c334c85fdd0bd60397058c0b1486f47049c160ccfafe51a57ce32705dea4966"
   },
   {
     "key": "meter-power-3p",

@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  DEFAULT_PEDIA_CLIPPING,
+  isAnyPediaClippingActive,
   mountDevicePediaViewport,
   preloadGlbAssets,
   type DevicePediaViewportHandle,
+  type PediaClippingAxis,
+  type PediaClippingConfig,
   type PediaLoadStatus,
   type ProjectedPediaLabel,
 } from '@plc-sim/scene-3d'
@@ -17,12 +21,14 @@ import {
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowLeftRight,
   Box,
   ChevronLeft,
   Eye,
   PanelLeft,
   Play,
   RotateCcw,
+  Scissors,
   Search,
   Square,
   Tag,
@@ -34,9 +40,11 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
 import { Kbd } from '@/components/ui/kbd'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { Slider } from '@/components/ui/slider'
+import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -77,6 +85,7 @@ export function DevicePediaView() {
   const [knowledgeTab, setKnowledgeTab] = useState<KnowledgeTab>('structure')
   const [explosionPct, setExplosionPct] = useState(0)
   const [xrayEnabled, setXrayEnabled] = useState(false)
+  const [clipping, setClipping] = useState<PediaClippingConfig>(DEFAULT_PEDIA_CLIPPING)
   const [showTerminals, setShowTerminals] = useState(true)
   const [actionPreview, setActionPreview] = useState(false)
   const [highlightedPartNode, setHighlightedPartNode] = useState<string | null>(null)
@@ -118,8 +127,20 @@ export function DevicePediaView() {
   })
   const relatedLabs = useMemo(() => findRelatedElectricalLabs(activeEntry), [activeEntry])
 
-  useScopedHotkey('r', 'global', () => {
+  const clippingActive = isAnyPediaClippingActive(clipping)
+  const activeClippingAxes = (['x', 'y', 'z'] as const)
+    .filter((axis) => clipping[axis].enabled)
+    .map((axis) => axis.toUpperCase())
+    .join('')
+
+  const handleResetViewAndClipping = (): void => {
+    setClipping(DEFAULT_PEDIA_CLIPPING)
+    viewportRef.current?.setClipping(DEFAULT_PEDIA_CLIPPING)
     viewportRef.current?.resetView()
+  }
+
+  useScopedHotkey('r', 'global', () => {
+    handleResetViewAndClipping()
   })
 
   useEffect(() => {
@@ -161,8 +182,10 @@ export function DevicePediaView() {
 
     setExplosionPct(0)
     setActionPreview(false)
+    setClipping(DEFAULT_PEDIA_CLIPPING)
     vp.setExplosion(0)
     vp.setActionPreview(false)
+    vp.setClipping(DEFAULT_PEDIA_CLIPPING)
     vp.resetView()
 
     const url = resolvePediaModelUrl(activeEntry)
@@ -188,6 +211,20 @@ export function DevicePediaView() {
   useEffect(() => {
     viewportRef.current?.setXray(xrayEnabled)
   }, [xrayEnabled])
+
+  useEffect(() => {
+    viewportRef.current?.setClipping(clipping)
+  }, [clipping])
+
+  const updateClippingAxis = (
+    axis: PediaClippingAxis,
+    patch: Partial<PediaClippingConfig[PediaClippingAxis]>,
+  ): void => {
+    setClipping((prev) => ({
+      ...prev,
+      [axis]: { ...prev[axis], ...patch },
+    }))
+  }
 
   useEffect(() => {
     viewportRef.current?.setShowTerminals(showTerminals)
@@ -440,7 +477,7 @@ export function DevicePediaView() {
                     <span className="shrink-0 text-xs font-medium text-muted-foreground">
                       爆炸拆解
                     </span>
-                    <div className="w-24">
+                    <div className="w-20">
                       <Slider
                         value={[explosionPct]}
                         min={0}
@@ -450,7 +487,7 @@ export function DevicePediaView() {
                         aria-label="爆炸拆解滑块"
                       />
                     </div>
-                    <span className="mono tabular w-10 text-right text-xs font-semibold text-foreground">
+                    <span className="mono tabular w-9 text-right text-xs font-semibold text-foreground">
                       {explosionPct}%
                     </span>
                   </div>
@@ -460,7 +497,7 @@ export function DevicePediaView() {
                     className="shrink-0 rounded-sm text-xs font-medium"
                     data-testid="pedia-partial-badge"
                   >
-                    一体式结构元件（无爆炸层级）
+                    一体式结构 · 可三轴剖切
                   </Badge>
                 )
               ) : null}
@@ -476,8 +513,110 @@ export function DevicePediaView() {
                   onClick={() => setXrayEnabled((v) => !v)}
                 >
                   <Eye className="size-3.5" />
-                  <span>外壳透视</span>
+                  <span>透视</span>
                 </Button>
+
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      variant={clippingActive ? 'default' : 'outline'}
+                      size="xs"
+                      className="h-7 gap-1 px-2 text-xs"
+                      data-testid="pedia-clipping-trigger"
+                    >
+                      <Scissors className="size-3.5" />
+                      <span>{clippingActive ? `剖切 ${activeClippingAxes}` : '三轴剖切'}</span>
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="end"
+                    sideOffset={6}
+                    className="w-72 p-3"
+                    data-testid="pedia-clipping-popover"
+                  >
+                    <div className="flex items-center justify-between pb-2">
+                      <div className="flex items-center gap-1.5">
+                        <Scissors className="size-3.5 text-primary" />
+                        <span className="text-xs font-semibold text-foreground">
+                          XYZ 三轴实时剖切
+                        </span>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="h-6 px-1.5 text-xs"
+                        disabled={!clippingActive}
+                        onClick={() => setClipping(DEFAULT_PEDIA_CLIPPING)}
+                      >
+                        全部关闭
+                      </Button>
+                    </div>
+                    <Separator className="mb-2.5" />
+                    <div className="flex flex-col gap-2.5">
+                      {(
+                        [
+                          { axis: 'x', label: 'X 轴', desc: '左右剖面' },
+                          { axis: 'y', label: 'Y 轴', desc: '上下剖面' },
+                          { axis: 'z', label: 'Z 轴', desc: '前后剖面' },
+                        ] as const
+                      ).map(({ axis, label, desc }) => {
+                        const st = clipping[axis]
+                        return (
+                          <div key={axis} className="flex flex-col gap-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <Switch
+                                  checked={st.enabled}
+                                  onCheckedChange={(checked) =>
+                                    updateClippingAxis(axis, { enabled: checked })
+                                  }
+                                  aria-label={`启用${label}剖切`}
+                                  data-testid={`pedia-clip-toggle-${axis}`}
+                                />
+                                <span className="mono text-xs font-semibold text-foreground">
+                                  {label}
+                                </span>
+                                <span className="text-xs text-muted-foreground">{desc}</span>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <span className="mono tabular w-10 text-right text-xs text-muted-foreground">
+                                  {st.positionPct > 0 ? `+${st.positionPct}%` : `${st.positionPct}%`}
+                                </span>
+                                <Button
+                                  type="button"
+                                  variant={st.flipped ? 'secondary' : 'ghost'}
+                                  size="icon-xs"
+                                  disabled={!st.enabled}
+                                  title="翻转保留侧"
+                                  aria-label={`翻转${label}剖切方向`}
+                                  onClick={() =>
+                                    updateClippingAxis(axis, { flipped: !st.flipped })
+                                  }
+                                >
+                                  <ArrowLeftRight className="size-3" />
+                                </Button>
+                              </div>
+                            </div>
+                            <Slider
+                              value={[st.positionPct]}
+                              min={-100}
+                              max={100}
+                              step={1}
+                              disabled={!st.enabled}
+                              onValueChange={(vals) =>
+                                updateClippingAxis(axis, { positionPct: vals[0] ?? 0 })
+                              }
+                              aria-label={`${label}剖切位置`}
+                              data-testid={`pedia-clip-slider-${axis}`}
+                            />
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </PopoverContent>
+                </Popover>
 
                 <Button
                   type="button"
@@ -487,7 +626,7 @@ export function DevicePediaView() {
                   onClick={() => setShowTerminals((v) => !v)}
                 >
                   <Tag className="size-3.5" />
-                  <span>端子标注</span>
+                  <span>端子</span>
                 </Button>
 
                 {activeEntry.supportsActionPreview && (
@@ -505,7 +644,7 @@ export function DevicePediaView() {
                         ) : (
                           <Play className="size-3.5" />
                         )}
-                        <span>{actionPreview ? '停止' : '模拟动作'}</span>
+                        <span>{actionPreview ? '停止' : '动作'}</span>
                       </Button>
                     </TooltipTrigger>
                     <TooltipContent side="bottom">
@@ -521,14 +660,14 @@ export function DevicePediaView() {
                       variant="outline"
                       size="xs"
                       className="h-7 gap-1 px-2 text-xs"
-                      onClick={() => viewportRef.current?.resetView()}
+                      onClick={handleResetViewAndClipping}
                     >
                       <RotateCcw className="size-3.5" />
                       <span>复位</span>
                       <Kbd className="ml-0.5">R</Kbd>
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent side="bottom">快捷键 R 或双击画布复位标准等轴测视角</TooltipContent>
+                  <TooltipContent side="bottom">快捷键 R 或点击复位视角与三轴剖切</TooltipContent>
                 </Tooltip>
               </div>
             )}
@@ -797,7 +936,7 @@ export function DevicePediaView() {
                     </ul>
                   ) : (
                     <p className="text-xs leading-relaxed text-muted-foreground">
-                      一体式封装元器件，内部无独立可拆解层级，支持 360° 检视与端子定位。
+                      一体式封装原厂 CAD 元器件，内部无独立装配爆炸层级；支持 360° 检视、端子定位及顶部「三轴剖切」实时剖视内部轮廓。
                     </p>
                   )}
                 </section>

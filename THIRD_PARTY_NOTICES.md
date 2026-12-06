@@ -94,7 +94,6 @@ All production 3D assets under `assets/` are converted strictly from permissive 
 - **Upstream Repository:** `https://github.com/FreeCAD/FreeCAD-library` (pinned commit `abe9eaf5243196137c68b25dda740b30dae6a423`)
 - **License:** Creative Commons Attribution 3.0 Unported (`CC-BY-3.0`, https://creativecommons.org/licenses/by/3.0/)
 - **Converted Assets:**
-  - `assets/cabinet/rectifier-vc.glb` — derived from `Electrical Parts/Power Supplies/Switching power supply/Switching power supply.step`
   - `assets/cabinet/resistor-r.glb` — derived from `Electronics Parts/Resistors/Resistencia generica.step`
   - `assets/cabinet/sensor-encoder.glb`, `assets/pedia/sensor-encoder.pedia.glb` — derived from `Electronics Parts/Rotatory encoders/rotatory-encoder.step`
   - `assets/cabinet/motor-stepper-drive.glb`, `assets/pedia/motor-stepper-drive.pedia.glb` — derived from `Electrical Parts/Motors/Stepper/NEMA/NEMA_23_with_connector.step`
@@ -115,7 +114,7 @@ All production 3D assets under `assets/` are converted strictly from permissive 
 - **Converted Device & Scene Assets:**
   - `assets/cabinet/meter-dmm.glb`, `assets/pedia/meter-dmm.pedia.glb` (`meter-hand-multimeter-adf942f0`)
   - `assets/cabinet/meter-clamp.glb`, `assets/pedia/meter-clamp.pedia.glb` (`clamp-meter-54655161`)
-  - `assets/cabinet/meter-tachometer.glb`, `assets/pedia/meter-tachometer.pedia.glb` (`scan-grip-barcode-scanner-fc41ed60`)
+  - `assets/cabinet/rectifier-vc.glb` (`single-high-current-h-bridge-board-30-a-2bc42c46`)
   - `assets/cabinet/motor-brake.glb`, `assets/pedia/motor-brake.pedia.glb` (`helical-gearmotor-97d45939`)
   - `assets/cabinet/motor-dc-gear.glb`, `assets/pedia/motor-dc-gear.pedia.glb` (`planetary-gearmotor-0fd52f8b`)
   - `assets/cabinet/cylinder-double.glb`, `assets/pedia/cylinder-double.pedia.glb` (`iso-15552-pneumatic-cylinder-32-mm-bore-x-100-mm-stroke-3fe539f9`)
@@ -181,6 +180,7 @@ The following production `.glb` models are converted from official manufacturer 
    - `assets/cabinet/sensor-reed-magnetic.glb`, `assets/pedia/sensor-reed-magnetic.pedia.glb` — mainSENSOR MDS-40-MK Magnetic Position Switch (`MDS_40_MK_SA8_I.stp`)
    - `assets/cabinet/sensor-level.glb`, `assets/pedia/sensor-level.pedia.glb` — induSENSOR EDS-100 Stainless Immersion Probe (`EDS-100-F-SRB_mit_Rohr.stp`)
    - `assets/cabinet/sensor-pt100.glb`, `assets/pedia/sensor-pt100.pedia.glb` — thermoMETER CT Temperature Sensor Probe (`CT-sensor.STEP`)
+   - `assets/cabinet/meter-tachometer.glb`, `assets/pedia/meter-tachometer.pedia.glb` — optoNCDT ILR1171-125 Dual-Aperture Industrial Optical Laser Meter (`optoNCDT-ILR-1171--STEP.zip -> ILR1171-125.stp`)
 7. **Siemens AG (Public Product 3D CAD)**
    - `assets/cabinet/plc-s7-1214c.glb`, `assets/pedia/plc-s7-1214c.pedia.glb` — SIMATIC S7-1200 CPU 1214C (`6ES7214-1BH50-0XB0-3d-model.stp`)
 8. **Mitsubishi Electric Corporation (FA Official CAD Library)** (`https://dl.mitsubishielectric.com/dl/fa/cad/`)

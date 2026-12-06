@@ -69,12 +69,73 @@ export interface DevicePediaViewportOptions {
   readonly onOverlayUpdate?: (labels: readonly ProjectedPediaLabel[]) => void
 }
 
+export type PediaClippingAxis = 'x' | 'y' | 'z'
+
+export interface PediaClippingAxisState {
+  readonly enabled: boolean
+  readonly positionPct: number
+  readonly flipped: boolean
+}
+
+export interface PediaClippingConfig {
+  readonly x: PediaClippingAxisState
+  readonly y: PediaClippingAxisState
+  readonly z: PediaClippingAxisState
+}
+
+export const DEFAULT_PEDIA_CLIPPING: PediaClippingConfig = {
+  x: { enabled: false, positionPct: 0, flipped: false },
+  y: { enabled: false, positionPct: 0, flipped: false },
+  z: { enabled: false, positionPct: 0, flipped: false },
+}
+
+export function isAnyPediaClippingActive(config: PediaClippingConfig): boolean {
+  return config.x.enabled || config.y.enabled || config.z.enabled
+}
+
+/**
+ * Computes active Three.js world-space clipping planes from normalized [-100, 100]%
+ * positions along X/Y/Z across the Pedia normalized stage half-extents.
+ * Points P satisfying `dot(normal, P) + constant >= 0` are retained.
+ */
+export function computePediaClippingPlanes(
+  config: PediaClippingConfig,
+  halfExtents: readonly [number, number, number] = [0.18, 0.18, 0.18],
+): THREE.Plane[] {
+  const planes: THREE.Plane[] = []
+  const axes: readonly {
+    readonly key: PediaClippingAxis
+    readonly idx: 0 | 1 | 2
+    readonly normal: [number, number, number]
+  }[] = [
+    { key: 'x', idx: 0, normal: [-1, 0, 0] },
+    { key: 'y', idx: 1, normal: [0, -1, 0] },
+    { key: 'z', idx: 2, normal: [0, 0, -1] },
+  ]
+  for (const axis of axes) {
+    const st = config[axis.key]
+    if (!st.enabled) continue
+    const half = Math.max(0.04, halfExtents[axis.idx] * 1.04)
+    const cut = (clamp(st.positionPct, -100, 100) / 100) * half
+    const sign = st.flipped ? -1 : 1
+    const normal = new THREE.Vector3(
+      axis.normal[0] * sign || 0,
+      axis.normal[1] * sign || 0,
+      axis.normal[2] * sign || 0,
+    )
+    const constant = (st.flipped ? -cut : cut) || 0
+    planes.push(new THREE.Plane(normal, constant))
+  }
+  return planes
+}
+
 export interface DevicePediaViewportHandle {
   readonly webglAvailable: boolean
   loadDevice(req: PediaLoadRequest): Promise<void>
   clearDevice(): void
   setExplosion(ratio: number): void
   setXray(enabled: boolean): void
+  setClipping(config: PediaClippingConfig): void
   setShowTerminals(enabled: boolean): void
   setActionPreview(active: boolean): void
   setHighlightedPart?(partNodeName: string | null): void
@@ -87,6 +148,7 @@ interface OriginalMaterialState {
   readonly transparent: boolean
   readonly opacity: number
   readonly depthWrite: boolean
+  readonly side: THREE.Side
 }
 
 interface PartRuntimeEntry {
@@ -108,11 +170,13 @@ interface PreparedPediaStageEntry {
   readonly asset: LoadedGlbAsset
   readonly wrapper: THREE.Group
   readonly halfH: number
+  readonly halfExtents: readonly [number, number, number]
   readonly partEntries: PartRuntimeEntry[]
   readonly pivotEntries: PivotRuntimeEntry[]
   readonly emitterOrbs: THREE.Mesh[]
   readonly cadEdgeMaterials: THREE.LineBasicMaterial[]
   cadEdgesAttached: boolean
+  clippingApplied: boolean
   disposed: boolean
   readonly materialOriginals: Map<THREE.Material, OriginalMaterialState>
   readonly outerLayerMaterials: Set<THREE.Material>
@@ -153,6 +217,8 @@ export function mountDevicePediaViewport(
 
   let explosionRatio = 0
   let xrayEnabled = false
+  let clippingConfig: PediaClippingConfig = DEFAULT_PEDIA_CLIPPING
+  let activeClippingPlanes: THREE.Plane[] = []
   let showTerminals = true
   let actionPreviewActive = false
   let actionPhase = 0
@@ -246,6 +312,9 @@ export function mountDevicePediaViewport(
       setXray: (enabled) => {
         xrayEnabled = enabled
       },
+      setClipping: (config) => {
+        clippingConfig = config
+      },
       setShowTerminals: (enabled) => {
         showTerminals = enabled
       },
@@ -268,6 +337,7 @@ export function mountDevicePediaViewport(
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.NeutralToneMapping
   renderer.toneMappingExposure = currentTheme === 'dark' ? 1.14 : 1.06
+  renderer.localClippingEnabled = true
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.domElement.style.display = 'block'
@@ -449,6 +519,11 @@ export function mountDevicePediaViewport(
         maxMeshTris: 22_000,
       })
       if (mats.length > 0) {
+        if (activeClippingPlanes.length > 0) {
+          for (const em of mats) {
+            em.clippingPlanes = activeClippingPlanes
+          }
+        }
         entry.cadEdgeMaterials.push(...mats)
         needsRender = true
       }
@@ -500,6 +575,30 @@ export function mountDevicePediaViewport(
       disposePreparedEntry(entry)
     }
     preparedCache.clear()
+  }
+
+  const applyClippingToEntry = (entry: PreparedPediaStageEntry | null): void => {
+    if (!entry) return
+    const active = isAnyPediaClippingActive(clippingConfig)
+    if (!active && !entry.clippingApplied) {
+      // Fast path: keep untouched materials & shaders intact for <300ms catalog switching
+      return
+    }
+    const planes = active
+      ? computePediaClippingPlanes(clippingConfig, entry.halfExtents)
+      : []
+    activeClippingPlanes = planes
+    for (const [mat, orig] of entry.materialOriginals.entries()) {
+      mat.clippingPlanes = active ? planes : null
+      mat.clipShadows = active
+      mat.side = active ? THREE.DoubleSide : orig.side
+      mat.needsUpdate = true
+    }
+    for (const edgeMat of entry.cadEdgeMaterials) {
+      edgeMat.clippingPlanes = active ? planes : null
+      edgeMat.needsUpdate = true
+    }
+    entry.clippingApplied = active
   }
 
   const applyXrayMaterials = (): void => {
@@ -771,6 +870,7 @@ export function mountDevicePediaViewport(
     }
     applyExplosionTransforms()
     applyXrayMaterials()
+    applyClippingToEntry(entry)
     applyActionKinematics(0)
     overlayDirty = true
     // Render the newly mounted model's first frame immediately before declaring ready so
@@ -821,6 +921,10 @@ export function mountDevicePediaViewport(
     loadGeneration += 1
     const myGen = loadGeneration
     cancelPendingEdgeTimers()
+    if (isAnyPediaClippingActive(clippingConfig)) {
+      clippingConfig = DEFAULT_PEDIA_CLIPPING
+      applyClippingToEntry(activeStageEntry)
+    }
     if (loadGeneration > 1) {
       notifyInteractiveGlbActivity(350)
     }
@@ -914,11 +1018,18 @@ export function mountDevicePediaViewport(
               mat.roughness = 0.48
               mat.metalness = 0.44
             }
+            // Transparent industrial dust covers & optical lenses render after opaque interiors
+            if (mat.transparent || mat.opacity < 0.99) {
+              mat.transparent = true
+              mat.depthWrite = false
+              obj.renderOrder = 2
+            }
             if (!entryMaterialOriginals.has(mat)) {
               entryMaterialOriginals.set(mat, {
                 transparent: mat.transparent,
                 opacity: mat.opacity,
                 depthWrite: mat.depthWrite,
+                side: mat.side,
               })
             }
           }
@@ -965,6 +1076,11 @@ export function mountDevicePediaViewport(
       modelStageGroup.add(wrapper)
 
       const halfH = (size.y * displayScale) / 2
+      const halfExtents: readonly [number, number, number] = [
+        (size.x * displayScale) / 2,
+        halfH,
+        (size.z * displayScale) / 2,
+      ]
 
       // Index PART__L* explosion entries
       const entryPartEntries: PartRuntimeEntry[] = []
@@ -1016,11 +1132,13 @@ export function mountDevicePediaViewport(
         asset: loaded,
         wrapper,
         halfH,
+        halfExtents,
         partEntries: entryPartEntries,
         pivotEntries: entryPivotEntries,
         emitterOrbs: entryEmitterOrbs,
         cadEdgeMaterials: [],
         cadEdgesAttached: false,
+        clippingApplied: false,
         disposed: false,
         materialOriginals: entryMaterialOriginals,
         outerLayerMaterials: entryOuterLayerMaterials,
@@ -1228,6 +1346,11 @@ export function mountDevicePediaViewport(
       if (enabled === xrayEnabled) return
       xrayEnabled = enabled
       applyXrayMaterials()
+      needsRender = true
+    },
+    setClipping: (config) => {
+      clippingConfig = config
+      applyClippingToEntry(activeStageEntry)
       needsRender = true
     },
     setShowTerminals: (enabled) => {

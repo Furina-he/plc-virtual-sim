@@ -22,8 +22,8 @@
 | **R5** | 标准 GB/T 4728 交互式原理图引擎与工作台可调分栏落地 | 960×560 一题一图标准国标原理图与独立对照弹窗、P&ID 工艺预览图、`react-resizable-panels`、`zundo` 撤销重做、`cmdk`、`DSEG7` 与快捷落点浮窗 | `已完成` | R4, ADR-006 |
 | **R6** | 前端 UI 组件体系锁定（shadcn/ui Nova）与交互体验重构 | 接入 `Tailwind v4` + `shadcn/ui Nova/Radix` + `Inter` + `motion` + `dnd-kit` + `react-hotkeys-hook` 与防回潮守卫脚本，清零手写 CSS/原生控件与基线实测 P0/P1/P2 交互缺陷 | `已完成` | R5, ADR-007 |
 | **R7** | 姊妹仓 `virtual` 同源家族 UI 与教学布局升级 | 纯净 Zinc `OKLCH` 双主题 + 深青蓝主色、`Noto Sans SC` / `JetBrains Mono` 离线字体与 `12px` 字号底线、`virtual` 同源两栏教学大纲大厅 + `Sheet` 原理图预览、工作台 `上 3D + 下宽幅横栏坞`（默认折叠）、百科单侧大画幅、`IoMappingModal` 三栏可视化拖拽及 `packages/hmi-studio` 同源对齐 | `已完成` | R6, ADR-008 |
-| **R8** | P5 前核心性能治理、电气拓扑升级、稳定性加固与 3D 资产深化 | `R8a` 解除 30 Hz `simSnap` 根级耦合与连锁 Bug、修复排故状态机、升级电气拓扑并查集与多工况验机里程碑锁存；`R8b` Worker/Sidecar/离线外网硬拦截加固、3D 导线避障与防穿透拾取、`overflow-clip` 与原子 `.autosave`、8+20 全量无头通关门禁；`R8c` 38 件 `.pedia.glb` 4 视角 QA 巡检、CAD 语义拆解/工业 PBR/透明罩分层/离线字体丝印与百科 XYZ 三轴剖切面 | `待执行` | R7 |
-| **P5** | 实训室真机靶机联调、低配核显调优与离线安装包交付 | 博途 PLCSIM / GX Simulator2 及西门子/三菱实体 PLC 真机闭环验收、`1280×720` 核显帧率优化、NSIS 纯离线安装包封装（待 `R8` 验收归档及实训室真机环境就绪后启动） | `待启动` | R8 |
+| **R8** | P5 前核心性能治理、电气拓扑升级、稳定性加固与 3D 资产深化 | `R8a` 解除 30 Hz `simSnap` 根级耦合与连锁 Bug、修复排故状态机、升级电气拓扑并查集与多工况验机里程碑锁存；`R8b` Worker/Sidecar/离线外网硬拦截加固、3D 导线避障与防穿透拾取、`overflow-clip` 与原子 `.autosave`、8+20 全量无头通关门禁；`R8c` 38 件 `.pedia.glb` 4 视角 QA 巡检、CAD 语义拆解/工业 PBR/透明罩分层/离线字体丝印与百科 XYZ 三轴剖切面 | `已完成` | R7 |
+| **P5** | 实训室真机靶机联调、低配核显调优与离线安装包交付 | 博途 PLCSIM / GX Simulator2 及西门子/三菱实体 PLC 真机闭环验收、`1280×720` 核显帧率优化、NSIS 纯离线安装包封装（待实训室靶机环境就绪后启动） | `当前阶段` | R8 |
 
 ---
 

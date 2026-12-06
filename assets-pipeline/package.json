@@ -7,7 +7,8 @@
   "scripts": {
     "validate": "tsx scripts/validate-assets.ts",
     "process": "tsx scripts/process-assets.ts",
-    "reproduce": "tsx scripts/reproduce-assets.ts"
+    "reproduce": "tsx scripts/reproduce-assets.ts",
+    "qa:atlas": "tsx scripts/render-pedia-qa-atlas.ts"
   },
   "dependencies": {
     "@gltf-transform/core": "^4.5.1",

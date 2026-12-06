@@ -43,7 +43,15 @@ interface SourceIndexItem {
   readonly bytes?: number
 }
 
-type AxisRotation = 'none' | 'rotY90' | 'rotY-90' | 'rotZ90' | 'rotX90' | 'rotX-90' | 'rotX90Y180'
+type AxisRotation =
+  | 'none'
+  | 'rotY90'
+  | 'rotY-90'
+  | 'rotZ90'
+  | 'rotX90'
+  | 'rotX-90'
+  | 'rotX90Y180'
+  | 'rotX90Z90'
 
 interface AssetRecipe {
   readonly outputStem: string
@@ -63,7 +71,24 @@ interface AssetRecipe {
   readonly extraPivotName?: `PIVOT__${string}`
   readonly emitterName?: `EMIT__${string}`
   readonly emitterColor?: [number, number, number]
-  readonly explosionStrategy?: 'motor-cad-named' | 'vfd-cad-named' | 'depth-z' | 'vertical-y' | 'horizontal-x'
+  readonly explosionStrategy?:
+    | 'motor-cad-named'
+    | 'vfd-cad-named'
+    | 'plc-s7-cad-named'
+    | 'plc-fx-cad-named'
+    | 'hmi-cad-named'
+    | 'relay-ka-cad-named'
+    | 'fuse-cad-named'
+    | 'cylinder-cad-named'
+    | 'stepper-cad-named'
+    | 'motor-brake-cad-named'
+    | 'motor-dc-cad-named'
+    | 'meter-clamp-cad-named'
+    | 'meter-dmm-cad-named'
+    | 'beacon-cad-named'
+    | 'depth-z'
+    | 'vertical-y'
+    | 'horizontal-x'
   readonly cabinetTargetTris: number
   readonly pediaTargetTris: number
 }
@@ -97,7 +122,7 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     rotation: 'none',
     originMode: 'din-back-center',
     pivotName: 'PIVOT__CARRIER',
-    explosionStrategy: 'depth-z',
+    explosionStrategy: 'fuse-cad-named',
     cabinetTargetTris: 2_200,
     pediaTargetTris: 7_200,
   },
@@ -144,7 +169,7 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     pivotName: 'PIVOT__ARMATURE',
     emitterName: 'EMIT__LED',
     emitterColor: [0.14, 0.78, 0.34],
-    explosionStrategy: 'depth-z',
+    explosionStrategy: 'relay-ka-cad-named',
     cabinetTargetTris: 2_000,
     pediaTargetTris: 2_800,
   },
@@ -290,10 +315,10 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     engineSpec: { id: 'vc', designator: 'VC', kind: 'BRIDGE_RECTIFIER' },
     buildPedia: false,
     dinMounted: true,
-    targetHeightM: 0.085,
-    rotation: 'rotY90',
+    targetWidthM: 0.068,
+    rotation: 'rotX90',
     originMode: 'din-back-center',
-    cabinetTargetTris: 2_400,
+    cabinetTargetTris: 2_600,
     pediaTargetTris: 5_000,
   },
   {
@@ -332,10 +357,10 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     buildPedia: true,
     dinMounted: false,
     maxDimensionM: 0.115,
-    rotation: 'none',
+    rotation: 'rotX-90',
     originMode: 'bottom-center',
     pivotName: 'PIVOT__LEVER',
-    explosionStrategy: 'depth-z',
+    explosionStrategy: 'vertical-y',
     cabinetTargetTris: 2_200,
     pediaTargetTris: 8_500,
   },
@@ -511,7 +536,7 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     pivotName: 'PIVOT__DIAL',
     emitterName: 'EMIT__LCD',
     emitterColor: [0.18, 0.72, 0.56],
-    explosionStrategy: 'depth-z',
+    explosionStrategy: 'meter-dmm-cad-named',
     cabinetTargetTris: 2_200,
     pediaTargetTris: 8_000,
   },
@@ -522,12 +547,12 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     buildPedia: true,
     dinMounted: false,
     maxDimensionM: 0.19,
-    rotation: 'none',
+    rotation: 'rotX90Z90',
     originMode: 'center',
     pivotName: 'PIVOT__JAW',
     emitterName: 'EMIT__LCD',
     emitterColor: [0.18, 0.72, 0.56],
-    explosionStrategy: 'depth-z',
+    explosionStrategy: 'meter-clamp-cad-named',
     cabinetTargetTris: 2_200,
     pediaTargetTris: 8_000,
   },
@@ -537,14 +562,14 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     pediaId: 'meter-tachometer',
     buildPedia: true,
     dinMounted: false,
-    maxDimensionM: 0.17,
+    maxDimensionM: 0.145,
     rotation: 'none',
     originMode: 'center',
     emitterName: 'EMIT__LASER',
     emitterColor: [0.95, 0.12, 0.12],
     explosionStrategy: 'depth-z',
-    cabinetTargetTris: 2_000,
-    pediaTargetTris: 6_500,
+    cabinetTargetTris: 2_200,
+    pediaTargetTris: 8_500,
   },
   {
     outputStem: 'meter-power-3p',
@@ -571,7 +596,7 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     pivotName: 'PIVOT__DOOR',
     emitterName: 'EMIT__RUN',
     emitterColor: [0.14, 0.82, 0.36],
-    explosionStrategy: 'depth-z',
+    explosionStrategy: 'plc-s7-cad-named',
     cabinetTargetTris: 2_600,
     pediaTargetTris: 11_000,
   },
@@ -587,7 +612,7 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     pivotName: 'PIVOT__SWITCH',
     emitterName: 'EMIT__RUN',
     emitterColor: [0.14, 0.82, 0.36],
-    explosionStrategy: 'depth-z',
+    explosionStrategy: 'plc-fx-cad-named',
     cabinetTargetTris: 2_400,
     pediaTargetTris: 9_000,
   },
@@ -602,7 +627,7 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     originMode: 'din-back-center',
     emitterName: 'EMIT__SCREEN',
     emitterColor: [0.06, 0.66, 0.88],
-    explosionStrategy: 'depth-z',
+    explosionStrategy: 'hmi-cad-named',
     cabinetTargetTris: 2_200,
     pediaTargetTris: 7_500,
   },
@@ -616,7 +641,7 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     rotation: 'none',
     originMode: 'bottom-center',
     pivotName: 'PIVOT__ROTOR',
-    explosionStrategy: 'depth-z',
+    explosionStrategy: 'motor-brake-cad-named',
     cabinetTargetTris: 2_600,
     pediaTargetTris: 11_000,
   },
@@ -630,7 +655,7 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     rotation: 'none',
     originMode: 'bottom-center',
     pivotName: 'PIVOT__ROTOR',
-    explosionStrategy: 'depth-z',
+    explosionStrategy: 'motor-dc-cad-named',
     cabinetTargetTris: 2_400,
     pediaTargetTris: 9_500,
   },
@@ -644,7 +669,7 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     rotation: 'none',
     originMode: 'bottom-center',
     pivotName: 'PIVOT__ROTOR',
-    explosionStrategy: 'depth-z',
+    explosionStrategy: 'stepper-cad-named',
     cabinetTargetTris: 2_400,
     pediaTargetTris: 9_500,
   },
@@ -655,10 +680,11 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     buildPedia: true,
     dinMounted: false,
     maxDimensionM: 0.24,
-    rotation: 'none',
+    rotation: 'rotY-90',
     originMode: 'center',
     pivotName: 'PIVOT__PISTON',
-    explosionStrategy: 'depth-z',
+    pivotTargetPartNodeName: 'PART__L2_MAG_PISTON',
+    explosionStrategy: 'cylinder-cad-named',
     cabinetTargetTris: 2_400,
     pediaTargetTris: 9_500,
   },
@@ -669,7 +695,7 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     buildPedia: true,
     dinMounted: false,
     maxDimensionM: 0.14,
-    rotation: 'none',
+    rotation: 'rotY-90',
     originMode: 'bottom-center',
     pivotName: 'PIVOT__SPOOL',
     emitterName: 'EMIT__COIL',
@@ -701,11 +727,11 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     buildPedia: true,
     dinMounted: false,
     targetHeightM: 0.28,
-    rotation: 'none',
+    rotation: 'rotX-90',
     originMode: 'bottom-center',
     emitterName: 'EMIT__BEACON',
     emitterColor: [0.95, 0.22, 0.14],
-    explosionStrategy: 'vertical-y',
+    explosionStrategy: 'beacon-cad-named',
     cabinetTargetTris: 2_400,
     pediaTargetTris: 9_500,
   },
@@ -1029,6 +1055,8 @@ function rotatePoint(x: number, y: number, z: number, rot: AxisRotation): [numbe
       return [x, z, -y]
     case 'rotX90Y180':
       return [-x, -z, -y]
+    case 'rotX90Z90':
+      return [z, x, y]
     case 'none':
     default:
       return [x, y, z]
@@ -1383,20 +1411,303 @@ const DIN_HOUSING_STEMS = new Set([
 ])
 
 /**
- * Classifies flat STEP/CAD default materials (which arrive with uniform roughness=0.48,
- * metallic=0.18) into physically authentic industrial PBR finishes: flame-retardant PA66
- * enclosures, brushed stainless/galvanized hardware, copper terminals, powder-coated motors,
- * and satin safety plastics.
+ * Applies device-specific industrial PBR finishes, transparent dust/lens cover layering,
+ * and linear-space RAL 7035 / dark-slate calibration so CAD STEP/GLB models read crisply
+ * across both Light and Dark studio themes without white washout.
  */
-function enhanceIndustrialPbrMaterials(doc: Document, recipe: AssetRecipe): void {
+function applyDeviceSpecificPbrOverrides(
+  doc: Document,
+  recipe: AssetRecipe,
+  bounds: BBox3,
+): void {
+  const scene = doc.getRoot().listScenes()[0]
+  if (!scene) return
+  const stem = recipe.outputStem
+  const makeMat = (
+    name: string,
+    rgba: [number, number, number, number],
+    metallic: number,
+    roughness: number,
+    blend = false,
+  ) => {
+    const m = doc
+      .createMaterial(name)
+      .setBaseColorFactor(rgba)
+      .setMetallicFactor(metallic)
+      .setRoughnessFactor(roughness)
+    if (blend || rgba[3] < 0.99) {
+      m.setAlphaMode('BLEND')
+      m.setDoubleSided(true)
+    }
+    return m
+  }
+  const setNodeMat = (node: GltfNode, mat: ReturnType<Document['createMaterial']>): void => {
+    const mesh = node.getMesh()
+    if (!mesh) return
+    for (const prim of mesh.listPrimitives()) {
+      prim.setMaterial(mat)
+    }
+  }
+
+  // 1. Named-material calibration for textured/stripped CC0 instruments & rectifier board
+  if (stem === 'meter-clamp') {
+    for (const mat of doc.getRoot().listMaterials()) {
+      const n = mat.getName().toLowerCase()
+      if (n.includes('yellow')) {
+        mat.setBaseColorFactor([0.78, 0.48, 0.012, 1]).setMetallicFactor(0.04).setRoughnessFactor(0.42)
+      } else if (n.includes('terminal_red') || n.includes('red')) {
+        mat.setBaseColorFactor([0.58, 0.03, 0.03, 1]).setMetallicFactor(0.05).setRoughnessFactor(0.38)
+      } else if (n.includes('screen')) {
+        mat.setBaseColorFactor([0.04, 0.085, 0.075, 1]).setMetallicFactor(0.14).setRoughnessFactor(0.14)
+      } else if (n.includes('grey') || n.includes('gray')) {
+        mat.setBaseColorFactor([0.18, 0.21, 0.24, 1]).setMetallicFactor(0.08).setRoughnessFactor(0.46)
+      } else {
+        mat.setBaseColorFactor([0.042, 0.05, 0.06, 1]).setMetallicFactor(0.08).setRoughnessFactor(0.58)
+      }
+    }
+    return
+  }
+
+  if (stem === 'rectifier-vc') {
+    for (const mat of doc.getRoot().listMaterials()) {
+      const n = mat.getName().toLowerCase()
+      if (n.includes('pcb_green')) {
+        mat.setBaseColorFactor([0.018, 0.16, 0.065, 1]).setMetallicFactor(0.08).setRoughnessFactor(0.38)
+      } else if (n.includes('md_term')) {
+        mat.setBaseColorFactor([0.045, 0.34, 0.11, 1]).setMetallicFactor(0.04).setRoughnessFactor(0.44)
+      } else if (n.includes('md_cap')) {
+        mat.setBaseColorFactor([0.035, 0.075, 0.18, 1]).setMetallicFactor(0.12).setRoughnessFactor(0.36)
+      } else if (n.includes('can_steel') || n.includes('tin')) {
+        mat.setBaseColorFactor([0.52, 0.56, 0.60, 1]).setMetallicFactor(0.86).setRoughnessFactor(0.24)
+      } else if (n.includes('gold')) {
+        mat.setBaseColorFactor([0.74, 0.50, 0.07, 1]).setMetallicFactor(0.90).setRoughnessFactor(0.22)
+      } else if (n.includes('led_green')) {
+        mat.setBaseColorFactor([0.04, 0.72, 0.18, 0.72]).setMetallicFactor(0.04).setRoughnessFactor(0.14).setAlphaMode('BLEND')
+      } else if (n.includes('led_red')) {
+        mat.setBaseColorFactor([0.78, 0.05, 0.05, 0.72]).setMetallicFactor(0.04).setRoughnessFactor(0.14).setAlphaMode('BLEND')
+      } else {
+        mat.setBaseColorFactor([0.032, 0.038, 0.046, 1]).setMetallicFactor(0.08).setRoughnessFactor(0.48)
+      }
+    }
+    return
+  }
+
+  // 2. Transparent dust cover layering on industrial plug-in relay KA
+  if (stem === 'relay-ka') {
+    const clearCoverMat = makeMat('relay_clear_cover', [0.64, 0.78, 0.88, 0.36], 0.04, 0.12, true)
+    const copperPinMat = makeMat('relay_copper_pin', [0.66, 0.34, 0.07, 1], 0.88, 0.24)
+    const latchMat = makeMat('relay_test_latch', [0.52, 0.03, 0.08, 1], 0.05, 0.36)
+    for (const node of scene.listChildren()) {
+      const name = node.getName()
+      if (name === 'TMP_DWG_58') {
+        setNodeMat(node, clearCoverMat)
+      } else if (name.startsWith('TMP_DWG_59')) {
+        setNodeMat(node, latchMat)
+      } else if (node.getMesh()) {
+        setNodeMat(node, copperPinMat)
+      }
+    }
+    return
+  }
+
+  // 3. Translucent emerald-green pilot indicator lamp dome
+  if (stem === 'indicator-lamp') {
+    const lensMat = makeMat('pilot_lamp_emerald', [0.04, 0.52, 0.18, 0.78], 0.06, 0.14, true)
+    for (const node of scene.listChildren()) {
+      if (node.getMesh()) setNodeMat(node, lensMat)
+    }
+    return
+  }
+
+  // 4. Multi-tier translucent RGB LED stack light + dark anodized base & aluminum stalk
+  if (stem === 'alarm-seg7-beacon') {
+    const lensGreen = makeMat('beacon_lens_green', [0.04, 0.58, 0.16, 0.70], 0.04, 0.14, true)
+    const lensBlue = makeMat('beacon_lens_blue', [0.04, 0.28, 0.78, 0.70], 0.04, 0.14, true)
+    const lensAmber = makeMat('beacon_lens_amber', [0.84, 0.44, 0.02, 0.70], 0.04, 0.14, true)
+    const lensRed = makeMat('beacon_lens_red', [0.76, 0.04, 0.04, 0.70], 0.04, 0.14, true)
+    const stalkMat = makeMat('beacon_stalk_alu', [0.46, 0.50, 0.54, 1], 0.82, 0.28)
+    const darkBody = makeMat('beacon_housing_dark', [0.055, 0.065, 0.078, 1], 0.12, 0.46)
+    for (const node of scene.listChildren()) {
+      if (!node.getMesh()) continue
+      const n = node.getName()
+      if (n === 'step_part_9') setNodeMat(node, lensGreen)
+      else if (n === 'step_part_0') setNodeMat(node, lensBlue)
+      else if (n === 'step_part_8') setNodeMat(node, lensAmber)
+      else if (n === 'step_part_10') setNodeMat(node, lensRed)
+      else if (n === 'step_part_5') setNodeMat(node, stalkMat)
+      else setNodeMat(node, darkBody)
+    }
+    return
+  }
+
+  // 5. Three-phase motor baked cast-iron steel-blue enamel + machined drive shaft
+  if (stem === 'motor-3ph') {
+    const enamelMat = makeMat('motor_cast_enamel', [0.045, 0.088, 0.142, 1], 0.38, 0.42)
+    const shaftMat = makeMat('motor_steel_shaft', [0.54, 0.58, 0.62, 1], 0.88, 0.22)
+    const nameplateMat = makeMat('motor_nameplate', [0.36, 0.40, 0.44, 1], 0.76, 0.30)
+    const glandMat = makeMat('motor_dark_trim', [0.04, 0.048, 0.058, 1], 0.10, 0.52)
+    for (const node of scene.listChildren()) {
+      if (!node.getMesh()) continue
+      const lower = node.getName().toLowerCase()
+      if (/albero|parallel|screw|tirante/.test(lower)) setNodeMat(node, shaftMat)
+      else if (/targhetta/.test(lower)) setNodeMat(node, nameplateMat)
+      else if (/pressacavo|tappo|guarnizione/.test(lower)) setNodeMat(node, glandMat)
+      else setNodeMat(node, enamelMat)
+    }
+    return
+  }
+
+  // 6. Siemens SIMATIC S7-1214C anthracite body, slate covers, vivid orange terminal blocks
+  if (stem === 'plc-s7-1214c') {
+    const bodyMat = makeMat('s7_anthracite_body', [0.052, 0.066, 0.082, 1], 0.08, 0.48)
+    const flapMat = makeMat('s7_slate_flap', [0.125, 0.15, 0.18, 1], 0.06, 0.44)
+    const orangeMat = makeMat('s7_orange_term', [0.78, 0.16, 0.01, 1], 0.05, 0.36)
+    const grayTermMat = makeMat('s7_gray_term', [0.32, 0.36, 0.40, 1], 0.08, 0.48)
+    for (const node of scene.listChildren()) {
+      if (!node.getMesh()) continue
+      const lower = node.getName().toLowerCase()
+      if (lower.includes('orange')) setNodeMat(node, orangeMat)
+      else if (lower.includes('connector1_16pin') || lower.includes('gray')) setNodeMat(node, grayTermMat)
+      else if (lower.includes('cover_')) setNodeMat(node, flapMat)
+      else if (lower.includes('box')) setNodeMat(node, bodyMat)
+    }
+    return
+  }
+
+  // 7. Mitsubishi MELSEC FX5U dark charcoal chassis, slate covers, DIN rail metal clips & red cap
+  if (stem === 'plc-fx3u') {
+    const bodyMat = makeMat('fx_charcoal_body', [0.045, 0.055, 0.068, 1], 0.08, 0.46)
+    const coverMat = makeMat('fx_slate_cover', [0.12, 0.14, 0.17, 1], 0.06, 0.42)
+    const clipMat = makeMat('fx_din_metal', [0.46, 0.50, 0.54, 1], 0.80, 0.28)
+    const redCapMat = makeMat('fx_accent_red', [0.58, 0.03, 0.04, 1], 0.05, 0.34)
+    for (const node of scene.listChildren()) {
+      if (!node.getMesh()) continue
+      const lower = node.getName().toLowerCase()
+      if (lower.includes('cap-')) setNodeMat(node, redCapMat)
+      else if (lower.includes('hook_') || lower.includes('slider_')) setNodeMat(node, clipMat)
+      else if (lower.includes('cover_')) setNodeMat(node, coverMat)
+      else setNodeMat(node, bodyMat)
+    }
+    return
+  }
+
+  // 8. Mitsubishi GOT2000 7-inch HMI dark charcoal bezel, rear covers & galvanized clamps
+  if (stem === 'hmi-7inch') {
+    const bezelMat = makeMat('hmi_charcoal_bezel', [0.042, 0.050, 0.062, 1], 0.10, 0.38)
+    const rearCoverMat = makeMat('hmi_rear_cover', [0.11, 0.13, 0.16, 1], 0.08, 0.48)
+    const hardwareMat = makeMat('hmi_clamp_steel', [0.48, 0.52, 0.56, 1], 0.82, 0.26)
+    for (const node of scene.listChildren()) {
+      if (!node.getMesh()) continue
+      const lower = node.getName().toLowerCase()
+      if (lower.includes('plate_') || lower.includes('screw_')) setNodeMat(node, hardwareMat)
+      else if (lower.includes('cover_')) setNodeMat(node, rearCoverMat)
+      else setNodeMat(node, bezelMat)
+    }
+    return
+  }
+
+  // 9. Micro-Epsilon optoNCDT ILR1171-125 Dual-Aperture Optical Laser Meter
+  if (stem === 'meter-tachometer') {
+    const bodyMat = makeMat('laser_anodized_body', [0.065, 0.095, 0.138, 1], 0.34, 0.38)
+    const collarMat = makeMat('laser_alu_collar', [0.48, 0.52, 0.56, 1], 0.82, 0.26)
+    const lensMat = makeMat('laser_ruby_lens', [0.22, 0.02, 0.03, 0.78], 0.10, 0.08, true)
+    const connMat = makeMat('laser_m12_steel', [0.54, 0.58, 0.62, 1], 0.86, 0.24)
+    const depthSpan = Math.max(1e-4, bounds.max[2] - bounds.min[2])
+    for (const node of scene.listChildren()) {
+      const mesh = node.getMesh()
+      if (!mesh) continue
+      const b = computeMeshBounds(mesh)
+      const cz = (b.min[2] + b.max[2]) / 2
+      const dz = b.max[2] - b.min[2]
+      const zNorm = (cz - bounds.min[2]) / depthSpan
+      const n = node.getName()
+      if (zNorm > 0.94 && dz < depthSpan * 0.08) {
+        setNodeMat(node, lensMat)
+      } else if (zNorm < 0.16) {
+        setNodeMat(node, connMat)
+      } else if (n === 'step_part_0' || n === 'step_part_19') {
+        setNodeMat(node, collarMat)
+      } else {
+        setNodeMat(node, bodyMat)
+      }
+    }
+    return
+  }
+
+  // 10. 5/2 Solenoid Directional Valve: aluminum valve body + matte-black solenoid coil head
+  if (stem === 'valve-5-2') {
+    const aluBody = makeMat('valve_alu_body', [0.44, 0.48, 0.53, 1], 0.80, 0.28)
+    const coilBlack = makeMat('valve_solenoid_coil', [0.045, 0.052, 0.062, 1], 0.08, 0.46)
+    const xMid = (bounds.min[0] + bounds.max[0]) / 2
+    const yMid = (bounds.min[1] + bounds.max[1]) / 2
+    for (const node of scene.listChildren()) {
+      const mesh = node.getMesh()
+      if (!mesh) continue
+      const b = computeMeshBounds(mesh)
+      const cx = (b.min[0] + b.max[0]) / 2
+      const cy = (b.min[1] + b.max[1]) / 2
+      if (cx > xMid + 0.008 && cy > yMid - 0.012) {
+        setNodeMat(node, coilBlack)
+      } else {
+        setNodeMat(node, aluBody)
+      }
+    }
+    return
+  }
+
+  // 11. Allen-Bradley 42CM Diffuse Photoelectric Sensor dark industrial cobalt-slate shell
+  if (stem === 'sensor-photo-diffuse') {
+    const bodyMat = makeMat('photo_diffuse_body', [0.06, 0.092, 0.145, 1], 0.12, 0.42)
+    for (const node of scene.listChildren()) {
+      if (node.getMesh()) setNodeMat(node, bodyMat)
+    }
+    return
+  }
+
+  // 12. DIN35 terminal block RAL 7035 engineering gray & PT100 stainless sheath calibration
+  if (stem === 'terminal-block-xt') {
+    const pa66Mat = makeMat('terminal_pa66_gray', [0.34, 0.38, 0.42, 1], 0.05, 0.50)
+    for (const node of scene.listChildren()) {
+      if (node.getMesh()) setNodeMat(node, pa66Mat)
+    }
+    return
+  }
+
+  if (stem === 'sensor-pt100') {
+    const steelMat = makeMat('pt100_stainless', [0.42, 0.46, 0.50, 1], 0.84, 0.26)
+    const headMat = makeMat('pt100_anodized_head', [0.10, 0.13, 0.17, 1], 0.28, 0.42)
+    const zMid = (bounds.min[2] + bounds.max[2]) / 2
+    for (const node of scene.listChildren()) {
+      const mesh = node.getMesh()
+      if (!mesh) continue
+      const b = computeMeshBounds(mesh)
+      const cz = (b.min[2] + b.max[2]) / 2
+      setNodeMat(node, cz < zMid ? headMat : steelMat)
+    }
+  }
+}
+
+/**
+ * Classifies flat STEP/CAD default materials (which arrive with uniform roughness=0.48,
+ * metallic=0.18) into physically authentic industrial PBR finishes in linear glTF color space:
+ * RAL 7035 PA66 enclosures, brushed stainless/galvanized hardware, copper terminals,
+ * powder-coated motors, and satin safety plastics.
+ */
+function enhanceIndustrialPbrMaterials(doc: Document, recipe: AssetRecipe, bounds: BBox3): void {
   const isMetallicEquip = METALLIC_EQUIPMENT_STEMS.has(recipe.outputStem)
   const isCastMotor = CAST_ENAMEL_MOTOR_STEMS.has(recipe.outputStem)
   const isDinHousing = DIN_HOUSING_STEMS.has(recipe.outputStem)
   const isSceneAsset = recipe.outputCategory === 'scene'
 
+  applyDeviceSpecificPbrOverrides(doc, recipe, bounds)
+
   for (const mat of doc.getRoot().listMaterials()) {
     // Preserve authored metallic-roughness maps on textured GLBs
     if (mat.getMetallicRoughnessTexture()) continue
+    // Preserve materials already explicitly authored by device-specific PBR overrides
+    if (/^(relay_|pilot_lamp_|beacon_|motor_|s7_|fx_|hmi_|laser_|valve_|photo_diffuse_|terminal_|pt100_)/.test(mat.getName())) {
+      continue
+    }
 
     const base = mat.getBaseColorFactor()
     let r = base[0]
@@ -1415,7 +1726,7 @@ function enhanceIndustrialPbrMaterials(doc: Document, recipe: AssetRecipe): void
       continue
     }
 
-    // If the material has an authored albedo map (e.g. Kenney palette or DMM screen), tune gently
+    // If the material has an authored albedo map (e.g. DMM screen or scene palette), tune gently
     if (mat.getBaseColorTexture()) {
       if (isSceneAsset) {
         mat.setMetallicFactor(Math.max(0.18, mat.getMetallicFactor()))
@@ -1425,34 +1736,35 @@ function enhanceIndustrialPbrMaterials(doc: Document, recipe: AssetRecipe): void
     }
 
     // Lift pitch-black CAD solids to rich industrial graphite so bevels catch HDR highlights
-    if (lum < 0.045) {
-      r = 0.085
-      g = 0.098
-      b = 0.115
+    if (lum < 0.032) {
+      r = 0.055
+      g = 0.064
+      b = 0.076
       mat.setBaseColorFactor([r, g, b, a])
-      mat.setMetallicFactor(isCastMotor || isSceneAsset ? 0.24 : 0.06)
-      mat.setRoughnessFactor(isSceneAsset ? 0.62 : 0.52)
+      mat.setMetallicFactor(isCastMotor || isSceneAsset ? 0.24 : 0.08)
+      mat.setRoughnessFactor(isSceneAsset ? 0.58 : 0.48)
       continue
     }
 
     // Copper / brass / gold screw clamps and contacts
-    if (r > 0.42 && g > 0.16 && b < 0.26 && r > g * 1.15 && g > b * 1.2) {
+    if (r > 0.40 && g > 0.14 && b < 0.26 && r > g * 1.15 && g > b * 1.2) {
       mat.setMetallicFactor(0.88)
-      mat.setRoughnessFactor(0.26)
+      mat.setRoughnessFactor(0.24)
       continue
     }
 
     if (isMetallicEquip) {
-      if (sat < 0.16 && lum >= 0.24) {
-        // Brushed stainless / anodized aluminum
+      if (sat < 0.16 && lum >= 0.22) {
+        // Linear-calibrated brushed stainless / anodized aluminum (sRGB ~#adb6be, never chalk white)
+        const scale = lum > 0.56 ? 0.48 / lum : 1.0
         mat.setBaseColorFactor([
-          Math.min(0.86, r * 1.02),
-          Math.min(0.88, g * 1.03),
-          Math.min(0.91, b * 1.05),
+          Math.min(0.56, r * scale * 0.98),
+          Math.min(0.60, g * scale * 1.01),
+          Math.min(0.64, b * scale * 1.04),
           a,
         ])
         mat.setMetallicFactor(0.84)
-        mat.setRoughnessFactor(0.28)
+        mat.setRoughnessFactor(0.26)
       } else if (sat >= 0.24) {
         // Industrial sensor cap / valve solenoid coil
         mat.setMetallicFactor(0.06)
@@ -1460,7 +1772,7 @@ function enhanceIndustrialPbrMaterials(doc: Document, recipe: AssetRecipe): void
       } else {
         // Dark anodized mount / rubber seal
         mat.setMetallicFactor(0.18)
-        mat.setRoughnessFactor(0.58)
+        mat.setRoughnessFactor(0.54)
       }
       continue
     }
@@ -1468,13 +1780,13 @@ function enhanceIndustrialPbrMaterials(doc: Document, recipe: AssetRecipe): void
     if (isCastMotor) {
       if (sat < 0.14 && lum > 0.46) {
         // Machined steel drive shaft & nameplate bolts
+        mat.setBaseColorFactor([0.52, 0.56, 0.60, a])
         mat.setMetallicFactor(0.88)
         mat.setRoughnessFactor(0.24)
       } else {
         // Industrial powder-coated iron motor housing
         if (sat < 0.12 && lum > 0.28 && lum <= 0.46) {
-          // Subtle steel-blue industrial enamel tint instead of dead gray
-          mat.setBaseColorFactor([r * 0.86, g * 0.96, Math.min(1, b * 1.12), a])
+          mat.setBaseColorFactor([r * 0.78, g * 0.90, Math.min(1, b * 1.08), a])
         }
         mat.setMetallicFactor(0.36)
         mat.setRoughnessFactor(0.40)
@@ -1487,26 +1799,26 @@ function enhanceIndustrialPbrMaterials(doc: Document, recipe: AssetRecipe): void
         // Saturated brand fascia / red-green-yellow toggles / blue Lenze enclosure
         mat.setMetallicFactor(0.05)
         mat.setRoughnessFactor(0.35)
-      } else if (lum > 0.78) {
-        // Calibrate chalk-white CAD shells to RAL 7035 flame-retardant PA66 light cool gray
-        // so housings read crisply against the light industrial backplane
-        mat.setBaseColorFactor([0.78, 0.81, 0.85, a])
-        mat.setMetallicFactor(0.03)
-        mat.setRoughnessFactor(0.54)
-      } else if (lum >= 0.42 && lum <= 0.68 && sat < 0.1) {
+      } else if (lum > 0.56) {
+        // True linear-space RAL 7035 flame-retardant PA66 cool engineering gray
+        // (linear [0.42, 0.46, 0.50] -> sRGB #aeb6be, crisp against both Light and Dark backdrops)
+        mat.setBaseColorFactor([0.42, 0.46, 0.50, a])
+        mat.setMetallicFactor(0.04)
+        mat.setRoughnessFactor(0.52)
+      } else if (lum >= 0.34 && lum <= 0.56 && sat < 0.12) {
         // Galvanized steel DIN clips, heatsinks, and screw hardware
         mat.setMetallicFactor(0.76)
         mat.setRoughnessFactor(0.30)
-      } else if (lum < 0.26) {
+      } else if (lum < 0.24) {
         // Matte dark polycarbonate / industrial charcoal chassis
         mat.setBaseColorFactor([
-          Math.max(0.10, r * 1.05),
-          Math.max(0.12, g * 1.08),
-          Math.max(0.15, b * 1.14),
+          Math.max(0.065, r * 0.95),
+          Math.max(0.075, g * 0.98),
+          Math.max(0.09, b * 1.04),
           a,
         ])
         mat.setMetallicFactor(0.08)
-        mat.setRoughnessFactor(0.52)
+        mat.setRoughnessFactor(0.48)
       } else {
         // Mid-tone industrial enclosure plastic
         mat.setMetallicFactor(0.04)
@@ -1520,11 +1832,12 @@ function enhanceIndustrialPbrMaterials(doc: Document, recipe: AssetRecipe): void
       mat.setMetallicFactor(isSceneAsset ? 0.12 : 0.05)
       mat.setRoughnessFactor(0.36)
     } else if (lum > 0.56) {
-      mat.setMetallicFactor(0.68)
+      mat.setBaseColorFactor([0.44, 0.48, 0.52, a])
+      mat.setMetallicFactor(0.62)
       mat.setRoughnessFactor(0.32)
     } else if (lum < 0.22) {
       mat.setMetallicFactor(0.12)
-      mat.setRoughnessFactor(0.58)
+      mat.setRoughnessFactor(0.54)
     } else {
       mat.setMetallicFactor(0.28)
       mat.setRoughnessFactor(0.44)
@@ -1533,21 +1846,21 @@ function enhanceIndustrialPbrMaterials(doc: Document, recipe: AssetRecipe): void
 }
 
 /**
- * Ensures explodable Pedia CAD assets have at least `minCount` genuine mesh nodes:
- *  1. Splits multi-primitive meshes into separate material sub-nodes first.
- *  2. If a single-solid CAD part still has fewer than `minCount` nodes, partitions its real
- *     indexed CAD triangles spatially along the explosion axis without fabricating geometry.
+ * Splits multi-primitive CAD meshes into individual material sub-nodes so genuine CAD
+ * assemblies can be grouped into semantic `PART__L*` explosion buckets.
+ * Deliberately NEVER slices single-solid STEP shells into jagged triangle chunks;
+ * single-solid devices declare `supportsExplosion: false` and use XYZ clipping inspection.
  */
 function ensureMinimumSubpartNodes(
   doc: Document,
   scene: ReturnType<Document['getRoot']>['listScenes'] extends () => (infer S)[] ? S : never,
   minCount: number,
-  axisIdx: 0 | 1 | 2,
+  _axisIdx: 0 | 1 | 2,
 ): void {
-  let meshNodes = scene.listChildren().filter((n) => n.getMesh() !== null)
+  const meshNodes = scene.listChildren().filter((n) => n.getMesh() !== null)
   if (meshNodes.length >= minCount) return
 
-  // Pass 1: split multi-primitive meshes into individual nodes
+  // Pass 1 only: split multi-primitive meshes into genuine CAD material sub-nodes
   for (const node of [...meshNodes]) {
     const mesh = node.getMesh()!
     const prims = mesh.listPrimitives()
@@ -1559,112 +1872,6 @@ function ensureMinimumSubpartNodes(
       subMesh.addPrimitive(prim)
       scene.addChild(doc.createNode(`${node.getName() || 'part'}_p${pIdx}`).setMesh(subMesh))
     })
-  }
-
-  meshNodes = scene.listChildren().filter((n) => n.getMesh() !== null)
-  if (meshNodes.length >= minCount) return
-
-  // Pass 2: partition the largest real mesh spatially into needed buckets along explosion axis
-  const buffer = doc.getRoot().listBuffers()[0] ?? doc.createBuffer()
-  const countNodeTris = (n: GltfNode): number => {
-    let t = 0
-    for (const p of n.getMesh()?.listPrimitives() ?? []) {
-      const idx = p.getIndices()
-      const pos = p.getAttribute('POSITION')
-      t += Math.floor((idx ? idx.getCount() : pos ? pos.getCount() : 0) / 3)
-    }
-    return t
-  }
-
-  while (meshNodes.length < minCount) {
-    const needed = minCount - meshNodes.length + 1
-    meshNodes.sort((a, b) => countNodeTris(b) - countNodeTris(a))
-    const donor = meshNodes[0]
-    if (!donor) break
-    const donorMesh = donor.getMesh()!
-    const prim = donorMesh.listPrimitives()[0]
-    if (!prim || prim.getMode() !== 4) break
-
-    const posAcc = prim.getAttribute('POSITION')
-    if (!posAcc) break
-    const pos = posAcc.getArray() as Float32Array
-    const indAcc = prim.getIndices()
-    const rawInd: number[] = indAcc
-      ? Array.from(indAcc.getArray() as ArrayLike<number>, Number)
-      : Array.from({ length: Math.floor(pos.length / 3) }, (_, i) => i)
-    const triCount = Math.floor(rawInd.length / 3)
-    if (triCount < needed) break
-
-    const tris: Array<{ readonly a: number; readonly b: number; readonly c: number; readonly key: number }> = []
-    for (let t = 0; t < triCount; t++) {
-      const a = rawInd[t * 3]!, b = rawInd[t * 3 + 1]!, c = rawInd[t * 3 + 2]!
-      const key = (pos[a * 3 + axisIdx]! + pos[b * 3 + axisIdx]! + pos[c * 3 + axisIdx]!) / 3
-      tris.push({ a, b, c, key })
-    }
-    tris.sort((x, y) => x.key - y.key)
-
-    const normAcc = prim.getAttribute('NORMAL')
-    const norm = normAcc ? (normAcc.getArray() as Float32Array) : null
-    const uvAcc = prim.getAttribute('TEXCOORD_0')
-    const uv = uvAcc ? (uvAcc.getArray() as Float32Array) : null
-    const material = prim.getMaterial()
-    const baseName = donor.getName() || 'cad_part'
-
-    scene.removeChild(donor)
-    for (let k = 0; k < needed; k++) {
-      const start = Math.floor((k * triCount) / needed)
-      const end = Math.floor(((k + 1) * triCount) / needed)
-      if (end <= start) continue
-
-      const remap = new Map<number, number>()
-      const subPos: number[] = []
-      const subNorm: number[] = []
-      const subUv: number[] = []
-      const subInd: number[] = []
-
-      const mapVert = (v: number): number => {
-        const hit = remap.get(v)
-        if (hit !== undefined) return hit
-        const nextIdx = remap.size
-        remap.set(v, nextIdx)
-        subPos.push(pos[v * 3]!, pos[v * 3 + 1]!, pos[v * 3 + 2]!)
-        if (norm) subNorm.push(norm[v * 3]!, norm[v * 3 + 1]!, norm[v * 3 + 2]!)
-        if (uv) subUv.push(uv[v * 2]!, uv[v * 2 + 1]!)
-        return nextIdx
-      }
-
-      for (let t = start; t < end; t++) {
-        const tri = tris[t]!
-        subInd.push(mapVert(tri.a), mapVert(tri.b), mapVert(tri.c))
-      }
-
-      const newPrim = doc
-        .createPrimitive()
-        .setMode(4)
-        .setMaterial(material)
-        .setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint32Array(subInd)).setBuffer(buffer))
-        .setAttribute(
-          'POSITION',
-          doc.createAccessor().setType('VEC3').setArray(new Float32Array(subPos)).setBuffer(buffer),
-        )
-      if (norm) {
-        newPrim.setAttribute(
-          'NORMAL',
-          doc.createAccessor().setType('VEC3').setArray(new Float32Array(subNorm)).setBuffer(buffer),
-        )
-      }
-      if (uv) {
-        newPrim.setAttribute(
-          'TEXCOORD_0',
-          doc.createAccessor().setType('VEC2').setArray(new Float32Array(subUv)).setBuffer(buffer),
-        )
-      }
-      const newMesh = doc.createMesh(`${baseName}_s${k}`).addPrimitive(newPrim)
-      scene.addChild(doc.createNode(`${baseName}_s${k}`).setMesh(newMesh))
-    }
-
-    meshNodes = scene.listChildren().filter((n) => n.getMesh() !== null)
-    break
   }
 }
 
@@ -1931,6 +2138,98 @@ function classifyVfdPartBucket(
   return 1
 }
 
+function classifyNamedCadBucket(
+  strategy: AssetRecipe['explosionStrategy'],
+  name: string,
+  centroid: [number, number, number],
+  bounds: BBox3,
+  partCount: number,
+): number | null {
+  const lower = name.toLowerCase()
+  const zNorm = (centroid[2] - bounds.min[2]) / Math.max(1e-6, bounds.max[2] - bounds.min[2])
+  const yNorm = (centroid[1] - bounds.min[1]) / Math.max(1e-6, bounds.max[1] - bounds.min[1])
+
+  if (strategy === 'motor-cad-named' && partCount === 4) {
+    return classifyMotorPartBucket(name, centroid, bounds)
+  }
+  if (strategy === 'vfd-cad-named' && partCount === 4) {
+    return classifyVfdPartBucket(name, centroid, bounds)
+  }
+  if (strategy === 'plc-s7-cad-named' && partCount === 3) {
+    if (lower.includes('cover_')) return 2
+    if (lower.includes('connector1_') || (zNorm >= 0.44 && zNorm <= 0.72)) return 1
+    if (lower.includes('box') || zNorm < 0.44) return 0
+    return 2
+  }
+  if (strategy === 'plc-fx-cad-named' && partCount === 3) {
+    if (lower.includes('slider_') || lower.includes('hook_') || lower.includes('cover_a8')) return 0
+    if (lower.includes('cover_') || lower.includes('cap-')) return 2
+    return 1
+  }
+  if (strategy === 'hmi-cad-named' && partCount === 3) {
+    if (lower.includes('cover_')) return 0
+    if (lower.includes('plate_') || lower.includes('screw_')) return 1
+    return 2
+  }
+  if (strategy === 'relay-ka-cad-named' && partCount === 4) {
+    if (name === 'TMP_DWG_58') return 3
+    if (name.startsWith('TMP_DWG_59')) return 2
+    const m = /^TMP_DWG_(\d+)/.exec(name)
+    if (m) {
+      const idx = Number(m[1])
+      if (idx <= 51) return 0
+      if (idx <= 54) return 1
+      return 2
+    }
+    return zNorm > 0.65 ? 3 : zNorm < 0.35 ? 0 : 1
+  }
+  if (strategy === 'fuse-cad-named' && partCount === 3) {
+    if (lower.includes('logo')) return 2
+    if (lower.includes('contact') || lower.includes('prt0006')) return 1
+    return 0
+  }
+  if (strategy === 'cylinder-cad-named' && partCount === 4) {
+    if (lower.includes('rear_')) return 0
+    if (lower.includes('barrel')) return 1
+    if (lower.includes('piston') || lower.includes('rod_nut')) return 2
+    if (lower.includes('front_') || lower.includes('wiper')) return 3
+    return zNorm < 0.22 ? 0 : zNorm > 0.78 ? 2 : 1
+  }
+  if (strategy === 'stepper-cad-named' && partCount === 3) {
+    if (lower.includes('rotor')) return 2
+    if (lower.includes('rear') || lower.includes('conector') || lower.includes('pin')) return 0
+    return 1
+  }
+  if (strategy === 'motor-brake-cad-named' && partCount === 4) {
+    if (lower.includes('fan cover')) return 3
+    if (lower.includes('fan') || lower.includes('non-drive') || lower.includes('shield bolts')) return 2
+    if (lower.includes('output ') || lower.includes('drive end shield')) return 1
+    return 0
+  }
+  if (strategy === 'motor-dc-cad-named' && partCount === 3) {
+    if (lower.includes('output') || lower.includes('housing foot') || lower.includes('stage bolts')) return 2
+    if (lower.includes('stage ') || lower.includes('adapter') || lower.includes('flange') || lower.includes('drive end')) return 1
+    return 0
+  }
+  if (strategy === 'meter-clamp-cad-named' && partCount === 3) {
+    if (lower.includes('display') || lower.includes('rotary') || lower.includes('push button')) return 2
+    if (lower.includes('jaw opening') || lower.includes('socket')) return 1
+    return 0
+  }
+  if (strategy === 'meter-dmm-cad-named' && partCount === 3) {
+    if (lower.includes('display') || lower.includes('screen') || lower.includes('rotary') || lower.includes('control') || lower.includes('button')) return 2
+    if (lower.includes('front') || lower.includes('socket')) return 1
+    return 0
+  }
+  if (strategy === 'beacon-cad-named' && partCount === 3) {
+    if (name === 'step_part_9' || name === 'step_part_0' || name === 'step_part_8' || name === 'step_part_10') return 2
+    if (name === 'step_part_1' || name === 'step_part_2' || name === 'step_part_4' || name === 'step_part_7') return 1
+    if (name === 'step_part_3' || name === 'step_part_5' || name === 'step_part_6' || name === 'step_part_11') return 0
+    return yNorm < 0.35 ? 0 : yNorm > 0.72 ? 2 : 1
+  }
+  return null
+}
+
 function attachExplosionAndPivotHierarchy(
   doc: Document,
   recipe: AssetRecipe,
@@ -1972,15 +2271,23 @@ function attachExplosionAndPivotHierarchy(
     const partCount = explosionParts.length
     const buckets: (typeof nodeInfos)[] = Array.from({ length: partCount }, () => [])
 
-    if (recipe.explosionStrategy === 'motor-cad-named' && partCount === 4) {
+    const usesNamedClassifier =
+      recipe.explosionStrategy !== undefined &&
+      recipe.explosionStrategy !== 'depth-z' &&
+      recipe.explosionStrategy !== 'vertical-y' &&
+      recipe.explosionStrategy !== 'horizontal-x'
+
+    if (usesNamedClassifier) {
       for (const info of nodeInfos) {
-        const bIdx = classifyMotorPartBucket(info.name, info.center, bounds)
-        buckets[bIdx]!.push(info)
-      }
-    } else if (recipe.explosionStrategy === 'vfd-cad-named' && partCount === 4) {
-      for (const info of nodeInfos) {
-        const bIdx = classifyVfdPartBucket(info.name, info.center, bounds)
-        buckets[bIdx]!.push(info)
+        const bIdx =
+          classifyNamedCadBucket(
+            recipe.explosionStrategy,
+            info.name,
+            info.center,
+            bounds,
+            partCount,
+          ) ?? 0
+        buckets[Math.min(partCount - 1, Math.max(0, bIdx))]!.push(info)
       }
     } else {
       // Sort genuine CAD sub-parts along X (left -> right), Y (bottom -> top), or Z (back -> front)
@@ -2072,8 +2379,8 @@ function attachExplosionAndPivotHierarchy(
           pivotNode.addChild(kp.node)
         }
       }
-    } else if (pivotNode && nodeInfos.length > 1) {
-      // Wrap the front-most real CAD sub-part (handle/armature/cap) inside PIVOT__*
+    } else if (pivotNode && nodeInfos.length >= 1) {
+      // Wrap the front-most real CAD sub-part (or single-solid actuator body) inside PIVOT__*
       const sortedByZ = [...nodeInfos].sort((a, b) => b.center[2] - a.center[2])
       const frontPart = sortedByZ[0]!
       scene.removeChild(frontPart.node)
@@ -2508,13 +2815,13 @@ async function buildSingleOutput(params: {
   const { io, rawGlbPath, outPath, recipe, mode, sourceInfo, repoRoot } = params
   const doc = await io.read(rawGlbPath)
 
-  // Flatten nested glTF transforms, optimize VRAM, and classify industrial PBR materials
+  // Flatten nested glTF transforms, optimize VRAM, and normalize CAD geometry into physical meters
   bakeNodeTransformsIntoMeshes(doc)
   optimizeTexturesForVramBudget(doc)
-  enhanceIndustrialPbrMaterials(doc, recipe)
-
-  // Cleanly normalize CAD geometry into physical meters
   const bounds = normalizeGeometryInPlace(doc, recipe)
+
+  // Calibrate industrial linear-space PBR materials & transparent dust/lens covers
+  enhanceIndustrialPbrMaterials(doc, recipe, bounds)
 
   // Organize real CAD multi-part hierarchy & attach PIVOT / MOUNT / EMIT anchors
   attachExplosionAndPivotHierarchy(doc, recipe, mode, bounds)
