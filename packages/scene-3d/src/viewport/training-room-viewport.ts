@@ -207,11 +207,12 @@ export function createCameraTelemetryEmitter(
   let lastEmitMs = -Infinity
   return {
     emit(next, nowMs = performance.now(), force = false) {
+      const prev = lastEmitted
       const discreteChanged =
-        !lastEmitted ||
-        lastEmitted.mode !== next.mode ||
-        lastEmitted.focusedTargetId !== next.focusedTargetId ||
-        lastEmitted.transitioning !== next.transitioning
+        !prev ||
+        prev.mode !== next.mode ||
+        prev.focusedTargetId !== next.focusedTargetId ||
+        prev.transitioning !== next.transitioning
       if (force || discreteChanged) {
         lastEmitted = next
         lastEmitMs = nowMs
@@ -219,14 +220,14 @@ export function createCameraTelemetryEmitter(
         return true
       }
       const continuousChanged =
-        lastEmitted.position[0] !== next.position[0] ||
-        lastEmitted.position[1] !== next.position[1] ||
-        lastEmitted.position[2] !== next.position[2] ||
-        lastEmitted.lookAt[0] !== next.lookAt[0] ||
-        lastEmitted.lookAt[1] !== next.lookAt[1] ||
-        lastEmitted.lookAt[2] !== next.lookAt[2] ||
-        lastEmitted.yaw !== next.yaw ||
-        lastEmitted.pitch !== next.pitch
+        prev.position[0] !== next.position[0] ||
+        prev.position[1] !== next.position[1] ||
+        prev.position[2] !== next.position[2] ||
+        prev.lookAt[0] !== next.lookAt[0] ||
+        prev.lookAt[1] !== next.lookAt[1] ||
+        prev.lookAt[2] !== next.lookAt[2] ||
+        prev.yaw !== next.yaw ||
+        prev.pitch !== next.pitch
       if (!continuousChanged || nowMs - lastEmitMs < minIntervalMs) {
         return false
       }

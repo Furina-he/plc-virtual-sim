@@ -106,10 +106,12 @@ function makeClonedSnapshot(
       sessionEpoch: 1,
       diagnosticCode: 'ok',
       diagnosticMessage: 'OK',
+      requiresAdminForPortRelease: false,
       lastRttUs: 0,
       p95RttUs: 0,
       missedCycles: 0,
-      speedLocked1x: false,
+      lastExchangeTick: 0,
+      syncedCycleCount: 0,
     },
     upiHeader: {
       tick,

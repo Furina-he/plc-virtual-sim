@@ -542,7 +542,9 @@ export function createSimTelemetryStore(options: CreateSimTelemetryStoreOptions 
         sessionEpoch: snap.plcBridge.sessionEpoch,
         diagnosticCode: snap.plcBridge.diagnosticCode,
         diagnosticMessage: snap.plcBridge.diagnosticMessage,
-        speedLocked1x: snap.plcBridge.speedLocked1x,
+        speedLocked1x:
+          snap.plcBridge.driver !== 'BUILTIN_IEC' &&
+          (snap.plcBridge.state === 'BridgeReady' || snap.plcBridge.state === 'PlcRunSynced'),
       }
 
       const auto = snap.automation
