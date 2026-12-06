@@ -78,4 +78,29 @@ describe('Built-in 800x480 15-widget Industrial HMI Studio (F-403 / AC-5)', () =
       expect(restored.hmiProject).toEqual(hmi)
     }
   })
+
+  it('R7 P2-3: A-09 STF/STR toggle buttons have non-overlapping stacked-faceplate geometry preventing label truncation', () => {
+    const hmi = createDefaultHmiProjectForScene('A-09')
+    const main = hmi.screens[0]!
+    const fwd = main.widgets.find((w) => w.id === 'w_a09_fwd')
+    const rev = main.widgets.find((w) => w.id === 'w_a09_rev')
+    const stop = main.widgets.find((w) => w.id === 'w_a09_stop')
+    const grp = main.widgets.find((w) => w.id === 'w_a09_grp_cmd')
+
+    expect(fwd).toBeDefined()
+    expect(rev).toBeDefined()
+    expect(stop).toBeDefined()
+    expect(grp).toBeDefined()
+
+    expect(fwd!.label).toBe('正转 STF')
+    expect(rev!.label).toBe('反转 STR')
+    expect(fwd!.width).toBeGreaterThanOrEqual(116)
+    expect(rev!.width).toBeGreaterThanOrEqual(116)
+    expect(fwd!.height).toBeGreaterThanOrEqual(46)
+    expect(rev!.height).toBeGreaterThanOrEqual(46)
+    // Non-overlapping horizontal placement inside the command group frame
+    expect(fwd!.x + fwd!.width).toBeLessThan(rev!.x)
+    expect(rev!.x + rev!.width).toBeLessThan(stop!.x)
+    expect(stop!.x + stop!.width).toBeLessThanOrEqual(grp!.x + grp!.width)
+  })
 })

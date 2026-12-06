@@ -222,7 +222,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   // Store selectors
   const theme = useWorkbenchStore((s) => s.theme)
-  const fontScale = useWorkbenchStore((s) => s.fontScale)
   const activeProject = useWorkbenchStore((s) => s.activeProject)
   const projectSessionNonce = useWorkbenchStore((s) => s.projectSessionNonce)
   const activeFilePath = useWorkbenchStore((s) => s.activeFilePath)
@@ -255,7 +254,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const diagnosticsOpen = useWorkbenchStore((s) => s.diagnosticsOpen)
 
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme)
-  const toggleFontScale = useWorkbenchStore((s) => s.toggleFontScale)
   const returnToLauncher = useWorkbenchStore((s) => s.returnToLauncher)
   const openPedia = useWorkbenchStore((s) => s.openPedia)
   const loadProject = useWorkbenchStore((s) => s.loadProject)
@@ -358,6 +356,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     [powerOffAllBreakers],
   )
 
+  const prevActiveToolRef = useRef(activeTool)
+
+  useEffect(() => {
+    if (prevActiveToolRef.current === 'wire' && activeTool !== 'wire') {
+      setWireStartTerm(null)
+    }
+    prevActiveToolRef.current = activeTool
+  }, [activeTool])
+
   // Task-Driven Adaptive 3-Pane Layout (`ADR-008` / `DESIGN.md` Section 3.2):
   // Left Guide (240px) | Center (Top 3D Stage + Collapsible Bottom Wide Dock ~42%) | Right Inspector (268px).
   // Even with both sidebars open at 1280px, center 3D stage enjoys 772px (>= 640px).
@@ -390,7 +397,14 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         right.resize(268)
       }
     }
-  }, [leftDockOpen, bottomDockOpen, drawerOpen, leftPanelRef, bottomPanelRef, rightPanelRef])
+  }, [
+    leftDockOpen,
+    bottomDockOpen,
+    drawerOpen,
+    leftPanelRef,
+    bottomPanelRef,
+    rightPanelRef,
+  ])
 
   // Keep automation / electrical drawer tabs domain-consistent
   useEffect(() => {
@@ -553,17 +567,21 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   }, [selectedWireId, effectiveWires])
 
   // 4. Hydrate SimWorker + 3D cabinet on new session load (StrictMode double-mount safe)
+  // Waits for `simClientEpoch === simClientGenRef.current` (> 0) so effect #1's
+  // `setSimClientEpoch` commit never triggers a spurious cleanup before `loadCircuit` settles.
   useEffect(() => {
     const client = simClientRef.current
-    if (!client) return
-    const clientGen = simClientGenRef.current
-    const sig = `${clientGen}:${projectSessionNonce}:${activeProject.projectId}:${activeProject.sceneId}:${electricalEntryMode}`
+    if (!client || simClientEpoch === 0 || simClientEpoch !== simClientGenRef.current) return
+    const currentProject = useWorkbenchStore.getState().activeProject
+    const currentFilePath = useWorkbenchStore.getState().activeFilePath
+    const sig = `${simClientEpoch}:${projectSessionNonce}:${currentProject.projectId}:${currentProject.sceneId}:${electricalEntryMode}`
     if (loadedProjectSignatureRef.current === sig) return
     loadedProjectSignatureRef.current = sig
 
-    let cancelled = false
+    const isStale = (): boolean =>
+      loadedProjectSignatureRef.current !== sig || simClientRef.current !== client
     const ignoreDisposed = (err: unknown): void => {
-      if (cancelled) return
+      if (isStale()) return
       if (err instanceof Error && err.message === 'sim_client_disposed') return
       console.error(err)
     }
@@ -581,39 +599,39 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     setMeterReading(null)
 
     saveRecentSession({
-      sceneId: activeProject.sceneId,
-      title: activeProject.name,
-      wiringMode: activeProject.wiringMode,
+      sceneId: currentProject.sceneId,
+      title: currentProject.name,
+      wiringMode: currentProject.wiringMode,
       entryMode: electricalEntryMode,
-      wireCount: activeProject.wires.length,
+      wireCount: currentProject.wires.length,
       completedSteps: 0,
       totalSteps: 5,
       updatedAtIso: new Date().toISOString(),
-      filePath: activeFilePath,
-      projectSnapshot: activeProject,
+      filePath: currentFilePath,
+      projectSnapshot: currentProject,
     })
 
-    if (isBenchmarkAutomationSceneId(activeProject.sceneId)) {
-      const sceneId = activeProject.sceneId
+    if (isBenchmarkAutomationSceneId(currentProject.sceneId)) {
+      const sceneId = currentProject.sceneId
       const sceneDef = getBenchmarkSceneDefinition(sceneId)
-      const prof = resolveDriverIoProfile(activeProject.driver)
+      const prof = resolveDriverIoProfile(currentProject.driver)
       const presetInfo = resolveDefaultPresetForScene(sceneId)
       viewportRef.current?.enterWorkstationFocus(presetInfo.target)
       setActiveCameraPreset(presetInfo.preset)
 
-      if (activeProject.components.length === 0) {
+      if (currentProject.components.length === 0) {
         const built = buildProjectFromAutomationScene(sceneId)
         const effMappings =
-          activeProject.ioMappings.length > 0 ? activeProject.ioMappings : built.ioMappings
-        const effHmi = activeProject.hmiProject ?? built.hmiProject
+          currentProject.ioMappings.length > 0 ? currentProject.ioMappings : built.ioMappings
+        const effHmi = currentProject.hmiProject ?? built.hmiProject
         const hydratedProject: PlcProject = {
-          ...activeProject,
+          ...currentProject,
           wiringMode: built.wiringMode,
           components: built.components,
           wires: built.wires,
           ioMappings: effMappings,
           hmiProject: effHmi,
-          plcConfig: activeProject.plcConfig ?? built.plcConfig,
+          plcConfig: currentProject.plcConfig ?? built.plcConfig,
         }
         updateActiveProject(() => hydratedProject, false)
         resetTopologyHistory(sig, hydratedProject)
@@ -631,18 +649,18 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           })
           .catch(ignoreDisposed)
       } else {
-        resetTopologyHistory(sig, activeProject)
+        resetTopologyHistory(sig, currentProject)
         void client
           .loadAutomationScene({
             sceneId,
             brand: prof.brand,
             targetProfile: prof.targetProfile,
-            wiringMode: activeProject.wiringMode,
-            ioMappings: activeProject.ioMappings,
-            cabinetWires: activeProject.wires,
-            cabinetComponents: activeProject.components,
+            wiringMode: currentProject.wiringMode,
+            ioMappings: currentProject.ioMappings,
+            cabinetWires: currentProject.wires,
+            cabinetComponents: currentProject.components,
             hmiBindings: buildEffectiveSidecarHmiBindings(
-              activeProject.hmiProject,
+              currentProject.hmiProject,
               sceneDef,
               prof.brand,
             ),
@@ -655,7 +673,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           ? window.setTimeout(() => viewportRef.current?.focusAutomationStage?.(), 180)
           : null
       return () => {
-        cancelled = true
         if (focusTimer !== null) window.clearTimeout(focusTimer)
       }
     }
@@ -664,16 +681,30 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
     setActiveCameraPreset('cabinet')
 
-    if (activeProject.components.length === 0) {
+    const injectPracticeFaultIfNeeded = (): void => {
+      if (isStale()) return
+      if (electricalEntryMode === 'troubleshoot' && !currentProject.encryptedFaults) {
+        void client
+          .injectRandomPracticeFault()
+          .then((res) => {
+            if (isStale()) return
+            openDrawerTab('fault')
+            notify(res.hint, { id: 'practice-fault', severity: 'info' })
+          })
+          .catch(ignoreDisposed)
+      }
+    }
+
+    if (currentProject.components.length === 0) {
       const includeReferenceWires =
-        activeProject.sceneId !== 'FREE-CABINET' &&
+        currentProject.sceneId !== 'FREE-CABINET' &&
         (electricalEntryMode === 'demo' || electricalEntryMode === 'troubleshoot')
-      const built = buildProjectFromStandardLab(activeProject.sceneId, {
+      const built = buildProjectFromStandardLab(currentProject.sceneId, {
         includeReferenceWires,
         initialBreakerClosed: false,
       })
       const hydratedProject: PlcProject = {
-        ...activeProject,
+        ...currentProject,
         components: built.project.components,
         wires: built.project.wires,
       }
@@ -685,59 +716,31 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             ...built.circuitInit,
             constructionMode: useWorkbenchStore.getState().constructionMode,
           },
-          Boolean(activeProject.encryptedFaults),
+          Boolean(currentProject.encryptedFaults),
         )
-        .then(() => {
-          if (cancelled) return
-          if (electricalEntryMode === 'troubleshoot' && !activeProject.encryptedFaults) {
-            void client
-              .injectRandomPracticeFault()
-              .then((res) => {
-                if (cancelled) return
-                openDrawerTab('fault')
-                notify(res.hint, { id: 'practice-fault', severity: 'info' })
-              })
-              .catch(ignoreDisposed)
-          }
-        })
+        .then(injectPracticeFaultIfNeeded)
         .catch(ignoreDisposed)
     } else {
-      resetTopologyHistory(sig, activeProject, electricalEntryMode)
-      const devices = mountedComponentsToDeviceSpecs(activeProject.components)
+      resetTopologyHistory(sig, currentProject, electricalEntryMode)
+      const devices = mountedComponentsToDeviceSpecs(currentProject.components)
       void client
         .loadCircuit(
           {
             devices,
-            wires: activeProject.wires,
-            faults: activeProject.encryptedFaults ? [] : activeProject.faults,
+            wires: currentProject.wires,
+            faults: currentProject.encryptedFaults ? [] : currentProject.faults,
             constructionMode: useWorkbenchStore.getState().constructionMode,
           },
-          Boolean(activeProject.encryptedFaults),
+          Boolean(currentProject.encryptedFaults),
         )
-        .then(() => {
-          if (cancelled) return
-          if (electricalEntryMode === 'troubleshoot' && !activeProject.encryptedFaults) {
-            void client
-              .injectRandomPracticeFault()
-              .then((res) => {
-                if (cancelled) return
-                openDrawerTab('fault')
-                notify(res.hint, { id: 'practice-fault', severity: 'info' })
-              })
-              .catch(ignoreDisposed)
-          }
-        })
+        .then(injectPracticeFaultIfNeeded)
         .catch(ignoreDisposed)
-    }
-
-    return () => {
-      cancelled = true
     }
   }, [
     simClientEpoch,
     projectSessionNonce,
-    activeProject,
-    activeFilePath,
+    activeProject.projectId,
+    activeProject.sceneId,
     electricalEntryMode,
     updateActiveProject,
     saveRecentSession,
@@ -1770,7 +1773,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     () => ({
       sceneId: activeProject.sceneId,
       theme,
-      fontScale,
       showCurrentFlow,
       activeInteractionMode:
         drawerTab === 'meter'
@@ -1803,7 +1805,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       activeProject.sceneId,
       activeProject.components,
       theme,
-      fontScale,
       showCurrentFlow,
       drawerTab,
       effectiveWires,
@@ -2663,6 +2664,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         onSaveProjectFile={() => void onSaveProjectFile()}
         onApplyLayoutPreset={(p) => {
           applyLayoutPreset(p)
+          if (p === 'meter_fault') setWireStartTerm(null)
           if (p === 'schematic' || p === 'meter_fault') setSchematicOpenedOnce(true)
         }}
         onToggleLeftDock={(open) => setLeftDockOpen(open)}
@@ -2999,6 +3001,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     tachoRpm={tachoRpm}
                     onChangeTab={(tab) => {
                       setBottomDockTab(tab)
+                      if (tab === 'meter') setWireStartTerm(null)
                       if (tab === 'schematic') setSchematicOpenedOnce(true)
                     }}
                     onClose={() => setBottomDockOpen(false)}
@@ -3044,7 +3047,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             id="wb-right-dock"
             defaultSize={drawerOpen ? 268 : 0}
             minSize={252}
-            maxSize={340}
+            maxSize={360}
             collapsible
             collapsedSize={0}
             groupResizeBehavior="preserve-pixel-size"
@@ -3058,14 +3061,22 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               className="flex h-full w-full flex-col overflow-hidden border-l border-border bg-sidebar"
               aria-label="实训工具与检查面板"
             >
-              <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-border px-2">
+              <div className="flex h-9 shrink-0 items-center justify-between gap-0.5 border-b border-border px-1.5">
                 <Tabs
                   value={drawerTab}
                   onValueChange={(v) => openDrawerTab(v as WorkbenchDrawerTab)}
+                  className="min-w-0 flex-1 gap-0"
                 >
-                  <TabsList variant="line" className="h-8 gap-0.5 border-b-0">
+                  <TabsList
+                    variant="line"
+                    className="h-8 w-full justify-between gap-0 border-b-0 p-0"
+                  >
                     {drawerTabsList.map((t) => (
-                      <TabsTrigger key={t.id} value={t.id} className="flex-none px-2 text-xs">
+                      <TabsTrigger
+                        key={t.id}
+                        value={t.id}
+                        className="min-w-0 flex-1 px-1 text-xs"
+                      >
                         {t.label}
                       </TabsTrigger>
                     ))}
@@ -3329,6 +3340,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         open={ioModalOpen}
         activeProject={activeProject}
         automation={simSnap?.automation ?? null}
+        plcBridgeDriver={simSnap?.plcBridge.driver ?? activeProject.driver}
+        plcBridgeState={simSnap?.plcBridge.state ?? 'Configured'}
         canUndo={historyCounts.undoCount > 0}
         canRedo={historyCounts.redoCount > 0}
         onUndo={() => void handleUndoRedo('undo')}
@@ -3371,7 +3384,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         isAutomationScene={isAutomationScene}
         canUndo={historyCounts.undoCount > 0}
         canRedo={historyCounts.redoCount > 0}
-        fontScale={fontScale}
         theme={theme}
         onOpenElectricalLab={(id) => requestSwitchElectrical(id, 'guided')}
         onOpenAutomationScene={(id) => {
@@ -3380,6 +3392,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         onOpenPediaDevice={handleSafeOpenPedia}
         onApplyLayoutPreset={(p) => {
           applyLayoutPreset(p)
+          if (p === 'meter_fault') setWireStartTerm(null)
           if (p === 'schematic' || p === 'meter_fault') setSchematicOpenedOnce(true)
         }}
         onToggleLeftDock={() => setLeftDockOpen(!leftDockOpen)}
@@ -3396,7 +3409,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         onUndo={() => void handleUndoRedo('undo')}
         onRedo={() => void handleUndoRedo('redo')}
         onToggleTheme={toggleTheme}
-        onToggleFontScale={toggleFontScale}
         onOpenDiagnostics={() => setDiagnosticsOpen(true)}
       />
 

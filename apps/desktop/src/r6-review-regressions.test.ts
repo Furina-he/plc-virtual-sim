@@ -77,10 +77,9 @@ describe('Phase R6 review regressions (P1/P2)', () => {
     expect(bootDefault.bottomDockOpen).toBe(false)
     expect(bootDefault.bottomDockTab).toBe('schematic')
 
-    const bootMeter = resolveInitialBootParams('?view=workbench&scene=E-01&bottom=meter&fontScale=1.25&theme=dark')
+    const bootMeter = resolveInitialBootParams('?view=workbench&scene=E-01&bottom=meter&theme=dark')
     expect(bootMeter.bottomDockOpen).toBe(true)
     expect(bootMeter.bottomDockTab).toBe('meter')
-    expect(bootMeter.fontScale).toBe('1.25')
     expect(bootMeter.theme).toBe('dark')
 
     const bootPlc = resolveInitialBootParams('?view=workbench&scene=A-09&bottom=plc_io')

@@ -12,7 +12,6 @@ import {
   Redo2,
   Scissors,
   SunMoon,
-  Type,
   Undo2,
   Wrench,
   Zap,
@@ -40,7 +39,6 @@ export interface CommandPaletteProps {
   readonly isAutomationScene?: boolean
   readonly canUndo?: boolean
   readonly canRedo?: boolean
-  readonly fontScale: '1' | '1.25'
   readonly theme: 'light' | 'dark'
   readonly onOpenElectricalLab: (labId: string) => void
   readonly onOpenAutomationScene: (sceneId: string) => void
@@ -57,7 +55,6 @@ export interface CommandPaletteProps {
   readonly onUndo?: () => void
   readonly onRedo?: () => void
   readonly onToggleTheme: () => void
-  readonly onToggleFontScale: () => void
   readonly onOpenDiagnostics: () => void
 }
 
@@ -256,14 +253,6 @@ export function CommandPalette(props: CommandPaletteProps) {
                 <span>打开 7 寸虚拟工业触摸屏（HMI）</span>
               </CommandItem>
             )}
-            <CommandItem onSelect={() => run(props.onToggleFontScale)}>
-              <Type className="size-3.5 text-muted-foreground" />
-              <span>
-                {props.fontScale === '1.25'
-                  ? '恢复标准字号（1.0×）'
-                  : '开启教室投影大字模式（1.25×）'}
-              </span>
-            </CommandItem>
             <CommandItem onSelect={() => run(props.onToggleTheme)}>
               <SunMoon className="size-3.5 text-muted-foreground" />
               <span>{props.theme === 'light' ? '切换深色实训主题' : '切换浅色投影主题'}</span>

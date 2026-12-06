@@ -5,7 +5,6 @@ import type { SerializedCircuitSnapshot } from '../worker/sim-protocol'
 export interface SchematicPopoutSyncState {
   readonly sceneId: string
   readonly theme: 'light' | 'dark'
-  readonly fontScale: '1' | '1.25'
   readonly showCurrentFlow: boolean
   readonly activeInteractionMode: 'wire' | 'probe' | 'fault' | 'inspect'
   readonly wires: readonly WireInstance[]

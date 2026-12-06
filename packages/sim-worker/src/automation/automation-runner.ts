@@ -6,6 +6,7 @@ import {
   parsePlcAddress,
   resolvePlcAddressAnalogSlot,
   resolvePlcAddressBitSlot,
+  validatePlcAddressForPort,
   scaleMitsubishiRawToNormalized,
   scaleNormalizedToMitsubishiRaw,
   scaleNormalizedToSiemensRaw,
@@ -424,19 +425,17 @@ export class AutomationSceneCoordinator {
     const byPort = new Map(activeList.map((m) => [m.portId, m.plcAddress]))
     this.routes = this.def.ports.map((port) => {
       const addr = byPort.get(port.portId) ?? ''
-      const parsed = parsePlcAddress(this.brand, addr, { targetProfile: this.targetProfile })
-      if (!parsed.ok) {
+      const checked = validatePlcAddressForPort(this.brand, port.direction, addr, {
+        targetProfile: this.targetProfile,
+      })
+      if (!checked.ok) {
         return { port, plcAddress: addr, valid: false, slotIndex: null }
       }
-      const slotIndex =
-        port.direction === 'DI' || port.direction === 'DO'
-          ? resolvePlcAddressBitSlot(parsed.address)
-          : resolvePlcAddressAnalogSlot(parsed.address, port.direction)
       return {
         port,
-        plcAddress: parsed.address.canonical,
-        valid: slotIndex !== null,
-        slotIndex,
+        plcAddress: checked.address.canonical,
+        valid: true,
+        slotIndex: checked.slot,
       }
     })
   }

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Moon, Sun, Type } from 'lucide-react'
+import { Moon, Sun } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -11,7 +11,7 @@ export interface AppTitleBarProps {
   readonly left: ReactNode
   /** Center/right primary actions (strictly <= 9 visible top-bar primary controls total). */
   readonly right?: ReactNode
-  /** Show shared 1.25x classroom font-scale & light/dark theme toggles (default true). */
+  /** Show shared light/dark theme toggle (default true). */
   readonly showDisplayToggles?: boolean
   readonly className?: string
 }
@@ -30,9 +30,7 @@ export function AppTitleBar({
   className,
 }: AppTitleBarProps) {
   const theme = useWorkbenchStore((s) => s.theme)
-  const fontScale = useWorkbenchStore((s) => s.fontScale)
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme)
-  const toggleFontScale = useWorkbenchStore((s) => s.toggleFontScale)
 
   return (
     <header
@@ -50,25 +48,6 @@ export function AppTitleBar({
         {showDisplayToggles && (
           <>
             {right && <Separator orientation="vertical" className="mx-0.5 h-4" />}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant={fontScale === '1.25' ? 'secondary' : 'ghost'}
-                  size="icon-sm"
-                  onClick={toggleFontScale}
-                  aria-label="切换教室投影字号放大"
-                  aria-pressed={fontScale === '1.25'}
-                  className={cn(fontScale === '1.25' && 'text-primary')}
-                >
-                  <Type className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                {fontScale === '1.25' ? '恢复标准字号 (1.0×)' : '开启教室投影大字模式 (1.25×)'}
-              </TooltipContent>
-            </Tooltip>
-
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button

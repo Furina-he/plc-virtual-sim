@@ -11,17 +11,20 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core'
 import {
+  canonicalizePlcAddress,
   deriveCabinetIoMappings,
   detectIoMappingConflicts,
   exportIoMappingsToCsv,
   exportIoMappingsToMarkdown,
   generateDefaultIoTemplate,
-  parsePlcAddress,
   resolveDriverIoProfile,
+  validatePlcAddressForPort,
   type IoMappingEntry,
   type PlcBrand,
+  type PlcDriverKind,
   type PlcProject,
   type PlcTargetProfile,
+  type SignalKind,
   type WiringMode,
 } from '@plc-sim/core'
 import type { AutomationRuntimeStatus } from '@plc-sim/sim-worker'
@@ -64,10 +67,49 @@ import { cn } from '@/lib/utils'
 
 type IoViewMode = 'visual' | 'table'
 
+export interface IoCardPlcStatus {
+  readonly state: 'run' | 'stop' | 'fault'
+  readonly label: 'RUN' | 'STOP' | 'FAULT'
+  readonly detail: string
+}
+
+/**
+ * Resolves the center PLC terminal card RUN/STOP/FAULT LED state consistently across
+ * both built-in soft PLC (`BUILTIN_IEC`) and external PLC / loopback adapters.
+ */
+export function resolveIoCardPlcStatus(input: {
+  readonly driver: PlcDriverKind
+  readonly bridgeState?: string | null
+  readonly builtinPlcRunning?: boolean
+}): IoCardPlcStatus {
+  if (input.driver !== 'BUILTIN_IEC') {
+    if (input.bridgeState === 'PlcRunSynced') {
+      return { state: 'run', label: 'RUN', detail: '外部 PLC 已同步运行' }
+    }
+    if (input.bridgeState === 'DisconnectedFrozen') {
+      return { state: 'fault', label: 'FAULT', detail: '外部 PLC 连接断开（已冻结）' }
+    }
+    return {
+      state: 'stop',
+      label: 'STOP',
+      detail:
+        input.bridgeState === 'BridgeReady'
+          ? '外部网关已就绪，等待 PLC 切入 RUN'
+          : '外部 PLC 未同步运行',
+    }
+  }
+
+  return input.builtinPlcRunning
+    ? { state: 'run', label: 'RUN', detail: '内置软 PLC 运行中' }
+    : { state: 'stop', label: 'STOP', detail: '内置软 PLC 已停止' }
+}
+
 export interface IoMappingModalProps {
   readonly open: boolean
   readonly activeProject: PlcProject
   readonly automation: AutomationRuntimeStatus | null
+  readonly plcBridgeDriver?: PlcDriverKind
+  readonly plcBridgeState?: string
   readonly canUndo?: boolean
   readonly canRedo?: boolean
   readonly onUndo?: () => void
@@ -95,7 +137,7 @@ function downloadText(filename: string, content: string, mime: string): void {
   URL.revokeObjectURL(url)
 }
 
-function buildTerminalSlots(
+export function buildTerminalSlots(
   brand: PlcBrand,
   profile: PlcTargetProfile,
   existingAddresses: readonly string[],
@@ -136,7 +178,7 @@ function buildTerminalSlots(
   const outputs = [...baseOutputs]
 
   for (const raw of existingAddresses) {
-    const clean = raw.trim().toUpperCase()
+    const clean = canonicalizePlcAddress(brand, raw, { targetProfile: profile })
     if (!clean) continue
     const isInput =
       clean.startsWith('I') || clean.startsWith('X') || clean.startsWith('M') || clean.startsWith('D1')
@@ -191,10 +233,12 @@ function DraggableAddressChip({
 function DroppableIoRow({
   portId,
   hasConflict,
+  dropCompatible,
   children,
 }: {
   readonly portId: string
   readonly hasConflict: boolean
+  readonly dropCompatible: boolean
   readonly children: React.ReactNode
 }) {
   const { isOver, setNodeRef } = useDroppable({
@@ -208,7 +252,10 @@ function DroppableIoRow({
       className={cn(
         'border-b border-border/60',
         hasConflict && 'io-conflict-stripe bg-[var(--signal-warn-bg)]/45',
-        isOver && 'bg-primary/10 ring-1 ring-inset ring-primary',
+        isOver &&
+          (dropCompatible
+            ? 'bg-primary/10 ring-1 ring-inset ring-primary'
+            : 'bg-destructive/10 ring-1 ring-inset ring-destructive'),
       )}
     >
       {children}
@@ -225,6 +272,7 @@ function VisualPortCard({
   valid,
   errorMessage,
   hasConflict,
+  dropCompatible,
   liveDigital,
   liveAnalog,
   forced,
@@ -238,6 +286,7 @@ function VisualPortCard({
   readonly valid: boolean
   readonly errorMessage?: string
   readonly hasConflict: boolean
+  readonly dropCompatible: boolean
   readonly liveDigital: boolean
   readonly liveAnalog: number
   readonly forced: boolean
@@ -251,7 +300,7 @@ function VisualPortCard({
     isDragging,
   } = useDraggable({
     id: `vport-drag:${portId}`,
-    data: { type: 'port_card', portId, label },
+    data: { type: 'port_card', portId, direction, label },
   })
   const { isOver, setNodeRef: setDropRef } = useDroppable({
     id: `vport-drop:${portId}`,
@@ -274,7 +323,10 @@ function VisualPortCard({
           : !valid
             ? 'border-destructive'
             : 'border-border',
-        isOver && 'border-primary ring-2 ring-primary/40',
+        isOver &&
+          (dropCompatible
+            ? 'border-primary ring-2 ring-primary/40'
+            : 'border-destructive bg-destructive/8 ring-2 ring-destructive/45'),
         isDragging && 'opacity-50',
       )}
     >
@@ -347,11 +399,13 @@ function VisualPlcTerminalSlot({
   boundPorts,
   active,
   hasConflict,
+  dropCompatible,
 }: {
   readonly address: string
   readonly boundPorts: readonly { readonly portId: string; readonly label: string }[]
   readonly active: boolean
   readonly hasConflict: boolean
+  readonly dropCompatible: boolean
 }) {
   const {
     attributes,
@@ -385,7 +439,10 @@ function VisualPlcTerminalSlot({
           : isBound
             ? 'border-primary/40 bg-primary/8'
             : 'border-border bg-card hover:border-primary/50',
-        isOver && 'border-primary bg-primary/15 ring-2 ring-primary/40',
+        isOver &&
+          (dropCompatible
+            ? 'border-primary bg-primary/15 ring-2 ring-primary/40'
+            : 'border-destructive bg-destructive/10 ring-2 ring-destructive/45'),
         isDragging && 'opacity-50',
       )}
     >
@@ -449,7 +506,22 @@ export function IoMappingModal(props: IoMappingModalProps) {
   const [viewMode, setViewMode] = useState<IoViewMode>('visual')
   const [brandOverride, setBrandOverride] = useState<PlcBrand | null>(null)
   const [profileOverride, setProfileOverride] = useState<PlcTargetProfile | null>(null)
-  const [activeDragLabel, setActiveDragLabel] = useState<string | null>(null)
+  const [activeDrag, setActiveDrag] = useState<
+    | { readonly type: 'address_chip'; readonly address: string }
+    | {
+        readonly type: 'port_card'
+        readonly portId: string
+        readonly direction: Exclude<SignalKind, 'HMI_REG'>
+        readonly label: string
+      }
+    | null
+  >(null)
+  const activeDragLabel =
+    activeDrag?.type === 'address_chip'
+      ? activeDrag.address
+      : activeDrag?.type === 'port_card'
+        ? activeDrag.label
+        : null
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
 
@@ -484,9 +556,31 @@ export function IoMappingModal(props: IoMappingModalProps) {
   )
 
   const assignedAddresses = useMemo(
-    () => new Set(Array.from(mappingByPort.values()).map((a) => a.trim().toUpperCase())),
-    [mappingByPort],
+    () =>
+      new Set(
+        Array.from(mappingByPort.values())
+          .map((a) => canonicalizePlcAddress(brand, a, { targetProfile }))
+          .filter(Boolean),
+      ),
+    [mappingByPort, brand, targetProfile],
   )
+
+  const portValidations = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof validatePlcAddressForPort>>()
+    for (const p of ports) {
+      const rawAddr = mappingByPort.get(p.portId) ?? ''
+      map.set(p.portId, validatePlcAddressForPort(brand, p.direction, rawAddr, { targetProfile }))
+    }
+    return map
+  }, [ports, mappingByPort, brand, targetProfile])
+
+  const invalidPortCount = useMemo(() => {
+    let count = 0
+    for (const res of portValidations.values()) {
+      if (!res.ok) count += 1
+    }
+    return count
+  }, [portValidations])
 
   const conflicts = useMemo(() => {
     if (isReadOnlyCabinet) return []
@@ -507,8 +601,8 @@ export function IoMappingModal(props: IoMappingModalProps) {
   }, [conflicts])
 
   const conflictAddrSet = useMemo(
-    () => new Set(conflicts.map((c) => c.plcAddress.trim().toUpperCase())),
-    [conflicts],
+    () => new Set(conflicts.map((c) => canonicalizePlcAddress(brand, c.plcAddress, { targetProfile }))),
+    [conflicts, brand, targetProfile],
   )
 
   const terminalSlots = useMemo(
@@ -519,8 +613,9 @@ export function IoMappingModal(props: IoMappingModalProps) {
   const portsByAddress = useMemo(() => {
     const map = new Map<string, { portId: string; label: string; active: boolean }[]>()
     for (const p of ports) {
-      const addr = (mappingByPort.get(p.portId) ?? '').trim().toUpperCase()
-      if (!addr) continue
+      const validation = portValidations.get(p.portId)
+      if (!validation || !validation.ok) continue
+      const canonicalAddr = validation.address.canonical
       const active =
         p.direction === 'DI'
           ? Boolean(automation?.diPortValues[p.portId])
@@ -529,12 +624,12 @@ export function IoMappingModal(props: IoMappingModalProps) {
             : (p.direction === 'AI'
                 ? (automation?.aiPortRaw[p.portId] ?? 0)
                 : (automation?.aoPortRaw[p.portId] ?? 0)) > 0
-      const list = map.get(addr) ?? []
+      const list = map.get(canonicalAddr) ?? []
       list.push({ portId: p.portId, label: p.label, active })
-      map.set(addr, list)
+      map.set(canonicalAddr, list)
     }
     return map
-  }, [ports, mappingByPort, automation])
+  }, [ports, portValidations, automation])
 
   const inputPorts = useMemo(
     () => ports.filter((p) => p.direction === 'DI' || p.direction === 'AI'),
@@ -557,18 +652,47 @@ export function IoMappingModal(props: IoMappingModalProps) {
   const handleDragStart = (evt: DragStartEvent): void => {
     const data = evt.active.data.current as
       | { type: 'address_chip'; address: string }
-      | { type: 'port_card'; portId: string; label: string }
+      | {
+          type: 'port_card'
+          portId: string
+          direction: Exclude<SignalKind, 'HMI_REG'>
+          label: string
+        }
       | undefined
-    if (data?.type === 'address_chip') setActiveDragLabel(data.address)
-    else if (data?.type === 'port_card') setActiveDragLabel(data.label)
+    if (data?.type === 'address_chip') {
+      setActiveDrag({ type: 'address_chip', address: data.address })
+    } else if (data?.type === 'port_card') {
+      setActiveDrag({
+        type: 'port_card',
+        portId: data.portId,
+        direction: data.direction,
+        label: data.label,
+      })
+    }
+  }
+
+  const tryBindByDrop = (portId: string, address: string): void => {
+    const port = ports.find((p) => p.portId === portId)
+    if (!port) return
+    const check = validatePlcAddressForPort(brand, port.direction, address, { targetProfile })
+    if (!check.ok) {
+      props.onNotice(`无法将 ${address} 绑定到「${port.label}」：${check.message}`, 'error')
+      return
+    }
+    handleEditAddress(portId, check.address.canonical)
   }
 
   const handleDragEnd = (evt: DragEndEvent): void => {
-    setActiveDragLabel(null)
+    setActiveDrag(null)
     if (isReadOnlyCabinet || !evt.over) return
     const activeData = evt.active.data.current as
       | { type: 'address_chip'; address: string }
-      | { type: 'port_card'; portId: string; label: string }
+      | {
+          type: 'port_card'
+          portId: string
+          direction: Exclude<SignalKind, 'HMI_REG'>
+          label: string
+        }
       | undefined
     const overData = evt.over.data.current as
       | { type: 'port_target'; portId: string }
@@ -577,12 +701,12 @@ export function IoMappingModal(props: IoMappingModalProps) {
 
     // Case 1: Drag PLC terminal address -> drop on 3D port card or table row
     if (activeData?.type === 'address_chip' && overData?.type === 'port_target') {
-      handleEditAddress(overData.portId, activeData.address)
+      tryBindByDrop(overData.portId, activeData.address)
       return
     }
     // Case 2: Drag 3D port card -> drop on center PLC terminal slot
     if (activeData?.type === 'port_card' && overData?.type === 'plc_slot') {
-      handleEditAddress(activeData.portId, overData.address)
+      tryBindByDrop(activeData.portId, overData.address)
     }
   }
 
@@ -651,7 +775,13 @@ export function IoMappingModal(props: IoMappingModalProps) {
     )
   }
 
-  const isPlcRunning = Boolean(automation?.builtinPlcRunning)
+  const plcCardStatus = resolveIoCardPlcStatus({
+    driver: props.plcBridgeDriver ?? activeProject.driver,
+    bridgeState: props.plcBridgeState,
+    builtinPlcRunning: automation?.builtinPlcRunning,
+  })
+  const hasCardError =
+    conflicts.length > 0 || invalidPortCount > 0 || plcCardStatus.state === 'fault'
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && props.onClose()}>
@@ -891,10 +1021,23 @@ export function IoMappingModal(props: IoMappingModalProps) {
                       <div className="flex flex-col gap-2 p-2.5">
                         {inputPorts.map((port) => {
                           const rawAddr = mappingByPort.get(port.portId) ?? ''
-                          const parsed = parsePlcAddress(brand, rawAddr, { targetProfile })
+                          const parsed =
+                            portValidations.get(port.portId) ??
+                            validatePlcAddressForPort(brand, port.direction, rawAddr, {
+                              targetProfile,
+                            })
                           const liveDigital = Boolean(automation?.diPortValues[port.portId])
                           const liveAnalog = automation?.aiPortRaw[port.portId] ?? 0
                           const forceDig = automation?.forceDiPorts[port.portId]
+                          const dropCompatible =
+                            activeDrag?.type === 'address_chip'
+                              ? validatePlcAddressForPort(
+                                  brand,
+                                  port.direction,
+                                  activeDrag.address,
+                                  { targetProfile },
+                                ).ok
+                              : true
                           return (
                             <VisualPortCard
                               key={port.portId}
@@ -905,6 +1048,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                               valid={parsed.ok}
                               errorMessage={parsed.ok ? undefined : parsed.message}
                               hasConflict={conflictPortIds.has(port.portId)}
+                              dropCompatible={dropCompatible}
                               liveDigital={liveDigital}
                               liveAnalog={liveAnalog}
                               forced={Boolean(forceDig?.enabled)}
@@ -938,22 +1082,31 @@ export function IoMappingModal(props: IoMappingModalProps) {
                         </span>
                       </div>
                       <div className="flex items-center gap-2 text-xs">
-                        <span className="flex items-center gap-1">
+                        <span
+                          className="flex items-center gap-1"
+                          title={plcCardStatus.detail}
+                          data-testid="io-plc-run-led"
+                          data-plc-status={plcCardStatus.state}
+                        >
                           <span
                             className={cn(
                               'size-2 rounded-full',
-                              isPlcRunning ? 'bg-[var(--signal-ok)]' : 'bg-[var(--signal-warn)]',
+                              plcCardStatus.state === 'run'
+                                ? 'bg-[var(--signal-ok)]'
+                                : plcCardStatus.state === 'fault'
+                                  ? 'bg-[var(--signal-err)]'
+                                  : 'bg-[var(--signal-warn)]',
                             )}
                           />
                           <span className="mono text-xs text-muted-foreground">
-                            {isPlcRunning ? 'RUN' : 'STOP'}
+                            {plcCardStatus.label}
                           </span>
                         </span>
                         <span className="flex items-center gap-1">
                           <span
                             className={cn(
                               'size-2 rounded-full',
-                              conflicts.length > 0 ? 'bg-[var(--signal-err)]' : 'bg-muted',
+                              hasCardError ? 'bg-[var(--signal-err)]' : 'bg-muted',
                             )}
                           />
                           <span className="mono text-xs text-muted-foreground">ERR</span>
@@ -969,6 +1122,15 @@ export function IoMappingModal(props: IoMappingModalProps) {
                           </span>
                           {terminalSlots.inputs.map((addr) => {
                             const bound = portsByAddress.get(addr) ?? []
+                            const dropCompatible =
+                              activeDrag?.type === 'port_card'
+                                ? validatePlcAddressForPort(
+                                    brand,
+                                    activeDrag.direction,
+                                    addr,
+                                    { targetProfile },
+                                  ).ok
+                                : true
                             return (
                               <VisualPlcTerminalSlot
                                 key={addr}
@@ -976,6 +1138,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                                 boundPorts={bound}
                                 active={bound.some((b) => b.active)}
                                 hasConflict={conflictAddrSet.has(addr)}
+                                dropCompatible={dropCompatible}
                               />
                             )
                           })}
@@ -987,6 +1150,15 @@ export function IoMappingModal(props: IoMappingModalProps) {
                           </span>
                           {terminalSlots.outputs.map((addr) => {
                             const bound = portsByAddress.get(addr) ?? []
+                            const dropCompatible =
+                              activeDrag?.type === 'port_card'
+                                ? validatePlcAddressForPort(
+                                    brand,
+                                    activeDrag.direction,
+                                    addr,
+                                    { targetProfile },
+                                  ).ok
+                                : true
                             return (
                               <VisualPlcTerminalSlot
                                 key={addr}
@@ -994,6 +1166,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                                 boundPorts={bound}
                                 active={bound.some((b) => b.active)}
                                 hasConflict={conflictAddrSet.has(addr)}
+                                dropCompatible={dropCompatible}
                               />
                             )
                           })}
@@ -1014,10 +1187,23 @@ export function IoMappingModal(props: IoMappingModalProps) {
                       <div className="flex flex-col gap-2 p-2.5">
                         {outputPorts.map((port) => {
                           const rawAddr = mappingByPort.get(port.portId) ?? ''
-                          const parsed = parsePlcAddress(brand, rawAddr, { targetProfile })
+                          const parsed =
+                            portValidations.get(port.portId) ??
+                            validatePlcAddressForPort(brand, port.direction, rawAddr, {
+                              targetProfile,
+                            })
                           const liveDigital = Boolean(automation?.doPortValues[port.portId])
                           const liveAnalog = automation?.aoPortRaw[port.portId] ?? 0
                           const forceDig = automation?.forceDoPorts[port.portId]
+                          const dropCompatible =
+                            activeDrag?.type === 'address_chip'
+                              ? validatePlcAddressForPort(
+                                  brand,
+                                  port.direction,
+                                  activeDrag.address,
+                                  { targetProfile },
+                                ).ok
+                              : true
                           return (
                             <VisualPortCard
                               key={port.portId}
@@ -1028,6 +1214,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                               valid={parsed.ok}
                               errorMessage={parsed.ok ? undefined : parsed.message}
                               hasConflict={conflictPortIds.has(port.portId)}
+                              dropCompatible={dropCompatible}
                               liveDigital={liveDigital}
                               liveAnalog={liveAnalog}
                               forced={Boolean(forceDig?.enabled)}
@@ -1085,8 +1272,21 @@ export function IoMappingModal(props: IoMappingModalProps) {
                       <tbody>
                         {ports.map((port, idx) => {
                           const rawAddr = mappingByPort.get(port.portId) ?? ''
-                          const parsed = parsePlcAddress(brand, rawAddr, { targetProfile })
+                          const parsed =
+                            portValidations.get(port.portId) ??
+                            validatePlcAddressForPort(brand, port.direction, rawAddr, {
+                              targetProfile,
+                            })
                           const hasConflict = conflictPortIds.has(port.portId)
+                          const dropCompatible =
+                            activeDrag?.type === 'address_chip'
+                              ? validatePlcAddressForPort(
+                                  brand,
+                                  port.direction,
+                                  activeDrag.address,
+                                  { targetProfile },
+                                ).ok
+                              : true
                           const isDigital = port.direction === 'DI' || port.direction === 'DO'
                           const liveDigital =
                             port.direction === 'DI'
@@ -1107,6 +1307,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                               key={port.portId}
                               portId={port.portId}
                               hasConflict={hasConflict}
+                              dropCompatible={dropCompatible}
                             >
                               <td className="mono tabular px-2.5 py-1.5 text-muted-foreground">
                                 CH{String(idx + 1).padStart(2, '0')}

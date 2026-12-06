@@ -535,6 +535,158 @@ export function resolvePlcAddressAnalogSlot(
   return null
 }
 
+export function canonicalizePlcAddress(
+  brand: PlcBrand,
+  rawInput: string,
+  options?: { targetProfile?: PlcTargetProfile },
+): string {
+  const trimmed = rawInput.trim().toUpperCase()
+  if (!trimmed) return ''
+  const parsed = parsePlcAddress(brand, trimmed, options)
+  return parsed.ok ? parsed.address.canonical : trimmed
+}
+
+export type PlcAddressCompatibilityErrorCode =
+  | PlcAddressErrorCode
+  | 'incompatible_data_type'
+  | 'incompatible_direction'
+  | 'slot_out_of_range'
+
+export type ValidatePortAddressResult =
+  | {
+      readonly ok: true
+      readonly address: ParsedPlcAddress
+      readonly slot: number
+    }
+  | {
+      readonly ok: false
+      readonly code: PlcAddressCompatibilityErrorCode
+      readonly message: string
+      readonly suggestion?: string
+    }
+
+/**
+ * Validates that a PLC address is not only syntactically valid for the target brand,
+ * but also type- and direction-compatible with a specific 3D scene port (DI/DO/AI/AO)
+ * and resolvable to a valid UPI frame slot (single source of truth shared by UI and SimWorker).
+ */
+export function validatePlcAddressForPort(
+  brand: PlcBrand,
+  direction: Exclude<SignalKind, 'HMI_REG'>,
+  rawInput: string,
+  options?: { targetProfile?: PlcTargetProfile },
+): ValidatePortAddressResult {
+  const parsed = parsePlcAddress(brand, rawInput, options)
+  if (!parsed.ok) {
+    return parsed
+  }
+
+  const addr = parsed.address
+  if (direction === 'DI' || direction === 'DO') {
+    if (addr.dataType !== 'BIT') {
+      const expected =
+        brand === 'SIEMENS'
+          ? direction === 'DI'
+            ? 'I / M 位地址（如 I0.0）'
+            : 'Q / M 位地址（如 Q0.0）'
+          : direction === 'DI'
+            ? 'X / M 位地址（如 X000）'
+            : 'Y / M 位地址（如 Y000）'
+      return {
+        ok: false,
+        code: 'incompatible_data_type',
+        message: `${direction === 'DI' ? '数字量输入 (DI)' : '数字量输出 (DO)'} 必须绑定布尔位地址，不能绑定字/双字地址 "${addr.canonical}"（请改用 ${expected}）`,
+      }
+    }
+
+    if (brand === 'SIEMENS') {
+      if (direction === 'DI' && addr.area === 'Q') {
+        return {
+          ok: false,
+          code: 'incompatible_direction',
+          message: `数字量输入 (DI) 不能绑定输出区地址 "${addr.canonical}"，请改用 I / M 位地址`,
+        }
+      }
+      if (direction === 'DO' && addr.area === 'I') {
+        return {
+          ok: false,
+          code: 'incompatible_direction',
+          message: `数字量输出 (DO) 不能绑定输入区地址 "${addr.canonical}"，请改用 Q / M 位地址`,
+        }
+      }
+    } else {
+      if (direction === 'DI' && addr.area === 'Y') {
+        return {
+          ok: false,
+          code: 'incompatible_direction',
+          message: `数字量输入 (DI) 不能绑定输出区地址 "${addr.canonical}"，请改用 X / M 位地址`,
+        }
+      }
+      if (direction === 'DO' && addr.area === 'X') {
+        return {
+          ok: false,
+          code: 'incompatible_direction',
+          message: `数字量输出 (DO) 不能绑定输入区地址 "${addr.canonical}"，请改用 Y / M 位地址`,
+        }
+      }
+    }
+
+    const slot = resolvePlcAddressBitSlot(addr)
+    if (slot === null) {
+      return {
+        ok: false,
+        code: 'slot_out_of_range',
+        message: `地址 "${addr.canonical}" 超出数字量 UPI 位映像范围 (0..255) 或不支持直接位绑定`,
+      }
+    }
+    return { ok: true, address: addr, slot }
+  }
+
+  // Analog ports: AI / AO
+  if (addr.dataType !== 'WORD') {
+    const expected =
+      brand === 'SIEMENS'
+        ? direction === 'AI'
+          ? 'IW / MW / DBW 字地址（如 IW64）'
+          : 'QW / MW / DBW 字地址（如 QW80）'
+        : direction === 'AI'
+          ? 'D 字寄存器（如 D100）'
+          : 'D 字寄存器（如 D200）'
+    return {
+      ok: false,
+      code: 'incompatible_data_type',
+      message: `${direction === 'AI' ? '模拟量输入 (AI)' : '模拟量输出 (AO)'} 必须绑定 16 位字地址，不能绑定 "${addr.canonical}"（请改用 ${expected}）`,
+    }
+  }
+
+  if (brand === 'SIEMENS') {
+    if (direction === 'AI' && addr.area === 'QW') {
+      return {
+        ok: false,
+        code: 'incompatible_direction',
+        message: `模拟量输入 (AI) 不能绑定输出区地址 "${addr.canonical}"，请改用 IW / MW / DBW`,
+      }
+    }
+    if (direction === 'AO' && addr.area === 'IW') {
+      return {
+        ok: false,
+        code: 'incompatible_direction',
+        message: `模拟量输出 (AO) 不能绑定输入区地址 "${addr.canonical}"，请改用 QW / MW / DBW`,
+      }
+    }
+  }
+
+  const slot = resolvePlcAddressAnalogSlot(addr, direction)
+  if (slot === null) {
+    return {
+      ok: false,
+      code: 'slot_out_of_range',
+      message: `地址 "${addr.canonical}" 超出模拟量 UPI 通道映射范围 (0..63)`,
+    }
+  }
+  return { ok: true, address: addr, slot }
+}
+
 export interface CabinetWireEndpointLike {
   readonly id: string
   readonly fromComponentId: string

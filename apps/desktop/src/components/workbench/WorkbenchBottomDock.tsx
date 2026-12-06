@@ -16,7 +16,7 @@ import { Combobox, type ComboboxOption } from '@/components/Combobox'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { ScrollArea } from '@/components/ui/scroll-area'
+import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -298,12 +298,13 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
           />
         )}
 
-        {/* Horizontal Left-LCD / Right-Controls Multimeter — Zero vertical scroll! */}
+        {/* Horizontal Left-LCD / Right-Controls Multimeter — Smooth vertical & horizontal scroll at compact dock heights */}
         {effectiveTab === 'meter' && !isSoftIoAutomationMode && (
-          <div
-            className="grid h-full w-full grid-cols-[minmax(236px,276px)_minmax(0,1fr)] items-center gap-4 overflow-x-auto overflow-y-hidden px-4 py-3"
-            data-testid="horizontal-multimeter-dock"
-          >
+          <ScrollArea className="h-full w-full" data-testid="horizontal-multimeter-scroll">
+            <div
+              className="grid min-h-full w-full grid-cols-[minmax(224px,264px)_minmax(460px,1fr)] items-start gap-3 px-3 py-2"
+              data-testid="horizontal-multimeter-dock"
+            >
             {/* Left Fixed LCD Screen Column */}
             <div className="flex flex-col gap-2">
               <Card
@@ -543,7 +544,9 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
                 提示：在上方 3D 柜面或原理图端子上直接左键搭红笔 (+)、Shift+左键搭黑笔 (COM)；测电阻前请先分闸断电。
               </p>
             </div>
-          </div>
+            </div>
+            <ScrollBar orientation="horizontal" />
+          </ScrollArea>
         )}
 
         {/* PLC Live I/O Monitor Strip */}

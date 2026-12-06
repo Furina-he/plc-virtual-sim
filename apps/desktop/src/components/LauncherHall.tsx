@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { isBenchmarkAutomationSceneId } from '@plc-sim/sim-worker'
 import {
   AUTOMATION_SCENES,
@@ -26,7 +26,6 @@ import {
   Play,
   Search,
   Sun,
-  Type,
   Wrench,
   X,
 } from 'lucide-react'
@@ -176,15 +175,27 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
   const [pediaFilter, setPediaFilter] = useState<PediaFilter>('all')
   const [query, setQuery] = useState('')
   const [previewTarget, setPreviewTarget] = useState<PreviewSheetTarget>(null)
+  const lastPreviewTriggerRef = useRef<HTMLElement | null>(null)
+  const previewFocusAnchorRef = useRef<HTMLDivElement | null>(null)
+
+  const openPreviewTarget = (
+    target: NonNullable<PreviewSheetTarget>,
+    triggerEl?: HTMLElement | null,
+  ): void => {
+    if (triggerEl instanceof HTMLElement) {
+      lastPreviewTriggerRef.current = triggerEl
+    } else if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      lastPreviewTriggerRef.current = document.activeElement
+    }
+    setPreviewTarget(target)
+  }
 
   const theme = useWorkbenchStore((s) => s.theme)
-  const fontScale = useWorkbenchStore((s) => s.fontScale)
   const recentSession = useWorkbenchStore((s) => s.recentSession)
   const sceneProgressById = useWorkbenchStore((s) => s.sceneProgressById)
   const commandPaletteOpen = useWorkbenchStore((s) => s.commandPaletteOpen)
   const diagnosticsOpen = useWorkbenchStore((s) => s.diagnosticsOpen)
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme)
-  const toggleFontScale = useWorkbenchStore((s) => s.toggleFontScale)
   const setCommandPaletteOpen = useWorkbenchStore((s) => s.setCommandPaletteOpen)
   const setDiagnosticsOpen = useWorkbenchStore((s) => s.setDiagnosticsOpen)
   const openScene = useWorkbenchStore((s) => s.openScene)
@@ -265,11 +276,11 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
         <div
           role="button"
           tabIndex={0}
-          onClick={() => setPreviewTarget({ kind: 'electrical', lab })}
+          onClick={(e) => openPreviewTarget({ kind: 'electrical', lab }, e.currentTarget)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault()
-              setPreviewTarget({ kind: 'electrical', lab })
+              openPreviewTarget({ kind: 'electrical', lab }, e.currentTarget)
             }
           }}
           className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-2.5 text-left outline-none focus-visible:underline"
@@ -340,7 +351,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
             type="button"
             size="xs"
             variant="outline"
-            onClick={() => setPreviewTarget({ kind: 'electrical', lab })}
+            onClick={(e) => openPreviewTarget({ kind: 'electrical', lab }, e.currentTarget)}
             className="gap-1 text-xs"
           >
             <Eye className="size-3.5" />
@@ -372,11 +383,11 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
         <div
           role="button"
           tabIndex={0}
-          onClick={() => setPreviewTarget({ kind: 'plc', scene })}
+          onClick={(e) => openPreviewTarget({ kind: 'plc', scene }, e.currentTarget)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault()
-              setPreviewTarget({ kind: 'plc', scene })
+              openPreviewTarget({ kind: 'plc', scene }, e.currentTarget)
             }
           }}
           className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-2.5 text-left outline-none focus-visible:underline"
@@ -407,7 +418,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
             type="button"
             size="xs"
             variant="outline"
-            onClick={() => setPreviewTarget({ kind: 'plc', scene })}
+            onClick={(e) => openPreviewTarget({ kind: 'plc', scene }, e.currentTarget)}
             className="gap-1 text-xs"
           >
             <Eye className="size-3.5" />
@@ -664,23 +675,6 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
 
           {/* Bottom Fixed Display & Diagnostics Controls */}
           <div className="mt-auto flex flex-col gap-1 border-t border-border pt-2.5">
-            <Button
-              type="button"
-              variant={fontScale === '1.25' ? 'secondary' : 'ghost'}
-              size="sm"
-              aria-pressed={fontScale === '1.25'}
-              onClick={toggleFontScale}
-              className={cn(
-                'h-8 w-full justify-start gap-2 px-2.5 text-xs',
-                fontScale === '1.25' && 'bg-primary/10 text-primary',
-              )}
-            >
-              <Type className="size-3.5 shrink-0" />
-              <span className="truncate">
-                {fontScale === '1.25' ? '演示字号：1.25×' : '演示字号 1.25×'}
-              </span>
-            </Button>
-
             <Button
               type="button"
               variant="ghost"
@@ -1030,8 +1024,11 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                                 type="button"
                                 size="xs"
                                 variant="outline"
-                                onClick={() =>
-                                  setPreviewTarget({ kind: 'pedia_family', family: fam })
+                                onClick={(e) =>
+                                  openPreviewTarget(
+                                    { kind: 'pedia_family', family: fam },
+                                    e.currentTarget,
+                                  )
                                 }
                                 className="gap-1 text-xs"
                               >
@@ -1060,7 +1057,25 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
           side="right"
           className="flex w-full flex-col gap-0 p-0 sm:max-w-[500px]"
           data-testid="launcher-preview-sheet"
+          onOpenAutoFocus={(event) => {
+            // Focus non-tooltipped sheet container instead of the first BOM TooltipTrigger
+            // so opening via keyboard does not pop a tooltip requiring two Escapes to close.
+            event.preventDefault()
+            previewFocusAnchorRef.current?.focus()
+          }}
+          onCloseAutoFocus={(event) => {
+            const trigger = lastPreviewTriggerRef.current
+            if (trigger && trigger.isConnected) {
+              event.preventDefault()
+              trigger.focus()
+            }
+          }}
         >
+          <div
+            ref={previewFocusAnchorRef}
+            tabIndex={-1}
+            className="flex min-h-0 flex-1 flex-col overflow-hidden outline-none"
+          >
           {previewTarget?.kind === 'electrical' && (
             <>
               <SheetHeader className="border-b border-border px-5 py-4">
@@ -1390,6 +1405,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
               </SheetFooter>
             </>
           )}
+          </div>
         </SheetContent>
       </Sheet>
 
@@ -1397,7 +1413,6 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
         open={commandPaletteOpen}
         onOpenChange={setCommandPaletteOpen}
         isWorkbench={false}
-        fontScale={fontScale}
         theme={theme}
         onOpenElectricalLab={(id) => {
           const lab = ELECTRICAL_LABS.find((l) => l.id === id)
@@ -1409,7 +1424,6 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
         }}
         onOpenPediaDevice={(id) => openPedia(id)}
         onToggleTheme={toggleTheme}
-        onToggleFontScale={toggleFontScale}
         onOpenDiagnostics={() => setDiagnosticsOpen(true)}
       />
 

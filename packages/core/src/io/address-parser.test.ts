@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  canonicalizePlcAddress,
   deriveCabinetIoMappings,
   detectIoMappingConflicts,
   exportIoMappingsToCsv,
@@ -8,6 +9,7 @@ import {
   parsePlcAddress,
   resolveDriverIoProfile,
   resolvePlcAddressBitSlot,
+  validatePlcAddressForPort,
 } from './address-parser'
 
 describe('Cross-brand PLC address parser & templates', () => {
@@ -221,5 +223,60 @@ describe('Cross-brand PLC address parser & templates', () => {
     })
     expect(md).toContain('# A-06 四节传送带控制实训')
     expect(md).toContain('`Q0.0`')
+  })
+
+  it('R7 P1-1 / P2-4: validates port direction/type compatibility and canonicalizes equivalent addresses', () => {
+    // Rejects analog word address on digital input (A-09 E-stop SB0 regression)
+    const iwOnDi = validatePlcAddressForPort('SIEMENS', 'DI', 'IW64')
+    expect(iwOnDi.ok).toBe(false)
+    if (!iwOnDi.ok) {
+      expect(iwOnDi.code).toBe('incompatible_data_type')
+    }
+
+    // Rejects output bit on DI and input bit on DO
+    const qOnDi = validatePlcAddressForPort('SIEMENS', 'DI', 'Q0.0')
+    expect(qOnDi.ok).toBe(false)
+    if (!qOnDi.ok) expect(qOnDi.code).toBe('incompatible_direction')
+
+    const iOnDo = validatePlcAddressForPort('SIEMENS', 'DO', 'I0.0')
+    expect(iOnDo.ok).toBe(false)
+    if (!iOnDo.ok) expect(iOnDo.code).toBe('incompatible_direction')
+
+    // Rejects bit address on AI/AO and wrong analog direction
+    const bitOnAi = validatePlcAddressForPort('SIEMENS', 'AI', 'I0.0')
+    expect(bitOnAi.ok).toBe(false)
+    if (!bitOnAi.ok) expect(bitOnAi.code).toBe('incompatible_data_type')
+
+    const qwOnAi = validatePlcAddressForPort('SIEMENS', 'AI', 'QW80')
+    expect(qwOnAi.ok).toBe(false)
+    if (!qwOnAi.ok) expect(qwOnAi.code).toBe('incompatible_direction')
+
+    const iwOnAo = validatePlcAddressForPort('SIEMENS', 'AO', 'IW64')
+    expect(iwOnAo.ok).toBe(false)
+    if (!iwOnAo.ok) expect(iwOnAo.code).toBe('incompatible_direction')
+
+    // Accepts %I0.0 as canonical I0.0 and valid analog/memory bindings
+    const pctI00 = validatePlcAddressForPort('SIEMENS', 'DI', '%I0.0')
+    expect(pctI00.ok).toBe(true)
+    if (pctI00.ok) {
+      expect(pctI00.address.canonical).toBe('I0.0')
+      expect(pctI00.slot).toBe(0)
+    }
+    expect(validatePlcAddressForPort('SIEMENS', 'DI', 'M0.0').ok).toBe(true)
+    expect(validatePlcAddressForPort('SIEMENS', 'DO', 'M0.1').ok).toBe(true)
+    expect(validatePlcAddressForPort('SIEMENS', 'AI', 'IW64').ok).toBe(true)
+    expect(validatePlcAddressForPort('SIEMENS', 'AO', 'QW80').ok).toBe(true)
+
+    // Mitsubishi direction & data-type checks
+    expect(validatePlcAddressForPort('MITSUBISHI', 'DI', 'D100').ok).toBe(false)
+    expect(validatePlcAddressForPort('MITSUBISHI', 'DI', 'Y000').ok).toBe(false)
+    expect(validatePlcAddressForPort('MITSUBISHI', 'DO', 'X000').ok).toBe(false)
+    expect(validatePlcAddressForPort('MITSUBISHI', 'DI', 'X0').ok).toBe(true)
+    expect(validatePlcAddressForPort('MITSUBISHI', 'AI', 'D100').ok).toBe(true)
+    expect(validatePlcAddressForPort('MITSUBISHI', 'AO', 'D200').ok).toBe(true)
+
+    // Canonicalizer normalizes equivalent notations cleanly
+    expect(canonicalizePlcAddress('SIEMENS', ' %i0.0 ')).toBe('I0.0')
+    expect(canonicalizePlcAddress('MITSUBISHI', 'x0')).toBe('X000')
   })
 })

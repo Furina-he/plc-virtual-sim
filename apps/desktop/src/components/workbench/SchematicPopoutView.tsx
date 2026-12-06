@@ -21,12 +21,10 @@ import { InteractiveSchematicView } from './InteractiveSchematicView'
 export function SchematicPopoutView() {
   const initialSceneId = useWorkbenchStore((s) => s.activeProject.sceneId)
   const setTheme = useWorkbenchStore((s) => s.setTheme)
-  const setFontScale = useWorkbenchStore((s) => s.setFontScale)
 
   const [synced, setSynced] = useState<SchematicPopoutSyncState>({
     sceneId: initialSceneId,
     theme: useWorkbenchStore.getState().theme,
-    fontScale: useWorkbenchStore.getState().fontScale,
     showCurrentFlow: true,
     activeInteractionMode: 'wire',
     wires: [],
@@ -49,11 +47,10 @@ export function SchematicPopoutView() {
     const unsub = subscribeSchematicState((next) => {
       setSynced(next)
       setTheme(next.theme)
-      setFontScale(next.fontScale)
     })
     sendSchematicPopoutAction({ type: 'request_state' })
     return unsub
-  }, [setTheme, setFontScale])
+  }, [setTheme])
 
   useScopedHotkey(
     WORKBENCH_HOTKEY_MAP.undo.keys,

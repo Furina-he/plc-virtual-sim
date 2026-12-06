@@ -620,8 +620,8 @@ export function HmiStudioCanvas({
           style={{
             display: 'grid',
             gridTemplateColumns:
-              mode === 'design' ? '184px minmax(0, 1fr) 244px' : 'minmax(0, 1fr)',
-            gap: '10px',
+              mode === 'design' ? '172px minmax(0, 1fr) 232px' : 'minmax(0, 1fr)',
+            gap: '8px',
             flex: 1,
             minHeight: 0,
           }}

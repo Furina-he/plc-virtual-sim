@@ -60,5 +60,5 @@
 
 1. **云端 CI 验收通过：** 凡可上云的检查项（类型检查、`Vitest` 单测、`.NET Sidecar` 构建测试、`.glb` 资产校验、UI 依赖与原生控件防回潮检查 `check_ui_deps.py` 及无头冒烟）优先通过 `.github/workflows/ci.yml` 在 GitHub Actions 云端运行并全部绿灯通过（退出码为 `0`）；仅依赖本机博途/GX Works2 或实体 PLC 的联调在本地靶机验证。
 2. 新增或变更的第三方依赖符合本文件第 1 节选型、唯一依赖约束与宽松开源许可证红线。
-3. 涉及前端 UI、主题、原理图、HMI 或 3D 资产改动时，完成 `1280×720`（亮/暗双主题及必要时 `1.25×` 演示字号）实机截屏读图验收。
+3. 涉及前端 UI、主题、原理图、HMI 或 3D 资产改动时，完成 `1280×720`（亮/暗双主题）实机截屏读图验收。
 4. 受影响的活规格（`PRODUCT.md`、`DESIGN.md`、`docs/specs/*.md`）已原地同步至最新终态，废弃旧术语已清零；运行 `python scripts/check_docs.py --root . --check-code-refs` 结果为 **`0 FAIL`**（阶段收口归档时附带 `--phase <当前阶段>`）。

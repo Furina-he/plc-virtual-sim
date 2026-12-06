@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState, type PointerEvent, type WheelEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from 'react'
 import { isWireFullyTightened, terminalKey, type WireColor, type WireInstance } from '@plc-sim/core'
-import { ExternalLink, Maximize2, Minus, Plus, Zap } from 'lucide-react'
+import { ExternalLink, Maximize2, Minus, MoveHorizontal, Plus, Zap } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -256,6 +256,60 @@ function renderSymbol(sym: SchematicSymbolPlacement, ctx: SymbolRenderContext) {
   }
 }
 
+export type SchematicFitMode = 'auto' | 'width' | 'contain'
+
+/**
+ * Computes physical CSS render dimensions for the GB/T 4728 SVG drawing so that
+ * wide/short bottom docks default to legible fit-width scaling (keeping `.gb-term-num`
+ * at >= 12px effective screen size instead of shrinking the 960x560 canvas down to ~256px),
+ * while tall popout windows default to full-diagram `contain`.
+ */
+export function computeSchematicSvgDimensions(params: {
+  readonly containerWidth: number
+  readonly containerHeight: number
+  readonly viewBoxWidth: number
+  readonly viewBoxHeight: number
+  readonly fitMode: SchematicFitMode
+  readonly zoom: number
+}): {
+  readonly effectiveFitMode: 'width' | 'contain'
+  readonly renderedWidth: number
+  readonly renderedHeight: number
+  readonly scale: number
+} {
+  const vbW = Math.max(1, params.viewBoxWidth)
+  const vbH = Math.max(1, params.viewBoxHeight)
+  const cW = Math.max(0, params.containerWidth)
+  const cH = Math.max(0, params.containerHeight)
+  // Base `.gb-term-num` is 11.5px SVG units; scale >= 1.06 guarantees >= 12.19px on screen
+  const MIN_LEGIBLE_WIDTH_SCALE = 1.06
+  const availW = Math.max(320, cW - 16)
+  const availH = Math.max(120, cH - 16)
+  const containScale = Math.max(0.25, Math.min(availW / vbW, availH / vbH))
+
+  const effectiveFitMode: 'width' | 'contain' =
+    params.fitMode === 'auto'
+      ? containScale < MIN_LEGIBLE_WIDTH_SCALE
+        ? 'width'
+        : 'contain'
+      : params.fitMode
+
+  let baseScale: number
+  if (effectiveFitMode === 'width') {
+    baseScale = Math.max(availW / vbW, MIN_LEGIBLE_WIDTH_SCALE)
+  } else {
+    baseScale = containScale
+  }
+
+  const scale = baseScale * Math.max(0.4, Math.min(3.0, params.zoom))
+  return {
+    effectiveFitMode,
+    renderedWidth: Math.round(vbW * scale),
+    renderedHeight: Math.round(vbH * scale),
+    scale,
+  }
+}
+
 export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
   const interactive = props.interactive ?? true
   const compact = props.compact ?? false
@@ -270,14 +324,58 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
   )
 
   const [zoom, setZoom] = useState(1)
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
-  const dragRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number }>({
+  const [fitMode, setFitMode] = useState<SchematicFitMode>('auto')
+  const viewportRef = useRef<HTMLDivElement | null>(null)
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
+    width: 1024,
+    height: 220,
+  })
+  const dragRef = useRef<{
+    active: boolean
+    startX: number
+    startY: number
+    origScrollLeft: number
+    origScrollTop: number
+  }>({
     active: false,
     startX: 0,
     startY: 0,
-    origX: 0,
-    origY: 0,
+    origScrollLeft: 0,
+    origScrollTop: 0,
   })
+
+  useEffect(() => {
+    if (compact) return
+    const el = viewportRef.current
+    if (!el) return
+    const syncSize = () => {
+      const nextW = Math.round(el.clientWidth)
+      const nextH = Math.round(el.clientHeight)
+      if (nextW > 0 && nextH > 0) {
+        setViewportSize((prev) =>
+          prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH },
+        )
+      }
+    }
+    syncSize()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(syncSize)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [compact])
+
+  const svgMetrics = useMemo(
+    () =>
+      computeSchematicSvgDimensions({
+        containerWidth: viewportSize.width,
+        containerHeight: viewportSize.height,
+        viewBoxWidth: doc.viewBox[2],
+        viewBoxHeight: doc.viewBox[3],
+        fitMode,
+        zoom,
+      }),
+    [viewportSize.width, viewportSize.height, doc.viewBox, fitMode, zoom],
+  )
 
   const wiredEdgeMap = useMemo(() => {
     const map = new Map<string, WireInstance>()
@@ -340,44 +438,59 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
     [props.simSnap?.energizedNodeIds],
   )
 
-  const clampZoom = (next: number) => Math.max(0.5, Math.min(3.0, Math.round(next * 100) / 100))
+  const clampZoom = (next: number) => Math.max(0.5, Math.min(2.5, Math.round(next * 100) / 100))
 
   const handleWheel = (e: WheelEvent<HTMLDivElement>) => {
     if (!interactive || compact) return
-    e.preventDefault()
-    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12
-    setZoom((z) => clampZoom(z * factor))
+    if (e.ctrlKey || e.metaKey || svgMetrics.effectiveFitMode === 'contain') {
+      e.preventDefault()
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12
+      setZoom((z) => clampZoom(z * factor))
+    }
   }
 
   const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (!interactive || compact) return
     const target = e.target as HTMLElement | null
     if (target?.closest('[data-terminal]') || target?.closest('.gb-symbol-hit')) return
+    const vp = viewportRef.current
+    if (!vp) return
     dragRef.current = {
       active: true,
       startX: e.clientX,
       startY: e.clientY,
-      origX: pan.x,
-      origY: pan.y,
+      origScrollLeft: vp.scrollLeft,
+      origScrollTop: vp.scrollTop,
     }
     e.currentTarget.setPointerCapture(e.pointerId)
   }
 
   const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current.active) return
-    setPan({
-      x: dragRef.current.origX + (e.clientX - dragRef.current.startX),
-      y: dragRef.current.origY + (e.clientY - dragRef.current.startY),
-    })
+    const vp = viewportRef.current
+    if (!vp) return
+    vp.scrollLeft = dragRef.current.origScrollLeft - (e.clientX - dragRef.current.startX)
+    vp.scrollTop = dragRef.current.origScrollTop - (e.clientY - dragRef.current.startY)
   }
 
   const handlePointerUp = () => {
     dragRef.current.active = false
   }
 
-  const resetView = () => {
+  const resetFitWidth = () => {
+    setFitMode('width')
     setZoom(1)
-    setPan({ x: 0, y: 0 })
+    if (viewportRef.current) {
+      viewportRef.current.scrollTo({ left: 0, top: 0 })
+    }
+  }
+
+  const resetFitContain = () => {
+    setFitMode('contain')
+    setZoom(1)
+    if (viewportRef.current) {
+      viewportRef.current.scrollTo({ left: 0, top: 0 })
+    }
   }
 
   const modeHintText =
@@ -385,7 +498,7 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
       ? '左键放红笔 · Shift+左键放黑笔'
       : props.activeInteractionMode === 'fault'
         ? '点击器件快速填入疑似故障目标'
-        : '点击两端子直接接线 · 滚轮缩放'
+        : '点击两端子直接接线 · 拖拽平移 · Ctrl+滚轮缩放'
 
   if (!authored) {
     return (
@@ -462,9 +575,26 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
               <TooltipContent side="bottom">放大原理图</TooltipContent>
             </Tooltip>
 
-            <Button type="button" variant="outline" size="xs" onClick={resetView} className="gap-1">
+            <Button
+              type="button"
+              variant={svgMetrics.effectiveFitMode === 'width' ? 'secondary' : 'outline'}
+              size="xs"
+              onClick={resetFitWidth}
+              className="gap-1"
+            >
+              <MoveHorizontal className="size-3" />
+              <span>适宽</span>
+            </Button>
+
+            <Button
+              type="button"
+              variant={svgMetrics.effectiveFitMode === 'contain' ? 'secondary' : 'outline'}
+              size="xs"
+              onClick={resetFitContain}
+              className="gap-1"
+            >
               <Maximize2 className="size-3" />
-              <span>适配</span>
+              <span>全图</span>
             </Button>
           </div>
 
@@ -508,8 +638,10 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
       )}
 
       <div
+        ref={viewportRef}
         className={cn(
-          'relative min-h-0 flex-1 overflow-hidden',
+          'relative min-h-0 flex-1',
+          compact ? 'overflow-hidden' : 'overflow-auto',
           interactive && !compact && 'cursor-grab active:cursor-grabbing',
         )}
         onWheel={handleWheel}
@@ -518,20 +650,31 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
       >
-        <svg
-          className={cn('gb-schematic-svg', compact && 'h-[162px]')}
-          viewBox={doc.viewBox.join(' ')}
-          role="img"
-          aria-label={doc.title}
-          style={
+        <div
+          className={cn(
             compact
-              ? undefined
-              : {
-                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-                  transformOrigin: 'center center',
-                }
-          }
+              ? 'w-full'
+              : 'flex min-h-full min-w-full justify-center p-1',
+            !compact &&
+              (svgMetrics.renderedHeight > viewportSize.height - 8 ? 'items-start' : 'items-center'),
+          )}
         >
+          <svg
+            className={cn(compact ? 'gb-schematic-svg h-[162px]' : 'block shrink-0')}
+            viewBox={doc.viewBox.join(' ')}
+            role="img"
+            aria-label={doc.title}
+            data-schematic-fit={compact ? 'compact' : svgMetrics.effectiveFitMode}
+            data-schematic-scale={compact ? undefined : svgMetrics.scale.toFixed(3)}
+            style={
+              compact
+                ? undefined
+                : {
+                    width: `${svgMetrics.renderedWidth}px`,
+                    height: `${svgMetrics.renderedHeight}px`,
+                  }
+            }
+          >
           <defs>
             <pattern id={`gb-grid-${doc.labId}`} width="24" height="24" patternUnits="userSpaceOnUse">
               <path d="M 24 0 L 0 0 0 24" fill="none" stroke="var(--bp-grid)" strokeWidth="0.6" />
@@ -897,7 +1040,8 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
               已接 {matchedCount}/{doc.wires.length} 线
             </text>
           )}
-        </svg>
+          </svg>
+        </div>
       </div>
 
       {!compact && interactive && (

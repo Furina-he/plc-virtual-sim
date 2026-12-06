@@ -8,13 +8,12 @@ import { DevicePediaView } from './components/DevicePediaView'
 import { LauncherHall } from './components/LauncherHall'
 import { SchematicPopoutView } from './components/workbench/SchematicPopoutView'
 import { WorkbenchShell } from './components/WorkbenchShell'
-import { FONT_SCALE_STORAGE_KEY, useWorkbenchStore } from './store/workbench-store'
+import { useWorkbenchStore } from './store/workbench-store'
 
 export function App() {
   const [runtimeMode, setRuntimeMode] = useState<string>('loading')
   const surface = useWorkbenchStore((s) => s.surface)
   const theme = useWorkbenchStore((s) => s.theme)
-  const fontScale = useWorkbenchStore((s) => s.fontScale)
   const activeProject = useWorkbenchStore((s) => s.activeProject)
   const activeFilePath = useWorkbenchStore((s) => s.activeFilePath)
   const loadProject = useWorkbenchStore((s) => s.loadProject)
@@ -23,16 +22,15 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     document.documentElement.classList.toggle('dark', theme === 'dark')
-    document.documentElement.dataset.fontScale = fontScale
+    document.documentElement.removeAttribute('data-font-scale')
     document.documentElement.dataset.desktopShell = window.plcDesktop ? 'electron' : 'browser'
     void window.plcDesktop?.setTitleBarTheme?.(theme)
     try {
       window.localStorage.setItem('plc-sim-theme', theme)
-      window.localStorage.setItem(FONT_SCALE_STORAGE_KEY, fontScale)
     } catch {
       // Ignore storage errors under strict sandbox policies
     }
-  }, [theme, fontScale])
+  }, [theme])
 
   // Dismiss stale notifications whenever switching surface or scene (DESIGN.md Principle 1)
   useEffect(() => {

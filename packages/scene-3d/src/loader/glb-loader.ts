@@ -151,9 +151,37 @@ interface CachedGlbTemplate {
   readonly byteLength: number
 }
 
+interface SharedInflightGlbLoad {
+  readonly promise: Promise<CachedGlbTemplate>
+  readonly listeners: Set<(loadedBytes: number, totalBytes: number) => void>
+}
+
 const MAX_CACHED_TEMPLATES = 72
 const templateCache = new Map<string, CachedGlbTemplate>()
-const inflightLoads = new Map<string, Promise<CachedGlbTemplate>>()
+const inflightLoads = new Map<string, SharedInflightGlbLoad>()
+
+function awaitWithCallerSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'))
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      },
+    )
+  })
+}
 
 function touchCacheEntry(url: string, entry: CachedGlbTemplate): void {
   templateCache.delete(url)
@@ -292,37 +320,73 @@ export async function loadGlbAssetWithAnchors(
     }
   }
 
-  let templatePromise = !options.bypassCache ? inflightLoads.get(url) : undefined
-  if (!templatePromise) {
-    templatePromise = (async () => {
-      const buffer = await fetchGlbBytes(url, options)
-      if (options.signal?.aborted) {
-        throw new DOMException('Aborted', 'AbortError')
-      }
-      const gltf = await parseGlbBuffer(url, buffer)
-      const triangleCount = countObjectTriangles(gltf.scene)
-      const template: CachedGlbTemplate = {
-        scene: gltf.scene,
-        triangleCount,
-        byteLength: buffer.byteLength,
-      }
-      if (!options.bypassCache) {
-        touchCacheEntry(url, template)
-      }
-      return template
-    })()
-
-    if (!options.bypassCache) {
-      inflightLoads.set(url, templatePromise)
-      void templatePromise.finally(() => {
-        if (inflightLoads.get(url) === templatePromise) {
-          inflightLoads.delete(url)
+  let template: CachedGlbTemplate
+  if (options.bypassCache) {
+    const buffer = await fetchGlbBytes(url, options)
+    if (options.signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError')
+    }
+    const gltf = await parseGlbBuffer(url, buffer)
+    if (options.signal?.aborted) {
+      disposeObject3DResources(gltf.scene, { disposeGeometries: true, disposeTextures: true })
+      throw new DOMException('Aborted', 'AbortError')
+    }
+    template = {
+      scene: gltf.scene,
+      triangleCount: countObjectTriangles(gltf.scene),
+      byteLength: buffer.byteLength,
+    }
+  } else {
+    let entry = inflightLoads.get(url)
+    if (!entry) {
+      const listeners = new Set<(loadedBytes: number, totalBytes: number) => void>()
+      const sharedPromise = (async (): Promise<CachedGlbTemplate> => {
+        // Shared cached fetch intentionally omits per-caller AbortSignal so a React StrictMode
+        // cleanup or rapid double-mount on caller #1 never poisons caller #2 with AbortError.
+        const buffer = await fetchGlbBytes(url, {
+          bypassCache: false,
+          onProgress: (loadedBytes, totalBytes) => {
+            for (const listener of listeners) {
+              listener(loadedBytes, totalBytes)
+            }
+          },
+        })
+        const gltf = await parseGlbBuffer(url, buffer)
+        const cachedTemplate: CachedGlbTemplate = {
+          scene: gltf.scene,
+          triangleCount: countObjectTriangles(gltf.scene),
+          byteLength: buffer.byteLength,
         }
-      })
+        touchCacheEntry(url, cachedTemplate)
+        return cachedTemplate
+      })()
+
+      entry = { promise: sharedPromise, listeners }
+      inflightLoads.set(url, entry)
+      void sharedPromise
+        .finally(() => {
+          if (inflightLoads.get(url) === entry) {
+            inflightLoads.delete(url)
+          }
+          listeners.clear()
+        })
+        .catch(() => {
+          // Prevent unhandled rejection when all callers aborted before settlement
+        })
+    }
+
+    if (options.onProgress) {
+      entry.listeners.add(options.onProgress)
+    }
+    try {
+      template = await awaitWithCallerSignal(entry.promise, options.signal)
+    } finally {
+      if (options.onProgress) {
+        entry.listeners.delete(options.onProgress)
+      }
     }
   }
 
-  const template = await templatePromise
   if (options.signal?.aborted) {
     throw new DOMException('Aborted', 'AbortError')
   }

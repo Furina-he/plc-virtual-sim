@@ -35,7 +35,6 @@ export type LeftDockTab = 'guide' | 'schematic'
 export type BottomDockTab = 'schematic' | 'meter' | 'plc_io'
 export type WorkbenchLayoutPreset = 'wiring' | 'schematic' | 'meter_fault' | 'focus_3d'
 export type ElectricalEntryMode = 'guided' | 'autonomous' | 'demo' | 'troubleshoot'
-export type FontScaleMode = '1' | '1.25'
 export type ActiveWorkbenchTool = WorkbenchElectricalTool
 export type WirePhaseCode = 'L1' | 'L2' | 'L3' | 'N' | 'PE' | 'CTRL_R' | 'CTRL_K'
 export type MultimeterRange = MultimeterMode
@@ -55,7 +54,6 @@ export interface RecentTrainingSession {
 
 export const RECENT_SESSION_STORAGE_KEY = 'plc-sim-recent-session-v1'
 export const SCENE_PROGRESS_STORAGE_KEY = 'plc-sim-scene-progress-v1'
-export const FONT_SCALE_STORAGE_KEY = 'plc-sim-font-scale-v1'
 
 export interface SceneProgressSummary {
   readonly completedSteps: number
@@ -83,7 +81,6 @@ export interface InlineBannerNotice {
 export interface WorkbenchStoreState {
   surface: AppSurface
   theme: ViewportTheme
-  fontScale: FontScaleMode
   selectedPediaId: string
   activeProject: PlcProject
   projectSessionNonce: number
@@ -124,8 +121,6 @@ export interface WorkbenchStoreState {
 
   setTheme(theme: ViewportTheme): void
   toggleTheme(): void
-  setFontScale(scale: FontScaleMode): void
-  toggleFontScale(): void
   setCommandPaletteOpen(open: boolean): void
   setDiagnosticsOpen(open: boolean): void
   setSelectedWireId(wireId: string | null): void
@@ -356,7 +351,6 @@ function normalizeDrawerTabParam(
 export function resolveInitialBootParams(search: string): {
   readonly surface: AppSurface
   readonly theme: ViewportTheme
-  readonly fontScale: FontScaleMode
   readonly leftDockOpen: boolean
   readonly leftDockTab: LeftDockTab
   readonly bottomDockOpen: boolean
@@ -389,19 +383,6 @@ export function resolveInitialBootParams(search: string): {
       if (saved === 'dark' || saved === 'light') theme = saved
     } catch {
       theme = 'light'
-    }
-  }
-
-  let fontScale: FontScaleMode = '1'
-  const queryScale = params.get('fontScale')
-  if (queryScale === '1.25' || queryScale === '1') {
-    fontScale = queryScale
-  } else if (typeof window !== 'undefined') {
-    try {
-      const savedScale = window.localStorage.getItem(FONT_SCALE_STORAGE_KEY)
-      if (savedScale === '1.25') fontScale = '1.25'
-    } catch {
-      fontScale = '1'
     }
   }
 
@@ -464,7 +445,6 @@ export function resolveInitialBootParams(search: string): {
   return {
     surface,
     theme,
-    fontScale,
     leftDockOpen,
     leftDockTab,
     bottomDockOpen,
@@ -483,7 +463,6 @@ const boot = resolveInitialBootParams(typeof window !== 'undefined' ? window.loc
 export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   surface: boot.surface,
   theme: boot.theme,
-  fontScale: boot.fontScale,
   selectedPediaId: boot.selectedPediaId,
   activeProject: makeDefaultProject(
     boot.resolvedScene.sceneId,
@@ -541,9 +520,6 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
 
   setTheme: (theme) => set({ theme }),
   toggleTheme: () => set((s) => ({ theme: s.theme === 'light' ? 'dark' : 'light' })),
-
-  setFontScale: (fontScale) => set({ fontScale }),
-  toggleFontScale: () => set((s) => ({ fontScale: s.fontScale === '1' ? '1.25' : '1' })),
 
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setDiagnosticsOpen: (diagnosticsOpen) => set({ diagnosticsOpen }),
@@ -685,6 +661,13 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
             leftDockTab: 'guide',
             bottomDockOpen: false,
             drawerOpen: false,
+            ...(
+              !isAuto &&
+              (s.electricalEntryMode === 'guided' || s.electricalEntryMode === 'autonomous') &&
+              s.activeTool === 'select'
+                ? { activeTool: 'wire' as const }
+                : {}
+            ),
           }
         case 'schematic':
           return {
@@ -707,6 +690,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
               : s.drawerTab === 'fault' || s.drawerTab === 'meter'
                 ? s.drawerTab
                 : 'fault',
+            ...(!isAuto ? { activeTool: 'select' as const } : {}),
           }
         case 'focus_3d':
           return {
@@ -747,22 +731,34 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
     ),
 
   setBottomDockOpen: (bottomDockOpen) => set({ bottomDockOpen }),
-  setBottomDockTab: (bottomDockTab) => set({ bottomDockTab }),
+  setBottomDockTab: (bottomDockTab) =>
+    set((s) => ({
+      bottomDockTab,
+      ...(bottomDockTab === 'meter' && s.activeTool === 'wire'
+        ? { activeTool: 'select' as const }
+        : {}),
+    })),
   openBottomDockTab: (bottomDockTab) =>
-    set({
+    set((s) => ({
       bottomDockOpen: true,
       bottomDockTab,
       ...(bottomDockTab === 'schematic' ? { layoutPreset: 'schematic' as const } : {}),
-    }),
+      ...(bottomDockTab === 'meter' && s.activeTool === 'wire'
+        ? { activeTool: 'select' as const }
+        : {}),
+    })),
   toggleBottomDock: () => set((s) => ({ bottomDockOpen: !s.bottomDockOpen })),
 
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   toggleDrawer: () => set((s) => ({ drawerOpen: !s.drawerOpen })),
   openDrawerTab: (drawerTab) =>
-    set({
+    set((s) => ({
       drawerTab,
       drawerOpen: true,
-    }),
+      ...(drawerTab === 'meter' && s.activeTool === 'wire'
+        ? { activeTool: 'select' as const }
+        : {}),
+    })),
   setActiveTool: (activeTool) => set({ activeTool }),
   setWirePhase: (wirePhase, manual = false) =>
     set((s) => ({ wirePhase, wireAutoSpecLocked: manual ? true : s.wireAutoSpecLocked })),

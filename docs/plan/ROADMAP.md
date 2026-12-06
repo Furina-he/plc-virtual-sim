@@ -44,6 +44,6 @@
 1. 先检查工作区文件与 `git status`，避免重复实现或覆盖未提交工作。
 2. 若发现活规格与代码实现冲突、或局部改动突破 `PRODUCT.md` / `stack-and-rules.md` 顶层边界，先停下来与我核对，再原地同步文档与代码。
 3. 严禁在已有锁定依赖（Tailwind v4 / shadcn/ui Nova / Lucide / Motion / react-resizable-panels / dnd-kit / Zustand / cmdk / sonner / react-hotkeys-hook）可表达时自行实现组件和行为；新增基础控件先用 `pnpm dlx shadcn add`。
-4. 凡能在云端执行的构建与自动化测试优先通过 GitHub Actions 云端运行；测试统一使用内存态 Mock PLC 适配器，严禁连接局域网真实 PLC 硬件或调用宿主机真实 COM 驱动；UI/3D 改动完成后须在本机 1280×720（亮/暗双主题 + 1.25× 字号）实机截屏读图验收。
+4. 凡能在云端执行的构建与自动化测试优先通过 GitHub Actions 云端运行；测试统一使用内存态 Mock PLC 适配器，严禁连接局域网真实 PLC 硬件或调用宿主机真实 COM 驱动；UI/3D 改动完成后须在本机 1280×720（亮/暗双主题）实机截屏读图验收。
 5. 完成后逐条验证 `docs/plan/current-phase.md` 的客观验收门槛并运行 `check_docs.py` 与 `check_ui_deps.py`，在对话中如实汇报结果与未验证项（不将过程日志写入长期文档）。
 ```

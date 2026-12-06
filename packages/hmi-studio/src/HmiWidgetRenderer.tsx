@@ -147,6 +147,7 @@ export function HmiWidgetRenderer({
     case 'toggle_switch': {
       const isOn = rawValue !== 0
       const onColor = widget.activeColor ?? 'var(--primary, #007296)'
+      const useStackedFaceplate = widget.width < 160 && widget.height >= 40
       return (
         <HmiButton
           disabled={!interactive}
@@ -159,30 +160,43 @@ export function HmiWidgetRenderer({
           style={{
             ...baseBox,
             display: 'flex',
+            flexDirection: useStackedFaceplate ? 'column' : 'row',
             alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '6px',
-            padding: '0 8px',
+            justifyContent: useStackedFaceplate ? 'center' : 'space-between',
+            gap: useStackedFaceplate ? '2px' : '6px',
+            padding: useStackedFaceplate ? '2px 5px' : '0 8px',
             borderRadius: 'var(--radius-sm, 6px)',
             border: `1px solid ${isOn ? onColor : 'var(--input, #e4e4e7)'}`,
             background: isOn ? onColor : 'var(--card, #ffffff)',
             color: isOn ? 'var(--primary-foreground, #fafafa)' : 'var(--foreground, #09090b)',
             fontSize: '12px',
-            lineHeight: 1.15,
+            lineHeight: 1.1,
             fontWeight: 600,
             opacity: 1,
             cursor: interactive ? 'pointer' : 'grab',
           }}
         >
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span
+            data-testid={`hmi-toggle-label-${widget.id}`}
+            style={{
+              maxWidth: '100%',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
             {widget.label}
           </span>
           <span
             style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '3px',
               fontFamily:
                 "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
               fontSize: '12px',
-              padding: '1px 5px',
+              lineHeight: 1.05,
+              padding: useStackedFaceplate ? '0 5px' : '1px 5px',
               borderRadius: '4px',
               flexShrink: 0,
               background: isOn ? 'rgba(255,255,255,0.22)' : 'var(--muted, #f4f4f5)',
