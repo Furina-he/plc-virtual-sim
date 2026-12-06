@@ -585,6 +585,20 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     pediaTargetTris: 9_500,
   },
   {
+    outputStem: 'tool-voltage-pen',
+    rawKey: 'tool-voltage-pen',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.138,
+    rotation: 'none',
+    originMode: 'center',
+    emitterName: 'EMIT__NEON',
+    emitterColor: [0.98, 0.45, 0.08],
+    explosionStrategy: 'depth-z',
+    cabinetTargetTris: 1_500,
+    pediaTargetTris: 1_500,
+  },
+  {
     outputStem: 'plc-s7-1214c',
     rawKey: 'plc-s7-1214c',
     pediaId: 'plc-s7-1214c',
@@ -1463,6 +1477,24 @@ function applyDeviceSpecificPbrOverrides(
         mat.setBaseColorFactor([0.18, 0.21, 0.24, 1]).setMetallicFactor(0.08).setRoughnessFactor(0.46)
       } else {
         mat.setBaseColorFactor([0.042, 0.05, 0.06, 1]).setMetallicFactor(0.08).setRoughnessFactor(0.58)
+      }
+    }
+    return
+  }
+
+  if (stem === 'tool-voltage-pen') {
+    for (const mat of doc.getRoot().listMaterials()) {
+      const n = mat.getName().toLowerCase()
+      if (n.includes('orange') || n.includes('amber') || n.includes('polymer')) {
+        mat
+          .setBaseColorFactor([0.96, 0.56, 0.08, 0.88])
+          .setAlphaMode('BLEND')
+          .setMetallicFactor(0.04)
+          .setRoughnessFactor(0.22)
+      } else if (n.includes('steel') || n.includes('metal') || n.includes('galvanized')) {
+        mat.setBaseColorFactor([0.78, 0.82, 0.86, 1]).setMetallicFactor(0.92).setRoughnessFactor(0.2)
+      } else {
+        mat.setBaseColorFactor([0.14, 0.17, 0.21, 1]).setMetallicFactor(0.1).setRoughnessFactor(0.45)
       }
     }
     return
@@ -2447,6 +2479,11 @@ function attachMountAndEmitterAnchors(
     const cy = bounds.max[1] - (bounds.max[1] - bounds.min[1]) * 0.25
     const cz = bounds.max[2] + 0.001
     scene.addChild(doc.createNode(recipe.emitterName).setTranslation([cx, cy, cz]))
+  }
+  if (recipe.outputStem === 'tool-voltage-pen') {
+    const cx = (bounds.min[0] + bounds.max[0]) / 2
+    const cy = (bounds.min[1] + bounds.max[1]) / 2
+    scene.addChild(doc.createNode('TERM__TIP').setTranslation([cx, cy, bounds.min[2]]))
   }
 }
 

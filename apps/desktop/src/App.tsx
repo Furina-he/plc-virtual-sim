@@ -8,7 +8,7 @@ import { DevicePediaView } from './components/DevicePediaView'
 import { LauncherHall } from './components/LauncherHall'
 import { SchematicPopoutView } from './components/workbench/SchematicPopoutView'
 import { WorkbenchShell } from './components/WorkbenchShell'
-import { useWorkbenchStore } from './store/workbench-store'
+import { serializeBenchMetersToProject, useWorkbenchStore } from './store/workbench-store'
 
 export function App() {
   const [runtimeMode, setRuntimeMode] = useState<string>('loading')
@@ -78,7 +78,12 @@ export function App() {
       })
       return
     }
-    const res = await api.save(activeProject, activeFilePath ?? undefined)
+    const st = useWorkbenchStore.getState()
+    const projectToSave = {
+      ...st.activeProject,
+      benchMeters: serializeBenchMetersToProject(st.benchMeters, st.meterRange),
+    }
+    const res = await api.save(projectToSave, st.activeFilePath ?? undefined)
     if (res.saved && res.filePath && res.project) {
       markSaved(res.filePath, res.project)
       notify(`工程已保存至 ${res.filePath}`, {

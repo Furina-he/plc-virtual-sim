@@ -115,14 +115,26 @@ export function hydrateBenchMetersFromProject(
   }
 }
 
+const VALID_DMM_RANGES: readonly MultimeterRange[] = ['OFF', 'VAC', 'VDC', 'OHM', 'CONT']
+
+export function hydrateDmmRangeFromProject(project: PlcProject): MultimeterRange {
+  const raw = project.benchMeters?.dmm?.range
+  if (raw && VALID_DMM_RANGES.includes(raw as MultimeterRange)) {
+    return raw as MultimeterRange
+  }
+  return 'VAC'
+}
+
 export function serializeBenchMetersToProject(
   state: BenchMetersRuntimeState,
+  meterRange?: MultimeterRange,
 ): Record<string, BenchMeterLayout> {
   return {
     dmm: {
       deployed: state.dmm.deployed,
       position: [...state.dmm.position],
       rotationY: 0,
+      ...(meterRange ? { range: meterRange } : {}),
       redJack: state.dmm.redJack,
       blackJack: state.dmm.blackJack,
     },
@@ -819,6 +831,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
         drawerOpen: isTroubleshoot || resolved.isAutomation,
         drawerTab: isTroubleshoot ? 'fault' : resolved.defaultDrawerTab,
         activeBenchMeter: !resolved.isAutomation && isTroubleshoot ? 'dmm' : null,
+        meterRange: hydrateDmmRangeFromProject(project),
         benchMeters: hydrateBenchMetersFromProject(project, resolved.isAutomation),
         benchCardCollapsed: false,
         benchZoomModalOpen: false,
@@ -1107,55 +1120,99 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   setWireLabelTube: (wireLabelTube) => set({ wireLabelTube }),
   setWireAutoSpecLocked: (wireAutoSpecLocked) => set({ wireAutoSpecLocked }),
   setConstructionMode: (constructionMode) =>
+    set((s) => {
+      if (constructionMode !== 'fast') return { constructionMode }
+      const nextMeters: BenchMetersRuntimeState = {
+        ...s.benchMeters,
+        dmm: { ...s.benchMeters.dmm, redJack: 'V_OHM', blackJack: 'COM' },
+      }
+      return {
+        constructionMode,
+        benchMeters: nextMeters,
+        activeProject: {
+          ...s.activeProject,
+          benchMeters: serializeBenchMetersToProject(nextMeters, s.meterRange),
+        },
+      }
+    }),
+  setMeterRange: (meterRange) =>
     set((s) => ({
-      constructionMode,
-      ...(constructionMode === 'fast'
-        ? {
-            benchMeters: {
-              ...s.benchMeters,
-              dmm: { ...s.benchMeters.dmm, redJack: 'V_OHM', blackJack: 'COM' },
-            },
-          }
-        : {}),
+      meterRange,
+      activeProject: {
+        ...s.activeProject,
+        benchMeters: serializeBenchMetersToProject(s.benchMeters, meterRange),
+      },
+      dirty: true,
     })),
-  setMeterRange: (meterRange) => set({ meterRange }),
   setActiveBenchMeter: (activeBenchMeter) => set({ activeBenchMeter }),
   activateBenchMeter: (meterId) =>
-    set((s) => ({
-      activeBenchMeter: meterId,
-      benchCardCollapsed: false,
-      ...(s.activeTool === 'wire' ? { activeTool: 'select' as const } : {}),
-      benchMeters: {
+    set((s) => {
+      const nextMeters: BenchMetersRuntimeState = {
         ...s.benchMeters,
         [meterId]: { ...s.benchMeters[meterId], deployed: true },
-      },
-    })),
+      }
+      return {
+        activeBenchMeter: meterId,
+        benchCardCollapsed: false,
+        ...(s.activeTool === 'wire' ? { activeTool: 'select' as const } : {}),
+        benchMeters: nextMeters,
+        activeProject: {
+          ...s.activeProject,
+          benchMeters: serializeBenchMetersToProject(nextMeters, s.meterRange),
+        },
+        dirty: true,
+      }
+    }),
   setBenchMeterDeployed: (meterId, deployed) =>
-    set((s) => ({
-      benchMeters: {
+    set((s) => {
+      const nextMeters: BenchMetersRuntimeState = {
         ...s.benchMeters,
         [meterId]: { ...s.benchMeters[meterId], deployed },
-      },
-      activeBenchMeter: !deployed && s.activeBenchMeter === meterId ? null : s.activeBenchMeter,
-    })),
+      }
+      return {
+        benchMeters: nextMeters,
+        activeBenchMeter: !deployed && s.activeBenchMeter === meterId ? null : s.activeBenchMeter,
+        activeProject: {
+          ...s.activeProject,
+          benchMeters: serializeBenchMetersToProject(nextMeters, s.meterRange),
+        },
+        dirty: true,
+      }
+    }),
   setBenchMeterPosition: (meterId, position) =>
-    set((s) => ({
-      benchMeters: {
+    set((s) => {
+      const nextMeters: BenchMetersRuntimeState = {
         ...s.benchMeters,
         [meterId]: { ...s.benchMeters[meterId], position: [...position] },
-      },
-    })),
+      }
+      return {
+        benchMeters: nextMeters,
+        activeProject: {
+          ...s.activeProject,
+          benchMeters: serializeBenchMetersToProject(nextMeters, s.meterRange),
+        },
+        dirty: true,
+      }
+    }),
   setDmmJacks: (patch) =>
-    set((s) => ({
-      benchMeters: {
+    set((s) => {
+      const nextMeters: BenchMetersRuntimeState = {
         ...s.benchMeters,
         dmm: {
           ...s.benchMeters.dmm,
           ...(patch.redJack !== undefined ? { redJack: patch.redJack } : {}),
           ...(patch.blackJack !== undefined ? { blackJack: patch.blackJack } : {}),
         },
-      },
-    })),
+      }
+      return {
+        benchMeters: nextMeters,
+        activeProject: {
+          ...s.activeProject,
+          benchMeters: serializeBenchMetersToProject(nextMeters, s.meterRange),
+        },
+        dirty: true,
+      }
+    }),
   setBenchCardCollapsed: (benchCardCollapsed) => set({ benchCardCollapsed }),
   setBenchZoomModalOpen: (benchZoomModalOpen) => set({ benchZoomModalOpen }),
   setLayoutArrangeMode: (layoutArrangeMode) =>

@@ -115,7 +115,6 @@ import {
   useTopologyHistoryStore,
 } from '@/store/topology-history'
 import {
-  serializeBenchMetersToProject,
   useWorkbenchStore,
   validateDmmJacks,
   WIRE_PHASE_TO_COLOR,
@@ -1017,20 +1016,49 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     [constructionMode, meterRange, benchMeters.dmm.redJack, benchMeters.dmm.blackJack],
   )
 
+  const dmmDeployedOnBench = benchMeters.dmm.deployed && !isSoftIoAutomationMode
+
+  // Stowing a 3D bench meter immediately detaches its leads/targets so stowed instruments
+  // never continue measuring or triggering live-resistance fuse violations.
+  useEffect(() => {
+    if (!dmmDeployedOnBench) {
+      setRedProbeKey(null)
+      setBlackProbeKey(null)
+      setProbePinned(false)
+      setMeterReading(null)
+    }
+  }, [dmmDeployedOnBench])
+
+  useEffect(() => {
+    if (!benchMeters.clamp.deployed || isSoftIoAutomationMode) {
+      setClampWireId('')
+    }
+  }, [benchMeters.clamp.deployed, isSoftIoAutomationMode])
+
+  useEffect(() => {
+    if (!benchMeters.tacho.deployed || isSoftIoAutomationMode) {
+      setTachoMotorId('')
+    }
+  }, [benchMeters.tacho.deployed, isSoftIoAutomationMode])
+
   useEffect(() => {
     viewportRef.current?.setProbeMarkers({
-      redTerminalKey: redProbeKey,
-      blackTerminalKey: blackProbeKey,
+      redTerminalKey: dmmDeployedOnBench ? redProbeKey : null,
+      blackTerminalKey: dmmDeployedOnBench ? blackProbeKey : null,
       voltageProbeTerminalKey: voltageProbeKey,
       voltageProbeLit,
     })
-  }, [redProbeKey, blackProbeKey, voltageProbeKey, voltageProbeLit])
+  }, [dmmDeployedOnBench, redProbeKey, blackProbeKey, voltageProbeKey, voltageProbeLit])
 
   const isResistanceRange = meterRange === 'OHM' || meterRange === 'CONT'
 
   useEffect(() => {
     const client = simClientRef.current
     if (!client) return
+    if (!dmmDeployedOnBench) {
+      setMeterReading((prev) => (prev === null ? prev : null))
+      return
+    }
     if (meterRange === 'OFF') {
       const offReading: MultimeterReading = {
         mode: 'OFF',
@@ -1085,6 +1113,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
   }, [
     simClientEpoch,
+    dmmDeployedOnBench,
     meterRange,
     redProbeKey,
     blackProbeKey,
@@ -1095,56 +1124,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     dmmJackCheck.ok,
   ])
 
-  // Sync live readings & physical states to Scheme B 3D bench instruments (<= 10 Hz)
-  const uiSnapForMeters = useSimTelemetryStore((s) =>
-    benchMeters.clamp.deployed || benchMeters.tacho.deployed ? s.uiSnapshot : null,
-  )
-  useEffect(() => {
-    const fuseBlownNow = Boolean(meterReading?.fuseBlown || isFuseBlownInKernel)
-    const lcd = formatBenchDmmDisplay(
-      meterReading,
-      meterRange,
-      fuseBlownNow,
-      dmmJackCheck.ok ? null : (dmmJackCheck.message ?? '插孔未就绪'),
-    )
-    const clampAmpsNow = clampWireId
-      ? (uiSnapForMeters?.wires[clampWireId]?.currentRmsA ?? 0)
-      : null
-    const motorObj =
-      uiSnapForMeters?.motors[tachoMotorId] ?? Object.values(uiSnapForMeters?.motors ?? {})[0]
-    const tachoRpmNow = motorObj ? motorObj.rpm : null
-    const resolvedTachoMotor = motorObj?.id ?? (activeProject.components.some((c) => c.id === tachoMotorId) ? tachoMotorId : null)
-
-    viewportRef.current?.syncBenchMeters?.({
-      activeMeterId: activeBenchMeter,
-      dmm: {
-        deployed: benchMeters.dmm.deployed && !isSoftIoAutomationMode,
-        position: benchMeters.dmm.position,
-        mode: meterRange,
-        redJack: benchMeters.dmm.redJack,
-        blackJack: benchMeters.dmm.blackJack,
-        readingText: lcd.value,
-        unitText: lcd.unit,
-        fuseBlown: fuseBlownNow,
-        jackError: dmmJackCheck.ok ? null : (dmmJackCheck.message ?? 'CHK JACK'),
-        continuityBeep: Boolean(meterReading?.continuityBeep && meterRange === 'CONT'),
-        redTerminalKey: redProbeKey,
-        blackTerminalKey: blackProbeKey,
-      },
-      clamp: {
-        deployed: benchMeters.clamp.deployed && !isSoftIoAutomationMode,
-        position: benchMeters.clamp.position,
-        currentA: clampAmpsNow,
-        clampedWireId: clampWireId || null,
-      },
-      tacho: {
-        deployed: benchMeters.tacho.deployed && !isSoftIoAutomationMode,
-        position: benchMeters.tacho.position,
-        rpm: tachoRpmNow,
-        targetMotorId: resolvedTachoMotor,
-      },
-    })
-  }, [
+  // Sync live readings & physical states to Scheme B 3D bench instruments (<= 10 Hz, ZERO root React re-renders)
+  const benchSyncMetaRef = useRef({
     activeBenchMeter,
     benchMeters,
     isSoftIoAutomationMode,
@@ -1156,8 +1137,112 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     blackProbeKey,
     clampWireId,
     tachoMotorId,
-    uiSnapForMeters,
+    components: activeProject.components,
+  })
+  benchSyncMetaRef.current = {
+    activeBenchMeter,
+    benchMeters,
+    isSoftIoAutomationMode,
+    meterRange,
+    meterReading,
+    isFuseBlownInKernel,
+    dmmJackCheck,
+    redProbeKey,
+    blackProbeKey,
+    clampWireId,
+    tachoMotorId,
+    components: activeProject.components,
+  }
+
+  const pushBenchMetersImperative = useCallback((uiSnap: SerializedCircuitSnapshot | null) => {
+    const m = benchSyncMetaRef.current
+    const dmmOnBench = m.benchMeters.dmm.deployed && !m.isSoftIoAutomationMode
+    const clampOnBench = m.benchMeters.clamp.deployed && !m.isSoftIoAutomationMode
+    const tachoOnBench = m.benchMeters.tacho.deployed && !m.isSoftIoAutomationMode
+    const fuseBlownNow = Boolean(m.meterReading?.fuseBlown || m.isFuseBlownInKernel)
+    const lcd = formatBenchDmmDisplay(
+      dmmOnBench ? m.meterReading : null,
+      m.meterRange,
+      fuseBlownNow,
+      m.dmmJackCheck.ok ? null : (m.dmmJackCheck.message ?? '插孔未就绪'),
+    )
+    const clampAmpsNow =
+      clampOnBench && m.clampWireId ? (uiSnap?.wires[m.clampWireId]?.currentRmsA ?? 0) : null
+    const motorObj = tachoOnBench
+      ? (uiSnap?.motors[m.tachoMotorId] ?? Object.values(uiSnap?.motors ?? {})[0])
+      : undefined
+    const tachoRpmNow = motorObj ? motorObj.rpm : null
+    const resolvedTachoMotor = tachoOnBench
+      ? (motorObj?.id ??
+        (m.components.some((c) => c.id === m.tachoMotorId) ? m.tachoMotorId : null))
+      : null
+
+    viewportRef.current?.syncBenchMeters?.({
+      activeMeterId: m.activeBenchMeter,
+      dmm: {
+        deployed: dmmOnBench,
+        position: m.benchMeters.dmm.position,
+        mode: m.meterRange,
+        redJack: m.benchMeters.dmm.redJack,
+        blackJack: m.benchMeters.dmm.blackJack,
+        readingText: lcd.value,
+        unitText: lcd.unit,
+        fuseBlown: fuseBlownNow,
+        jackError: m.dmmJackCheck.ok ? null : (m.dmmJackCheck.message ?? 'CHK JACK'),
+        continuityBeep: Boolean(dmmOnBench && m.meterReading?.continuityBeep && m.meterRange === 'CONT'),
+        redTerminalKey: dmmOnBench ? m.redProbeKey : null,
+        blackTerminalKey: dmmOnBench ? m.blackProbeKey : null,
+      },
+      clamp: {
+        deployed: clampOnBench,
+        position: m.benchMeters.clamp.position,
+        currentA: clampAmpsNow,
+        clampedWireId: clampOnBench ? (m.clampWireId || null) : null,
+      },
+      tacho: {
+        deployed: tachoOnBench,
+        position: m.benchMeters.tacho.position,
+        rpm: tachoRpmNow,
+        targetMotorId: resolvedTachoMotor,
+      },
+    })
+  }, [])
+
+  useEffect(() => {
+    pushBenchMetersImperative(useSimTelemetryStore.getState().uiSnapshot)
+  }, [
+    pushBenchMetersImperative,
+    activeBenchMeter,
+    benchMeters,
+    isSoftIoAutomationMode,
+    meterRange,
+    meterReading,
+    isFuseBlownInKernel,
+    dmmJackCheck,
+    redProbeKey,
+    blackProbeKey,
+    clampWireId,
+    tachoMotorId,
     activeProject.components,
+  ])
+
+  useEffect(() => {
+    if (isSoftIoAutomationMode || (!benchMeters.clamp.deployed && !benchMeters.tacho.deployed)) {
+      return
+    }
+    let lastPushMs = 0
+    return useSimTelemetryStore.subscribe((state, prev) => {
+      if (state.uiSnapshot === prev.uiSnapshot) return
+      const now = performance.now()
+      if (now - lastPushMs < 100) return
+      lastPushMs = now
+      pushBenchMetersImperative(state.uiSnapshot)
+    })
+  }, [
+    isSoftIoAutomationMode,
+    benchMeters.clamp.deployed,
+    benchMeters.tacho.deployed,
+    pushBenchMetersImperative,
   ])
 
   // Offline Web Audio continuity buzzer sync
@@ -1192,7 +1277,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       dismissNotification('dmm-live-resistance')
       return
     }
-    if (!fuseToastLatchedRef.current) {
+    if (!fuseToastLatchedRef.current && dmmDeployedOnBench) {
       fuseToastLatchedRef.current = true
       benchAudio.playFuseBlownSpark()
       viewportRef.current?.triggerDmmSparkAtTerminal?.(redProbeKey ?? blackProbeKey)
@@ -1212,6 +1297,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
   }, [
     isFuseBlownInKernel,
+    dmmDeployedOnBench,
     meterFuseErrActive,
     meterPanelExpanded,
     redProbeKey,
@@ -1622,6 +1708,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       if (!client) return
       const res = await client.updateWire(wireId, patch)
       if (!res.ok) {
+        // Immediately roll back any optimistic 3D bendOffset preview so screen never diverges from kernel
+        viewportRef.current?.forceRebuildWires?.(useWorkbenchStore.getState().activeProject.wires)
         handleRuleError(res.code, res.message)
         return
       }
@@ -2026,11 +2114,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       }
       const vfd = snap.vfds[componentId]
       if (vfd) {
-        const raw = vfd.outputFreqHz + deltaNorm * 25 * scale
+        const baseFreq = vfd.puFreqHz ?? vfd.outputFreqHz
+        const raw = baseFreq + deltaNorm * 25 * scale
         const next = Math.max(0, Math.min(50, Math.round(raw)))
-        if (next !== Math.round(vfd.outputFreqHz)) {
+        if (next !== Math.round(baseFreq)) {
           benchAudio.playDialClick()
-          void simClientRef.current?.setVfdPuCommand(componentId, { run: true, freqHz: next })
+          void simClientRef.current?.setVfdPuCommand(componentId, { freqHz: next })
         }
       }
     },
@@ -2067,12 +2156,17 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       activateBenchMeter(evt.meterId)
       if (evt.meterId === 'dmm') {
         if (evt.part === 'dial') {
-          const idx = DMM_DIAL_MODES.indexOf(meterRange)
-          const step = evt.shiftKey ? -1 : 1
           const nextMode =
-            DMM_DIAL_MODES[(idx + step + DMM_DIAL_MODES.length) % DMM_DIAL_MODES.length]!
-          benchAudio.playDialClick()
-          setMeterRange(nextMode)
+            evt.targetMode ??
+            (() => {
+              const idx = DMM_DIAL_MODES.indexOf(meterRange)
+              const step = evt.shiftKey ? -1 : 1
+              return DMM_DIAL_MODES[(idx + step + DMM_DIAL_MODES.length) % DMM_DIAL_MODES.length]!
+            })()
+          if (nextMode !== meterRange) {
+            benchAudio.playDialClick()
+            setMeterRange(nextMode)
+          }
           return
         }
         if (evt.part === 'jack:A10') {
@@ -2104,13 +2198,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const handleBenchMeterMoveCommit = useCallback(
     (meterId: BenchMeterId, position: Vec3) => {
       setBenchMeterPosition(meterId, position)
-      const nextMeters = useWorkbenchStore.getState().benchMeters
-      updateActiveProject(
-        (prev) => ({ ...prev, benchMeters: serializeBenchMetersToProject(nextMeters) }),
-        true,
-      )
     },
-    [setBenchMeterPosition, updateActiveProject],
+    [setBenchMeterPosition],
   )
 
   const handleDndDragStart = useCallback(
@@ -2130,6 +2219,27 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         if (cameraMode !== 'focus') {
           viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
         }
+      } else if (data.kind === 'bench-meter') {
+        const glbByMeter: Record<BenchMeterId, string> = {
+          dmm: '/assets/cabinet/meter-dmm.glb',
+          clamp: '/assets/cabinet/meter-clamp.glb',
+          tacho: '/assets/cabinet/meter-tachometer.glb',
+        }
+        const labelByMeter: Record<BenchMeterId, string> = {
+          dmm: '台式数字万用表',
+          clamp: '钳形电流表',
+          tacho: '光电转速表',
+        }
+        viewportRef.current?.setDinPlacementPreview({
+          catalogId: `meter-${data.meterId}`,
+          label: labelByMeter[data.meterId],
+          widthM: data.meterId === 'dmm' ? 0.14 : 0.11,
+          glbUrl: glbByMeter[data.meterId],
+          mountSurface: 'bench',
+        })
+        if (cameraMode !== 'focus') {
+          viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+        }
       }
     },
     [cameraMode],
@@ -2141,10 +2251,38 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     if (!origin || !active) return
     const cx = origin.x + evt.delta.x
     const cy = origin.y + evt.delta.y
-    if (active.kind === 'catalog-device') {
+    if (active.kind === 'catalog-device' || active.kind === 'bench-meter') {
       viewportRef.current?.updateDinDragClientPos?.(cx, cy)
     }
   }, [])
+
+  const handleMountDeviceAtPosition = useCallback(
+    async (item: MountableCatalogDevice, pos: [number, number, number]) => {
+      const client = simClientRef.current
+      if (!client) return
+      // Always read live store components so consecutive DnD mounts never suffer stale closures
+      const liveExisting = useWorkbenchStore.getState().activeProject.components
+      const { mounted, spec } = buildMountedComponentForCatalogPlacement({
+        item,
+        existing: liveExisting,
+        position: pos,
+      })
+      const res = await client.addComponent(spec)
+      if (!res.ok) {
+        handleRuleError(res.code, res.message)
+        return
+      }
+      benchAudio.playSwitchClick(false)
+      setPendingMountDevice(null)
+      let nextProj: PlcProject | null = null
+      updateActiveProject((prev) => {
+        nextProj = { ...prev, components: [...prev.components, mounted] }
+        return nextProj
+      })
+      if (nextProj) commitTopologySnapshot(nextProj)
+    },
+    [updateActiveProject, commitTopologySnapshot, handleRuleError],
+  )
 
   const handleDndDragEnd = useCallback(
     (evt: DragEndEvent) => {
@@ -2164,53 +2302,23 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           void handleMountDeviceAtPosition(active.item, placement.snappedPosition)
         }
       } else if (active.kind === 'bench-meter') {
-        const stageRect = stageSectionRef.current?.getBoundingClientRect()
-        const droppedOnStage =
-          stageRect &&
-          cx >= stageRect.left &&
-          cx <= stageRect.right &&
-          cy >= stageRect.top &&
-          cy <= stageRect.bottom
-        if (droppedOnStage) {
+        viewportRef.current?.setDinPlacementPreview(null)
+        const dropPos = viewportRef.current?.projectClientToBenchPosition?.(active.meterId, cx, cy)
+        if (dropPos) {
+          setBenchMeterPosition(active.meterId, dropPos)
           activateBenchMeter(active.meterId)
-          viewportRef.current?.focusBenchMeter?.(active.meterId)
+          benchAudio.playSwitchClick(false)
         }
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activateBenchMeter],
-  )
-
-  const handleMountDeviceAtPosition = useCallback(
-    async (item: MountableCatalogDevice, pos: [number, number, number]) => {
-      const client = simClientRef.current
-      if (!client) return
-      const { mounted, spec } = buildMountedComponentForCatalogPlacement({
-        item,
-        existing: activeProject.components,
-        position: pos,
-      })
-      const res = await client.addComponent(spec)
-      if (!res.ok) {
-        handleRuleError(res.code, res.message)
-        return
-      }
-      benchAudio.playSwitchClick(false)
-      setPendingMountDevice(null)
-      let nextProj: PlcProject | null = null
-      updateActiveProject((prev) => {
-        nextProj = { ...prev, components: [...prev.components, mounted] }
-        return nextProj
-      })
-      if (nextProj) commitTopologySnapshot(nextProj)
-    },
-    [activeProject.components, updateActiveProject, commitTopologySnapshot, handleRuleError],
+    [activateBenchMeter, setBenchMeterPosition, handleMountDeviceAtPosition],
   )
 
   const handleQuickAutoMount = useCallback(
     async (item: MountableCatalogDevice) => {
+      const liveComponents = useWorkbenchStore.getState().activeProject.components
       if (item.mountSurface === 'bench') {
-        const existingMotors = activeProject.components.filter(
+        const existingMotors = liveComponents.filter(
           (c) => c.catalogId === 'motor-3ph',
         )
         const candidates: readonly [number, number, number][] = [
@@ -2227,7 +2335,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         return
       }
       const spans: Din35MountedSpan[] = []
-      for (const c of activeProject.components) {
+      for (const c of liveComponents) {
         for (const rail of DEFAULT_CABINET_DIN35_RAILS) {
           if (Math.abs(c.position[1] - rail.y) < 0.06) {
             spans.push({
@@ -3894,11 +4002,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   }}
                   onToggleBenchMeterDeployed={(mId, deployed) => {
                     setBenchMeterDeployed(mId, deployed)
-                    const nextMeters = useWorkbenchStore.getState().benchMeters
-                    updateActiveProject(
-                      (prev) => ({ ...prev, benchMeters: serializeBenchMetersToProject(nextMeters) }),
-                      true,
-                    )
                   }}
                   onTerminalClick={(item: KeyboardFocusItem) => {
                     if (item.terminalId) {

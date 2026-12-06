@@ -13,15 +13,78 @@ export type DmmDialMode = 'OFF' | 'VAC' | 'VDC' | 'OHM' | 'CONT'
 export const BENCH_SURFACE_Y = 0.851
 
 export const DEFAULT_BENCH_METER_POSITIONS: Readonly<Record<BenchMeterId, Vec3>> = {
-  dmm: [-0.54, BENCH_SURFACE_Y, -1.66],
-  clamp: [0.54, BENCH_SURFACE_Y, -1.66],
-  tacho: [0.35, BENCH_SURFACE_Y, -1.60],
+  // Placed cleanly on the unobstructed right ESD bench zone (never covered by bottom-left WorkbenchBottomBar)
+  dmm: [0.44, BENCH_SURFACE_Y, -1.62],
+  clamp: [0.60, BENCH_SURFACE_Y, -1.58],
+  tacho: [0.29, BENCH_SURFACE_Y, -1.58],
 }
 
 export const BENCH_METER_GLB_URLS: Readonly<Record<BenchMeterId, string>> = {
   dmm: '/assets/cabinet/meter-dmm.glb',
   clamp: '/assets/cabinet/meter-clamp.glb',
   tacho: '/assets/cabinet/meter-tachometer.glb',
+}
+
+export const VOLTAGE_PEN_GLB_URL = '/assets/cabinet/tool-voltage-pen.glb'
+
+export const BENCH_METER_COLLISION_RADIUS_M: Readonly<Record<BenchMeterId, number>> = {
+  dmm: 0.095,
+  clamp: 0.075,
+  tacho: 0.072,
+}
+
+export interface BenchObstacleCircle {
+  readonly x: number
+  readonly z: number
+  readonly radius: number
+}
+
+/**
+ * Resolves an ESD benchtop XZ coordinate for a bench instrument while clamping to
+ * the physical desk bounds and pushing cleanly out of overlapping meters or motors.
+ */
+export function resolveBenchMeterCollisionPosition(
+  meterId: BenchMeterId,
+  candidate: readonly [number, number],
+  obstacles: readonly BenchObstacleCircle[],
+): Vec3 {
+  const minX = -0.66
+  const maxX = 0.66
+  const minZ = -1.92
+  const maxZ = -1.55
+  const rSelf = BENCH_METER_COLLISION_RADIUS_M[meterId]
+  let x = Math.max(minX, Math.min(maxX, candidate[0]))
+  let z = Math.max(minZ, Math.min(maxZ, candidate[1]))
+
+  for (let iter = 0; iter < 8; iter++) {
+    let pushed = false
+    for (const obs of obstacles) {
+      const minDist = rSelf + obs.radius + 0.012
+      const dx = x - obs.x
+      const dz = z - obs.z
+      const dist = Math.hypot(dx, dz)
+      if (dist < minDist) {
+        const push = minDist - dist
+        if (dist > 1e-4) {
+          x += (dx / dist) * push
+          z += (dz / dist) * push
+        } else {
+          // Deterministic nudge toward unobstructed right bench side
+          x += x >= 0 ? push : -push
+        }
+        x = Math.max(minX, Math.min(maxX, x))
+        z = Math.max(minZ, Math.min(maxZ, z))
+        pushed = true
+      }
+    }
+    if (!pushed) break
+  }
+
+  return [
+    Math.round(x * 100) / 100,
+    BENCH_SURFACE_Y,
+    Math.round(z * 100) / 100,
+  ]
 }
 
 export const DMM_DIAL_MODES: readonly DmmDialMode[] = ['OFF', 'VAC', 'VDC', 'OHM', 'CONT']
@@ -32,6 +95,19 @@ export const DMM_DIAL_ANGLE_BY_MODE: Readonly<Record<DmmDialMode, number>> = {
   VDC: 0.0,
   OHM: -0.54,
   CONT: -1.12,
+}
+
+export function dmmDialModeFromAngle(angleRad: number): DmmDialMode {
+  let best: DmmDialMode = 'VAC'
+  let bestDist = Infinity
+  for (const mode of DMM_DIAL_MODES) {
+    const d = Math.abs(angleRad - DMM_DIAL_ANGLE_BY_MODE[mode])
+    if (d < bestDist) {
+      bestDist = d
+      best = mode
+    }
+  }
+  return best
 }
 
 export interface DmmBenchVisualState {
@@ -313,8 +389,9 @@ function createJackLabelDecal(text: string, colorHex: string, maxAnisotropy: num
 }
 
 /**
- * Builds a realistic 3D screwdriver-style neon voltage test pencil (`probe` tool)
- * with transparent insulated shaft and glowing internal neon bulb when `lit` is true.
+ * Loads the validated CC0 electrician voltage test pen asset (`/assets/cabinet/tool-voltage-pen.glb`,
+ * derived from `driver-hand-screwdriver-61ecc731` via `assets-pipeline` with `TERM__TIP` & `EMIT__NEON`)
+ * and drives live neon glow on its translucent amber handle when touching energized (>= 50 V) terminals.
  */
 export interface NeonVoltagePencilHandle {
   readonly group: THREE.Group
@@ -327,80 +404,106 @@ export function createNeonVoltagePencilHandle(): NeonVoltagePencilHandle {
   group.name = 'NeonVoltageTestPencil'
   group.visible = false
 
-  const bladeMat = new THREE.MeshStandardMaterial({
-    color: '#cbd5e1',
-    roughness: 0.22,
-    metalness: 0.92,
-  })
-  const sleeveMat = new THREE.MeshStandardMaterial({
-    color: '#1e293b',
-    roughness: 0.55,
-    metalness: 0.08,
-  })
-  const barrelMat = new THREE.MeshStandardMaterial({
-    color: '#fef3c7',
-    transparent: true,
-    opacity: 0.45,
-    roughness: 0.16,
-    metalness: 0.05,
-    depthWrite: false,
-  })
-  const neonMat = new THREE.MeshStandardMaterial({
-    color: '#64748b',
-    emissive: '#000000',
-    emissiveIntensity: 0,
-    roughness: 0.25,
-  })
-  const capMat = new THREE.MeshStandardMaterial({
-    color: '#e2e8f0',
-    roughness: 0.2,
-    metalness: 0.94,
-  })
-
-  // Tip at origin, body extends along +Z (tilted upward gently for crisp view)
+  // Tip rests at local origin (0,0,0); shaft & translucent amber handle extend gently toward viewer (+Z)
   const pivot = new THREE.Group()
   pivot.rotation.x = -0.32
   pivot.rotation.y = 0.24
-
-  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.0032, 0.0012, 0.018), bladeMat)
-  blade.position.z = 0.009
-  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.0024, 0.0024, 0.026, 10), sleeveMat)
-  sleeve.rotation.x = Math.PI / 2
-  sleeve.position.z = 0.030
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.0056, 0.0052, 0.068, 14), barrelMat)
-  barrel.rotation.x = Math.PI / 2
-  barrel.position.z = 0.077
-  barrel.renderOrder = 4
-  const neonTube = new THREE.Mesh(new THREE.CylinderGeometry(0.0026, 0.0026, 0.024, 12), neonMat)
-  neonTube.rotation.x = Math.PI / 2
-  neonTube.position.z = 0.076
-  const thumbCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0056, 0.0056, 0.009, 14), capMat)
-  thumbCap.rotation.x = Math.PI / 2
-  thumbCap.position.z = 0.115
-
-  pivot.add(blade, sleeve, neonTube, barrel, thumbCap)
   group.add(pivot)
+
+  const abortCtrl = new AbortController()
+  let loadedAsset: LoadedGlbAsset | null = null
+  const glowMats: THREE.MeshStandardMaterial[] = []
+  let neonLight: THREE.PointLight | null = null
+  let currentLit = false
+  let disposed = false
+
+  const applyLitMaterials = (lit: boolean): void => {
+    currentLit = lit
+    for (const mat of glowMats) {
+      if (lit) {
+        mat.emissive.set('#ff6a00')
+        mat.emissiveIntensity = 2.4
+      } else {
+        mat.emissive.set('#000000')
+        mat.emissiveIntensity = 0
+      }
+    }
+    if (neonLight) {
+      neonLight.intensity = lit ? 1.6 : 0
+    }
+  }
+
+  void loadGlbAssetWithAnchors(VOLTAGE_PEN_GLB_URL, { signal: abortCtrl.signal })
+    .then((asset) => {
+      if (disposed || abortCtrl.signal.aborted) {
+        asset.dispose()
+        return
+      }
+      loadedAsset = asset
+      asset.root.updateMatrixWorld(true)
+      const tipAnchor = asset.anchors.terminals.get('TERM__TIP')
+      const tipOffset = new THREE.Vector3()
+      if (tipAnchor) {
+        tipAnchor.getWorldPosition(tipOffset)
+      } else {
+        const box = new THREE.Box3().setFromObject(asset.root)
+        box.getCenter(tipOffset)
+        tipOffset.z = box.min.z
+      }
+      // Translate loaded GLB so TERM__TIP sits cleanly at pivot origin (0, 0, 0)
+      asset.root.position.sub(tipOffset)
+      asset.root.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return
+        obj.raycast = () => {}
+        const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : []
+        for (const m of mats) {
+          if (!(m instanceof THREE.MeshStandardMaterial)) continue
+          const mName = `${obj.name} ${m.name}`.toLowerCase()
+          if (
+            mName.includes('amber') ||
+            mName.includes('orange') ||
+            mName.includes('grip') ||
+            mName.includes('polymer')
+          ) {
+            glowMats.push(m)
+          }
+        }
+      })
+
+      neonLight = new THREE.PointLight('#fb923c', 0, 0.22, 2)
+      const emitAnchor = asset.anchors.emitters.get('EMIT__NEON')
+      if (emitAnchor) {
+        const ep = new THREE.Vector3()
+        emitAnchor.getWorldPosition(ep)
+        neonLight.position.copy(ep)
+      } else {
+        neonLight.position.set(0, 0, 0.088)
+      }
+      pivot.add(asset.root, neonLight)
+      applyLitMaterials(currentLit)
+    })
+    .catch(() => {
+      // Ignore abort / headless asset-less unit test env
+    })
 
   return {
     group,
     setLit(lit) {
-      if (lit) {
-        neonMat.color.set('#fb923c')
-        neonMat.emissive.set('#f97316')
-        neonMat.emissiveIntensity = 2.6
-      } else {
-        neonMat.color.set('#64748b')
-        neonMat.emissive.set('#000000')
-        neonMat.emissiveIntensity = 0
-      }
+      applyLitMaterials(lit)
     },
     dispose() {
-      group.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          o.geometry.dispose()
-          if (o.material instanceof THREE.Material) o.material.dispose()
-        }
-      })
+      disposed = true
+      abortCtrl.abort()
+      if (loadedAsset) {
+        pivot.remove(loadedAsset.root)
+        loadedAsset.dispose()
+        loadedAsset = null
+      }
+      if (neonLight) {
+        pivot.remove(neonLight)
+        neonLight = null
+      }
+      glowMats.length = 0
     },
   }
 }
@@ -510,6 +613,7 @@ export class BenchInstrumentsController {
   private dmmBlackLeadSig = ''
   private dmmRedDragWorldPos: THREE.Vector3 | null = null
   private dmmBlackDragWorldPos: THREE.Vector3 | null = null
+  private dmmDialAngleOverride: number | null = null
 
   // Clamp runtime
   private clampContainer = new THREE.Group()
@@ -517,6 +621,8 @@ export class BenchInstrumentsController {
   private clampScreen: LiveScreenSurface | null = null
   private clampJawPivot: THREE.Object3D | null = null
   private clampJawRestRotZ = 0
+  private clampDragWorldPos: THREE.Vector3 | null = null
+  private clampDragJawOpen: number | null = null
 
   // Tachometer runtime
   private tachoContainer = new THREE.Group()
@@ -837,15 +943,25 @@ export class BenchInstrumentsController {
     const dmm = this.state.dmm
     this.dmmContainer.visible = dmm.deployed
     this.dmmContainer.position.set(dmm.position[0], dmm.position[1], dmm.position[2])
-    this.dmmContainer.rotation.set(0, 0.24, 0)
+    this.dmmContainer.rotation.set(0, dmm.position[0] >= 0 ? -0.22 : 0.24, 0)
     if (this.dmmDialPivot) {
-      this.dmmDialPivot.rotation.z = DMM_DIAL_ANGLE_BY_MODE[dmm.mode] ?? 0
+      this.dmmDialPivot.rotation.z =
+        this.dmmDialAngleOverride !== null
+          ? this.dmmDialAngleOverride
+          : (DMM_DIAL_ANGLE_BY_MODE[dmm.mode] ?? 0)
     }
 
-    // 2. Clamp meter position (clamped to wire or resting on bench)
+    // 2. Clamp meter position (live drag following cursor, clamped to wire, or resting on bench)
     const clamp = this.state.clamp
     this.clampContainer.visible = clamp.deployed
-    if (clamp.deployed && clamp.clampedPoint) {
+    if (clamp.deployed && this.clampDragWorldPos) {
+      this.clampContainer.position.set(
+        this.clampDragWorldPos.x,
+        this.clampDragWorldPos.y - 0.068,
+        this.clampDragWorldPos.z + 0.028,
+      )
+      this.clampContainer.rotation.set(0.26, -0.15, 0)
+    } else if (clamp.deployed && clamp.clampedPoint) {
       // Position clamp so TERM__JAW (approx +0.074m along body Y) encircles the wire cleanly
       this.clampContainer.position.set(
         clamp.clampedPoint[0],
@@ -858,7 +974,7 @@ export class BenchInstrumentsController {
       this.clampContainer.rotation.set(0, -0.22, 0)
     }
     if (this.clampJawPivot) {
-      const open01 = clamp.jawOpen01 ?? 0
+      const open01 = this.clampDragJawOpen ?? clamp.jawOpen01 ?? 0
       this.clampJawPivot.rotation.z = this.clampJawRestRotZ - open01 * 0.28
     }
 
@@ -1241,6 +1357,16 @@ export class BenchInstrumentsController {
 
   syncState(next: BenchMetersVisualState): void {
     this.state = next
+    if (!next.dmm.deployed) {
+      this.dmmRedDragWorldPos = null
+      this.dmmBlackDragWorldPos = null
+      this.dmmDialAngleOverride = null
+      this.clearSparks()
+    }
+    if (!next.clamp.deployed) {
+      this.clampDragWorldPos = null
+      this.clampDragJawOpen = null
+    }
     this.applyContainerTransforms()
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
     this.paintDmmScreen(nowMs)
@@ -1255,6 +1381,20 @@ export class BenchInstrumentsController {
       this.dmmBlackDragWorldPos = pos ? pos.clone() : null
     }
     this.updateDmmPlugsProbesAndLeads()
+  }
+
+  setClampDragWorldPos(pos: THREE.Vector3 | null, jawOpen01?: number | null): void {
+    this.clampDragWorldPos = pos ? pos.clone() : null
+    this.clampDragJawOpen = jawOpen01 !== undefined ? jawOpen01 : null
+    this.applyContainerTransforms()
+  }
+
+  setDmmDialAngleOverride(angleRad: number | null): void {
+    this.dmmDialAngleOverride = angleRad
+    if (this.dmmDialPivot) {
+      this.dmmDialPivot.rotation.z =
+        angleRad !== null ? angleRad : (DMM_DIAL_ANGLE_BY_MODE[this.state.dmm.mode] ?? 0)
+    }
   }
 
   /** Transient live-resistance spark particle burst at the probed terminal (~450ms). */

@@ -160,6 +160,10 @@ export function pushSnapshotToViewport(
     if (m.vfdOutputFreqHz !== undefined) {
       deviceVisuals.vfd1 = { energized: true, lampLit: m.vfdOutputFreqHz > 0.2 }
     }
+    if (autoSnap.sceneId === 'A-09' || autoSnap.sceneId === 'A-10') {
+      const estopOn = Boolean(autoSnap.operatorControls?.btn_estop)
+      deviceVisuals.sb0 = { pressed: estopOn, energized: estopOn }
+    }
     deviceVisuals.hl1 = {
       lampLit:
         Boolean(snap.automation.doPortValues.lamp_run) ||
@@ -176,6 +180,7 @@ export function pushSnapshotToViewport(
       sensors: autoSnap.sensors,
       safetyAlarmCount: autoSnap.safety.activeAlarms.length,
       vehicles: m.vehicles,
+      operatorControls: autoSnap.operatorControls,
       metrics: {
         quizWinnerSeat: m.quizWinnerSeat,
         armXNorm: m.armXNorm,

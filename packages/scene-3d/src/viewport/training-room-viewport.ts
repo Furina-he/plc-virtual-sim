@@ -73,7 +73,11 @@ import {
   createNeonVoltagePencilHandle,
   createPowerMeter3pDisplayHandle,
   DEFAULT_BENCH_METER_POSITIONS,
+  DMM_DIAL_ANGLE_BY_MODE,
+  dmmDialModeFromAngle,
+  resolveBenchMeterCollisionPosition,
   type BenchMeterId,
+  type BenchObstacleCircle,
   type DmmBlackJack,
   type DmmDialMode,
   type DmmRedJack,
@@ -401,6 +405,8 @@ export interface WorkbenchMountedVisual {
   readonly rotationY?: number
   readonly widthM?: number
   readonly motorBridge?: MotorBridgeMode
+  readonly automationControlId?: string
+  readonly automationPortId?: string
 }
 
 export interface ViewportDeviceVisualState {
@@ -531,6 +537,7 @@ export interface BenchMeterInteractEvent {
   readonly meterId: BenchMeterId
   readonly part: string
   readonly shiftKey?: boolean
+  readonly targetMode?: DmmDialMode
 }
 
 export interface AutomationDirectControlEvent {
@@ -600,10 +607,12 @@ export interface TrainingRoomViewportHandle {
     wires: readonly WireInstance[],
   ): Promise<void>
   syncWires(wires: readonly WireInstance[]): void
+  forceRebuildWires?(wires: readonly WireInstance[]): void
   applySimulationSnapshot(snapshot: ViewportSimSnapshot): void
   applyAutomationSnapshot(snapshot: ViewportAutomationSnapshot | null): void
   setProbeMarkers(state: ProbeMarkerState): void
   syncBenchMeters?(input: BenchMetersSyncInput): void
+  projectClientToBenchPosition?(meterId: BenchMeterId, clientX: number, clientY: number): Vec3 | null
   triggerDmmSparkAtTerminal?(terminalKeyStr: string | null): void
   setActiveTool?(tool: ViewportToolKind): void
   setMeterProbeActive?(active: boolean): void
@@ -969,6 +978,7 @@ export function mountTrainingRoomViewport(
     | 'probe-drag'
     | 'bench-meter-drag'
     | 'clamp-drag'
+    | 'dmm-dial-drag'
   let dragMode: ActiveDragMode = 'none'
   let activeTool: ViewportToolKind = 'select'
   let meterProbeActive = false
@@ -991,6 +1001,12 @@ export function mountTrainingRoomViewport(
   let activeBendOrigin: Vec3 = [0, 0, 0]
   let activeBendStartWorld = new THREE.Vector3()
   let activeBendCurrent: Vec3 | null = null
+  let activeBendObstacles: DeviceObstacleBox[] = []
+  let activeDmmDialDrag: {
+    readonly startX: number
+    readonly startAngle: number
+    lastMode: DmmDialMode
+  } | null = null
   let activeDeviceDrag: {
     readonly componentId: string
     readonly isBenchDevice: boolean
@@ -1135,10 +1151,12 @@ export function mountTrainingRoomViewport(
       focusBenchMeter: () => {},
       syncSceneLayout: async () => {},
       syncWires: () => {},
+      forceRebuildWires: () => {},
       applySimulationSnapshot: () => {},
       applyAutomationSnapshot: () => {},
       setProbeMarkers: () => {},
       syncBenchMeters: () => {},
+      projectClientToBenchPosition: () => null,
       triggerDmmSparkAtTerminal: () => {},
       setActiveTool: (tool) => {
         activeTool = tool
@@ -2299,6 +2317,125 @@ export function mountTrainingRoomViewport(
     return boxes
   }
 
+  const buildWireRuntimeEntry = (
+    wire: WireInstance,
+    idx: number,
+    deviceObstacles: readonly DeviceObstacleBox[],
+  ): WireRuntime | null => {
+    const fromKey = terminalKey(wire.fromComponentId, wire.fromTerminalId)
+    const toKey = terminalKey(wire.toComponentId, wire.toTerminalId)
+    const fromVec = terminalWorldPos.get(fromKey)
+    const toVec = terminalWorldPos.get(toKey)
+    if (!fromVec || !toVec) return null
+
+    const fromTuple: Vec3 = [fromVec.x, fromVec.y, fromVec.z + 0.0045]
+    const toTuple: Vec3 = [toVec.x, toVec.y, toVec.z + 0.0045]
+    const endpointIds = [wire.fromComponentId, wire.toComponentId]
+
+    const isBenchRoute = fromTuple[1] < 1.05 || toTuple[1] < 1.05
+    let waypoints: Vec3[]
+    if (wire.waypoints.length >= 2) {
+      waypoints = [fromTuple, ...wire.waypoints.slice(1, -1), toTuple]
+    } else if (isBenchRoute) {
+      waypoints = routeBenchWireThroughDucts(fromTuple, toTuple, idx, {
+        obstacles: deviceObstacles,
+        ignoreComponentIds: endpointIds,
+      })
+    } else {
+      const routed = routeWireThroughDucts(fromTuple, toTuple, DEFAULT_CABINET_DUCT_LAYOUT, {
+        obstacles: deviceObstacles,
+        ignoreComponentIds: endpointIds,
+      })
+      const zJitter = ((idx % 7) - 3) * 0.0018
+      waypoints = routed.map((pt, pIdx) =>
+        pIdx === 0 || pIdx === routed.length - 1 ? pt : [pt[0], pt[1], pt[2] + zJitter],
+      )
+    }
+
+    if (waypoints.length < 2) return null
+    const bend =
+      activeBendWireId === wire.id && activeBendCurrent ? activeBendCurrent : wire.bendOffset
+    if (bend && (Math.abs(bend[0]) > 1e-4 || Math.abs(bend[1]) > 1e-4 || Math.abs(bend[2]) > 1e-4)) {
+      if (waypoints.length === 2) {
+        const a = waypoints[0]!
+        const b = waypoints[1]!
+        waypoints = [
+          a,
+          [(a[0] + b[0]) * 0.5 + bend[0], (a[1] + b[1]) * 0.5 + bend[1], Math.max(a[2], b[2]) + 0.016 + bend[2]],
+          b,
+        ]
+      } else {
+        const n = waypoints.length
+        waypoints = waypoints.map((pt, pIdx) => {
+          if (pIdx === 0 || pIdx === n - 1) return pt
+          const u = pIdx / (n - 1)
+          const weight = Math.sin(u * Math.PI)
+          return [
+            pt[0] + bend[0] * weight,
+            pt[1] + bend[1] * weight,
+            pt[2] + bend[2] * weight + 0.008 * weight,
+          ] as Vec3
+        })
+      }
+    }
+
+    const { polyline, curve: safeCurve, tubularSegments } = buildSafeWireTubeCurve(
+      waypoints,
+      deviceObstacles,
+      { ignoreComponentIds: endpointIds },
+    )
+    if (safeCurve.curves.length === 0) return null
+    const midpoint = safeCurve.getPoint(0.5)
+    const radius = Math.min(0.0032, Math.max(0.0015, 0.0011 + Math.sqrt(wire.crossSectionMm2) * 0.0008))
+    const geo = new THREE.TubeGeometry(safeCurve, tubularSegments, radius, 8, false)
+    const mat = getSharedWireMaterial(wire.color, 'base', false)
+
+    const mesh = new THREE.Mesh(geo, mat)
+    mesh.userData.wireId = wire.id
+    mesh.castShadow = false
+    mesh.receiveShadow = false
+    wiresGroup.add(mesh)
+
+    const looseRings: THREE.Mesh[] = []
+    if (!isWireEndpointTightened(wire, 'from')) {
+      const ring = new THREE.Mesh(sharedLooseRingGeo, sharedLooseRingMat)
+      ring.position.set(fromTuple[0], fromTuple[1], fromTuple[2] + 0.003)
+      wiresGroup.add(ring)
+      looseRings.push(ring)
+    }
+    if (!isWireEndpointTightened(wire, 'to')) {
+      const ring = new THREE.Mesh(sharedLooseRingGeo, sharedLooseRingMat)
+      ring.position.set(toTuple[0], toTuple[1], toTuple[2] + 0.003)
+      wiresGroup.add(ring)
+      looseRings.push(ring)
+    }
+
+    return { wire, mesh, looseRings, polyline, midpoint }
+  }
+
+  /** Fast single-wire mesh update during midpoint bendOffset drag (avoids rebuilding the entire cabinet). */
+  const updateSingleWireBendPreview = (wireId: string): void => {
+    const rtIdx = wireRuntimes.findIndex((r) => r.wire.id === wireId)
+    if (rtIdx < 0) return
+    const prev = wireRuntimes[rtIdx]!
+    wiresGroup.remove(prev.mesh)
+    prev.mesh.geometry.dispose()
+    for (const ring of prev.looseRings) {
+      wiresGroup.remove(ring)
+    }
+    const wireIdx = currentWires.findIndex((w) => w.id === wireId)
+    const nextEntry = buildWireRuntimeEntry(
+      prev.wire,
+      wireIdx >= 0 ? wireIdx : rtIdx,
+      activeBendObstacles,
+    )
+    if (nextEntry) {
+      wireRuntimes[rtIdx] = nextEntry
+      applyWireEmissives()
+      refreshSelectedWireHandles()
+    }
+  }
+
   const rebuildWireMeshes = (wires: readonly WireInstance[]): void => {
     currentWires = wires
     clearWireMeshes()
@@ -2306,100 +2443,8 @@ export function mountTrainingRoomViewport(
     const deviceObstacles = collectDeviceObstacleBoxes()
 
     wires.forEach((wire, idx) => {
-      const fromKey = terminalKey(wire.fromComponentId, wire.fromTerminalId)
-      const toKey = terminalKey(wire.toComponentId, wire.toTerminalId)
-      const fromVec = terminalWorldPos.get(fromKey)
-      const toVec = terminalWorldPos.get(toKey)
-      if (!fromVec || !toVec) return
-
-      const fromTuple: Vec3 = [fromVec.x, fromVec.y, fromVec.z + 0.0045]
-      const toTuple: Vec3 = [toVec.x, toVec.y, toVec.z + 0.0045]
-      const endpointIds = [wire.fromComponentId, wire.toComponentId]
-
-      const isBenchRoute = fromTuple[1] < 1.05 || toTuple[1] < 1.05
-      let waypoints: Vec3[]
-      if (wire.waypoints.length >= 2) {
-        waypoints = [fromTuple, ...wire.waypoints.slice(1, -1), toTuple]
-      } else if (isBenchRoute) {
-        // Route cabinet-to-motor wires cleanly through the lower horizontal PVC duct (y=1.02)
-        // and out over the ESD bench surface while avoiding mounted device housings
-        waypoints = routeBenchWireThroughDucts(fromTuple, toTuple, idx, {
-          obstacles: deviceObstacles,
-          ignoreComponentIds: endpointIds,
-        })
-      } else {
-        const routed = routeWireThroughDucts(fromTuple, toTuple, DEFAULT_CABINET_DUCT_LAYOUT, {
-          obstacles: deviceObstacles,
-          ignoreComponentIds: endpointIds,
-        })
-        const zJitter = ((idx % 7) - 3) * 0.0018
-        waypoints = routed.map((pt, pIdx) =>
-          pIdx === 0 || pIdx === routed.length - 1 ? pt : [pt[0], pt[1], pt[2] + zJitter],
-        )
-      }
-
-      if (waypoints.length < 2) return
-      // Apply user-dragged midpoint bendOffset smoothly to interior waypoints while pinning ends
-      const bend =
-        activeBendWireId === wire.id && activeBendCurrent ? activeBendCurrent : wire.bendOffset
-      if (bend && (Math.abs(bend[0]) > 1e-4 || Math.abs(bend[1]) > 1e-4 || Math.abs(bend[2]) > 1e-4)) {
-        if (waypoints.length === 2) {
-          const a = waypoints[0]!
-          const b = waypoints[1]!
-          waypoints = [
-            a,
-            [(a[0] + b[0]) * 0.5 + bend[0], (a[1] + b[1]) * 0.5 + bend[1], Math.max(a[2], b[2]) + 0.016 + bend[2]],
-            b,
-          ]
-        } else {
-          const n = waypoints.length
-          waypoints = waypoints.map((pt, pIdx) => {
-            if (pIdx === 0 || pIdx === n - 1) return pt
-            const u = pIdx / (n - 1)
-            const weight = Math.sin(u * Math.PI)
-            return [
-              pt[0] + bend[0] * weight,
-              pt[1] + bend[1] * weight,
-              pt[2] + bend[2] * weight + 0.008 * weight,
-            ] as Vec3
-          })
-        }
-      }
-      // Run BOTH archived-waypoint wires and freshly routed wires through segment-level obstacle
-      // detouring + piecewise-linear CurvePath so TubeGeometry never penetrates device housings.
-      const { polyline, curve: safeCurve, tubularSegments } = buildSafeWireTubeCurve(
-        waypoints,
-        deviceObstacles,
-        { ignoreComponentIds: endpointIds },
-      )
-      if (safeCurve.curves.length === 0) return
-      const midpoint = safeCurve.getPoint(0.5)
-      const radius = Math.min(0.0032, Math.max(0.0015, 0.0011 + Math.sqrt(wire.crossSectionMm2) * 0.0008))
-      const geo = new THREE.TubeGeometry(safeCurve, tubularSegments, radius, 8, false)
-      const mat = getSharedWireMaterial(wire.color, 'base', false)
-
-      const mesh = new THREE.Mesh(geo, mat)
-      mesh.userData.wireId = wire.id
-      // Thin cabinet wires skip dynamic shadow-map rendering to save low-end iGPU draw budget
-      mesh.castShadow = false
-      mesh.receiveShadow = false
-      wiresGroup.add(mesh)
-
-      const looseRings: THREE.Mesh[] = []
-      if (!isWireEndpointTightened(wire, 'from')) {
-        const ring = new THREE.Mesh(sharedLooseRingGeo, sharedLooseRingMat)
-        ring.position.set(fromTuple[0], fromTuple[1], fromTuple[2] + 0.003)
-        wiresGroup.add(ring)
-        looseRings.push(ring)
-      }
-      if (!isWireEndpointTightened(wire, 'to')) {
-        const ring = new THREE.Mesh(sharedLooseRingGeo, sharedLooseRingMat)
-        ring.position.set(toTuple[0], toTuple[1], toTuple[2] + 0.003)
-        wiresGroup.add(ring)
-        looseRings.push(ring)
-      }
-
-      wireRuntimes.push({ wire, mesh, looseRings, polyline, midpoint })
+      const entry = buildWireRuntimeEntry(wire, idx, deviceObstacles)
+      if (entry) wireRuntimes.push(entry)
     })
 
     refreshTerminalScrewTightness()
@@ -2539,6 +2584,12 @@ export function mountTrainingRoomViewport(
           const devContainer = new THREE.Group()
           devContainer.name = `Mounted_${spec.id}`
           devContainer.userData.componentId = spec.id
+          if (spec.automationControlId) {
+            devContainer.userData.automationControlId = spec.automationControlId
+          }
+          if (spec.automationPortId) {
+            devContainer.userData.automationPortId = spec.automationPortId
+          }
           devContainer.position.set(spec.position[0], spec.position[1], spec.position[2])
           devContainer.rotation.y = spec.rotationY ?? 0
 
@@ -3196,13 +3247,108 @@ export function mountTrainingRoomViewport(
     return null
   }
 
-  const raycastMountedComponent = (): string | null => {
+  const collectBenchObstacles = (excludeMeterId?: BenchMeterId): BenchObstacleCircle[] => {
+    const obs: BenchObstacleCircle[] = []
+    if (latestBenchMetersInput) {
+      const ids: readonly BenchMeterId[] = ['dmm', 'clamp', 'tacho']
+      for (const id of ids) {
+        if (id === excludeMeterId) continue
+        const m = latestBenchMetersInput[id]
+        if (!m.deployed) continue
+        const pos = m.position ?? DEFAULT_BENCH_METER_POSITIONS[id]
+        obs.push({
+          x: pos[0],
+          z: pos[2],
+          radius: id === 'dmm' ? 0.095 : id === 'clamp' ? 0.075 : 0.072,
+        })
+      }
+    }
+    for (const rt of mountedDevices.values()) {
+      if (rt.spec.engineKind === 'MOTOR_3P') {
+        obs.push({ x: rt.container.position.x, z: rt.container.position.z, radius: 0.19 })
+      }
+    }
+    return obs
+  }
+
+  const projectClientToBenchPosition = (
+    meterId: BenchMeterId,
+    clientX: number,
+    clientY: number,
+  ): Vec3 | null => {
+    const rect = renderer.domElement.getBoundingClientRect()
+    if (
+      clientX < rect.left ||
+      clientX > rect.right ||
+      clientY < rect.top ||
+      clientY > rect.bottom
+    ) {
+      return null
+    }
+    ndc.x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
+    ndc.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+    raycaster.setFromCamera(ndc, threeCamera)
+    if (!raycaster.ray.intersectPlane(benchPlane, planeHit)) {
+      const def = DEFAULT_BENCH_METER_POSITIONS[meterId]
+      return resolveBenchMeterCollisionPosition(meterId, [def[0], def[2]], collectBenchObstacles(meterId))
+    }
+    return resolveBenchMeterCollisionPosition(
+      meterId,
+      [planeHit.x, planeHit.z],
+      collectBenchObstacles(meterId),
+    )
+  }
+
+  const isRaycastHitOnDeviceKnob = (
+    rt: MountedDeviceRuntime,
+    hitPoint: THREE.Vector3,
+    hitObject: THREE.Object3D,
+  ): boolean => {
+    // 1. Direct named pivot match (PIVOT__DIAL / PIVOT__KNOB)
+    const dialPivot =
+      rt.asset.anchors.pivots.get('PIVOT__DIAL') ?? rt.asset.anchors.pivots.get('PIVOT__KNOB')
+    if (dialPivot) {
+      let cur: THREE.Object3D | null = hitObject
+      while (cur && cur !== rt.container) {
+        if (cur === dialPivot) return true
+        cur = cur.parent
+      }
+    }
+    // 2. Front-face dial/keypad bounding sub-zone (excludes chassis sides, heatsink, and base)
+    rt.container.updateWorldMatrix(true, false)
+    const localPt = rt.container.worldToLocal(hitPoint.clone())
+    const localBox = new THREE.Box3().setFromObject(rt.asset.root)
+    if (localBox.isEmpty()) return false
+    const size = localBox.getSize(new THREE.Vector3())
+    const center = localBox.getCenter(new THREE.Vector3())
+    const nx = (localPt.x - center.x) / Math.max(0.01, size.x * 0.5)
+    const ny = (localPt.y - center.y) / Math.max(0.01, size.y * 0.5)
+    const nz = (localPt.z - localBox.min.z) / Math.max(0.01, size.z)
+    if (rt.spec.engineKind === 'VFD') {
+      // VFD keypad/rotary zone sits on upper-front center face only (not outer chassis/heatsink)
+      return nz >= 0.72 && Math.abs(nx) <= 0.56 && ny >= -0.05 && ny <= 0.72
+    }
+    // Timer / Thermal relay front dial zone
+    return nz >= 0.68 && Math.abs(nx) <= 0.65 && Math.abs(ny) <= 0.68
+  }
+
+  const raycastMountedComponentHit = (): {
+    readonly componentId: string
+    readonly hitPoint: THREE.Vector3
+    readonly hitObject: THREE.Object3D
+  } | null => {
     const hits = raycaster.intersectObjects(devicesGroup.children, true)
     for (const hit of hits) {
       const cid = resolveObjectComponentId(hit.object)
-      if (cid) return cid
+      if (cid) {
+        return { componentId: cid, hitPoint: hit.point.clone(), hitObject: hit.object }
+      }
     }
     return null
+  }
+
+  const raycastMountedComponent = (): string | null => {
+    return raycastMountedComponentHit()?.componentId ?? null
   }
 
   const raycastAutomationTarget = (): {
@@ -3317,6 +3463,7 @@ export function mountTrainingRoomViewport(
         if (sel && hKind === 'mid') {
           activeBendWireId = sel.wire.id
           activeBendOrigin = sel.wire.bendOffset ? [...sel.wire.bendOffset] : [0, 0, 0]
+          activeBendObstacles = collectDeviceObstacleBoxes()
           if (raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
             activeBendStartWorld.copy(planeHit)
           } else {
@@ -3330,9 +3477,19 @@ export function mountTrainingRoomViewport(
       }
     }
 
-    // 2. 3D Bench Instruments (DMM probes drag, clamp drag onto wire, or bench meter reposition)
+    // 2. 3D Bench Instruments (DMM dial drag, probes drag, clamp drag onto wire, or bench meter reposition)
     const meterHit = raycastBenchMeter()
     if (meterHit && (activeTool === 'select' || activeTool === 'meter')) {
+      if (meterHit.meterId === 'dmm' && meterHit.part === 'dial') {
+        const curMode = latestBenchMetersInput?.dmm.mode ?? 'VAC'
+        activeDmmDialDrag = {
+          startX: evt.clientX,
+          startAngle: DMM_DIAL_ANGLE_BY_MODE[curMode] ?? 0,
+          lastMode: curMode,
+        }
+        dragMode = 'dmm-dial-drag'
+        return
+      }
       if (meterHit.meterId === 'dmm' && (meterHit.part === 'probe:red' || meterHit.part === 'probe:black')) {
         activeProbeDragColor = meterHit.part === 'probe:red' ? 'red' : 'black'
         dragMode = 'probe-drag'
@@ -3398,9 +3555,11 @@ export function mountTrainingRoomViewport(
       }
     }
 
-    // 4. Mounted device interactions: Layout Rearrange drag, Pushbutton hold-to-jog, Knob vertical drag
-    const compId = raycastMountedComponent()
-    if (compId) {
+    // 4. Mounted device interactions: Layout Rearrange drag, Automation Cabinet Control (A-09/A-10),
+    //    Pushbutton hold-to-jog, Knob vertical drag (restricted strictly to knob/dial zone)
+    const compHit = raycastMountedComponentHit()
+    const compId = compHit?.componentId ?? null
+    if (compId && compHit) {
       const rt = mountedDevices.get(compId)
       if (rt && (layoutArrangeMode || evt.altKey)) {
         const isBenchDevice = rt.spec.engineKind === 'MOTOR_3P'
@@ -3423,6 +3582,14 @@ export function mountTrainingRoomViewport(
         return
       }
       if (rt && activeTool === 'select' && !meterProbeActive) {
+        if (rt.spec.automationControlId) {
+          pressedAutoControl = {
+            controlId: rt.spec.automationControlId,
+            portId: rt.spec.automationPortId ?? rt.spec.automationControlId,
+          }
+          options.onAutomationControlPress?.({ ...pressedAutoControl, pressed: true })
+          return
+        }
         if (rt.spec.engineKind === 'PUSH_BUTTON') {
           pressedSwitchId = compId
           pressedSwitchShiftLatched = evt.shiftKey
@@ -3430,9 +3597,10 @@ export function mountTrainingRoomViewport(
           return
         }
         if (
-          rt.spec.engineKind === 'TIMER_RELAY' ||
-          rt.spec.engineKind === 'THERMAL_RELAY' ||
-          rt.spec.engineKind === 'VFD'
+          (rt.spec.engineKind === 'TIMER_RELAY' ||
+            rt.spec.engineKind === 'THERMAL_RELAY' ||
+            rt.spec.engineKind === 'VFD') &&
+          isRaycastHitOnDeviceKnob(rt, compHit.hitPoint, compHit.hitObject)
         ) {
           activeKnobDragCompId = compId
           dragMode = 'knob-drag'
@@ -3671,7 +3839,7 @@ export function mountTrainingRoomViewport(
       return
     }
 
-    // 5. Wire midpoint bendOffset drag
+    // 5. Wire midpoint bendOffset drag (fast single-wire mesh update, zero full-cabinet rebuild)
     if (dragMode === 'wire-bend' && activeBendWireId && pointerMovedPx > 3) {
       ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
       ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
@@ -3680,7 +3848,7 @@ export function mountTrainingRoomViewport(
         const offX = Math.max(-0.24, Math.min(0.24, activeBendOrigin[0] + (planeHit.x - activeBendStartWorld.x)))
         const offY = Math.max(-0.24, Math.min(0.24, activeBendOrigin[1] + (planeHit.y - activeBendStartWorld.y)))
         activeBendCurrent = [offX, offY, activeBendOrigin[2]]
-        rebuildWireMeshes(currentWires)
+        updateSingleWireBendPreview(activeBendWireId)
       }
       return
     }
@@ -3739,7 +3907,7 @@ export function mountTrainingRoomViewport(
       return
     }
 
-    // 8. 3D Clamp Meter drag onto wire (opens PIVOT__JAW near wire)
+    // 8. 3D Clamp Meter live drag onto wire (carries physical body smoothly + opens PIVOT__JAW near wire)
     if (dragMode === 'clamp-drag' && pointerMovedPx > 5) {
       const px = evt.clientX - rect.left
       const py = evt.clientY - rect.top
@@ -3750,20 +3918,55 @@ export function mountTrainingRoomViewport(
         WIRE_SCREEN_PICK_TOLERANCE_PX + 6,
       )
       activeClampHoveredWireId = hitWire?.wireId ?? null
-      syncBenchInstrumentsResolved(hitWire ? 0.95 : 0.4)
+      let dragTargetPos: THREE.Vector3 | null = null
+      if (hitWire) {
+        const wireMid = resolveWireMidpointWorldPos(hitWire.wireId)
+        if (wireMid) {
+          dragTargetPos = new THREE.Vector3(wireMid[0], wireMid[1], wireMid[2])
+        }
+      }
+      if (!dragTargetPos) {
+        ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
+        ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+        raycaster.setFromCamera(ndc, threeCamera)
+        if (raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
+          dragTargetPos = planeHit.clone().add(new THREE.Vector3(0, 0, 0.04))
+        }
+      }
+      benchInstruments.setClampDragWorldPos(dragTargetPos, hitWire ? 0.95 : 0.48)
       renderer.domElement.style.cursor = hitWire ? 'crosshair' : 'grabbing'
       return
     }
 
-    // 9. Benchtop meter body reposition on ESD bench
+    // 8b. 3D DMM rotary dial smooth drag-to-select across OFF/VAC/VDC/OHM/CONT
+    if (dragMode === 'dmm-dial-drag' && activeDmmDialDrag && pointerMovedPx > 5) {
+      const dragDeltaPx = evt.clientX - activeDmmDialDrag.startX
+      const rawAngle = Math.max(-1.25, Math.min(1.25, activeDmmDialDrag.startAngle - dragDeltaPx * 0.016))
+      benchInstruments.setDmmDialAngleOverride(rawAngle)
+      const nextMode = dmmDialModeFromAngle(rawAngle)
+      if (nextMode !== activeDmmDialDrag.lastMode) {
+        activeDmmDialDrag.lastMode = nextMode
+        options.onBenchMeterInteract?.({
+          meterId: 'dmm',
+          part: 'dial',
+          targetMode: nextMode,
+        })
+      }
+      renderer.domElement.style.cursor = 'ew-resize'
+      return
+    }
+
+    // 9. Benchtop meter body reposition on ESD bench (with non-overlap collision clamping)
     if (dragMode === 'bench-meter-drag' && activeBenchMeterDrag && pointerMovedPx > 5) {
       ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
       ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
       raycaster.setFromCamera(ndc, threeCamera)
       if (raycaster.ray.intersectPlane(benchPlane, planeHit)) {
-        const cx = Math.max(-0.68, Math.min(0.68, Math.round(planeHit.x / 0.01) * 0.01))
-        const cz = Math.max(-1.92, Math.min(-1.56, Math.round(planeHit.z / 0.01) * 0.01))
-        activeBenchMeterDrag.currentPos = [cx, BENCH_SURFACE_Y, cz]
+        activeBenchMeterDrag.currentPos = resolveBenchMeterCollisionPosition(
+          activeBenchMeterDrag.meterId,
+          [planeHit.x, planeHit.z],
+          collectBenchObstacles(activeBenchMeterDrag.meterId),
+        )
         syncBenchInstrumentsResolved()
       }
       renderer.domElement.style.cursor = 'grabbing'
@@ -3934,7 +4137,7 @@ export function mountTrainingRoomViewport(
     // Release jog pushbutton / automation direct hold
     releaseAllHeldControls()
 
-    // Finish drag-to-wire
+    // Finish drag-to-wire (enforces < 14px dense-terminal spacing protection on drop target)
     if (prevDragMode === 'wire-drag') {
       const startKey = activeWireDragStartKey
       const hadDragged = wireDragNotified
@@ -3945,19 +4148,31 @@ export function mountTrainingRoomViewport(
         disposeRubberBand()
         const hitTerm = pickClosestTerminalWithinRadius(evt.clientX, evt.clientY, TERMINAL_PICK_RADIUS_PX + 8)
         if (startKey && hitTerm && hitTerm.key !== startKey) {
+          const rect = renderer.domElement.getBoundingClientRect()
+          const spacing = computeMinDeviceTerminalSpacingPx(hitTerm.componentId, projectAllTerminals(rect))
+          if (spacing < MIN_TERMINAL_PICK_SPACING_PX) {
+            focusComponentById(hitTerm.componentId)
+            return
+          }
           options.onWireDragCommit?.({ fromKey: startKey, toKey: hitTerm.key })
         }
         return
       }
     }
 
-    // Finish wire endpoint rewire
+    // Finish wire endpoint rewire (enforces < 14px dense-terminal spacing protection on drop target)
     if (prevDragMode === 'wire-rewire' && activeRewireInfo) {
       const info = activeRewireInfo
       activeRewireInfo = null
       disposeRubberBand()
       const hitTerm = pickClosestTerminalWithinRadius(evt.clientX, evt.clientY, TERMINAL_PICK_RADIUS_PX + 8)
       if (hitTerm && hitTerm.key !== info.anchorKey) {
+        const rect = renderer.domElement.getBoundingClientRect()
+        const spacing = computeMinDeviceTerminalSpacingPx(hitTerm.componentId, projectAllTerminals(rect))
+        if (spacing < MIN_TERMINAL_PICK_SPACING_PX) {
+          focusComponentById(hitTerm.componentId)
+          return
+        }
         options.onWireRewireCommit?.({
           wireId: info.wireId,
           end: info.end,
@@ -3974,6 +4189,7 @@ export function mountTrainingRoomViewport(
       const bend = activeBendCurrent
       activeBendWireId = null
       activeBendCurrent = null
+      activeBendObstacles = []
       if (pointerMovedPx > 3 && bend) {
         options.onWireBendCommit?.(wId, bend)
       }
@@ -4020,10 +4236,20 @@ export function mountTrainingRoomViewport(
       }
     }
 
+    // Finish 3D DMM rotary dial drag
+    if (prevDragMode === 'dmm-dial-drag') {
+      activeDmmDialDrag = null
+      benchInstruments.setDmmDialAngleOverride(null)
+      if (pointerMovedPx > 5) {
+        return
+      }
+    }
+
     // Finish 3D clamp meter drag
     if (prevDragMode === 'clamp-drag') {
       const hoveredWire = activeClampHoveredWireId
       activeClampHoveredWireId = null
+      benchInstruments.setClampDragWorldPos(null, 0)
       syncBenchInstrumentsResolved(0)
       if (pointerMovedPx > 5) {
         options.onClampWireDrop?.(hoveredWire)
@@ -4295,6 +4521,11 @@ export function mountTrainingRoomViewport(
       currentWires = wires
       wireSyncGuard.sync(wires)
     },
+    forceRebuildWires: (wires) => {
+      activeBendWireId = null
+      activeBendCurrent = null
+      rebuildWireMeshes(wires)
+    },
     applySimulationSnapshot,
     applyAutomationSnapshot: (snap) => {
       automationStage.applySnapshot(snap)
@@ -4307,6 +4538,7 @@ export function mountTrainingRoomViewport(
       latestBenchMetersInput = input
       updateProbeMarkerMeshes()
     },
+    projectClientToBenchPosition,
     triggerDmmSparkAtTerminal: (terminalKeyStr) => {
       if (!terminalKeyStr) return
       const pos = terminalWorldPos.get(terminalKeyStr)

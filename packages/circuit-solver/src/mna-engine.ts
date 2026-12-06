@@ -2089,6 +2089,8 @@ export class CircuitSimulationEngine {
         targetFreqHz: v.targetFreqHz,
         outputFreqHz: v.outputFreqHz,
         direction: v.direction,
+        puRun: v.puRun,
+        puFreqHz: v.puFreqHz,
       })
     }
 

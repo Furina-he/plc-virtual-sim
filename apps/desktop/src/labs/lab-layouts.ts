@@ -466,6 +466,10 @@ export function mountedComponentsToViewportVisuals(
       rotationY: comp.rotationY ?? 0,
       widthM: estimateDeviceWidthM(kind, fusePoles),
       motorBridge: comp.motorBridge,
+      ...(typeof p.automationControlId === 'string'
+        ? { automationControlId: p.automationControlId }
+        : {}),
+      ...(typeof p.automationPortId === 'string' ? { automationPortId: p.automationPortId } : {}),
     })
   }
   return out
@@ -610,7 +614,7 @@ export function buildProjectFromAutomationScene(sceneId: BenchmarkAutomationScen
             designator: 'VFD1',
             position: [-0.08, upperRail.y, upperRail.z],
             rotationY: 0,
-            parameters: { engineKind: 'VFD' },
+            parameters: { engineKind: 'VFD', automationPortId: 'vfd_fault_in' },
           },
           {
             id: 'hl1',
@@ -618,7 +622,7 @@ export function buildProjectFromAutomationScene(sceneId: BenchmarkAutomationScen
             designator: 'HL1',
             position: [0.14, upperRail.y, upperRail.z],
             rotationY: 0,
-            parameters: { engineKind: 'INDICATOR_LAMP' },
+            parameters: { engineKind: 'INDICATOR_LAMP', automationPortId: 'lamp_run' },
           },
           {
             id: 'sb0',
@@ -626,7 +630,11 @@ export function buildProjectFromAutomationScene(sceneId: BenchmarkAutomationScen
             designator: 'SB0',
             position: [0.24, upperRail.y, upperRail.z],
             rotationY: 0,
-            parameters: { engineKind: 'PUSH_BUTTON' },
+            parameters: {
+              engineKind: 'PUSH_BUTTON',
+              automationControlId: 'btn_estop',
+              automationPortId: 'btn_estop',
+            },
           },
           {
             id: 'm1',

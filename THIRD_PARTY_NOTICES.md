@@ -115,6 +115,7 @@ All production 3D assets under `assets/` are converted strictly from permissive 
 - **Converted Device & Scene Assets:**
   - `assets/cabinet/meter-dmm.glb`, `assets/pedia/meter-dmm.pedia.glb` (`meter-hand-multimeter-adf942f0`)
   - `assets/cabinet/meter-clamp.glb`, `assets/pedia/meter-clamp.pedia.glb` (`clamp-meter-54655161`)
+  - `assets/cabinet/tool-voltage-pen.glb` (`driver-hand-screwdriver-61ecc731`, electrician translucent-amber voltage test pen)
   - `assets/cabinet/motor-brake.glb`, `assets/pedia/motor-brake.pedia.glb` (`helical-gearmotor-97d45939`)
   - `assets/cabinet/motor-dc-gear.glb`, `assets/pedia/motor-dc-gear.pedia.glb` (`planetary-gearmotor-0fd52f8b`)
   - `assets/cabinet/cylinder-double.glb`, `assets/pedia/cylinder-double.pedia.glb` (`iso-15552-pneumatic-cylinder-32-mm-bore-x-100-mm-stroke-3fe539f9`)

@@ -732,5 +732,15 @@
     "model": "Two-Lift Structural Steel Elevator Shaft Frame (frame-scaffold-tower-two-lifts-16dce245)",
     "license": "CC0-1.0",
     "sha256": "8d8659b30d394bb871cf16813d4ed16bc18f1cb9224cce6895d3a73a2c1d8feb"
+  },
+  {
+    "key": "tool-voltage-pen",
+    "filename": "driver-hand-screwdriver.glb",
+    "format": "glb",
+    "url": "https://www.innerscene.com/api/library/driver-hand-screwdriver-61ecc731/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Electrician Translucent-Amber Slotted Voltage Test Pen (driver-hand-screwdriver-61ecc731)",
+    "license": "CC0-1.0",
+    "sha256": "ce270d986fa812059bbe192b7d0b6329d4c518f349ed9d31712ac3fd7411f3f9"
   }
 ]

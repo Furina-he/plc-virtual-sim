@@ -401,8 +401,9 @@ function StageInPlaceTuningPopover(props: {
       const next = clamp(Math.round((tuningThermal.ratedCurrentAmps + stepDir * 0.5) * 10) / 10, 1.0, 20.0)
       props.onSetThermalConfig(tuningThermal.id, { ratedCurrentAmps: next })
     } else if (tuningVfd) {
-      const next = clamp(Math.round(tuningVfd.outputFreqHz + stepDir), 0, 50)
-      props.onSetVfdPu(tuningVfd.id, { run: true, freqHz: next })
+      const baseFreq = tuningVfd.puFreqHz ?? tuningVfd.outputFreqHz
+      const next = clamp(Math.round(baseFreq + stepDir), 0, 50)
+      props.onSetVfdPu(tuningVfd.id, { freqHz: next })
     }
   }
 
@@ -530,17 +531,22 @@ function StageInPlaceTuningPopover(props: {
             <>
               <div className="flex flex-col gap-1">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">目标频率</span>
-                  <span className="mono tabular">{tuningVfd.outputFreqHz.toFixed(1)} Hz</span>
+                  <span className="text-muted-foreground">频率设定</span>
+                  <span className="mono tabular">
+                    {(tuningVfd.puFreqHz ?? tuningVfd.outputFreqHz).toFixed(1)} Hz
+                    <span className="ml-1 text-[10px] text-muted-foreground">
+                      (输出 {tuningVfd.outputFreqHz.toFixed(1)})
+                    </span>
+                  </span>
                 </div>
                 <Slider
                   min={0}
                   max={50}
                   step={1}
-                  value={[Math.round(tuningVfd.outputFreqHz)]}
+                  value={[Math.round(tuningVfd.puFreqHz ?? tuningVfd.outputFreqHz)]}
                   onValueChange={([v]) => {
                     if (v !== undefined)
-                      props.onSetVfdPu(tuningVfd.id, { run: true, freqHz: v })
+                      props.onSetVfdPu(tuningVfd.id, { freqHz: v })
                   }}
                 />
               </div>

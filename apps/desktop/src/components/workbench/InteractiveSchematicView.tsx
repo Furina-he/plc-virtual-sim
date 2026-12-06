@@ -433,12 +433,48 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
 
   const wrongWireIdSet = useMemo(() => new Set(props.wrongWireIds ?? []), [props.wrongWireIds])
 
+  const { resolvedTemplateWireMap, claimedWireIdSet } = useMemo(() => {
+    const byRefId = new Map<string, WireInstance>()
+    const claimed = new Set<string>()
+    // Pass 1: exact template-edge matches first
+    for (const rw of doc.wires) {
+      const exact = wiredEdgeMap.get(edgeKey(rw.fromKey, rw.toKey))
+      if (exact) {
+        byRefId.set(rw.refWireId, exact)
+        claimed.add(exact.id)
+      }
+    }
+    // Pass 2: legal equipotential equivalent wires
+    for (const rw of doc.wires) {
+      if (byRefId.has(rw.refWireId)) continue
+      if (!topologyEval.areTerminalsConnected(rw.fromKey, rw.toKey)) continue
+      const compWires = topologyEval.getValidWiresInComponent(rw.fromKey)
+      if (compWires.length === 0) continue
+      const touchesEndpoint = (w: WireInstance): boolean => {
+        const fk = terminalKey(w.fromComponentId, w.fromTerminalId)
+        const tk = terminalKey(w.toComponentId, w.toTerminalId)
+        return fk === rw.fromKey || tk === rw.fromKey || fk === rw.toKey || tk === rw.toKey
+      }
+      const chosen =
+        compWires.find((w) => !claimed.has(w.id) && touchesEndpoint(w)) ??
+        compWires.find((w) => !claimed.has(w.id)) ??
+        compWires.find((w) => touchesEndpoint(w)) ??
+        compWires[0]!
+      byRefId.set(rw.refWireId, chosen)
+      claimed.add(chosen.id)
+    }
+    return { resolvedTemplateWireMap: byRefId, claimedWireIdSet: claimed }
+  }, [doc.wires, wiredEdgeMap, topologyEval])
+
   const extraUserWires = useMemo(() => {
     if (compact || props.antiSpoilerLocked) return []
     return props.wires.filter(
-      (w) => topologyEval.wrongWireIdSet.has(w.id) || wrongWireIdSet.has(w.id),
+      (w) =>
+        !claimedWireIdSet.has(w.id) ||
+        topologyEval.wrongWireIdSet.has(w.id) ||
+        wrongWireIdSet.has(w.id),
     )
-  }, [compact, props.antiSpoilerLocked, props.wires, topologyEval, wrongWireIdSet])
+  }, [compact, props.antiSpoilerLocked, props.wires, claimedWireIdSet, topologyEval, wrongWireIdSet])
 
   const nextHintEdge =
     !props.antiSpoilerLocked && props.nextWireHint
@@ -865,6 +901,7 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
           {doc.wires.map((w) => {
             const ek = edgeKey(w.fromKey, w.toKey)
             const matched = wiredEdgeMap.get(ek)
+            const boundWire = resolvedTemplateWireMap.get(w.refWireId)
             const equivalentConnected =
               Boolean(matched) || topologyEval.areTerminalsConnected(w.fromKey, w.toKey)
             const isGuided = nextHintEdge === ek
@@ -879,7 +916,7 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
             )
             const isWired = equivalentConnected || compact
 
-            const wireTelemetry = matched ? props.simSnap?.wires[matched.id] : undefined
+            const wireTelemetry = boundWire ? props.simSnap?.wires[boundWire.id] : undefined
             const isEnergized =
               flowOn &&
               isWired &&
@@ -907,17 +944,17 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
               strokeWidth = baseWidth + 0.7
             }
 
-            const isSelected = Boolean(matched && props.selectedWireId === matched.id)
+            const isSelected = Boolean(boundWire && props.selectedWireId === boundWire.id)
             const [mx, my] = midpointOfPolyline(w.points)
-            const canInteractWire = interactive && !compact && Boolean(matched)
+            const canInteractWire = interactive && !compact && Boolean(boundWire)
             return (
               <g
                 key={w.refWireId}
                 data-wire-edge={ek}
                 data-wired={isWired ? '1' : '0'}
-                data-wire-id={matched?.id}
+                data-wire-id={boundWire?.id}
               >
-                {canInteractWire && matched && (
+                {canInteractWire && boundWire && (
                   <polyline
                     points={pointsToSvgString(w.points)}
                     fill="none"
@@ -926,14 +963,14 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
                     strokeLinejoin="round"
                     strokeLinecap="round"
                     style={{ cursor: 'pointer' }}
-                    onMouseEnter={() => props.onHoverWire?.(matched.id)}
+                    onMouseEnter={() => props.onHoverWire?.(boundWire.id)}
                     onMouseLeave={() => props.onHoverWire?.(null)}
                     onClick={(e) => {
                       e.stopPropagation()
                       if (props.activeInteractionMode === 'cutter' && props.onRemoveWire) {
-                        props.onRemoveWire(matched.id)
+                        props.onRemoveWire(boundWire.id)
                       } else {
-                        props.onClickWire?.(matched.id)
+                        props.onClickWire?.(boundWire.id)
                       }
                     }}
                   />
@@ -992,8 +1029,14 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
             const z = anchorByKey.get(tk)
             if (!a || !z) return null
             const isSel = props.selectedWireId === w.id
+            const isWrong = topologyEval.wrongWireIdSet.has(w.id) || wrongWireIdSet.has(w.id)
+            const strokeColor = isSel
+              ? 'var(--bp-warn)'
+              : isWrong
+                ? 'var(--signal-err)'
+                : wireColorToCss(w.color)
             return (
-              <g key={`extra_${w.id}`} data-wire-id={w.id}>
+              <g key={`extra_${w.id}`} data-wire-id={w.id} data-extra-wire="1">
                 {interactive && !compact && (
                   <line
                     x1={a.x}
@@ -1020,9 +1063,9 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
                   y1={a.y}
                   x2={z.x}
                   y2={z.y}
-                  stroke={isSel ? 'var(--bp-warn)' : 'var(--signal-err)'}
-                  strokeWidth={isSel ? '3.4' : '2.4'}
-                  strokeDasharray="6 3"
+                  stroke={strokeColor}
+                  strokeWidth={isSel ? '3.4' : isWrong ? '2.4' : '2.0'}
+                  strokeDasharray={isWrong ? '6 3' : '4 2'}
                   pointerEvents="none"
                 />
               </g>

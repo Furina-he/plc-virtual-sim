@@ -7,9 +7,21 @@ import {
   PlcProjectSchema,
 } from '@plc-sim/core'
 import { CircuitSimulationEngine } from '@plc-sim/circuit-solver'
+import {
+  AUTOMATION_SCENE_FIELD_CONTROLS,
+  dmmDialModeFromAngle,
+  resolveBenchMeterCollisionPosition,
+  VOLTAGE_PEN_GLB_URL,
+} from '@plc-sim/scene-3d'
+import {
+  BENCHMARK_AUTOMATION_SCENE_IDS,
+  getBenchmarkSceneDefinition,
+} from '@plc-sim/sim-worker'
 import { computeSchematicSvgDimensions } from './components/workbench/InteractiveSchematicView'
 import {
   BENCH_METER_CATALOG,
+  buildMountedComponentForCatalogPlacement,
+  buildProjectFromAutomationScene,
   buildProjectFromStandardLab,
   MOUNTABLE_CABINET_CATALOG,
 } from './labs/lab-layouts'
@@ -18,7 +30,11 @@ import {
   resetTopologyHistory,
   useTopologyHistoryStore,
 } from './store/topology-history'
-import { validateDmmJacks } from './store/workbench-store'
+import {
+  serializeBenchMetersToProject,
+  useWorkbenchStore,
+  validateDmmJacks,
+} from './store/workbench-store'
 
 describe('Phase R9 acceptance & regression suite', () => {
   it('R9a: frameless AppTitleBar exposes continuous >=48px .app-drag-region and never blanket-wraps flex-1 wrappers in .app-no-drag', () => {
@@ -179,5 +195,179 @@ describe('Phase R9 acceptance & regression suite', () => {
     // OFF range or fast mode never blocks
     expect(validateDmmJacks('strict', 'OFF', 'UNPLUGGED', 'UNPLUGGED').ok).toBe(true)
     expect(validateDmmJacks('fast', 'VAC', 'A10', 'UNPLUGGED').ok).toBe(true)
+  })
+
+  it('P1-1: stowing DMM marks deployed=false, clears activeBenchMeter, and guards WorkbenchShell poll/spark path', () => {
+    const store = useWorkbenchStore.getState()
+    const base = buildProjectFromStandardLab('E-01', { includeReferenceWires: false }).project
+    store.loadProject(base, null)
+    store.activateBenchMeter('dmm')
+    expect(useWorkbenchStore.getState().benchMeters.dmm.deployed).toBe(true)
+    expect(useWorkbenchStore.getState().activeBenchMeter).toBe('dmm')
+
+    store.setBenchMeterDeployed('dmm', false)
+    const afterStow = useWorkbenchStore.getState()
+    expect(afterStow.benchMeters.dmm.deployed).toBe(false)
+    expect(afterStow.activeBenchMeter).toBeNull()
+    expect(afterStow.activeProject.benchMeters?.dmm?.deployed).toBe(false)
+
+    // Verify WorkbenchShell multimeter poller explicitly gates on dmmDeployedOnBench
+    const shellSrc = fs.readFileSync(
+      path.resolve(__dirname, 'components/WorkbenchShell.tsx'),
+      'utf-8',
+    )
+    expect(shellSrc).toContain('if (!dmmDeployedOnBench)')
+    expect(shellSrc).toContain('if (!fuseToastLatchedRef.current && dmmDeployedOnBench)')
+  })
+
+  it('P1-2: consecutive catalog placements of the same device type allocate unique km1 -> km2 -> km3 IDs', () => {
+    const contactorItem = MOUNTABLE_CABINET_CATALOG.find((c) => c.catalogId === 'contactor-ac')!
+    expect(contactorItem).toBeDefined()
+    const first = buildMountedComponentForCatalogPlacement({
+      item: contactorItem,
+      existing: [],
+      position: [-0.2, 1.38, -1.96],
+    })
+    const second = buildMountedComponentForCatalogPlacement({
+      item: contactorItem,
+      existing: [first.mounted],
+      position: [-0.08, 1.38, -1.96],
+    })
+    const third = buildMountedComponentForCatalogPlacement({
+      item: contactorItem,
+      existing: [first.mounted, second.mounted],
+      position: [0.04, 1.38, -1.96],
+    })
+    expect([first.mounted.id, second.mounted.id, third.mounted.id]).toEqual(['km1', 'km2', 'km3'])
+    expect([first.mounted.designator, second.mounted.designator, third.mounted.designator]).toEqual([
+      'KM1',
+      'KM2',
+      'KM3',
+    ])
+  })
+
+  it('P1-3: VFD frequency tuning without run=true never starts a stopped motor in PU mode (P79=1)', () => {
+    const engine = new CircuitSimulationEngine({
+      devices: [
+        { id: 'src', designator: 'PWR', kind: 'THREE_PHASE_SOURCE' },
+        { id: 'vfd1', designator: 'VFD1', kind: 'VFD', vfdParams: { P79: 1, P7: 0.5, P8: 0.5 } },
+        { id: 'm1', designator: 'M1', kind: 'MOTOR_3P', motorBridge: 'Y' },
+      ],
+      wires: [
+        { id: 'w1', fromComponentId: 'src', fromTerminalId: 'L1', toComponentId: 'vfd1', toTerminalId: 'R', color: 'L1_YELLOW', crossSectionMm2: 2.5, ferrule: 'PIN', screwTightened: true, waypoints: [] },
+        { id: 'w2', fromComponentId: 'src', fromTerminalId: 'L2', toComponentId: 'vfd1', toTerminalId: 'S', color: 'L2_GREEN', crossSectionMm2: 2.5, ferrule: 'PIN', screwTightened: true, waypoints: [] },
+        { id: 'w3', fromComponentId: 'src', fromTerminalId: 'L3', toComponentId: 'vfd1', toTerminalId: 'T', color: 'L3_RED', crossSectionMm2: 2.5, ferrule: 'PIN', screwTightened: true, waypoints: [] },
+        { id: 'w4', fromComponentId: 'vfd1', fromTerminalId: 'U', toComponentId: 'm1', toTerminalId: 'U1', color: 'L1_YELLOW', crossSectionMm2: 2.5, ferrule: 'PIN', screwTightened: true, waypoints: [] },
+        { id: 'w5', fromComponentId: 'vfd1', fromTerminalId: 'V', toComponentId: 'm1', toTerminalId: 'V1', color: 'L2_GREEN', crossSectionMm2: 2.5, ferrule: 'PIN', screwTightened: true, waypoints: [] },
+        { id: 'w6', fromComponentId: 'vfd1', fromTerminalId: 'W', toComponentId: 'm1', toTerminalId: 'W1', color: 'L3_RED', crossSectionMm2: 2.5, ferrule: 'PIN', screwTightened: true, waypoints: [] },
+      ],
+      faults: [],
+    })
+    // Adjust PU frequency only while stopped
+    engine.setVfdPuCommand('vfd1', { freqHz: 35 })
+    let snap = engine.step(0.01)
+    for (let i = 0; i < 40; i++) snap = engine.step(0.01)
+    const stoppedVfd = snap.vfds.get('vfd1')!
+    expect(stoppedVfd.powered).toBe(true)
+    expect(stoppedVfd.puRun).toBe(false)
+    expect(stoppedVfd.puFreqHz).toBe(35)
+    expect(stoppedVfd.outputFreqHz).toBe(0)
+    expect(snap.motors.get('m1')!.rpm).toBe(0)
+
+    // Explicit run=true then accelerates toward preset 35Hz
+    engine.setVfdPuCommand('vfd1', { run: true })
+    for (let i = 0; i < 80; i++) snap = engine.step(0.01)
+    expect(snap.vfds.get('vfd1')!.outputFreqHz).toBeGreaterThan(20)
+    expect(snap.motors.get('m1')!.rpm).toBeGreaterThan(400)
+  })
+
+  it('P1-4: ALL 20 automation scenes (A-01..A-20) expose valid 3D direct-click control bindings including A-01 & A-09/A-10', () => {
+    expect(BENCHMARK_AUTOMATION_SCENE_IDS.length).toBe(20)
+    for (const sceneId of BENCHMARK_AUTOMATION_SCENE_IDS) {
+      const def = getBenchmarkSceneDefinition(sceneId)
+      const bindings = AUTOMATION_SCENE_FIELD_CONTROLS[sceneId]
+      expect(bindings, `Missing 3D field control bindings for ${sceneId}`).toBeDefined()
+      expect(bindings!.length).toBeGreaterThanOrEqual(2)
+      const validControlIds = new Set(def.operatorControls.map((c) => c.id))
+      for (const b of bindings!) {
+        expect(validControlIds.has(b.controlId), `Invalid controlId ${b.controlId} in ${sceneId}`).toBe(
+          true,
+        )
+      }
+    }
+    // Verify A-01 start/stop/reset & A-09/A-10 mounted SB0 estop direct-click mapping
+    expect(AUTOMATION_SCENE_FIELD_CONTROLS['A-01']?.map((c) => c.controlId)).toEqual([
+      'btn_start',
+      'btn_stop',
+      'btn_reset',
+    ])
+    for (const sid of ['A-09', 'A-10'] as const) {
+      const proj = buildProjectFromAutomationScene(sid)
+      const sb0 = proj.components.find((c) => c.id === 'sb0')
+      expect(sb0?.parameters?.automationControlId).toBe('btn_estop')
+    }
+  })
+
+  it('P2-2/P2-3: bench meter collision clamping, dial drag angle mapping, and real store->save->loadProject round-trip', () => {
+    // 1. Bench collision pushes meter out of motor footprint cleanly within desk bounds
+    const resolved = resolveBenchMeterCollisionPosition(
+      'dmm',
+      [0.02, -1.78],
+      [{ x: 0, z: -1.78, radius: 0.19 }],
+    )
+    expect(Math.hypot(resolved[0] - 0, resolved[2] - -1.78)).toBeGreaterThanOrEqual(0.28)
+    expect(resolved[0]).toBeGreaterThanOrEqual(-0.66)
+    expect(resolved[0]).toBeLessThanOrEqual(0.66)
+
+    // 2. Dial drag angle maps smoothly across all 5 detents
+    expect(dmmDialModeFromAngle(1.1)).toBe('OFF')
+    expect(dmmDialModeFromAngle(0.5)).toBe('VAC')
+    expect(dmmDialModeFromAngle(0.0)).toBe('VDC')
+    expect(dmmDialModeFromAngle(-0.55)).toBe('OHM')
+    expect(dmmDialModeFromAngle(-1.1)).toBe('CONT')
+
+    // 3. Real store actions -> activeProject.benchMeters -> schema parse -> loadProject round-trip
+    const base = buildProjectFromStandardLab('E-01', { includeReferenceWires: false }).project
+    useWorkbenchStore.getState().loadProject(base, null)
+    useWorkbenchStore.getState().setMeterRange('OHM')
+    useWorkbenchStore.getState().setDmmJacks({ redJack: 'A10', blackJack: 'UNPLUGGED' })
+    useWorkbenchStore.getState().setBenchMeterPosition('dmm', [0.42, 0.851, -1.64])
+    useWorkbenchStore.getState().activateBenchMeter('clamp')
+
+    const st = useWorkbenchStore.getState()
+    const savedPayload = {
+      ...st.activeProject,
+      benchMeters: serializeBenchMetersToProject(st.benchMeters, st.meterRange),
+    }
+    const parsed = PlcProjectSchema.parse(savedPayload)
+    expect(parsed.benchMeters?.dmm?.range).toBe('OHM')
+    expect(parsed.benchMeters?.dmm?.redJack).toBe('A10')
+    expect(parsed.benchMeters?.dmm?.blackJack).toBe('UNPLUGGED')
+    expect(parsed.benchMeters?.clamp?.deployed).toBe(true)
+
+    // Reload fresh project, then load saved project and verify full hydration
+    useWorkbenchStore.getState().loadProject(base, null)
+    expect(useWorkbenchStore.getState().meterRange).toBe('VAC')
+    useWorkbenchStore.getState().loadProject(parsed, null)
+    const reloaded = useWorkbenchStore.getState()
+    expect(reloaded.meterRange).toBe('OHM')
+    expect(reloaded.benchMeters.dmm.redJack).toBe('A10')
+    expect(reloaded.benchMeters.dmm.blackJack).toBe('UNPLUGGED')
+    expect(reloaded.benchMeters.dmm.position).toEqual([0.42, 0.851, -1.64])
+    expect(reloaded.benchMeters.clamp.deployed).toBe(true)
+  })
+
+  it('P2-6: 3D neon voltage test pen uses validated CC0 .glb asset registered in asset-manifest & THIRD_PARTY_NOTICES', () => {
+    expect(VOLTAGE_PEN_GLB_URL).toBe('/assets/cabinet/tool-voltage-pen.glb')
+    const repoRoot = path.resolve(__dirname, '../../..')
+    expect(fs.existsSync(path.join(repoRoot, 'assets/cabinet/tool-voltage-pen.glb'))).toBe(true)
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(repoRoot, 'assets-pipeline/asset-manifest.json'), 'utf-8'),
+    ) as { assets: Array<{ outputPath: string; license: string }> }
+    const entry = manifest.assets.find((a) => a.outputPath === 'assets/cabinet/tool-voltage-pen.glb')
+    expect(entry).toBeDefined()
+    expect(entry?.license).toBe('CC0-1.0')
+    const notices = fs.readFileSync(path.join(repoRoot, 'THIRD_PARTY_NOTICES.md'), 'utf-8')
+    expect(notices).toContain('assets/cabinet/tool-voltage-pen.glb')
   })
 })

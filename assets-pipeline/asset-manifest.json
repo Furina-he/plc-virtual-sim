@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-06T14:16:51.029Z",
+  "generatedAt": "2026-12-06T18:44:40.146Z",
   "environment": {
     "outputPath": "assets/env/studio_small_09_1k.hdr",
     "sourceVendor": "Poly Haven (Sergej Majboroda)",
@@ -769,6 +769,17 @@
       "sourceSha256": "10886f997b282025da0cd7b3effaa2d8e015f16004dab7535c6c5b908734f166",
       "outputSha256": "3450f6ef3737599262fee9ac1eb6de5537a6b3283c35854486a96690fe91f156",
       "triangleCount": 20303
+    },
+    {
+      "outputPath": "assets/cabinet/tool-voltage-pen.glb",
+      "mode": "cabinet",
+      "sourceVendor": "Innerscene 3D Parts Library",
+      "sourceModel": "Electrician Translucent-Amber Slotted Voltage Test Pen (driver-hand-screwdriver-61ecc731)",
+      "sourceUrl": "https://www.innerscene.com/api/library/driver-hand-screwdriver-61ecc731/download",
+      "license": "CC0-1.0",
+      "sourceSha256": "ce270d986fa812059bbe192b7d0b6329d4c518f349ed9d31712ac3fd7411f3f9",
+      "outputSha256": "3f3d3b03215f281a0e114c034238016185635cbd55dfcda89a929e5a163aeded",
+      "triangleCount": 1596
     },
     {
       "outputPath": "assets/cabinet/plc-s7-1214c.glb",

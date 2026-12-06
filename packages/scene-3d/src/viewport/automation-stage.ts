@@ -7,6 +7,119 @@ import {
 
 /** Reuses the validated Auer ZMR-4ZDC-ZDE manufacturer CAD signal tower GLB asset. */
 const SIGNAL_TOWER_GLB_URL = '/assets/cabinet/alarm-seg7-beacon.glb'
+/** Reuses the validated ETISIG NSE-PB2I 22mm push-button CAD GLB for field control stations. */
+const FIELD_BUTTON_GLB_URL = '/assets/cabinet/push-button-sb.glb'
+
+export interface AutomationFieldControlSpec {
+  readonly controlId: string
+  readonly portId?: string
+  readonly label: string
+  readonly colorHex: string
+  /** True when bound to mounted DIN35 cabinet hardware (A-09 / A-10) instead of island apron. */
+  readonly mountedCabinet?: boolean
+}
+
+/**
+ * Declarative 3D direct-click field controls across ALL 20 benchmark automation scenes (A-01..A-20).
+ * Every controlId matches `BENCHMARK_SCENE_REGISTRY[sceneId].operatorControls` so clicking/holding
+ * in 3D synchronizes bidirectionally with the bottom operator bar and PLC DI image.
+ */
+export const AUTOMATION_SCENE_FIELD_CONTROLS: Readonly<
+  Record<string, readonly AutomationFieldControlSpec[]>
+> = {
+  'A-01': [
+    { controlId: 'btn_start', portId: 'btn_start', label: '启动 SB1', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止 SB2', colorHex: '#ef4444' },
+    { controlId: 'btn_reset', portId: 'btn_reset', label: '清零 SB3', colorHex: '#f59e0b' },
+  ],
+  'A-02': [
+    { controlId: 'btn_start', portId: 'btn_start', label: '启动', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止', colorHex: '#ef4444' },
+    { controlId: 'btn_reset', portId: 'btn_reset', label: '复位', colorHex: '#f59e0b' },
+  ],
+  'A-03': [
+    { controlId: 'btn_start', portId: 'btn_start', label: '启动', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止', colorHex: '#ef4444' },
+    { controlId: 'btn_night_flash', portId: 'btn_night_flash', label: '黄闪', colorHex: '#f59e0b' },
+    { controlId: 'btn_emergency_red', portId: 'btn_emergency_red', label: '全红', colorHex: '#dc2626' },
+  ],
+  'A-04': [
+    { controlId: 'btn_auto_start', portId: 'btn_auto_start', label: '自动', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止', colorHex: '#ef4444' },
+  ],
+  'A-05': [
+    { controlId: 'btn_host_start', portId: 'btn_host_start', label: '主持开始', colorHex: '#22c55e' },
+    { controlId: 'btn_host_reset', portId: 'btn_host_reset', label: '主持复位', colorHex: '#f59e0b' },
+  ],
+  'A-06': [
+    { controlId: 'btn_start', portId: 'btn_start', label: '启动', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止', colorHex: '#ef4444' },
+  ],
+  'A-07': [
+    { controlId: 'btn_start', portId: 'btn_start', label: '启动', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止', colorHex: '#ef4444' },
+  ],
+  'A-08': [
+    { controlId: 'btn_start', portId: 'btn_start', label: '启动', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止', colorHex: '#ef4444' },
+    { controlId: 'btn_reset', portId: 'btn_reset', label: '复位', colorHex: '#f59e0b' },
+  ],
+  'A-09': [
+    { controlId: 'btn_estop', portId: 'btn_estop', label: '急停 SB0', colorHex: '#dc2626', mountedCabinet: true },
+    { controlId: 'vfd_fault_in', portId: 'vfd_fault_in', label: '变频故障', colorHex: '#f59e0b', mountedCabinet: true },
+  ],
+  'A-10': [
+    { controlId: 'btn_estop', portId: 'btn_estop', label: '急停 SB0', colorHex: '#dc2626', mountedCabinet: true },
+    { controlId: 'vfd_fault_in', portId: 'vfd_fault_in', label: '变频故障', colorHex: '#f59e0b', mountedCabinet: true },
+  ],
+  'A-11': [
+    { controlId: 'btn_start', portId: 'btn_start', label: '启动', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止', colorHex: '#ef4444' },
+    { controlId: 'sel_mode_chase', portId: 'sel_mode_chase', label: '流水', colorHex: '#38bdf8' },
+  ],
+  'A-12': [
+    { controlId: 'btn_start', portId: 'btn_start', label: '启动', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止', colorHex: '#ef4444' },
+    { controlId: 'sel_mode_a', portId: 'sel_mode_a', label: '花型 A', colorHex: '#38bdf8' },
+  ],
+  'A-13': [
+    { controlId: 'btn_start', portId: 'btn_start', label: '启动', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止', colorHex: '#ef4444' },
+  ],
+  'A-14': [
+    { controlId: 'btn_start', portId: 'btn_start', label: '启动', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止', colorHex: '#ef4444' },
+  ],
+  'A-15': [
+    { controlId: 'btn_start', portId: 'btn_start', label: '启动', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止', colorHex: '#ef4444' },
+  ],
+  'A-16': [
+    { controlId: 'btn_estop', portId: 'btn_estop', label: '急停 SB0', colorHex: '#dc2626' },
+    { controlId: 'btn_chuck_mag', portId: 'btn_chuck_mag', label: '充磁 SB1', colorHex: '#22c55e' },
+    { controlId: 'btn_chuck_demag', portId: 'btn_chuck_demag', label: '退磁 SB2', colorHex: '#f59e0b' },
+  ],
+  'A-17': [
+    { controlId: 'btn_start', portId: 'btn_start', label: '启动', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止', colorHex: '#ef4444' },
+    { controlId: 'btn_estop', portId: 'btn_estop', label: '急停', colorHex: '#dc2626' },
+  ],
+  'A-18': [
+    { controlId: 'btn_start', portId: 'btn_start', label: '启动', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止', colorHex: '#ef4444' },
+  ],
+  'A-19': [
+    { controlId: 'btn_estop', portId: 'btn_estop', label: '急停 SB0', colorHex: '#dc2626' },
+    { controlId: 'btn_car_f1', portId: 'btn_car_f1', label: '1F', colorHex: '#38bdf8' },
+    { controlId: 'btn_car_f2', portId: 'btn_car_f2', label: '2F', colorHex: '#38bdf8' },
+    { controlId: 'btn_car_f3', portId: 'btn_car_f3', label: '3F', colorHex: '#38bdf8' },
+  ],
+  'A-20': [
+    { controlId: 'btn_start', portId: 'btn_start', label: '启动', colorHex: '#22c55e' },
+    { controlId: 'btn_stop', portId: 'btn_stop', label: '停止', colorHex: '#ef4444' },
+    { controlId: 'btn_reset', portId: 'btn_reset', label: '复位', colorHex: '#f59e0b' },
+  ],
+}
 
 export interface ProjectedAutomationTagAnchor {
   readonly key: string
@@ -121,6 +234,7 @@ export interface ViewportAutomationSnapshot {
     readonly stopped: boolean
   }[]
   readonly metrics?: ViewportAutomationMetrics
+  readonly operatorControls?: Readonly<Record<string, number | boolean>>
 }
 
 // Local coordinates relative to the Scheme-A Right Bay Industrial Process Island
@@ -159,6 +273,7 @@ export class AutomationStageController {
 
   // Dynamic LED / fluid / animated GLB handles & 3D I/O tag anchor map
   private namedLeds = new Map<string, THREE.Mesh>()
+  private fieldControlIndicators = new Map<string, { readonly mesh: THREE.Mesh; readonly colorHex: string }>()
   private animatedNodes = new Map<string, THREE.Object3D>()
   private tagAnchors = new Map<string, THREE.Vector3>()
   private fountainJetMeshes: THREE.Mesh[] = []
@@ -230,6 +345,7 @@ export class AutomationStageController {
     this.vehicleNodes.clear()
     this.tankSensorMeshes.clear()
     this.namedLeds.clear()
+    this.fieldControlIndicators.clear()
     this.animatedNodes.clear()
     this.tagAnchors.clear()
     this.fountainJetMeshes = []
@@ -471,6 +587,67 @@ export class AutomationStageController {
     }
   }
 
+  private buildFieldControlStation(sceneId: string, gen: number, signal: AbortSignal): void {
+    const specs = (AUTOMATION_SCENE_FIELD_CONTROLS[sceneId] ?? []).filter((c) => !c.mountedCabinet)
+    if (specs.length === 0) return
+
+    const baseX = -0.56
+    const spacingX = 0.095
+    const stationZ = STAGE_CENTER_Z + 0.34
+
+    // Immediate hit halos + colored status rings (zero wait before async GLB finishes)
+    specs.forEach((ctrl, idx) => {
+      const bx = baseX + idx * spacingX
+      const ring = this.registerProceduralMesh(
+        new THREE.Mesh(
+          new THREE.CylinderGeometry(0.022, 0.024, 0.012, 18),
+          new THREE.MeshStandardMaterial({
+            color: ctrl.colorHex,
+            emissive: ctrl.colorHex,
+            emissiveIntensity: 0.35,
+            roughness: 0.35,
+            metalness: 0.25,
+          }),
+        ),
+      )
+      ring.position.set(bx, STAGE_BASE_Y + 0.008, stationZ)
+      ring.userData.automationControlId = ctrl.controlId
+      ring.userData.automationPortId = ctrl.portId ?? ctrl.controlId
+      this.fieldControlIndicators.set(ctrl.controlId, { mesh: ring, colorHex: ctrl.colorHex })
+
+      const hitBox = this.registerProceduralMesh(
+        new THREE.Mesh(
+          new THREE.CylinderGeometry(0.036, 0.036, 0.068, 12),
+          new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+        ),
+      )
+      hitBox.position.set(bx, STAGE_BASE_Y + 0.034, stationZ)
+      hitBox.userData.automationControlId = ctrl.controlId
+      hitBox.userData.automationPortId = ctrl.portId ?? ctrl.controlId
+      this.registerTagAnchor(ctrl.controlId, bx, STAGE_BASE_Y + 0.085, stationZ)
+
+      // Load real ETISIG push-button CAD `.glb` onto each field station slot
+      void this.loadStageGlb(FIELD_BUTTON_GLB_URL, gen, signal).then((btnAsset) => {
+        if (!btnAsset || gen !== this.stageGeneration || signal.aborted) {
+          btnAsset?.dispose()
+          return
+        }
+        this.loadedAssets.push(btnAsset)
+        btnAsset.root.rotation.x = -Math.PI / 2
+        btnAsset.root.scale.setScalar(0.85)
+        btnAsset.root.updateMatrixWorld(true)
+        const box = new THREE.Box3().setFromObject(btnAsset.root)
+        const center = box.getCenter(new THREE.Vector3())
+        btnAsset.root.position.set(bx - center.x, STAGE_BASE_Y + 0.012 - box.min.y, stationZ - center.z)
+        btnAsset.root.traverse((obj) => {
+          obj.userData.automationControlId = ctrl.controlId
+          obj.userData.automationPortId = ctrl.portId ?? ctrl.controlId
+        })
+        this.root.add(btnAsset.root)
+      })
+    })
+  }
+
   private buildStageForScene(sceneId: string): void {
     this.clearActiveStage()
     this.activeSceneId = sceneId
@@ -480,6 +657,10 @@ export class AutomationStageController {
 
     const stageBaseY = STAGE_BASE_Y
     const stageCenterZ = STAGE_CENTER_Z
+
+    // Mount compact 3D field push-button control strip (real ETISIG push-button CAD GLB)
+    // along the front-left apron of every island scene so all 20 scenes support direct 3D clicks.
+    this.buildFieldControlStation(sceneId, gen, abort.signal)
 
     // Reuse validated manufacturer CAD signal tower GLB (Auer ZMR-4ZDC-ZDE) on the right-rear corner
     void this.loadStageGlb(SIGNAL_TOWER_GLB_URL, gen, abort.signal).then((tower) => {
@@ -625,6 +806,7 @@ export class AutomationStageController {
             ),
           )
           lamp.position.set(post.x, stageBaseY + yOff, post.z + 0.03)
+          lamp.userData.automationPortId = `${post.prefix}_${col}`
           this.trafficLamps.set(`${post.prefix}_${col}`, lamp)
         }
       }
@@ -960,6 +1142,7 @@ export class AutomationStageController {
           ),
         )
         mesh.position.set(i === 0 ? 0 : (i % 2 === 0 ? 1 : -1) * jetRadii[i]!, stageBaseY + 0.15, stageCenterZ)
+        mesh.userData.automationPortId = `yv_ring_${i + 1}`
         this.fountainJetMeshes.push(mesh)
       }
 
@@ -977,6 +1160,10 @@ export class AutomationStageController {
         if (pump) {
           this.loadedAssets.push(pump)
           pump.root.position.set(-0.34, stageBaseY, stageCenterZ + 0.08)
+          pump.root.traverse((o) => {
+            o.userData.automationControlId = 'btn_start'
+            o.userData.automationPortId = 'km_pump'
+          })
           this.root.add(pump.root)
         }
         if (this.latestSnapshot?.sceneId === 'A-12') this.applyRuntimeValues(this.latestSnapshot)
@@ -1383,6 +1570,18 @@ export class AutomationStageController {
 
   private applyRuntimeValues(snap: ViewportAutomationSnapshot): void {
     this.applySignalTowerStates(snap)
+
+    // Sync 3D field control station button indicator glows with live operatorControls
+    if (snap.operatorControls) {
+      for (const [ctrlId, entry] of this.fieldControlIndicators.entries()) {
+        const active = Boolean(snap.operatorControls[ctrlId])
+        if (entry.mesh.material instanceof THREE.MeshStandardMaterial) {
+          entry.mesh.material.color.set(active ? entry.colorHex : '#475569')
+          entry.mesh.material.emissive.set(active ? entry.colorHex : '#000000')
+          entry.mesh.material.emissiveIntensity = active ? 1.45 : 0.08
+        }
+      }
+    }
 
     const ch = snap.emitters[0]?.channels ?? {}
     const m = snap.metrics

@@ -170,6 +170,8 @@ export interface VfdStateSnapshot {
   readonly targetFreqHz: number
   readonly outputFreqHz: number
   readonly direction: -1 | 0 | 1
+  readonly puRun?: boolean
+  readonly puFreqHz?: number
 }
 
 export interface LampStateSnapshot {
