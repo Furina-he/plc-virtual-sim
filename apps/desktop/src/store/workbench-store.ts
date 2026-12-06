@@ -695,7 +695,11 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   commandPaletteOpen: false,
   diagnosticsOpen: false,
   selectedWireId: null,
-  activeTool: boot.electricalEntryMode === 'guided' || boot.electricalEntryMode === 'autonomous' ? 'wire' : 'select',
+  activeTool:
+    !boot.resolvedScene.isAutomation &&
+    (boot.electricalEntryMode === 'guided' || boot.electricalEntryMode === 'autonomous')
+      ? 'wire'
+      : 'select',
   wirePhase: 'L1',
   wireCrossSectionMm2: 2.5,
   wireFerrule: 'PIN',

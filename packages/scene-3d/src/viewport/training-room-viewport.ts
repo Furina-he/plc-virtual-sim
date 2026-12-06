@@ -859,6 +859,7 @@ function createDesignatorSprite(text: string, maxAnisotropy?: number): THREE.Spr
   const sprite = new THREE.Sprite(mat)
   sprite.scale.set(0.052, 0.015, 1)
   sprite.renderOrder = 5
+  sprite.raycast = () => {}
   return sprite
 }
 
@@ -2822,6 +2823,7 @@ export function mountTrainingRoomViewport(
   }
 
   const occlusionRaycaster = new THREE.Raycaster()
+  occlusionRaycaster.camera = threeCamera
   const occlusionDir = new THREE.Vector3()
 
   const resolveObjectComponentId = (obj: THREE.Object3D | null): string | null => {
@@ -3581,15 +3583,15 @@ export function mountTrainingRoomViewport(
         renderer.domElement.style.cursor = 'grabbing'
         return
       }
-      if (rt && activeTool === 'select' && !meterProbeActive) {
-        if (rt.spec.automationControlId) {
-          pressedAutoControl = {
-            controlId: rt.spec.automationControlId,
-            portId: rt.spec.automationPortId ?? rt.spec.automationControlId,
-          }
-          options.onAutomationControlPress?.({ ...pressedAutoControl, pressed: true })
-          return
+      if (rt && !meterProbeActive && rt.spec.automationControlId) {
+        pressedAutoControl = {
+          controlId: rt.spec.automationControlId,
+          portId: rt.spec.automationPortId ?? rt.spec.automationControlId,
         }
+        options.onAutomationControlPress?.({ ...pressedAutoControl, pressed: true })
+        return
+      }
+      if (rt && activeTool === 'select' && !meterProbeActive) {
         if (rt.spec.engineKind === 'PUSH_BUTTON') {
           pressedSwitchId = compId
           pressedSwitchShiftLatched = evt.shiftKey
@@ -3730,9 +3732,9 @@ export function mountTrainingRoomViewport(
         options.onWireClick?.(intent.wireId)
         return
       case 'component': {
-        // PUSH_BUTTON already handled via pointerdown/pointerup jog (unless Shift-latched)
+        // PUSH_BUTTON / automation control already handled via pointerdown/pointerup (unless Shift-latched)
         const rt = mountedDevices.get(intent.componentId)
-        if (rt?.spec.engineKind === 'PUSH_BUTTON' && !layoutArrangeMode) {
+        if ((rt?.spec.engineKind === 'PUSH_BUTTON' || rt?.spec.automationControlId) && !layoutArrangeMode) {
           return
         }
         const meta = projectComponentScreenCenter(intent.componentId, rect)
