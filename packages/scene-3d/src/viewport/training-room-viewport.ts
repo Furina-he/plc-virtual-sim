@@ -2321,7 +2321,7 @@ export function mountTrainingRoomViewport(
     wire: WireInstance,
     idx: number,
     deviceObstacles: readonly DeviceObstacleBox[],
-  ): WireRuntime | null => {
+  ): (typeof wireRuntimes)[number] | null => {
     const fromKey = terminalKey(wire.fromComponentId, wire.fromTerminalId)
     const toKey = terminalKey(wire.toComponentId, wire.toTerminalId)
     const fromVec = terminalWorldPos.get(fromKey)
