@@ -7,7 +7,7 @@ import {
   type WireColor,
   type WireInstance,
 } from '@plc-sim/core'
-import { ExternalLink, Maximize2, Minus, MoveHorizontal, Plus, Zap } from 'lucide-react'
+import { ExternalLink, Maximize2, Minus, MoveHorizontal, Plus, Trash2, Zap } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -45,8 +45,9 @@ export interface InteractiveSchematicViewProps {
   readonly showCurrentFlow: boolean
   readonly interactive?: boolean
   readonly compact?: boolean
-  readonly activeInteractionMode?: 'wire' | 'probe' | 'fault' | 'inspect'
+  readonly activeInteractionMode?: 'wire' | 'probe' | 'fault' | 'inspect' | 'cutter'
   readonly highlightedComponentId?: string | null
+  readonly selectedWireId?: string | null
   readonly hoveredTerminalKey?: string | null
   readonly wiringStartKey?: string | null
   readonly dmmRedKey?: string | null
@@ -62,6 +63,9 @@ export interface InteractiveSchematicViewProps {
   readonly onHoverTerminal?: (key: string | null) => void
   readonly onFocusDevice?: (componentId: string) => void
   readonly onClickTerminal?: (componentId: string, terminalId: string, shiftKey: boolean) => void
+  readonly onClickWire?: (wireId: string) => void
+  readonly onRemoveWire?: (wireId: string) => void
+  readonly onHoverWire?: (wireId: string | null) => void
   readonly onOpenPopout?: () => void
 }
 
@@ -464,10 +468,22 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
     }
   }
 
+  const canPan =
+    interactive &&
+    !compact &&
+    (svgMetrics.renderedWidth > viewportSize.width + 2 ||
+      svgMetrics.renderedHeight > viewportSize.height + 2)
+
   const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (!interactive || compact) return
+    if (!canPan) return
     const target = e.target as HTMLElement | null
-    if (target?.closest('[data-terminal]') || target?.closest('.gb-symbol-hit')) return
+    if (
+      target?.closest('[data-terminal]') ||
+      target?.closest('.gb-symbol-hit') ||
+      target?.closest('[data-wire-id]')
+    ) {
+      return
+    }
     const vp = viewportRef.current
     if (!vp) return
     dragRef.current = {
@@ -508,12 +524,21 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
     }
   }
 
+  const selectedWireObj = useMemo(
+    () => (props.selectedWireId ? props.wires.find((w) => w.id === props.selectedWireId) ?? null : null),
+    [props.selectedWireId, props.wires],
+  )
+
   const modeHintText =
     props.activeInteractionMode === 'probe'
-      ? '左键放红笔 · Shift+左键放黑笔'
-      : props.activeInteractionMode === 'fault'
-        ? '点击器件快速填入疑似故障目标'
-        : '点击两端子直接接线 · 拖拽平移 · Ctrl+滚轮缩放'
+      ? '左键放红笔 · Shift+左键放黑笔（同步驱动 3D 表笔）'
+      : props.activeInteractionMode === 'cutter'
+        ? '点击已有导线断电拆除（与 3D 柜面实时同步）'
+        : props.activeInteractionMode === 'fault'
+          ? '点击器件或导线快速填入疑似故障目标'
+          : canPan
+            ? '点击两端子接线 · 点击导线选中/拆线 · 拖拽平移 · Ctrl+滚轮缩放'
+            : '点击两端子接线 · 点击导线选中/拆线 · Ctrl+滚轮放大后可平移'
 
   if (!authored) {
     return (
@@ -614,6 +639,24 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
           </div>
 
           <div className="flex items-center gap-1">
+            {selectedWireObj && props.onRemoveWire && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="xs"
+                    onClick={() => props.onRemoveWire?.(selectedWireObj.id)}
+                    className="gap-1"
+                    data-testid="schematic-remove-selected-wire"
+                  >
+                    <Trash2 className="size-3" />
+                    <span>拆线</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">断电拆除当前选中导线</TooltipContent>
+              </Tooltip>
+            )}
             {props.onToggleCurrentFlow && (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -654,10 +697,11 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
 
       <div
         ref={viewportRef}
+        data-schematic-can-pan={canPan ? '1' : '0'}
         className={cn(
           'relative min-h-0 flex-1',
           compact ? 'overflow-clip' : 'overflow-auto',
-          interactive && !compact && 'cursor-grab active:cursor-grabbing',
+          canPan ? 'cursor-grab active:cursor-grabbing' : 'cursor-default',
         )}
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
@@ -863,18 +907,59 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
               strokeWidth = baseWidth + 0.7
             }
 
+            const isSelected = Boolean(matched && props.selectedWireId === matched.id)
             const [mx, my] = midpointOfPolyline(w.points)
+            const canInteractWire = interactive && !compact && Boolean(matched)
             return (
-              <g key={w.refWireId} data-wire-edge={ek} data-wired={isWired ? '1' : '0'}>
+              <g
+                key={w.refWireId}
+                data-wire-edge={ek}
+                data-wired={isWired ? '1' : '0'}
+                data-wire-id={matched?.id}
+              >
+                {canInteractWire && matched && (
+                  <polyline
+                    points={pointsToSvgString(w.points)}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={12}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    style={{ cursor: 'pointer' }}
+                    onMouseEnter={() => props.onHoverWire?.(matched.id)}
+                    onMouseLeave={() => props.onHoverWire?.(null)}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (props.activeInteractionMode === 'cutter' && props.onRemoveWire) {
+                        props.onRemoveWire(matched.id)
+                      } else {
+                        props.onClickWire?.(matched.id)
+                      }
+                    }}
+                  />
+                )}
+                {isSelected && (
+                  <polyline
+                    points={pointsToSvgString(w.points)}
+                    fill="none"
+                    stroke="var(--bp-warn)"
+                    strokeWidth={strokeWidth + 4}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    opacity={0.35}
+                    pointerEvents="none"
+                  />
+                )}
                 <polyline
                   points={pointsToSvgString(w.points)}
                   fill="none"
-                  stroke={stroke}
-                  strokeWidth={strokeWidth}
+                  stroke={isSelected ? 'var(--bp-warn)' : stroke}
+                  strokeWidth={isSelected ? strokeWidth + 1.2 : strokeWidth}
                   strokeDasharray={dashArray}
                   strokeLinejoin="round"
                   strokeLinecap="round"
                   opacity={opacity}
+                  pointerEvents="none"
                 />
                 {w.wireNumber && !compact && (
                   <g transform={`translate(${mx}, ${my})`}>
@@ -906,17 +991,41 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
             const a = anchorByKey.get(fk)
             const z = anchorByKey.get(tk)
             if (!a || !z) return null
+            const isSel = props.selectedWireId === w.id
             return (
-              <line
-                key={`extra_${w.id}`}
-                x1={a.x}
-                y1={a.y}
-                x2={z.x}
-                y2={z.y}
-                stroke="var(--signal-err)"
-                strokeWidth="2.4"
-                strokeDasharray="6 3"
-              />
+              <g key={`extra_${w.id}`} data-wire-id={w.id}>
+                {interactive && !compact && (
+                  <line
+                    x1={a.x}
+                    y1={a.y}
+                    x2={z.x}
+                    y2={z.y}
+                    stroke="transparent"
+                    strokeWidth="12"
+                    style={{ cursor: 'pointer' }}
+                    onMouseEnter={() => props.onHoverWire?.(w.id)}
+                    onMouseLeave={() => props.onHoverWire?.(null)}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (props.activeInteractionMode === 'cutter' && props.onRemoveWire) {
+                        props.onRemoveWire(w.id)
+                      } else {
+                        props.onClickWire?.(w.id)
+                      }
+                    }}
+                  />
+                )}
+                <line
+                  x1={a.x}
+                  y1={a.y}
+                  x2={z.x}
+                  y2={z.y}
+                  stroke={isSel ? 'var(--bp-warn)' : 'var(--signal-err)'}
+                  strokeWidth={isSel ? '3.4' : '2.4'}
+                  strokeDasharray="6 3"
+                  pointerEvents="none"
+                />
+              </g>
             )
           })}
 

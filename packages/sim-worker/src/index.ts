@@ -392,6 +392,7 @@ export class SimKernel {
         | 'screwTightened'
         | 'fromScrewTightened'
         | 'toScrewTightened'
+        | 'bendOffset'
       >
     >,
   ): ElectricalRuleResult<WireInstance> {
@@ -465,6 +466,7 @@ export class SimKernel {
         fromScrewTightened: finalFromTight,
         toScrewTightened: finalToTight,
         screwTightened: Boolean(finalFromTight && finalToTight),
+        bendOffset: patch.bendOffset,
       }
       const nextWires = existing.map((w, i) => (i === idx ? nextWire : w))
       this.circuitEngine.setWires(nextWires)

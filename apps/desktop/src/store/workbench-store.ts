@@ -1,8 +1,13 @@
 import { create } from 'zustand'
 import {
   CURRENT_PLCPROJ_SCHEMA_VERSION,
+  type BenchMeterId,
+  type BenchMeterLayout,
   type ConstructionMode,
+  type DmmBlackJack,
+  type DmmRedJack,
   type PlcProject,
+  type Vec3,
   type WireColor,
   type WireCrossSectionMm2,
   type WireFerrule,
@@ -11,6 +16,7 @@ import {
 } from '@plc-sim/core'
 import type { MultimeterMode } from '@plc-sim/circuit-solver'
 import {
+  DEFAULT_BENCH_METER_POSITIONS,
   DEFAULT_CABINET_FOCUS_TARGET,
   FPS_EYE_HEIGHT_M,
   type CameraFrameState,
@@ -18,6 +24,7 @@ import {
   type ViewportTheme,
 } from '@plc-sim/scene-3d'
 import { AUTOMATION_SCENES, ELECTRICAL_LABS } from '@plc-sim/training-packs'
+import { benchAudio } from '../lib/bench-audio'
 import { notify } from '../lib/notify'
 import { DEFAULT_PEDIA_DEVICE_ID } from '../pedia/pedia-helpers'
 
@@ -27,18 +34,141 @@ export type RecordingPreset = '1080p30' | '720p24'
 export type WorkbenchDrawerTab =
   | 'control'
   | 'assembly'
-  | 'meter'
   | 'fault'
   | 'pedia'
   | 'plc'
   | 'monitor'
 export type LeftDockTab = 'guide' | 'schematic'
-export type BottomDockTab = 'schematic' | 'meter' | 'plc_io'
+export type BottomDockTab = 'schematic' | 'plc_io'
 export type WorkbenchLayoutPreset = 'wiring' | 'schematic' | 'meter_fault' | 'focus_3d'
 export type ElectricalEntryMode = 'guided' | 'autonomous' | 'demo' | 'troubleshoot'
 export type ActiveWorkbenchTool = WorkbenchElectricalTool
 export type WirePhaseCode = 'L1' | 'L2' | 'L3' | 'N' | 'PE' | 'CTRL_R' | 'CTRL_K'
 export type MultimeterRange = MultimeterMode
+
+export const QUICK_TARGET_AUTO_OPEN_KEY = 'plc-sim-quick-target-auto-open-v1'
+
+export interface BenchMetersRuntimeState {
+  readonly dmm: {
+    readonly deployed: boolean
+    readonly position: Vec3
+    readonly redJack: DmmRedJack
+    readonly blackJack: DmmBlackJack
+  }
+  readonly clamp: {
+    readonly deployed: boolean
+    readonly position: Vec3
+  }
+  readonly tacho: {
+    readonly deployed: boolean
+    readonly position: Vec3
+  }
+}
+
+export function createDefaultBenchMetersState(isAutomation = false): BenchMetersRuntimeState {
+  return {
+    dmm: {
+      deployed: !isAutomation,
+      position: [...DEFAULT_BENCH_METER_POSITIONS.dmm],
+      redJack: 'V_OHM',
+      blackJack: 'COM',
+    },
+    clamp: {
+      deployed: false,
+      position: [...DEFAULT_BENCH_METER_POSITIONS.clamp],
+    },
+    tacho: {
+      deployed: false,
+      position: [...DEFAULT_BENCH_METER_POSITIONS.tacho],
+    },
+  }
+}
+
+export function hydrateBenchMetersFromProject(
+  project: PlcProject,
+  isAutomation: boolean,
+): BenchMetersRuntimeState {
+  const base = createDefaultBenchMetersState(isAutomation)
+  const saved = project.benchMeters
+  if (!saved) return base
+  const dmmSaved = saved.dmm
+  const clampSaved = saved.clamp
+  const tachoSaved = saved.tacho
+  return {
+    dmm: dmmSaved
+      ? {
+          deployed: dmmSaved.deployed,
+          position: [...dmmSaved.position],
+          redJack: dmmSaved.dmmRedJack ?? 'V_OHM',
+          blackJack: dmmSaved.dmmBlackJack ?? 'COM',
+        }
+      : base.dmm,
+    clamp: clampSaved
+      ? { deployed: clampSaved.deployed, position: [...clampSaved.position] }
+      : base.clamp,
+    tacho: tachoSaved
+      ? { deployed: tachoSaved.deployed, position: [...tachoSaved.position] }
+      : base.tacho,
+  }
+}
+
+export function serializeBenchMetersToProject(
+  state: BenchMetersRuntimeState,
+): Record<string, BenchMeterLayout> {
+  return {
+    dmm: {
+      deployed: state.dmm.deployed,
+      position: [...state.dmm.position],
+      dmmRedJack: state.dmm.redJack,
+      dmmBlackJack: state.dmm.blackJack,
+    },
+    clamp: {
+      deployed: state.clamp.deployed,
+      position: [...state.clamp.position],
+    },
+    tacho: {
+      deployed: state.tacho.deployed,
+      position: [...state.tacho.position],
+    },
+  }
+}
+
+export interface DmmJackValidationResult {
+  readonly ok: boolean
+  readonly code?: 'jack_unplugged' | 'jack_misplugged_10a'
+  readonly message?: string
+}
+
+/**
+ * Scheme B 3D DMM Jack Plug Validation (ADR-009 / R9c):
+ * - In `fast` mode: always ready (auto-plugged).
+ * - In `strict` mode: requires red lead in `V_OHM` and black lead in `COM` for voltage/resistance checks.
+ */
+export function validateDmmJacks(
+  constructionMode: ConstructionMode,
+  range: MultimeterMode,
+  redJack: DmmRedJack,
+  blackJack: DmmBlackJack,
+): DmmJackValidationResult {
+  if (range === 'OFF' || constructionMode === 'fast') {
+    return { ok: true }
+  }
+  if (redJack === '10A') {
+    return {
+      ok: false,
+      code: 'jack_misplugged_10a',
+      message: '插孔错误：电压/电阻档严禁插入 10A 孔，请将红表笔改插至 VΩ 孔',
+    }
+  }
+  if (redJack !== 'V_OHM' || blackJack !== 'COM') {
+    return {
+      ok: false,
+      code: 'jack_unplugged',
+      message: '规范施工档：请先将红表笔插入 VΩ 孔、黑表笔插入 COM 孔后再测读',
+    }
+  }
+  return { ok: true }
+}
 
 export interface RecentTrainingSession {
   readonly sceneId: string
@@ -106,6 +236,13 @@ export interface WorkbenchStoreState {
   wireAutoSpecLocked: boolean
   constructionMode: ConstructionMode
   meterRange: MultimeterRange
+  activeBenchMeter: BenchMeterId | null
+  benchMeters: BenchMetersRuntimeState
+  benchCardCollapsed: boolean
+  benchZoomModalOpen: boolean
+  layoutArrangeMode: boolean
+  audioMuted: boolean
+  quickTargetAutoOpen: boolean
   cameraState: CameraFrameState
   terminals: readonly KeyboardFocusItem[]
   focusedAnchor: KeyboardFocusItem | null
@@ -165,6 +302,16 @@ export interface WorkbenchStoreState {
   setWireAutoSpecLocked(locked: boolean): void
   setConstructionMode(mode: ConstructionMode): void
   setMeterRange(range: MultimeterRange): void
+  setActiveBenchMeter(meterId: BenchMeterId | null): void
+  activateBenchMeter(meterId: BenchMeterId): void
+  setBenchMeterDeployed(meterId: BenchMeterId, deployed: boolean): void
+  setBenchMeterPosition(meterId: BenchMeterId, position: Vec3): void
+  setDmmJacks(patch: { readonly redJack?: DmmRedJack; readonly blackJack?: DmmBlackJack }): void
+  setBenchCardCollapsed(collapsed: boolean): void
+  setBenchZoomModalOpen(open: boolean): void
+  setLayoutArrangeMode(enabled: boolean): void
+  setAudioMuted(muted: boolean): void
+  setQuickTargetAutoOpen(autoOpen: boolean): void
   setCameraState(state: CameraFrameState): void
   setTerminals(items: readonly KeyboardFocusItem[]): void
   setKeyboardFocus(active: KeyboardFocusItem | null, pending: KeyboardFocusItem | null): void
@@ -340,16 +487,26 @@ function normalizeDrawerTabParam(
 ): WorkbenchDrawerTab {
   if (!raw) return fallback
   if (raw === 'task') return 'control'
+  if (raw === 'meter') return 'fault'
   const valid: readonly WorkbenchDrawerTab[] = [
     'control',
     'assembly',
-    'meter',
     'fault',
     'pedia',
     'plc',
     'monitor',
   ]
   return valid.includes(raw as WorkbenchDrawerTab) ? (raw as WorkbenchDrawerTab) : fallback
+}
+
+function readStoredQuickTargetAutoOpen(): boolean {
+  if (typeof window === 'undefined') return true
+  try {
+    const val = window.localStorage.getItem(QUICK_TARGET_AUTO_OPEN_KEY)
+    return val === null ? true : val === '1'
+  } catch {
+    return true
+  }
 }
 
 export function resolveInitialBootParams(search: string): {
@@ -365,6 +522,7 @@ export function resolveInitialBootParams(search: string): {
   readonly electricalEntryMode: ElectricalEntryMode
   readonly selectedPediaId: string
   readonly resolvedScene: ResolvedBootScene
+  readonly initialBenchMeter: BenchMeterId | null
 } {
   const params = new URLSearchParams(search)
   const rawView = params.get('view')
@@ -410,20 +568,23 @@ export function resolveInitialBootParams(search: string): {
 
   let leftDockOpen = layoutPreset === 'wiring' || layoutPreset === 'schematic'
   const leftDockTab: LeftDockTab = 'guide'
-  // Bottom wide dock defaults to collapsed on boot unless explicitly opened via preset/mode/query
-  let bottomDockOpen =
-    layoutPreset === 'schematic' || layoutPreset === 'meter_fault' || params.get('bottom') === 'open'
-  let bottomDockTab: BottomDockTab = resolvedScene.isAutomation
-    ? 'plc_io'
-    : layoutPreset === 'meter_fault'
-      ? 'meter'
-      : 'schematic'
+  // Bottom wide dock defaults to collapsed on boot unless explicitly opened via schematic preset/query
+  let bottomDockOpen = layoutPreset === 'schematic' || params.get('bottom') === 'open'
+  let bottomDockTab: BottomDockTab = resolvedScene.isAutomation ? 'plc_io' : 'schematic'
   let drawerOpen = layoutPreset === 'meter_fault' || (resolvedScene.isAutomation && params.get('drawer') !== 'closed')
+  let initialBenchMeter: BenchMeterId | null =
+    !resolvedScene.isAutomation && (layoutPreset === 'meter_fault' || electricalEntryMode === 'troubleshoot')
+      ? 'dmm'
+      : null
 
   const queryBottom = params.get('bottom')
-  if (queryBottom === 'schematic' || queryBottom === 'meter' || queryBottom === 'plc_io') {
+  if (queryBottom === 'schematic' || queryBottom === 'plc_io') {
     bottomDockOpen = true
     bottomDockTab = queryBottom
+  } else if (queryBottom === 'meter') {
+    // Legacy ?bottom=meter maps cleanly to Scheme B 3D bench DMM + corner card
+    bottomDockOpen = false
+    if (!resolvedScene.isAutomation) initialBenchMeter = 'dmm'
   } else if (queryBottom === 'closed') {
     bottomDockOpen = false
   }
@@ -431,8 +592,14 @@ export function resolveInitialBootParams(search: string): {
   const queryDrawer = params.get('drawer')
   if (queryDrawer === 'closed') {
     drawerOpen = false
+  } else if (queryDrawer === 'meter') {
+    if (!resolvedScene.isAutomation) initialBenchMeter = 'dmm'
   } else if (queryDrawer) {
     drawerOpen = true
+  }
+  const queryMeter = params.get('meter')
+  if (queryMeter === 'dmm' || queryMeter === 'clamp' || queryMeter === 'tacho') {
+    initialBenchMeter = queryMeter
   }
   const drawerTab = normalizeDrawerTabParam(
     queryDrawer,
@@ -459,6 +626,7 @@ export function resolveInitialBootParams(search: string): {
     electricalEntryMode,
     selectedPediaId,
     resolvedScene,
+    initialBenchMeter,
   }
 }
 
@@ -517,6 +685,13 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   wireAutoSpecLocked: false,
   constructionMode: 'strict',
   meterRange: 'VAC',
+  activeBenchMeter: boot.initialBenchMeter,
+  benchMeters: createDefaultBenchMetersState(boot.resolvedScene.isAutomation),
+  benchCardCollapsed: false,
+  benchZoomModalOpen: false,
+  layoutArrangeMode: false,
+  audioMuted: benchAudio.isMuted(),
+  quickTargetAutoOpen: readStoredQuickTargetAutoOpen(),
   cameraState: {
     mode: 'fps',
     focusedTargetId: null,
@@ -591,9 +766,14 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
         leftDockOpen: !isAuto && entryMode !== 'troubleshoot',
         leftDockTab: 'guide',
         bottomDockOpen: false,
-        bottomDockTab: isAuto ? 'plc_io' : entryMode === 'troubleshoot' ? 'meter' : 'schematic',
+        bottomDockTab: isAuto ? 'plc_io' : 'schematic',
         drawerOpen: isAuto || entryMode === 'troubleshoot',
         drawerTab: nextDrawerTab,
+        activeBenchMeter: !isAuto && entryMode === 'troubleshoot' ? 'dmm' : null,
+        benchMeters: createDefaultBenchMetersState(isAuto),
+        benchCardCollapsed: false,
+        benchZoomModalOpen: false,
+        layoutArrangeMode: false,
         selectedWireId: null,
         activeTool: !isAuto && (entryMode === 'guided' || entryMode === 'autonomous') ? 'wire' : 'select',
         wireAutoSpecLocked: false,
@@ -626,9 +806,14 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
         leftDockOpen: !resolved.isAutomation && !isTroubleshoot,
         leftDockTab: 'guide',
         bottomDockOpen: false,
-        bottomDockTab: resolved.isAutomation ? 'plc_io' : isTroubleshoot ? 'meter' : 'schematic',
+        bottomDockTab: resolved.isAutomation ? 'plc_io' : 'schematic',
         drawerOpen: isTroubleshoot || resolved.isAutomation,
         drawerTab: isTroubleshoot ? 'fault' : resolved.defaultDrawerTab,
+        activeBenchMeter: !resolved.isAutomation && isTroubleshoot ? 'dmm' : null,
+        benchMeters: hydrateBenchMetersFromProject(project, resolved.isAutomation),
+        benchCardCollapsed: false,
+        benchZoomModalOpen: false,
+        layoutArrangeMode: false,
         activeTool:
           !resolved.isAutomation && (nextEntryMode === 'guided' || nextEntryMode === 'autonomous')
             ? 'wire'
@@ -833,15 +1018,21 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
           return {
             layoutPreset: 'meter_fault',
             leftDockOpen: false,
-            bottomDockOpen: !isAuto,
-            bottomDockTab: isAuto ? 'plc_io' : 'meter',
+            bottomDockOpen: false,
+            bottomDockTab: isAuto ? 'plc_io' : 'schematic',
             drawerOpen: true,
-            drawerTab: isAuto
-              ? 'plc'
-              : s.drawerTab === 'fault' || s.drawerTab === 'meter'
-                ? s.drawerTab
-                : 'fault',
-            ...(!isAuto ? { activeTool: 'select' as const } : {}),
+            drawerTab: isAuto ? 'plc' : 'fault',
+            ...(!isAuto
+              ? {
+                  activeTool: 'select' as const,
+                  activeBenchMeter: 'dmm' as const,
+                  benchCardCollapsed: false,
+                  benchMeters: {
+                    ...s.benchMeters,
+                    dmm: { ...s.benchMeters.dmm, deployed: true },
+                  },
+                }
+              : {}),
           }
         case 'focus_3d':
           return {
@@ -882,34 +1073,22 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
     ),
 
   setBottomDockOpen: (bottomDockOpen) => set({ bottomDockOpen }),
-  setBottomDockTab: (bottomDockTab) =>
-    set((s) => ({
-      bottomDockTab,
-      ...(bottomDockTab === 'meter' && s.activeTool === 'wire'
-        ? { activeTool: 'select' as const }
-        : {}),
-    })),
+  setBottomDockTab: (bottomDockTab) => set({ bottomDockTab }),
   openBottomDockTab: (bottomDockTab) =>
-    set((s) => ({
+    set({
       bottomDockOpen: true,
       bottomDockTab,
       ...(bottomDockTab === 'schematic' ? { layoutPreset: 'schematic' as const } : {}),
-      ...(bottomDockTab === 'meter' && s.activeTool === 'wire'
-        ? { activeTool: 'select' as const }
-        : {}),
-    })),
+    }),
   toggleBottomDock: () => set((s) => ({ bottomDockOpen: !s.bottomDockOpen })),
 
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   toggleDrawer: () => set((s) => ({ drawerOpen: !s.drawerOpen })),
   openDrawerTab: (drawerTab) =>
-    set((s) => ({
+    set({
       drawerTab,
       drawerOpen: true,
-      ...(drawerTab === 'meter' && s.activeTool === 'wire'
-        ? { activeTool: 'select' as const }
-        : {}),
-    })),
+    }),
   setActiveTool: (activeTool) => set({ activeTool }),
   setWirePhase: (wirePhase, manual = false) =>
     set((s) => ({ wirePhase, wireAutoSpecLocked: manual ? true : s.wireAutoSpecLocked })),
@@ -918,8 +1097,77 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   setWireFerrule: (wireFerrule) => set({ wireFerrule }),
   setWireLabelTube: (wireLabelTube) => set({ wireLabelTube }),
   setWireAutoSpecLocked: (wireAutoSpecLocked) => set({ wireAutoSpecLocked }),
-  setConstructionMode: (constructionMode) => set({ constructionMode }),
+  setConstructionMode: (constructionMode) =>
+    set((s) => ({
+      constructionMode,
+      ...(constructionMode === 'fast'
+        ? {
+            benchMeters: {
+              ...s.benchMeters,
+              dmm: { ...s.benchMeters.dmm, redJack: 'V_OHM', blackJack: 'COM' },
+            },
+          }
+        : {}),
+    })),
   setMeterRange: (meterRange) => set({ meterRange }),
+  setActiveBenchMeter: (activeBenchMeter) => set({ activeBenchMeter }),
+  activateBenchMeter: (meterId) =>
+    set((s) => ({
+      activeBenchMeter: meterId,
+      benchCardCollapsed: false,
+      ...(s.activeTool === 'wire' ? { activeTool: 'select' as const } : {}),
+      benchMeters: {
+        ...s.benchMeters,
+        [meterId]: { ...s.benchMeters[meterId], deployed: true },
+      },
+    })),
+  setBenchMeterDeployed: (meterId, deployed) =>
+    set((s) => ({
+      benchMeters: {
+        ...s.benchMeters,
+        [meterId]: { ...s.benchMeters[meterId], deployed },
+      },
+      activeBenchMeter: !deployed && s.activeBenchMeter === meterId ? null : s.activeBenchMeter,
+    })),
+  setBenchMeterPosition: (meterId, position) =>
+    set((s) => ({
+      benchMeters: {
+        ...s.benchMeters,
+        [meterId]: { ...s.benchMeters[meterId], position: [...position] },
+      },
+    })),
+  setDmmJacks: (patch) =>
+    set((s) => ({
+      benchMeters: {
+        ...s.benchMeters,
+        dmm: {
+          ...s.benchMeters.dmm,
+          ...(patch.redJack !== undefined ? { redJack: patch.redJack } : {}),
+          ...(patch.blackJack !== undefined ? { blackJack: patch.blackJack } : {}),
+        },
+      },
+    })),
+  setBenchCardCollapsed: (benchCardCollapsed) => set({ benchCardCollapsed }),
+  setBenchZoomModalOpen: (benchZoomModalOpen) => set({ benchZoomModalOpen }),
+  setLayoutArrangeMode: (layoutArrangeMode) =>
+    set((s) => ({
+      layoutArrangeMode,
+      ...(layoutArrangeMode && s.activeTool !== 'select' ? { activeTool: 'select' as const } : {}),
+    })),
+  setAudioMuted: (audioMuted) => {
+    benchAudio.setMuted(audioMuted)
+    set({ audioMuted })
+  },
+  setQuickTargetAutoOpen: (quickTargetAutoOpen) => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(QUICK_TARGET_AUTO_OPEN_KEY, quickTargetAutoOpen ? '1' : '0')
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    set({ quickTargetAutoOpen })
+  },
   setCameraState: (cameraState) => set({ cameraState }),
   setTerminals: (terminals) => set({ terminals }),
   setKeyboardFocus: (focusedAnchor, pendingWireStart) => set({ focusedAnchor, pendingWireStart }),

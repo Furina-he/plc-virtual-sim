@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  DndContext,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragMoveEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core'
+import {
   DEFAULT_CABINET_DIN35_RAILS,
   isWireFullyTightened,
   parsePlcAddress,
@@ -8,6 +17,7 @@ import {
   resolvePlcAddressBitSlot,
   terminalKey,
   tryPlaceOnDin35Rail,
+  type BenchMeterId,
   type Din35MountedSpan,
   type HmiProjectData,
   type IoMappingEntry,
@@ -17,6 +27,7 @@ import {
   type PlcDriverKind,
   type PlcProject,
   type PlcTargetProfile,
+  type Vec3,
   type WireInstance,
   type WiringMode,
 } from '@plc-sim/core'
@@ -30,13 +41,20 @@ import {
   AUTOMATION_ISLAND_FOCUS_TARGET,
   AUTOMATION_TOP_FOCUS_TARGET,
   DEFAULT_CABINET_FOCUS_TARGET,
+  DMM_DIAL_MODES,
   DUAL_BAY_OVERVIEW_TARGET,
   MOTOR_BENCH_FOCUS_TARGET,
   mountTrainingRoomViewport,
+  type AutomationDirectControlEvent,
+  type BenchMeterInteractEvent,
+  type ComponentClickMeta,
+  type ComponentMoveCommitEvent,
   type KeyboardFocusItem,
+  type NearbyTerminalBadge,
   type ProjectedAutomationTagAnchor,
   type TerminalHoverInfo,
   type TrainingRoomViewportHandle,
+  type WireRewireCommitEvent,
   type WorkstationFocusTarget,
 } from '@plc-sim/scene-3d'
 import {
@@ -62,9 +80,11 @@ import {
   estimateDeviceWidthM,
   mountedComponentsToDeviceSpecs,
   mountedComponentsToViewportVisuals,
+  resolveGlbUrlForCatalogItem,
   syncComponentBridgeAndParams,
   type MountableCatalogDevice,
 } from '@/labs/lab-layouts'
+import { benchAudio } from '@/lib/bench-audio'
 import {
   dismissAllNotifications,
   dismissNotification,
@@ -95,7 +115,9 @@ import {
   useTopologyHistoryStore,
 } from '@/store/topology-history'
 import {
+  serializeBenchMetersToProject,
   useWorkbenchStore,
+  validateDmmJacks,
   WIRE_PHASE_TO_COLOR,
   type ActiveWorkbenchTool,
   type ElectricalEntryMode,
@@ -105,6 +127,7 @@ import { SimWorkerClient } from '@/worker/sim-client'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 import { CommandPalette } from './CommandPalette'
 import { SystemDiagnosticsModal } from './SystemDiagnosticsModal'
+import { formatBenchDmmDisplay } from './workbench/BenchInstrumentOverlayCard'
 import { HmiWorkbenchModal } from './workbench/HmiWorkbenchModal'
 import { IoMappingModal } from './workbench/IoMappingModal'
 import { TaskGuideCard } from './workbench/TaskGuideCard'
@@ -119,6 +142,7 @@ import { WorkbenchInspectorTabs } from './workbench/WorkbenchInspectorTabs'
 import {
   WorkbenchStageOverlays,
   type ClickRipplePoint,
+  type StageContextMenuState,
 } from './workbench/WorkbenchStageOverlays'
 import { WorkbenchStatusBar } from './workbench/WorkbenchStatusBar'
 import { WorkbenchTopBar } from './workbench/WorkbenchTopBar'
@@ -131,7 +155,6 @@ interface WorkbenchShellProps {
 const ELECTRICAL_DRAWER_TABS: readonly { id: WorkbenchDrawerTab; label: string }[] = [
   { id: 'control', label: '操控' },
   { id: 'assembly', label: '装调' },
-  { id: 'meter', label: '仪表' },
   { id: 'fault', label: '排故' },
   { id: 'pedia', label: '百科' },
 ]
@@ -209,12 +232,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const [wireHintActive, setWireHintActive] = useState(false)
   const [show3dIoTags, setShow3dIoTags] = useState(true)
   const [hoverTerm, setHoverTerm] = useState<TerminalHoverInfo | null>(null)
+  const [nearbyTerminals, setNearbyTerminals] = useState<readonly NearbyTerminalBadge[]>([])
   const [hoveredSchematicTermKey, setHoveredSchematicTermKey] = useState<string | null>(null)
   const [highlightedComponentId, setHighlightedComponentId] = useState<string | null>(null)
   const [projectedAutoTags, setProjectedAutoTags] = useState<readonly ProjectedAutomationTagAnchor[]>([])
   const [activeCameraPreset, setActiveCameraPreset] = useState<CameraPresetId>('cabinet')
   const [pickedSuspectTargetId, setPickedSuspectTargetId] = useState<string | null>(null)
   const [tuningDeviceId, setTuningDeviceId] = useState<string | null>(null)
+  const [tuningAnchor, setTuningAnchor] = useState<{ screenX: number; screenY: number } | null>(null)
+  const [stageContextMenu, setStageContextMenu] = useState<StageContextMenuState | null>(null)
+  const [isDraggingWire, setIsDraggingWire] = useState(false)
 
   // Wire creation & re-routing states
   const [wireStartTerm, setWireStartTerm] = useState<{
@@ -224,8 +251,14 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   } | null>(null)
   const [continuousWiring, setContinuousWiring] = useState(false)
   const [rewireMode, setRewireMode] = useState<{ wireId: string; end: 'from' | 'to' } | null>(null)
-  const [wirePrepState, setWirePrepState] = useState<'raw' | 'stripped' | 'crimped'>('crimped')
+  const [wirePrepState, setWirePrepState] = useState<'raw' | 'stripped' | 'crimped'>('raw')
   const [pendingMountDevice, setPendingMountDevice] = useState<MountableCatalogDevice | null>(null)
+  const dndPointerOriginRef = useRef<{ x: number; y: number } | null>(null)
+  const activeDndItemRef = useRef<
+    | { kind: 'catalog-device'; item: MountableCatalogDevice }
+    | { kind: 'bench-meter'; meterId: BenchMeterId }
+    | null
+  >(null)
   const [motorBoxOpenIds, setMotorBoxOpenIds] = useState<ReadonlySet<string>>(() => new Set())
   const [tubeEditDraft, setTubeEditDraft] = useState('')
 
@@ -278,6 +311,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const selectedWireId = useWorkbenchStore((s) => s.selectedWireId)
   const constructionMode = useWorkbenchStore((s) => s.constructionMode)
   const meterRange = useWorkbenchStore((s) => s.meterRange)
+  const activeBenchMeter = useWorkbenchStore((s) => s.activeBenchMeter)
+  const benchMeters = useWorkbenchStore((s) => s.benchMeters)
+  const benchCardCollapsed = useWorkbenchStore((s) => s.benchCardCollapsed)
+  const benchZoomModalOpen = useWorkbenchStore((s) => s.benchZoomModalOpen)
+  const layoutArrangeMode = useWorkbenchStore((s) => s.layoutArrangeMode)
+  const audioMuted = useWorkbenchStore((s) => s.audioMuted)
+  const quickTargetAutoOpen = useWorkbenchStore((s) => s.quickTargetAutoOpen)
   const cameraMode = useWorkbenchStore((s) => s.cameraState.mode)
   const terminals = useWorkbenchStore((s) => s.terminals)
   const focusedAnchor = useWorkbenchStore((s) => s.focusedAnchor)
@@ -313,6 +353,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const setSelectedWireId = useWorkbenchStore((s) => s.setSelectedWireId)
   const setConstructionMode = useWorkbenchStore((s) => s.setConstructionMode)
   const setMeterRange = useWorkbenchStore((s) => s.setMeterRange)
+  const setActiveBenchMeter = useWorkbenchStore((s) => s.setActiveBenchMeter)
+  const activateBenchMeter = useWorkbenchStore((s) => s.activateBenchMeter)
+  const setBenchMeterDeployed = useWorkbenchStore((s) => s.setBenchMeterDeployed)
+  const setBenchMeterPosition = useWorkbenchStore((s) => s.setBenchMeterPosition)
+  const setDmmJacks = useWorkbenchStore((s) => s.setDmmJacks)
+  const setBenchCardCollapsed = useWorkbenchStore((s) => s.setBenchCardCollapsed)
+  const setBenchZoomModalOpen = useWorkbenchStore((s) => s.setBenchZoomModalOpen)
+  const setLayoutArrangeMode = useWorkbenchStore((s) => s.setLayoutArrangeMode)
+  const setAudioMuted = useWorkbenchStore((s) => s.setAudioMuted)
+  const setQuickTargetAutoOpen = useWorkbenchStore((s) => s.setQuickTargetAutoOpen)
   const setCameraState = useWorkbenchStore((s) => s.setCameraState)
   const setTerminals = useWorkbenchStore((s) => s.setTerminals)
   const setKeyboardFocus = useWorkbenchStore((s) => s.setKeyboardFocus)
@@ -338,7 +388,18 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const isRecordingActive = recordingStatus === 'recording' || recordingStatus === 'paused'
   const isFinalizing = recordingStatus === 'finalizing'
   const anyModalOpen =
-    ioModalOpen || hmiModalOpen || commandPaletteOpen || diagnosticsOpen || Boolean(pendingAlert)
+    ioModalOpen ||
+    hmiModalOpen ||
+    commandPaletteOpen ||
+    diagnosticsOpen ||
+    benchZoomModalOpen ||
+    Boolean(pendingAlert)
+
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 6 },
+    }),
+  )
 
   // Track stage container size for clamping floating overlays & 3D I/O tags
   useEffect(() => {
@@ -455,16 +516,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
   }, [isAutomationScene, drawerTab, openDrawerTab])
 
-  // Auto-open right meter panel when voltage probe tool is picked
+  // Keep active tool and 3D bench instruments synchronized cleanly
   const handleSelectTool = useCallback(
     (tool: ActiveWorkbenchTool) => {
       setActiveTool(tool)
+      setStageContextMenu(null)
       if (tool !== 'wire') setWireStartTerm(null)
-      if (tool === 'probe' && !isAutomationScene) {
-        openDrawerTab('meter')
-      }
+      if (tool !== 'select') setLayoutArrangeMode(false)
     },
-    [setActiveTool, isAutomationScene, openDrawerTab],
+    [setActiveTool, setLayoutArrangeMode],
   )
 
   const handlersRef = useRef({
@@ -477,8 +537,22 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     ) => {},
     onContextualTighten: (_componentId: string, _terminalId: string) => {},
     onWireDirect: (_fc: string, _ft: string, _tc: string, _tt: string) => {},
+    onWireDragCommit: (_fromKey: string, _toKey: string) => {},
+    onWireRewireCommit: (_evt: WireRewireCommitEvent) => {},
+    onWireBendCommit: (_wireId: string, _bendOffset: Vec3 | undefined) => {},
     onWireAction: (_wireId: string) => {},
-    onComponentAction: (_componentId: string) => {},
+    onComponentAction: (_componentId: string, _meta?: ComponentClickMeta) => {},
+    onSwitchPressChange: (_componentId: string, _pressed: boolean, _shiftKey?: boolean) => {},
+    onMotorBridgeClick: (_componentId: string) => {},
+    onDeviceKnobDelta: (_componentId: string, _deltaNorm: number, _shiftKey?: boolean) => {},
+    onComponentMoveCommit: (_evt: ComponentMoveCommitEvent) => {},
+    onDeviceContextMenu: (_componentId: string, _clientX: number, _clientY: number) => {},
+    onWireContextMenu: (_wireId: string, _clientX: number, _clientY: number) => {},
+    onBenchMeterInteract: (_evt: BenchMeterInteractEvent) => {},
+    onBenchMeterMoveCommit: (_meterId: BenchMeterId, _pos: Vec3) => {},
+    onBenchProbeDrop: (_evt: { readonly color: 'red' | 'black'; readonly terminalKey: string | null }) => {},
+    onClampWireDrop: (_wireId: string | null) => {},
+    onAutomationControlPress: (_evt: AutomationDirectControlEvent) => {},
     onDinRailPlace: (_pos: [number, number, number]) => {},
   })
 
@@ -615,12 +689,43 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         )
       },
       onTerminalHover: (info) => setHoverTerm(info),
+      onNearbyTerminalsChange: (badges) => setNearbyTerminals(badges),
       onContextualTighten: (evt) => {
         handlersRef.current.onContextualTighten(evt.componentId, evt.terminalId)
       },
       onAutomationTagsUpdate: (tags) => setProjectedAutoTags(tags),
       onWireClick: (wireId) => handlersRef.current.onWireAction(wireId),
-      onComponentClick: (componentId) => handlersRef.current.onComponentAction(componentId),
+      onWireDragStateChange: (dragging) => setIsDraggingWire(dragging),
+      onWireDragCommit: ({ fromKey, toKey }) =>
+        handlersRef.current.onWireDragCommit(fromKey, toKey),
+      onWireRewireCommit: (evt) => handlersRef.current.onWireRewireCommit(evt),
+      onWireBendCommit: (wireId, bendOffset) =>
+        handlersRef.current.onWireBendCommit(wireId, bendOffset),
+      onComponentClick: (componentId, meta) =>
+        handlersRef.current.onComponentAction(componentId, meta),
+      onSwitchPressChange: (componentId, pressed, shiftKey) =>
+        handlersRef.current.onSwitchPressChange(componentId, pressed, shiftKey),
+      onMotorBridgeClick: (componentId) => handlersRef.current.onMotorBridgeClick(componentId),
+      onDeviceKnobDelta: (componentId, deltaNorm, shiftKey) =>
+        handlersRef.current.onDeviceKnobDelta(componentId, deltaNorm, shiftKey),
+      onComponentMoveCommit: (evt) => handlersRef.current.onComponentMoveCommit(evt),
+      onDeviceContextMenu: (componentId, clientX, clientY) =>
+        handlersRef.current.onDeviceContextMenu(componentId, clientX, clientY),
+      onWireContextMenu: (wireId, clientX, clientY) =>
+        handlersRef.current.onWireContextMenu(wireId, clientX, clientY),
+      onDoubleClickFocus: () => {
+        setWireStartTerm(null)
+        setStageContextMenu(null)
+      },
+      onBenchMeterInteract: (evt) => handlersRef.current.onBenchMeterInteract(evt),
+      onBenchMeterMoveCommit: (meterId, pos) =>
+        handlersRef.current.onBenchMeterMoveCommit(meterId, pos),
+      onBenchProbeDrop: (evt) => handlersRef.current.onBenchProbeDrop(evt),
+      onClampWireDrop: (wireId) => handlersRef.current.onClampWireDrop(wireId),
+      onTachoTargetMotor: (motorId) => {
+        if (motorId) setTachoMotorId(motorId)
+      },
+      onAutomationControlPress: (evt) => handlersRef.current.onAutomationControlPress(evt),
       onDinRailPlace: (evt) => {
         handlersRef.current.onDinRailPlace([
           evt.snappedPosition[0],
@@ -638,6 +743,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     setActiveCameraPreset(initial.preset)
 
     return () => {
+      benchAudio.setContinuityBeep(false)
       handle.dispose()
       viewportRef.current = null
     }
@@ -649,7 +755,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   useEffect(() => {
     viewportRef.current?.setKeyboardInteractionMode(activeTool === 'wire' ? 'wire' : 'tool')
+    viewportRef.current?.setActiveTool?.(activeTool)
   }, [activeTool])
+
+  useEffect(() => {
+    viewportRef.current?.setMeterProbeActive?.(activeBenchMeter === 'dmm')
+  }, [activeBenchMeter])
+
+  useEffect(() => {
+    viewportRef.current?.setLayoutArrangeMode?.(layoutArrangeMode)
+  }, [layoutArrangeMode])
 
   useEffect(() => {
     viewportRef.current?.setSelectedWire?.(selectedWireId)
@@ -888,7 +1003,18 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
   }, [motorBoxOpenIds])
 
-  // 7. Sync 3D probes & rate-limited (<= 10 Hz) DMM polling with inFlight guard and instant fuse stop
+  // 7. Sync 3D probes, Scheme B 3D bench instruments, & rate-limited (<= 10 Hz) DMM polling
+  const dmmJackCheck = useMemo(
+    () =>
+      validateDmmJacks(
+        constructionMode,
+        meterRange,
+        benchMeters.dmm.redJack,
+        benchMeters.dmm.blackJack,
+      ),
+    [constructionMode, meterRange, benchMeters.dmm.redJack, benchMeters.dmm.blackJack],
+  )
+
   useEffect(() => {
     viewportRef.current?.setProbeMarkers({
       redTerminalKey: redProbeKey,
@@ -913,6 +1039,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         fuseBlown: isFuseBlownInKernel,
       }
       setMeterReading((prev) => (areMultimeterReadingsEqual(prev, offReading) ? prev : offReading))
+      return
+    }
+    // Strict-mode jack validation: refuse measurement if probes are unplugged or in 10A jack
+    if (!dmmJackCheck.ok) {
+      setMeterReading((prev) => (prev === null ? prev : null))
       return
     }
     // Never re-poll resistance once the fuse is already blown — eliminates repeat alerts & penalties
@@ -959,15 +1090,99 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     topologySignature,
     isResistanceRange,
     isFuseBlownInKernel,
+    dmmJackCheck.ok,
   ])
 
-  // Edge-triggered notification ONLY when meter panel is collapsed (when open, LCD shows inline buttons).
-  // Latch persists per blown-fuse event so opening & re-collapsing the panel never re-alerts the same fuse.
+  // Sync live readings & physical states to Scheme B 3D bench instruments (<= 10 Hz)
+  const uiSnapForMeters = useSimTelemetryStore((s) =>
+    benchMeters.clamp.deployed || benchMeters.tacho.deployed ? s.uiSnapshot : null,
+  )
+  useEffect(() => {
+    const fuseBlownNow = Boolean(meterReading?.fuseBlown || isFuseBlownInKernel)
+    const lcd = formatBenchDmmDisplay(
+      meterReading,
+      meterRange,
+      fuseBlownNow,
+      dmmJackCheck.ok ? null : (dmmJackCheck.message ?? '插孔未就绪'),
+    )
+    const clampAmpsNow = clampWireId
+      ? (uiSnapForMeters?.wires[clampWireId]?.currentRmsA ?? 0)
+      : null
+    const motorObj =
+      uiSnapForMeters?.motors[tachoMotorId] ?? Object.values(uiSnapForMeters?.motors ?? {})[0]
+    const tachoRpmNow = motorObj ? motorObj.rpm : null
+    const resolvedTachoMotor = motorObj?.id ?? (activeProject.components.some((c) => c.id === tachoMotorId) ? tachoMotorId : null)
+
+    viewportRef.current?.syncBenchMeters?.({
+      activeMeterId: activeBenchMeter,
+      dmm: {
+        deployed: benchMeters.dmm.deployed && !isSoftIoAutomationMode,
+        position: benchMeters.dmm.position,
+        mode: meterRange,
+        redJack: benchMeters.dmm.redJack,
+        blackJack: benchMeters.dmm.blackJack,
+        readingText: lcd.value,
+        unitText: lcd.unit,
+        fuseBlown: fuseBlownNow,
+        jackError: dmmJackCheck.ok ? null : (dmmJackCheck.message ?? 'CHK JACK'),
+        continuityBeep: Boolean(meterReading?.continuityBeep && meterRange === 'CONT'),
+        redTerminalKey: redProbeKey,
+        blackTerminalKey: blackProbeKey,
+      },
+      clamp: {
+        deployed: benchMeters.clamp.deployed && !isSoftIoAutomationMode,
+        position: benchMeters.clamp.position,
+        currentA: clampAmpsNow,
+        clampedWireId: clampWireId || null,
+      },
+      tacho: {
+        deployed: benchMeters.tacho.deployed && !isSoftIoAutomationMode,
+        position: benchMeters.tacho.position,
+        rpm: tachoRpmNow,
+        targetMotorId: resolvedTachoMotor,
+      },
+    })
+  }, [
+    activeBenchMeter,
+    benchMeters,
+    isSoftIoAutomationMode,
+    meterRange,
+    meterReading,
+    isFuseBlownInKernel,
+    dmmJackCheck,
+    redProbeKey,
+    blackProbeKey,
+    clampWireId,
+    tachoMotorId,
+    uiSnapForMeters,
+    activeProject.components,
+  ])
+
+  // Offline Web Audio continuity buzzer sync
+  useEffect(() => {
+    const shouldBeep = Boolean(
+      !isSoftIoAutomationMode &&
+        benchMeters.dmm.deployed &&
+        meterRange === 'CONT' &&
+        dmmJackCheck.ok &&
+        !isFuseBlownInKernel &&
+        meterReading?.continuityBeep,
+    )
+    benchAudio.setContinuityBeep(shouldBeep)
+  }, [
+    isSoftIoAutomationMode,
+    benchMeters.dmm.deployed,
+    meterRange,
+    dmmJackCheck.ok,
+    isFuseBlownInKernel,
+    meterReading?.continuityBeep,
+  ])
+
+  // Edge-triggered spark burst + sound + single alert on live-resistance fuse blow
   const meterFuseErrActive = Boolean(
     isResistanceRange && (meterReading?.fuseBlown || isFuseBlownInKernel),
   )
-  const meterPanelExpanded =
-    (drawerOpen && drawerTab === 'meter') || (bottomDockOpen && bottomDockTab === 'meter')
+  const meterPanelExpanded = Boolean(activeBenchMeter === 'dmm' && !benchCardCollapsed)
 
   useEffect(() => {
     if (!isFuseBlownInKernel) {
@@ -975,26 +1190,32 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       dismissNotification('dmm-live-resistance')
       return
     }
-    if (meterFuseErrActive && !meterPanelExpanded && !fuseToastLatchedRef.current) {
+    if (!fuseToastLatchedRef.current) {
       fuseToastLatchedRef.current = true
-      notify('禁止带电测电阻：万用表熔断器已保护熔断', {
-        id: 'dmm-live-resistance',
-        severity: 'error',
-        action: {
-          label: '立即拉闸断电',
-          onClick: () => {
-            void powerOffAllBreakers()
-            openDrawerTab('meter')
+      benchAudio.playFuseBlownSpark()
+      viewportRef.current?.triggerDmmSparkAtTerminal?.(redProbeKey ?? blackProbeKey)
+      if (!meterPanelExpanded) {
+        notify('禁止带电测电阻：万用表熔断器已保护熔断', {
+          id: 'dmm-live-resistance',
+          severity: 'error',
+          action: {
+            label: '立即拉闸断电',
+            onClick: () => {
+              void powerOffAllBreakers()
+              activateBenchMeter('dmm')
+            },
           },
-        },
-      })
+        })
+      }
     }
   }, [
     isFuseBlownInKernel,
     meterFuseErrActive,
     meterPanelExpanded,
+    redProbeKey,
+    blackProbeKey,
     powerOffAllBreakers,
-    openDrawerTab,
+    activateBenchMeter,
   ])
 
   // Edge-triggered short-circuit trip warning
@@ -1007,7 +1228,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     )
   }, [anyBreakerTripped])
 
-  // 8. Sync DIN35 ghost preview
+  // 8. Sync DIN35 / ESD Bench real GLB ghost preview
   useEffect(() => {
     viewportRef.current?.setDinPlacementPreview(
       pendingMountDevice
@@ -1015,6 +1236,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             catalogId: pendingMountDevice.catalogId,
             label: pendingMountDevice.name,
             widthM: pendingMountDevice.widthM,
+            glbUrl: resolveGlbUrlForCatalogItem(pendingMountDevice),
+            mountSurface: pendingMountDevice.mountSurface ?? 'din35',
           }
         : null,
     )
@@ -1228,7 +1451,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   }, [])
 
   const handleEscapeWorkbench = useCallback(() => {
-    if (wireStartTerm) {
+    if (stageContextMenu) {
+      setStageContextMenu(null)
+    } else if (wireStartTerm) {
       setWireStartTerm(null)
       viewportRef.current?.setRubberBandTargetTerminal?.(null)
     } else if (rewireMode) {
@@ -1237,6 +1462,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       setSelectedWireId(null)
     } else if (tuningDeviceId) {
       setTuningDeviceId(null)
+      setTuningAnchor(null)
+    } else if (layoutArrangeMode) {
+      setLayoutArrangeMode(false)
     } else if (cameraMode === 'focus') {
       const vp = viewportRef.current
       if (vp?.cancelPendingOrExitFocus) {
@@ -1249,13 +1477,22 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       }
     }
   }, [
+    stageContextMenu,
     wireStartTerm,
     rewireMode,
     selectedWireId,
     tuningDeviceId,
+    layoutArrangeMode,
     cameraMode,
     setSelectedWireId,
+    setLayoutArrangeMode,
   ])
+
+  const handleActivateBenchDmm = useCallback(() => {
+    activateBenchMeter('dmm')
+    setWireStartTerm(null)
+    viewportRef.current?.focusBenchMeter?.('dmm')
+  }, [activateBenchMeter])
 
   // Scoped hotkey registration + modal isolation (DESIGN.md Principle 7)
   useWorkbenchHotkeys({
@@ -1267,10 +1504,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     onUndo: () => void handleUndoRedo('undo'),
     onRedo: () => void handleUndoRedo('redo'),
     onSelectTool: handleSelectTool,
-    onOpenMeterTab: () => {
-      openBottomDockTab('meter')
-      setActiveTool('select')
-    },
+    onOpenMeterTab: handleActivateBenchDmm,
     onSelectCameraPreset: handleSelectCameraPreset,
     onEscapeWorkbench: handleEscapeWorkbench,
   })
@@ -1288,13 +1522,35 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const handleToggleConstructionMode = useCallback(async () => {
     const next = constructionMode === 'strict' ? 'fast' : 'strict'
     setConstructionMode(next)
+    setWirePrepState(next === 'fast' ? 'crimped' : 'raw')
     await simClientRef.current?.setConstructionMode(next)
   }, [constructionMode, setConstructionMode])
 
   const handleAddWireBetween = useCallback(
-    async (fromCompId: string, fromTermId: string, toCompId: string, toTermId: string) => {
+    async (
+      fromCompId: string,
+      fromTermId: string,
+      toCompId: string,
+      toTermId: string,
+      bypassPrepCheck = false,
+    ) => {
       const client = simClientRef.current
       if (!client) return
+      // Real strict-mode wire prep check (R9a: eliminates purely decorative prep button!)
+      if (constructionMode === 'strict' && wirePrepState !== 'crimped' && !bypassPrepCheck) {
+        notify('规范施工档：接线前需先剥线并压接冷压端子（或点右侧一键预制并接线）。', {
+          id: 'strict-wire-prep-required',
+          severity: 'warning',
+          action: {
+            label: '一键预制并接线',
+            onClick: () => {
+              setWirePrepState('crimped')
+              void handleAddWireBetween(fromCompId, fromTermId, toCompId, toTermId, true)
+            },
+          },
+        })
+        return
+      }
       const wireId = `w_user_${Date.now().toString(36)}_${wireSeqRef.current++}`
       const wire: WireInstance = {
         id: wireId,
@@ -1314,7 +1570,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         handleRuleError(res.code, res.message)
         return
       }
+      benchAudio.playSwitchClick(false)
       setWireAutoSpecLocked(false)
+      if (constructionMode === 'strict' && !continuousWiring) {
+        setWirePrepState('raw')
+      }
       let nextProj: PlcProject | null = null
       updateActiveProject((prev) => {
         nextProj = { ...prev, wires: [...prev.wires, res.value] }
@@ -1328,6 +1588,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       wireFerrule,
       wireLabelTube,
       constructionMode,
+      wirePrepState,
+      continuousWiring,
       setWireAutoSpecLocked,
       updateActiveProject,
       commitTopologySnapshot,
@@ -1350,6 +1612,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           | 'screwTightened'
           | 'fromScrewTightened'
           | 'toScrewTightened'
+          | 'bendOffset'
         >
       >,
     ) => {
@@ -1360,6 +1623,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         handleRuleError(res.code, res.message)
         return
       }
+      benchAudio.playScrewTighten()
       let nextProj: PlcProject | null = null
       updateActiveProject((prev) => {
         const updated: PlcProject = {
@@ -1411,6 +1675,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         return
       }
       if (selectedWireId === wireId) setSelectedWireId(null)
+      benchAudio.playWireCut()
       let nextProj: PlcProject | null = null
       updateActiveProject((prev) => {
         const updated: PlcProject = { ...prev, wires: res.value }
@@ -1489,6 +1754,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         handleRuleError(res.code, res.message)
         return
       }
+      benchAudio.playScrewTighten()
       let nextProj: PlcProject | null = null
       updateActiveProject((prev) => {
         nextProj = { ...prev, wires: res.value.wires }
@@ -1500,8 +1766,19 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     [activeProject.sceneId, updateActiveProject, commitTopologySnapshot, handleRuleError],
   )
 
+  const handleStepStripWire = useCallback(() => {
+    setWirePrepState('stripped')
+    benchAudio.playWireCut()
+  }, [])
+
+  const handleStepCrimpWire = useCallback(() => {
+    setWirePrepState('crimped')
+    benchAudio.playScrewTighten()
+  }, [])
+
   const handleOneClickWirePrep = useCallback(() => {
     setWirePrepState('crimped')
+    benchAudio.playScrewTighten()
     setActiveTool('wire')
   }, [setActiveTool])
 
@@ -1516,6 +1793,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       const key = terminalKey(componentId, terminalId)
       const client = simClientRef.current
       if (!client) return
+      setStageContextMenu(null)
 
       if (rewireMode) {
         const patch =
@@ -1531,8 +1809,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         setPickedSuspectTargetId(componentId)
       }
 
-      const isMeterModeActive =
-        (drawerOpen && drawerTab === 'meter') || (bottomDockOpen && bottomDockTab === 'meter')
+      const isMeterModeActive = activeBenchMeter === 'dmm'
 
       if (isMeterModeActive && (activeTool === 'select' || fromSchematic)) {
         if (!probePinned) {
@@ -1543,6 +1820,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           } else {
             setBlackProbeKey(key)
           }
+          benchAudio.playSwitchClick(false)
         }
         return
       }
@@ -1577,7 +1855,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         const lit = await client.testVoltageProbe(key)
         setVoltageProbeKey(key)
         setVoltageProbeLit(lit)
-        openDrawerTab('meter')
+        benchAudio.playSwitchClick(false)
+        notify(
+          lit
+            ? `验电笔测得 ${label} 带电（≥ 50 V，氖管发亮）`
+            : `验电笔测得 ${label} 无危险电压（氖管熄灭）`,
+          { id: 'voltage-probe-result', severity: lit ? 'warning' : 'info', duration: 3000 },
+        )
         return
       }
 
@@ -1585,10 +1869,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     },
     [
       rewireMode,
-      drawerOpen,
       drawerTab,
-      bottomDockOpen,
-      bottomDockTab,
+      activeBenchMeter,
       activeTool,
       probePinned,
       redProbeKey,
@@ -1600,16 +1882,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       handleUpdateSelectedWire,
       handleAddWireBetween,
       handleContextualTighten,
-      openDrawerTab,
     ],
   )
 
   const handleWireAction = useCallback(
     async (wireId: string) => {
-      const isMeterModeActive =
-        (drawerOpen && drawerTab === 'meter') || (bottomDockOpen && bottomDockTab === 'meter')
-      if (isMeterModeActive && activeTool === 'select') {
+      setStageContextMenu(null)
+      if (activeBenchMeter === 'clamp' && activeTool === 'select') {
         setClampWireId(wireId)
+        benchAudio.playSwitchClick(false)
         return
       }
       if (drawerTab === 'fault' && activeTool === 'select') {
@@ -1624,10 +1905,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     },
     [
       activeTool,
-      drawerOpen,
+      activeBenchMeter,
       drawerTab,
-      bottomDockOpen,
-      bottomDockTab,
       selectedWireId,
       setSelectedWireId,
       handleRemoveWireById,
@@ -1635,19 +1914,28 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   )
 
   const handleComponentAction = useCallback(
-    (componentId: string) => {
+    (componentId: string, meta?: ComponentClickMeta) => {
+      setStageContextMenu(null)
       const client = simClientRef.current
       const latestSnap = client?.getLatestSnapshot() ?? null
       if (!client || !latestSnap) return
       if (drawerTab === 'fault' && activeTool === 'select') {
         setPickedSuspectTargetId(componentId)
       }
+      // If 3D tachometer is active and user clicks a motor, aim laser directly at that motor shaft!
+      if (activeBenchMeter === 'tacho' && latestSnap.motors[componentId]) {
+        setTachoMotorId(componentId)
+        benchAudio.playSwitchClick(false)
+        return
+      }
       const b = latestSnap.breakers[componentId]
       if (b) {
+        benchAudio.playSwitchClick(true)
         void client.setBreakerClosed(componentId, !b.closed)
         return
       }
       if (latestSnap.motors[componentId]) {
+        benchAudio.playSwitchClick(false)
         setMotorBoxOpenIds((prev) => {
           const next = new Set(prev)
           if (next.has(componentId)) next.delete(componentId)
@@ -1661,17 +1949,234 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         latestSnap.thermalRelays[componentId] ||
         latestSnap.vfds[componentId]
       ) {
-        setTuningDeviceId((cur) => (cur === componentId ? null : componentId))
+        setTuningDeviceId((cur) => {
+          const next = cur === componentId ? null : componentId
+          setTuningAnchor(next && meta ? { screenX: meta.screenX, screenY: meta.screenY } : null)
+          return next
+        })
         return
       }
       if (componentId in latestSnap.switchesPressed) {
+        benchAudio.playSwitchClick(false)
         void client.setSwitchPressed(componentId, true)
         window.setTimeout(() => {
           void simClientRef.current?.setSwitchPressed(componentId, false)
         }, 360)
       }
     },
-    [drawerTab, activeTool],
+    [drawerTab, activeTool, activeBenchMeter],
+  )
+
+  const handleSwitchPressChange = useCallback(
+    (componentId: string, pressed: boolean, shiftKey = false) => {
+      const client = simClientRef.current
+      const snap = client?.getLatestSnapshot()
+      if (!client || !snap || !(componentId in snap.switchesPressed)) return
+      if (shiftKey && pressed) {
+        // Shift+Click toggles latched hold state on pushbutton
+        const nextVal = !snap.switchesPressed[componentId]
+        benchAudio.playSwitchClick(false)
+        void client.setSwitchPressed(componentId, nextVal)
+        return
+      }
+      if (pressed) benchAudio.playSwitchClick(false)
+      void client.setSwitchPressed(componentId, pressed)
+    },
+    [],
+  )
+
+  const handleMotorBridgeClick = useCallback(
+    (componentId: string) => {
+      const snap = simClientRef.current?.getLatestSnapshot()
+      const cur = snap?.motors[componentId]?.bridge ?? 'Y'
+      const next: MotorBridgeMode = cur === 'Y' ? 'DELTA' : cur === 'DELTA' ? 'NONE' : 'Y'
+      benchAudio.playSwitchClick(false)
+      void handleSetMotorBridge(componentId, next)
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
+
+  const handleDeviceKnobDelta = useCallback(
+    (componentId: string, deltaNorm: number, shiftKey = false) => {
+      const snap = simClientRef.current?.getLatestSnapshot()
+      if (!snap) return
+      const scale = shiftKey ? 3 : 1
+      const timer = snap.timers[componentId]
+      if (timer) {
+        const raw = timer.delaySeconds + deltaNorm * 6 * scale
+        const next = Math.max(0.5, Math.min(15, Math.round(raw * 2) / 2))
+        if (next !== timer.delaySeconds) {
+          benchAudio.playDialClick()
+          void simClientRef.current?.setTimerConfig(componentId, { delaySeconds: next })
+        }
+        return
+      }
+      const fr = snap.thermalRelays[componentId]
+      if (fr) {
+        const raw = fr.ratedCurrentAmps + deltaNorm * 8 * scale
+        const next = Math.max(1.0, Math.min(20.0, Math.round(raw * 2) / 2))
+        if (next !== fr.ratedCurrentAmps) {
+          benchAudio.playDialClick()
+          void simClientRef.current?.setThermalRelayConfig(componentId, { ratedCurrentAmps: next })
+        }
+        return
+      }
+      const vfd = snap.vfds[componentId]
+      if (vfd) {
+        const raw = vfd.outputFreqHz + deltaNorm * 25 * scale
+        const next = Math.max(0, Math.min(50, Math.round(raw)))
+        if (next !== Math.round(vfd.outputFreqHz)) {
+          benchAudio.playDialClick()
+          void simClientRef.current?.setVfdPuCommand(componentId, { run: true, freqHz: next })
+        }
+      }
+    },
+    [],
+  )
+
+  const handleComponentMoveCommit = useCallback(
+    (evt: ComponentMoveCommitEvent) => {
+      if (mainPowerEnergized) {
+        handleRuleError('live_wiring_forbidden', '严禁带电挪动元器件位置，请先断开 QF1 总闸！')
+        // Re-sync viewport layout to snap device back to authoritative coordinates
+        void viewportRef.current?.syncSceneLayout(visuals, effectiveWires)
+        return
+      }
+      benchAudio.playSwitchClick(false)
+      let nextProj: PlcProject | null = null
+      updateActiveProject((prev) => {
+        nextProj = {
+          ...prev,
+          components: prev.components.map((c) =>
+            c.id === evt.componentId ? { ...c, position: [...evt.position] } : c,
+          ),
+        }
+        return nextProj
+      })
+      if (nextProj) commitTopologySnapshot(nextProj)
+    },
+    [mainPowerEnergized, visuals, effectiveWires, handleRuleError, updateActiveProject, commitTopologySnapshot],
+  )
+
+  const handleBenchMeterInteract = useCallback(
+    (evt: BenchMeterInteractEvent) => {
+      setStageContextMenu(null)
+      activateBenchMeter(evt.meterId)
+      if (evt.meterId === 'dmm') {
+        if (evt.part === 'dial') {
+          const idx = DMM_DIAL_MODES.indexOf(meterRange)
+          const step = evt.shiftKey ? -1 : 1
+          const nextMode =
+            DMM_DIAL_MODES[(idx + step + DMM_DIAL_MODES.length) % DMM_DIAL_MODES.length]!
+          benchAudio.playDialClick()
+          setMeterRange(nextMode)
+          return
+        }
+        if (evt.part === 'jack:10A') {
+          benchAudio.playSwitchClick(false)
+          setDmmJacks({ redJack: benchMeters.dmm.redJack === '10A' ? 'UNPLUGGED' : '10A' })
+          return
+        }
+        if (evt.part === 'jack:V_OHM') {
+          benchAudio.playSwitchClick(false)
+          setDmmJacks({ redJack: benchMeters.dmm.redJack === 'V_OHM' ? 'UNPLUGGED' : 'V_OHM' })
+          return
+        }
+        if (evt.part === 'jack:COM') {
+          benchAudio.playSwitchClick(false)
+          setDmmJacks({ blackJack: benchMeters.dmm.blackJack === 'COM' ? 'UNPLUGGED' : 'COM' })
+          return
+        }
+        if (evt.part === 'holster') {
+          setRedProbeKey(null)
+          setBlackProbeKey(null)
+          return
+        }
+      }
+      benchAudio.playSwitchClick(false)
+    },
+    [activateBenchMeter, meterRange, setMeterRange, benchMeters.dmm, setDmmJacks],
+  )
+
+  const handleBenchMeterMoveCommit = useCallback(
+    (meterId: BenchMeterId, position: Vec3) => {
+      setBenchMeterPosition(meterId, position)
+      const nextMeters = useWorkbenchStore.getState().benchMeters
+      updateActiveProject(
+        (prev) => ({ ...prev, benchMeters: serializeBenchMetersToProject(nextMeters) }),
+        true,
+      )
+    },
+    [setBenchMeterPosition, updateActiveProject],
+  )
+
+  const handleDndDragStart = useCallback(
+    (evt: DragStartEvent) => {
+      const data = evt.active.data.current as
+        | { kind: 'catalog-device'; item: MountableCatalogDevice }
+        | { kind: 'bench-meter'; meterId: BenchMeterId }
+        | undefined
+      if (!data) return
+      activeDndItemRef.current = data
+      const act = evt.activatorEvent as PointerEvent | MouseEvent | undefined
+      dndPointerOriginRef.current =
+        act && typeof act.clientX === 'number' ? { x: act.clientX, y: act.clientY } : null
+
+      if (data.kind === 'catalog-device') {
+        setPendingMountDevice(data.item)
+        if (cameraMode !== 'focus') {
+          viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+        }
+      }
+    },
+    [cameraMode],
+  )
+
+  const handleDndDragMove = useCallback((evt: DragMoveEvent) => {
+    const origin = dndPointerOriginRef.current
+    const active = activeDndItemRef.current
+    if (!origin || !active) return
+    const cx = origin.x + evt.delta.x
+    const cy = origin.y + evt.delta.y
+    if (active.kind === 'catalog-device') {
+      viewportRef.current?.updateDinDragClientPos?.(cx, cy)
+    }
+  }, [])
+
+  const handleDndDragEnd = useCallback(
+    (evt: DragEndEvent) => {
+      const origin = dndPointerOriginRef.current
+      const active = activeDndItemRef.current
+      dndPointerOriginRef.current = null
+      activeDndItemRef.current = null
+      if (!active) return
+
+      const cx = origin ? origin.x + evt.delta.x : 0
+      const cy = origin ? origin.y + evt.delta.y : 0
+
+      if (active.kind === 'catalog-device') {
+        const placement = viewportRef.current?.commitDinDragDrop?.(cx, cy) ?? null
+        setPendingMountDevice(null)
+        if (placement) {
+          void handleMountDeviceAtPosition(active.item, placement.snappedPosition)
+        }
+      } else if (active.kind === 'bench-meter') {
+        const stageRect = stageSectionRef.current?.getBoundingClientRect()
+        const droppedOnStage =
+          stageRect &&
+          cx >= stageRect.left &&
+          cx <= stageRect.right &&
+          cy >= stageRect.top &&
+          cy <= stageRect.bottom
+        if (droppedOnStage) {
+          activateBenchMeter(active.meterId)
+          viewportRef.current?.focusBenchMeter?.(active.meterId)
+        }
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activateBenchMeter],
   )
 
   const handleMountDeviceAtPosition = useCallback(
@@ -1688,6 +2193,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         handleRuleError(res.code, res.message)
         return
       }
+      benchAudio.playSwitchClick(false)
       setPendingMountDevice(null)
       let nextProj: PlcProject | null = null
       updateActiveProject((prev) => {
@@ -1701,6 +2207,23 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   const handleQuickAutoMount = useCallback(
     async (item: MountableCatalogDevice) => {
+      if (item.mountSurface === 'bench') {
+        const existingMotors = activeProject.components.filter(
+          (c) => c.catalogId === 'motor-3ph',
+        )
+        const candidates: readonly [number, number, number][] = [
+          [0, 0.851, -1.78],
+          [-0.28, 0.851, -1.78],
+          [0.28, 0.851, -1.78],
+        ]
+        const freePos =
+          candidates.find(
+            ([cx, , cz]) =>
+              !existingMotors.some((m) => Math.hypot(m.position[0] - cx, m.position[2] - cz) < 0.22),
+          ) ?? [0, 0.851, -1.78]
+        await handleMountDeviceAtPosition(item, freePos)
+        return
+      }
       const spans: Din35MountedSpan[] = []
       for (const c of activeProject.components) {
         for (const rail of DEFAULT_CABINET_DIN35_RAILS) {
@@ -1749,6 +2272,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         handleRuleError(res.code, res.message)
         return
       }
+      benchAudio.playScrewTighten()
       let nextProj: PlcProject | null = null
       updateActiveProject((prev) => {
         nextProj = { ...prev, components: prev.components.filter((c) => c.id !== componentId) }
@@ -1760,14 +2284,107 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     [activeProject.sceneId, updateActiveProject, commitTopologySnapshot, handleRuleError],
   )
 
+  const handleAutomationControlPress = useCallback(
+    (evt: AutomationDirectControlEvent) => {
+      const client = simClientRef.current
+      const snap = client?.getLatestSnapshot()
+      if (!client || !snap?.automation) return
+      const auto = snap.automation
+      const def = isBenchmarkAutomationSceneId(activeProject.sceneId)
+        ? getBenchmarkSceneDefinition(activeProject.sceneId)
+        : null
+      const matchedCtrl = def?.operatorControls.find(
+        (c) =>
+          (evt.controlId && c.id === evt.controlId) ||
+          (evt.portId && c.id === evt.portId),
+      )
+      if (matchedCtrl) {
+        if (matchedCtrl.kind === 'momentary') {
+          if (evt.pressed) benchAudio.playSwitchClick(false)
+          void client.setAutomationOperatorControl(matchedCtrl.id, evt.pressed)
+        } else if (matchedCtrl.kind === 'toggle' && evt.pressed) {
+          const cur = Boolean(auto.sceneSnapshot.operatorControls[matchedCtrl.id] ?? matchedCtrl.defaultValue)
+          benchAudio.playSwitchClick(false)
+          void client.setAutomationOperatorControl(matchedCtrl.id, !cur)
+        }
+        return
+      }
+      // Fallback: direct sensor/actuator LED click toggles DI/DO online force cleanly on rising edge
+      if (evt.pressed && evt.portId) {
+        const port = auto.ports.find((p) => p.portId === evt.portId)
+        if (port && (port.direction === 'DI' || port.direction === 'DO')) {
+          const active =
+            port.direction === 'DI'
+              ? Boolean(auto.diPortValues[port.portId])
+              : Boolean(auto.doPortValues[port.portId])
+          const forced =
+            port.direction === 'DI'
+              ? Boolean(auto.forceDiPorts[port.portId]?.enabled)
+              : Boolean(auto.forceDoPorts[port.portId]?.enabled)
+          benchAudio.playSwitchClick(false)
+          void client.setPortForceDigital(port.portId, !forced, !active)
+        }
+      }
+    },
+    [activeProject.sceneId],
+  )
+
   useEffect(() => {
     handlersRef.current = {
       onTerminalAction: (c, t, l, shift, fromSch) =>
         void handleTerminalAction(c, t, l, shift, fromSch),
       onContextualTighten: (c, t) => void handleContextualTighten(c, t),
       onWireDirect: (fc, ft, tc, tt) => void handleAddWireBetween(fc, ft, tc, tt),
+      onWireDragCommit: (fromKey, toKey) => {
+        const [fc, ft] = fromKey.split(':')
+        const [tc, tt] = toKey.split(':')
+        if (fc && ft && tc && tt) {
+          setWireStartTerm(null)
+          void handleAddWireBetween(fc, ft, tc, tt)
+        }
+      },
+      onWireRewireCommit: (evt) => {
+        const patch =
+          evt.end === 'from'
+            ? { fromComponentId: evt.targetComponentId, fromTerminalId: evt.targetTerminalId }
+            : { toComponentId: evt.targetComponentId, toTerminalId: evt.targetTerminalId }
+        void handleUpdateSelectedWire(evt.wireId, patch)
+      },
+      onWireBendCommit: (wireId, bendOffset) => {
+        void handleUpdateSelectedWire(wireId, { bendOffset })
+      },
       onWireAction: (w) => void handleWireAction(w),
-      onComponentAction: (c) => handleComponentAction(c),
+      onComponentAction: (c, meta) => handleComponentAction(c, meta),
+      onSwitchPressChange: (c, pressed, shift) => handleSwitchPressChange(c, pressed, shift),
+      onMotorBridgeClick: (c) => handleMotorBridgeClick(c),
+      onDeviceKnobDelta: (c, delta, shift) => handleDeviceKnobDelta(c, delta, shift),
+      onComponentMoveCommit: (evt) => handleComponentMoveCommit(evt),
+      onDeviceContextMenu: (componentId, clientX, clientY) => {
+        const rect = stageSectionRef.current?.getBoundingClientRect()
+        const x = rect ? clientX - rect.left : clientX
+        const y = rect ? clientY - rect.top : clientY
+        setStageContextMenu({ kind: 'device', componentId, x, y })
+      },
+      onWireContextMenu: (wireId, clientX, clientY) => {
+        const rect = stageSectionRef.current?.getBoundingClientRect()
+        const x = rect ? clientX - rect.left : clientX
+        const y = rect ? clientY - rect.top : clientY
+        setStageContextMenu({ kind: 'wire', wireId, x, y })
+      },
+      onBenchMeterInteract: (evt) => handleBenchMeterInteract(evt),
+      onBenchMeterMoveCommit: (meterId, pos) => handleBenchMeterMoveCommit(meterId, pos),
+      onBenchProbeDrop: ({ color, terminalKey: tKey }) => {
+        activateBenchMeter('dmm')
+        benchAudio.playSwitchClick(false)
+        if (color === 'red') setRedProbeKey(tKey)
+        else setBlackProbeKey(tKey)
+      },
+      onClampWireDrop: (wireId) => {
+        activateBenchMeter('clamp')
+        benchAudio.playSwitchClick(false)
+        setClampWireId(wireId ?? '')
+      },
+      onAutomationControlPress: (evt) => handleAutomationControlPress(evt),
       onDinRailPlace: (pos) => {
         if (pendingMountDevice) void handleMountDeviceAtPosition(pendingMountDevice, pos)
       },
@@ -1776,8 +2393,17 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     handleTerminalAction,
     handleContextualTighten,
     handleAddWireBetween,
+    handleUpdateSelectedWire,
     handleWireAction,
     handleComponentAction,
+    handleSwitchPressChange,
+    handleMotorBridgeClick,
+    handleDeviceKnobDelta,
+    handleComponentMoveCommit,
+    handleBenchMeterInteract,
+    handleBenchMeterMoveCommit,
+    activateBenchMeter,
+    handleAutomationControlPress,
     pendingMountDevice,
     handleMountDeviceAtPosition,
   ])
@@ -1799,7 +2425,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       theme,
       showCurrentFlow,
       activeInteractionMode:
-        drawerTab === 'meter'
+        activeBenchMeter === 'dmm'
           ? ('probe' as const)
           : drawerTab === 'fault'
             ? ('fault' as const)
@@ -1811,6 +2437,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       wiringStartKey: wireStartTerm
         ? terminalKey(wireStartTerm.componentId, wireStartTerm.terminalId)
         : null,
+      selectedWireId,
       dmmRedKey: redProbeKey,
       dmmBlackKey: blackProbeKey,
       nextWireHint: guidanceEval.nextWireHint,
@@ -1821,15 +2448,18 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       canRedo: historyCounts.redoCount > 0,
       statusBanner: wireStartTerm
         ? `起点 ${wireStartTerm.label} → 点击终点端子`
-        : (snap?.mainPowerEnergized ?? mainPowerEnergized)
-          ? '已合闸上电（接线前请先断电）'
-          : '已断电安全 · 点击两端子直接接线',
+        : activeBenchMeter === 'dmm'
+          ? '3D 万用表测量中 · 左键红笔(+) · Shift+左键黑笔(COM)'
+          : (snap?.mainPowerEnergized ?? mainPowerEnergized)
+            ? '已合闸上电（接线前请先断电）'
+            : '已断电安全 · 点击两端子直接接线，点击导线可选中/拆除',
     }),
     [
       activeProject.sceneId,
       activeProject.components,
       theme,
       showCurrentFlow,
+      activeBenchMeter,
       drawerTab,
       effectiveWires,
       mainPowerEnergized,
@@ -1837,6 +2467,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       hoverTerm?.key,
       hoveredSchematicTermKey,
       wireStartTerm,
+      selectedWireId,
       redProbeKey,
       blackProbeKey,
       guidanceEval.nextWireHint,
@@ -1860,6 +2491,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           break
         case 'hover_terminal':
           setHoveredSchematicTermKey(act.terminalKey)
+          break
+        case 'hover_wire':
+          viewportRef.current?.setHighlightedWire(act.wireId)
+          break
+        case 'wire_click':
+          void handleWireAction(act.wireId)
+          break
+        case 'wire_remove':
+          void handleRemoveWireById(act.wireId, 'cutter')
           break
         case 'focus_device':
           setHighlightedComponentId(act.componentId)
@@ -1890,7 +2530,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         }
       }
     },
-    [buildPopoutPayload, activeProject.components, drawerTab, handleTerminalAction, handleUndoRedo],
+    [
+      buildPopoutPayload,
+      activeProject.components,
+      drawerTab,
+      handleTerminalAction,
+      handleWireAction,
+      handleRemoveWireById,
+      handleUndoRedo,
+    ],
   )
 
   const popoutHandlersRef = useRef({
@@ -2421,6 +3069,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         handleRuleError(res.code, res.message)
         return
       }
+      benchAudio.playScrewTighten()
       let nextProj: PlcProject | null = null
       updateActiveProject((prev) => {
         nextProj = {
@@ -2494,8 +3143,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         if (hero.ctaLabel === '提交工单') {
           openDrawerTab('fault')
         } else if (hero.ctaLabel === '打开万用表复测') {
-          openBottomDockTab('meter')
-          setActiveTool('select')
+          handleActivateBenchDmm()
         } else if (mainPowerEnergized) {
           openDrawerTab('control')
         } else {
@@ -2507,8 +3155,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           if (hero.ctaLabel === '前往排故面板') {
             openDrawerTab('fault')
           } else {
-            openBottomDockTab('meter')
-            setActiveTool('select')
+            handleActivateBenchDmm()
           }
         } else {
           openBottomDockTab('schematic')
@@ -2538,6 +3185,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     setSelectedWireId,
     openDrawerTab,
     openBottomDockTab,
+    handleActivateBenchDmm,
   ])
 
   const handleToggle3dIoTagForce = useCallback(
@@ -2638,11 +3286,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   const drawerTabsList = isAutomationScene ? AUTOMATION_DRAWER_TABS : ELECTRICAL_DRAWER_TABS
   const isExternalPlc = activeProject.driver !== 'BUILTIN_IEC'
-  const isMeterInteractionActive =
-    (drawerOpen && drawerTab === 'meter') || (bottomDockOpen && bottomDockTab === 'meter')
+  const isMeterInteractionActive = activeBenchMeter === 'dmm'
 
   return (
-    <div className="flex h-full w-full flex-col overflow-clip bg-background text-foreground">
+    <DndContext
+      sensors={dndSensors}
+      onDragStart={handleDndDragStart}
+      onDragMove={handleDndDragMove}
+      onDragEnd={handleDndDragEnd}
+    >
+      <div className="flex h-full w-full flex-col overflow-clip bg-background text-foreground">
       <WorkbenchTopBar
         activeProject={activeProject}
         isAutomationScene={isAutomationScene}
@@ -2797,10 +3450,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                       openBottomDockTab('schematic')
                       setSchematicOpenedOnce(true)
                     }}
-                    onOpenMeterTab={() => {
-                      openBottomDockTab('meter')
-                      setActiveTool('select')
-                    }}
+                    onOpenMeterTab={handleActivateBenchDmm}
                     onToggle3dIoTags={() => setShow3dIoTags((v) => !v)}
                     onOpenIoModal={() => setIoModalOpen(true)}
                   />
@@ -2844,14 +3494,36 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     activeCameraPreset={activeCameraPreset}
                     showCurrentFlow={showCurrentFlow}
                     show3dIoTags={show3dIoTags}
+                    layoutArrangeMode={layoutArrangeMode}
+                    audioMuted={audioMuted}
+                    isDraggingWire={isDraggingWire}
+                    quickTargetAutoOpen={quickTargetAutoOpen}
                     miniStepBadge={guidanceEval.heroAction.badge}
                     miniStepTitle={guidanceEval.heroAction.title}
                     hoverTerm={hoverTerm}
+                    nearbyTerminals={nearbyTerminals}
                     projectedAutoTags={projectedAutoTags}
                     tuningDeviceId={tuningDeviceId}
+                    tuningAnchor={tuningAnchor}
+                    stageContextMenu={stageContextMenu}
                     ripples={ripples}
                     wireStartTerm={wireStartTerm}
                     terminals={terminals}
+                    focusedAnchor={focusedAnchor}
+                    wires={effectiveWires}
+                    constructionMode={constructionMode}
+                    activeBenchMeter={activeBenchMeter}
+                    benchCardCollapsed={benchCardCollapsed}
+                    benchZoomModalOpen={benchZoomModalOpen}
+                    meterRange={meterRange}
+                    meterReading={meterReading}
+                    dmmRedJack={benchMeters.dmm.redJack}
+                    dmmBlackJack={benchMeters.dmm.blackJack}
+                    redProbeKey={redProbeKey}
+                    blackProbeKey={blackProbeKey}
+                    probePinned={probePinned}
+                    clampWireId={clampWireId}
+                    tachoMotorId={tachoMotorId}
                     wireCountByTerminal={wireCountByTerminal}
                     continuousWiring={continuousWiring}
                     showGuidedSuggestion={
@@ -2874,9 +3546,66 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     onSelectCameraPreset={handleSelectCameraPreset}
                     onResetCameraView={handleResetCameraView}
                     onToggleCurrentFlow={() => setShowCurrentFlow((v) => !v)}
+                    onToggleLayoutArrangeMode={() => setLayoutArrangeMode(!layoutArrangeMode)}
+                    onToggleAudioMuted={() => setAudioMuted(!audioMuted)}
+                    onToggleQuickTargetAutoOpen={() => setQuickTargetAutoOpen(!quickTargetAutoOpen)}
+                    onToggleBenchMeterCard={() => {
+                      if (activeBenchMeter) {
+                        setActiveBenchMeter(null)
+                      } else {
+                        handleActivateBenchDmm()
+                      }
+                    }}
+                    onSwitchBenchMeter={(mId) => {
+                      activateBenchMeter(mId)
+                      viewportRef.current?.focusBenchMeter?.(mId)
+                    }}
+                    onToggleBenchCardCollapsed={() => setBenchCardCollapsed(!benchCardCollapsed)}
+                    onSetBenchZoomModalOpen={setBenchZoomModalOpen}
+                    onCloseBenchMeterCard={() => setActiveBenchMeter(null)}
+                    onFocus3dMeter={(mId) => viewportRef.current?.focusBenchMeter?.(mId)}
+                    onReturnProbesToHolster={() => {
+                      setRedProbeKey(null)
+                      setBlackProbeKey(null)
+                      benchAudio.playSwitchClick(false)
+                    }}
+                    onPowerOffAll={() => void powerOffAllBreakers()}
+                    onSetMeterRange={(r) => {
+                      benchAudio.playDialClick()
+                      setMeterRange(r)
+                    }}
+                    onSetDmmJacks={(patch) => {
+                      benchAudio.playSwitchClick(false)
+                      setDmmJacks(patch)
+                    }}
+                    onSetRedProbe={setRedProbeKey}
+                    onSetBlackProbe={setBlackProbeKey}
+                    onToggleProbePinned={() => setProbePinned((v) => !v)}
+                    onResetMultimeterFuse={() => {
+                      void simClientRef.current?.resetMultimeterFuse()
+                      setMeterReading(null)
+                      resetNotifyEdge('dmm-live-resistance')
+                    }}
+                    onSelectClampWire={setClampWireId}
+                    onSelectTachoMotor={setTachoMotorId}
+                    onCloseContextMenu={() => setStageContextMenu(null)}
+                    onFocusComponent={(cid) => viewportRef.current?.focusComponentById?.(cid)}
+                    onOpenTuningForComponent={(cid) => {
+                      setTuningDeviceId(cid)
+                      setTuningAnchor(null)
+                    }}
+                    onOpenPediaForComponent={(pediaId) => handleSafeOpenPedia(pediaId)}
+                    onRemoveComponent={(cid) => void handleRemoveComponent(cid)}
+                    onResetWireBend={(wid) =>
+                      void handleUpdateSelectedWire(wid, { bendOffset: undefined })
+                    }
+                    onSelectWire={(wid) => setSelectedWireId(wid)}
                     onToggle3dIoTags={() => setShow3dIoTags((v) => !v)}
                     onToggle3dIoTagForce={handleToggle3dIoTagForce}
-                    onCloseTuning={() => setTuningDeviceId(null)}
+                    onCloseTuning={() => {
+                      setTuningDeviceId(null)
+                      setTuningAnchor(null)
+                    }}
                     onSetTimerConfig={handleSetTimerConfig}
                     onSetThermalConfig={handleSetThermalConfig}
                     onTriggerThermalTest={(id) =>
@@ -2938,6 +3667,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     }}
                     onSelectFerrule={setWireFerrule}
                     onChangeLabelTube={setWireLabelTube}
+                    onStepStripWire={handleStepStripWire}
+                    onStepCrimpWire={handleStepCrimpWire}
                     onOneClickWirePrep={handleOneClickWirePrep}
                     onToggleConstructionMode={() => void handleToggleConstructionMode()}
                     onUndo={() => void handleUndoRedo('undo')}
@@ -2991,22 +3722,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                         ? terminalKey(wireStartTerm.componentId, wireStartTerm.terminalId)
                         : null
                     }
+                    selectedWireId={selectedWireId}
+                    redProbeKey={redProbeKey}
+                    blackProbeKey={blackProbeKey}
                     nextWireHint={guidanceEval.nextWireHint}
                     antiSpoilerLocked={guidanceEval.antiSpoilerLocked}
                     wrongWireIds={guidanceEval.wrongWireIds}
                     popoutOpen={popoutOpen}
-                    terminals={terminals}
-                    focusedAnchor={focusedAnchor}
-                    meterRange={meterRange}
-                    meterReading={meterReading}
-                    redProbeKey={redProbeKey}
-                    blackProbeKey={blackProbeKey}
-                    probePinned={probePinned}
-                    clampWireId={clampWireId}
-                    tachoMotorId={tachoMotorId}
                     onChangeTab={(tab) => {
                       setBottomDockTab(tab)
-                      if (tab === 'meter') setWireStartTerm(null)
                       if (tab === 'schematic') setSchematicOpenedOnce(true)
                     }}
                     onClose={() => setBottomDockOpen(false)}
@@ -3024,18 +3748,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                         compId.toUpperCase()
                       void handleTerminalAction(compId, termId, `${des} · ${termId}`, shift, true)
                     }}
+                    onClickSchematicWire={(wId) => void handleWireAction(wId)}
+                    onRemoveSchematicWire={(wId) => void handleRemoveWireById(wId, 'cutter')}
+                    onHoverSchematicWire={(wId) => viewportRef.current?.setHighlightedWire(wId)}
                     onOpenPopoutSchematic={() => void handleOpenPopoutSchematic()}
-                    onPowerOffAll={() => void powerOffAllBreakers()}
-                    onSetMeterRange={setMeterRange}
-                    onSetRedProbe={setRedProbeKey}
-                    onSetBlackProbe={setBlackProbeKey}
-                    onToggleProbePinned={() => setProbePinned((v) => !v)}
-                    onResetMultimeterFuse={() => {
-                      void simClientRef.current?.resetMultimeterFuse()
-                      setMeterReading(null)
-                      resetNotifyEdge('dmm-live-resistance')
-                    }}
-                    onSelectClampWire={setClampWireId}
                     onOpenIoModal={() => setIoModalOpen(true)}
                     onToggleIoPortForce={handleToggle3dIoTagForce}
                   />
@@ -3114,15 +3830,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   focusedAnchor={focusedAnchor}
                   activeTool={activeTool}
                   constructionMode={constructionMode}
-                  meterRange={meterRange}
-                  meterReading={meterReading}
-                  redProbeKey={redProbeKey}
-                  blackProbeKey={blackProbeKey}
-                  probePinned={probePinned}
-                  voltageProbeKey={voltageProbeKey}
-                  voltageProbeLit={voltageProbeLit}
-                  clampWireId={clampWireId}
-                  tachoMotorId={tachoMotorId}
+                  activeBenchMeter={activeBenchMeter}
+                  benchMeters={benchMeters}
                   pendingMountDevice={pendingMountDevice}
                   motorBoxOpenIds={motorBoxOpenIds}
                   pickedSuspectTargetId={pickedSuspectTargetId}
@@ -3177,6 +3886,18 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   }}
                   onQuickAutoMount={(item) => void handleQuickAutoMount(item)}
                   onRemoveComponent={(id) => void handleRemoveComponent(id)}
+                  onActivateBenchMeter={(mId) => {
+                    activateBenchMeter(mId)
+                    viewportRef.current?.focusBenchMeter?.(mId)
+                  }}
+                  onToggleBenchMeterDeployed={(mId, deployed) => {
+                    setBenchMeterDeployed(mId, deployed)
+                    const nextMeters = useWorkbenchStore.getState().benchMeters
+                    updateActiveProject(
+                      (prev) => ({ ...prev, benchMeters: serializeBenchMetersToProject(nextMeters) }),
+                      true,
+                    )
+                  }}
                   onTerminalClick={(item: KeyboardFocusItem) => {
                     if (item.terminalId) {
                       void handleTerminalAction(item.componentId, item.terminalId, item.label)
@@ -3193,26 +3914,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   onTightenAllWires={() => void handleTightenAllWires()}
                   onWireRemove={(wId) => void handleRemoveWireById(wId, 'cutter')}
                   onWireHover={(wId) => viewportRef.current?.setHighlightedWire(wId)}
-                  onSetMeterRange={setMeterRange}
-                  onSetRedProbe={setRedProbeKey}
-                  onSetBlackProbe={setBlackProbeKey}
-                  onToggleProbePinned={() => setProbePinned((v) => !v)}
-                  onResetMultimeterFuse={() => {
-                    void simClientRef.current?.resetMultimeterFuse()
-                    setMeterReading(null)
-                    resetNotifyEdge('dmm-live-resistance')
-                  }}
-                  onSelectClampWire={setClampWireId}
-                  onSelectTachoMotor={setTachoMotorId}
-                  onVoltageTestTerminal={(key) => {
-                    const sep = key.indexOf(':')
-                    if (sep > 0) {
-                      void simClientRef.current?.testVoltageProbe(key).then((lit) => {
-                        setVoltageProbeKey(key)
-                        setVoltageProbeLit(lit)
-                      })
-                    }
-                  }}
                   onInjectRandomFault={() => {
                     void simClientRef.current?.injectRandomPracticeFault().then((res) => {
                       if (res.faultCount > 0 && !res.blockedByExamLock) {
@@ -3420,10 +4121,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         onToggleBottomDock={() => toggleBottomDock()}
         onToggleRightDock={() => setDrawerOpen(!drawerOpen)}
         onSelectTool={handleSelectTool}
-        onOpenMeterTab={() => {
-          openBottomDockTab('meter')
-          setActiveTool('select')
-        }}
+        onOpenMeterTab={handleActivateBenchDmm}
         onOpenPopoutSchematic={() => void handleOpenPopoutSchematic()}
         onOpenIoModal={() => setIoModalOpen(true)}
         onOpenHmiModal={() => setHmiModalOpen(true)}
@@ -3439,6 +4137,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         runtimeMode={window.plcDesktop ? 'offline-desktop' : 'browser-preview'}
         webglReady={webglReady}
       />
-    </div>
+      </div>
+    </DndContext>
   )
 }

@@ -22,6 +22,7 @@ const ENGINE_KIND_BY_PEDIA_ID: Readonly<Record<string, CircuitComponentKind>> = 
   'terminal-block-xt': 'TERMINAL_BLOCK',
   'vfd-general': 'VFD',
   'motor-3ph': 'MOTOR_3P',
+  'meter-power-3p': 'POWER_METER_3P',
 }
 
 const PEDIA_ID_BY_ENGINE_KIND = new Map<CircuitComponentKind, string>(

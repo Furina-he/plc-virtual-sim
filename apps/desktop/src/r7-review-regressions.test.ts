@@ -28,32 +28,29 @@ describe('Phase R7 review regressions (P1/P2)', () => {
     }
   })
 
-  it('P1-2: switching to meter_fault preset or meter dock/drawer exits active wire tool into select', () => {
+  it('P1-2 / R9c: switching to meter_fault preset or activating 3D bench meter exits wire tool into select', () => {
     const store = useWorkbenchStore.getState()
     store.openScene('E-01', '三相异步电动机点动与自锁控制', 'FULL_CABINET_WIRING', 'guided')
     expect(useWorkbenchStore.getState().activeTool).toBe('wire')
 
-    // Switching from guided wiring preset to meter_fault must switch activeTool off 'wire'
+    // Switching from guided wiring preset to meter_fault activates Scheme B 3D DMM + right fault tab & exits 'wire'
     store.applyLayoutPreset('meter_fault')
-    expect(useWorkbenchStore.getState().bottomDockOpen).toBe(true)
-    expect(useWorkbenchStore.getState().bottomDockTab).toBe('meter')
+    expect(useWorkbenchStore.getState().bottomDockOpen).toBe(false)
+    expect(useWorkbenchStore.getState().drawerTab).toBe('fault')
+    expect(useWorkbenchStore.getState().activeBenchMeter).toBe('dmm')
     expect(useWorkbenchStore.getState().activeTool).toBe('select')
 
     // Returning to wiring preset in guided mode restores 'wire'
     store.applyLayoutPreset('wiring')
     expect(useWorkbenchStore.getState().activeTool).toBe('wire')
 
-    // Directly opening bottom meter dock or right meter drawer also exits 'wire'
-    store.openBottomDockTab('meter')
+    // Directly activating 3D bench meter also exits 'wire' into 'select'
+    store.activateBenchMeter('dmm')
     expect(useWorkbenchStore.getState().activeTool).toBe('select')
 
-    store.setActiveTool('wire')
-    store.openDrawerTab('meter')
-    expect(useWorkbenchStore.getState().activeTool).toBe('select')
-
-    // Voltage probe tool ('probe') is preserved when opening meter drawer
+    // Voltage probe tool ('probe') is preserved when activating 3D bench meter
     store.setActiveTool('probe')
-    store.openDrawerTab('meter')
+    store.activateBenchMeter('dmm')
     expect(useWorkbenchStore.getState().activeTool).toBe('probe')
   })
 

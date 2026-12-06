@@ -27,6 +27,7 @@ import type {
   MotorStateSnapshot,
   MultimeterMode,
   MultimeterReading,
+  PowerMeter3pStateSnapshot,
   StandardElectricalLabId,
   ThermalRelayStateSnapshot,
   TimerStateSnapshot,
@@ -61,6 +62,7 @@ export interface SerializedCircuitSnapshot {
   readonly motors: Readonly<Record<string, MotorStateSnapshot>>
   readonly vfds: Readonly<Record<string, VfdStateSnapshot>>
   readonly lamps: Readonly<Record<string, LampStateSnapshot>>
+  readonly powerMeters?: Readonly<Record<string, PowerMeter3pStateSnapshot>>
   readonly wires: Readonly<Record<string, WireTelemetrySnapshot>>
   readonly switchesPressed: Readonly<Record<string, boolean>>
   readonly events: readonly CircuitDiagnosticEvent[]
@@ -106,6 +108,7 @@ export function serializeCircuitState(params: {
     motors: snap ? Object.fromEntries(snap.motors.entries()) : {},
     vfds: snap ? Object.fromEntries(snap.vfds.entries()) : {},
     lamps: snap ? Object.fromEntries(snap.lamps.entries()) : {},
+    powerMeters: snap?.powerMeters ? Object.fromEntries(snap.powerMeters.entries()) : {},
     wires: snap ? Object.fromEntries(snap.wires.entries()) : {},
     switchesPressed: params.switchesPressed,
     events: snap?.events ?? [],
@@ -154,6 +157,7 @@ export type SimRpcPayload =
           | 'screwTightened'
           | 'fromScrewTightened'
           | 'toScrewTightened'
+          | 'bendOffset'
         >
       >
     }

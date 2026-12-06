@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { terminalKey } from '@plc-sim/core'
 import type { KeyboardFocusItem } from '@plc-sim/scene-3d'
-import { Link2, Search, Sparkles, X } from 'lucide-react'
+import { ChevronRight, Link2, Search, Sparkles, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -23,6 +23,9 @@ export interface QuickTargetWiringDockProps {
   readonly continuousMode: boolean
   readonly showGuidedSuggestion: boolean
   readonly nextWireHint: GuidedNextWireHint | null
+  readonly isDraggingWire?: boolean
+  readonly autoOpen?: boolean
+  readonly onToggleAutoOpen?: () => void
   readonly onToggleContinuous: () => void
   readonly onHoverTarget: (terminalKeyOrNull: string | null) => void
   readonly onSelectTarget: (componentId: string, terminalId: string) => void
@@ -30,15 +33,21 @@ export interface QuickTargetWiringDockProps {
 }
 
 /**
- * Floating Quick-Target Wiring Dock (`DESIGN.md` Principle 5 & 8).
+ * Right-Edge Non-Occluding Quick-Target Wiring Strip (`ADR-009` / `R9b`).
  *
- * - Slides in smoothly from the bottom edge via `motion` when a start terminal is chosen.
- * - Groups terminals cleanly one device per block inside `ScrollArea` so chips never glue
- *   together across devices and bottom devices (`M1`) are never clipped.
+ * - Docked along the right edge of the 3D viewport (`w-[244px]`), never covering the central cabinet or lower rail.
+ * - Automatically hidden while actively dragging a wire (`isDraggingWire`).
+ * - Collapsible to a compact button without canceling the active wiring start.
+ * - Includes a persisted "接线时自动弹出" preference switch.
  */
 export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
   const [filter, setFilter] = useState('')
+  const [collapsed, setCollapsed] = useState(!(props.autoOpen ?? true))
   const startKey = terminalKey(props.startTerminal.componentId, props.startTerminal.terminalId)
+
+  useEffect(() => {
+    setCollapsed(!(props.autoOpen ?? true))
+  }, [startKey, props.autoOpen])
 
   const recommendedTargetKey = useMemo(() => {
     if (!props.showGuidedSuggestion || !props.nextWireHint) return null
@@ -85,50 +94,31 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
     return Array.from(map.entries())
   }, [candidates, recommendedItem])
 
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 10 }}
-      transition={{ duration: 0.16, ease: 'easeOut' }}
-      className="pointer-events-auto absolute inset-x-3 bottom-14 z-20 mx-auto flex max-w-[600px] flex-col overflow-hidden rounded-md border border-border bg-popover/95 text-popover-foreground shadow-lg"
-      role="region"
-      aria-label="快速选终点接线浮窗"
-      data-testid="quick-target-dock"
-    >
-      {/* Header Row */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-sidebar px-2.5 py-1.5">
-        <Badge variant="default" className="mono h-6 shrink-0 gap-1 px-2 text-xs">
-          <Link2 className="size-3" />
-          <span>起点 {props.startTerminal.label} → 选终点</span>
-        </Badge>
+  // Auto-hide completely while actively drag-wiring in 3D so the cabinet stays 100% unobstructed
+  if (props.isDraggingWire) {
+    return null
+  }
 
-        <div className="relative min-w-[140px] flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            type="text"
-            placeholder="过滤器件/端子 (如 KM1 / A1)"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            className="h-7 bg-background pr-2 pl-7 text-xs"
-          />
-        </div>
-
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground select-none">
-              <Checkbox
-                checked={props.continuousMode}
-                onCheckedChange={() => props.onToggleContinuous()}
-              />
-              <span>连续多线</span>
-            </label>
-          </TooltipTrigger>
-          <TooltipContent side="top">
-            开启后连续从当前起点引出多根导线（点击目标时按住 Shift 同样生效）
-          </TooltipContent>
-        </Tooltip>
-
+  if (collapsed) {
+    return (
+      <motion.div
+        initial={{ opacity: 0, x: 10 }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={{ opacity: 0, x: 10 }}
+        transition={{ duration: 0.14, ease: 'easeOut' }}
+        className="pointer-events-auto absolute top-12 right-2.5 z-20 flex items-center gap-1 rounded-md border border-border bg-popover/95 px-2 py-1 shadow-md"
+        data-testid="quick-target-dock-collapsed"
+      >
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          className="mono h-6 gap-1.5 px-1.5 text-xs text-primary"
+          onClick={() => setCollapsed(false)}
+        >
+          <Link2 className="size-3.5" />
+          <span>{props.startTerminal.label} → 选终点</span>
+        </Button>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -138,27 +128,111 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
               onClick={props.onCancel}
               aria-label="取消当前接线起点"
             >
-              <X className="size-3.5" />
+              <X className="size-3" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="top">取消当前起点 (Esc)</TooltipContent>
+          <TooltipContent side="left">取消当前起点 (Esc)</TooltipContent>
         </Tooltip>
+      </motion.div>
+    )
+  }
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, x: 14 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0, x: 12 }}
+      transition={{ duration: 0.16, ease: 'easeOut' }}
+      className="pointer-events-auto absolute top-12 right-2.5 bottom-14 z-20 flex w-[244px] flex-col overflow-hidden rounded-md border border-border bg-popover/95 text-popover-foreground shadow-lg"
+      role="region"
+      aria-label="快速选终点接线侧条"
+      data-testid="quick-target-dock"
+    >
+      {/* Header Row */}
+      <div className="flex items-center justify-between gap-1 border-b border-border bg-sidebar px-2 py-1.5">
+        <Badge variant="default" className="mono h-5.5 min-w-0 gap-1 truncate px-1.5 text-xs">
+          <Link2 className="size-3 shrink-0" />
+          <span className="truncate">{props.startTerminal.label}</span>
+        </Badge>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                onClick={() => setCollapsed(true)}
+                aria-label="折叠选终点列表（保留起点）"
+              >
+                <ChevronRight className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="left">折叠列表（不取消当前拉线起点）</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                onClick={props.onCancel}
+                aria-label="取消当前接线起点"
+              >
+                <X className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="left">取消当前起点 (Esc)</TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+
+      {/* Filter & Preferences */}
+      <div className="flex flex-col gap-1.5 border-b border-border px-2 py-1.5">
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="text"
+            placeholder="过滤器件/端子 (KM1 / A1)"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            className="h-7 bg-background pr-2 pl-7 text-xs"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <label className="flex cursor-pointer items-center gap-1.5 select-none">
+            <Checkbox
+              checked={props.continuousMode}
+              onCheckedChange={() => props.onToggleContinuous()}
+            />
+            <span>连续多线</span>
+          </label>
+          {props.onToggleAutoOpen && (
+            <label className="flex cursor-pointer items-center gap-1.5 select-none">
+              <Checkbox
+                checked={props.autoOpen ?? true}
+                onCheckedChange={() => props.onToggleAutoOpen?.()}
+              />
+              <span>自动弹出</span>
+            </label>
+          )}
+        </div>
       </div>
 
       {/* Scrollable Device-Grouped Body */}
-      <ScrollArea className="max-h-[208px]">
-        <div className="flex flex-col gap-2 p-2.5">
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="flex flex-col gap-2 p-2">
           {recommendedItem && (
-            <div className="flex items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1.5">
+            <div className="flex flex-col gap-1 rounded-md border border-primary/40 bg-primary/10 p-2">
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary">
-                <Sparkles className="size-3.5 text-primary" />
+                <Sparkles className="size-3 text-primary" />
                 <span>引导建议终点</span>
               </span>
               <Button
                 type="button"
                 variant="default"
                 size="xs"
-                className="mono h-6 gap-1.5 px-2 text-xs"
+                className="mono h-6.5 w-full justify-between px-2 text-xs"
                 onMouseEnter={() => props.onHoverTarget(recommendedItem.id)}
                 onMouseLeave={() => props.onHoverTarget(null)}
                 onClick={() =>
@@ -166,7 +240,7 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
                   props.onSelectTarget(recommendedItem.componentId, recommendedItem.terminalId)
                 }
               >
-                <span>{recommendedItem.label}</span>
+                <span className="truncate">{recommendedItem.label}</span>
                 <span className="opacity-80">
                   {props.wireCountByTerminal.get(recommendedItem.id) ?? 0}/2
                 </span>
@@ -181,11 +255,9 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
               {groupedByDevice.map(([compId, grp]) => (
                 <div
                   key={compId}
-                  className="grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2 rounded-sm border border-border/70 bg-card px-2 py-1.5"
+                  className="flex flex-col gap-1 rounded-sm border border-border/70 bg-card px-2 py-1.5"
                 >
-                  <span className="mono pt-0.5 text-xs font-bold text-foreground">
-                    {grp.designator}
-                  </span>
+                  <span className="mono text-xs font-bold text-foreground">{grp.designator}</span>
                   <div className="flex flex-wrap gap-1">
                     {grp.items.map((item) => {
                       const cnt = props.wireCountByTerminal.get(item.id) ?? 0
@@ -200,7 +272,7 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
                                 size="xs"
                                 disabled={isFull}
                                 className={cn(
-                                  'mono h-6 gap-1 px-2 text-xs',
+                                  'mono h-6 gap-1 px-1.5 text-xs',
                                   isFull && 'opacity-50',
                                 )}
                                 onMouseEnter={() => !isFull && props.onHoverTarget(item.id)}
@@ -212,14 +284,12 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
                               >
                                 <span>{item.terminalId}</span>
                                 {cnt > 0 && (
-                                  <span className="text-xs text-muted-foreground">
-                                    {cnt}/2
-                                  </span>
+                                  <span className="text-xs text-muted-foreground">{cnt}/2</span>
                                 )}
                               </Button>
                             </span>
                           </TooltipTrigger>
-                          <TooltipContent side="top">
+                          <TooltipContent side="left">
                             {isFull
                               ? `${item.label} 已满 2 根导线（国标单端子限 2 线）`
                               : `接至 ${item.label}（已接 ${cnt}/2）`}

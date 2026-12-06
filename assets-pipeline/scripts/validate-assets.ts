@@ -135,6 +135,7 @@ const CABINET_ASSET_KEY_BY_ENGINE_KIND: Readonly<Record<CircuitComponentKind, st
   TERMINAL_BLOCK: 'terminal-block-xt',
   MOTOR_3P: 'motor-3ph',
   VFD: 'vfd-general',
+  POWER_METER_3P: 'meter-power-3p',
 }
 
 function countPrimitiveTriangles(mode: number, vertexCount: number): number {

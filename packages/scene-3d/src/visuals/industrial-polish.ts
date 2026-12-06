@@ -366,9 +366,18 @@ function resolveFaceplateMeta(engineKind: string, catalogId: string): {
         accent: '#0f3d4c',
         bg: '#232e38',
         ink: '#eef5f8',
-        modelCode: 'CJX2-1810  220V~',
-        topPins: '1/L1  3/L2  5/L3  13NO',
-        botPins: '2/T1  4/T2  6/T3  14NO',
+        modelCode: 'CJX2-1810  A1/A2 220V~',
+        topPins: '1/L1  3/L2  5/L3  13NO 21NC',
+        botPins: '2/T1  4/T2  6/T3  14NO 22NC',
+      }
+    case 'POWER_METER_3P':
+      return {
+        accent: '#0284c7',
+        bg: '#162432',
+        ink: '#e6f7fa',
+        modelCode: 'PD194Z-9S4  3~ 380V',
+        topPins: 'UA      UC',
+        botPins: 'UB      UN',
       }
     case 'THERMAL_RELAY':
       return {
@@ -384,9 +393,9 @@ function resolveFaceplateMeta(engineKind: string, catalogId: string): {
         accent: '#0284c7',
         bg: '#eef3f7',
         ink: '#14202b',
-        modelCode: 'JSZ3A  ON/OFF-DLY',
-        topPins: 'A1  A2  15  16',
-        botPins: '18  55  56  67  68',
+        modelCode: 'JSZ3A  A1/A2 ON/OFF',
+        topPins: 'A1  A2  13  14  21  22',
+        botPins: '55NC 56 | 67NO 68',
       }
     case 'RELAY':
       return {

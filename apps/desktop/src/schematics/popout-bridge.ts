@@ -10,6 +10,7 @@ export interface SchematicPopoutSyncState {
   readonly wires: readonly WireInstance[]
   readonly simSnap: SerializedCircuitSnapshot | null
   readonly highlightedComponentId: string | null
+  readonly selectedWireId?: string | null
   readonly hoveredTerminalKey: string | null
   readonly wiringStartKey: string | null
   readonly dmmRedKey: string | null
@@ -33,6 +34,9 @@ export type SchematicPopoutAction =
   | { readonly type: 'hover_device'; readonly componentId: string | null }
   | { readonly type: 'hover_terminal'; readonly terminalKey: string | null }
   | { readonly type: 'focus_device'; readonly componentId: string }
+  | { readonly type: 'wire_click'; readonly wireId: string }
+  | { readonly type: 'wire_remove'; readonly wireId: string }
+  | { readonly type: 'wire_hover'; readonly wireId: string | null }
   | { readonly type: 'toggle_current_flow' }
   | { readonly type: 'undo' }
   | { readonly type: 'redo' }
@@ -175,6 +179,7 @@ export function computePopoutPayloadSignature(state: SchematicPopoutSyncState): 
     state.showCurrentFlow ? '1' : '0',
     state.activeInteractionMode,
     state.highlightedComponentId ?? '',
+    state.selectedWireId ?? '',
     state.hoveredTerminalKey ?? '',
     state.wiringStartKey ?? '',
     state.dmmRedKey ?? '',

@@ -262,7 +262,15 @@
   -webkit-app-region: drag;
 }
 
-.app-no-drag {
+.app-no-drag,
+.app-drag-region button,
+.app-drag-region input,
+.app-drag-region select,
+.app-drag-region textarea,
+.app-drag-region a,
+.app-drag-region [role="button"],
+.app-drag-region [role="combobox"],
+.app-drag-region [data-slot="button"] {
   -webkit-app-region: no-drag;
 }
 

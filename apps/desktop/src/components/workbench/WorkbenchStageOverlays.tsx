@@ -1,22 +1,37 @@
 import { useMemo } from 'react'
 import {
   isWireFullyTightened,
+  type BenchMeterId,
+  type ConstructionMode,
+  type DmmBlackJack,
+  type DmmRedJack,
   type PlcProject,
   type WireColor,
   type WireInstance,
 } from '@plc-sim/core'
+import type { MultimeterMode, MultimeterReading } from '@plc-sim/circuit-solver'
 import type {
   KeyboardFocusItem,
+  NearbyTerminalBadge,
   ProjectedAutomationTagAnchor,
   TerminalHoverInfo,
 } from '@plc-sim/scene-3d'
 import {
+  BookOpen,
   Cpu,
+  Crosshair,
+  Gauge,
+  Move,
   Network,
   PanelLeft,
   PanelRight,
   RotateCcw,
+  Sliders,
   Tag,
+  Trash2,
+  Volume2,
+  VolumeX,
+  Wrench,
   X,
   Zap,
 } from 'lucide-react'
@@ -37,12 +52,18 @@ import { Slider } from '@/components/ui/slider'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { GuidedNextWireHint } from '@/guidance/guidance-engine'
+import { resolvePediaIdForCatalogId } from '@/labs/lab-layouts'
 import { cn } from '@/lib/utils'
 import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 import type { ActiveWorkbenchTool, WorkbenchDrawerTab } from '@/store/workbench-store'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
+import { BenchInstrumentOverlayCard } from './BenchInstrumentOverlayCard'
 import { QuickTargetWiringDock } from './QuickTargetWiringDock'
 import type { CameraPresetId } from './WorkbenchBottomBar'
+
+export type StageContextMenuState =
+  | { readonly kind: 'device'; readonly componentId: string; readonly x: number; readonly y: number }
+  | { readonly kind: 'wire'; readonly wireId: string; readonly x: number; readonly y: number }
 
 export interface Resolved3dIoTag {
   readonly key: string
@@ -78,12 +99,19 @@ export interface WorkbenchStageOverlaysProps {
   readonly activeCameraPreset: CameraPresetId
   readonly showCurrentFlow: boolean
   readonly show3dIoTags: boolean
+  readonly layoutArrangeMode?: boolean
+  readonly audioMuted?: boolean
+  readonly isDraggingWire?: boolean
+  readonly quickTargetAutoOpen?: boolean
   readonly miniStepBadge: string
   readonly miniStepTitle: string
   readonly hoverTerm: TerminalHoverInfo | null
+  readonly nearbyTerminals?: readonly NearbyTerminalBadge[]
   readonly resolved3dIoTags?: readonly Resolved3dIoTag[]
   readonly projectedAutoTags?: readonly ProjectedAutomationTagAnchor[]
   readonly tuningDeviceId: string | null
+  readonly tuningAnchor?: { readonly screenX: number; readonly screenY: number } | null
+  readonly stageContextMenu?: StageContextMenuState | null
   readonly simSnap?: SerializedCircuitSnapshot | null
   readonly ripples: readonly ClickRipplePoint[]
   readonly wireStartTerm: {
@@ -92,6 +120,21 @@ export interface WorkbenchStageOverlaysProps {
     readonly label: string
   } | null
   readonly terminals: readonly KeyboardFocusItem[]
+  readonly focusedAnchor?: KeyboardFocusItem | null
+  readonly wires?: readonly WireInstance[]
+  readonly constructionMode?: ConstructionMode
+  readonly activeBenchMeter?: BenchMeterId | null
+  readonly benchCardCollapsed?: boolean
+  readonly benchZoomModalOpen?: boolean
+  readonly meterRange?: MultimeterMode
+  readonly meterReading?: MultimeterReading | null
+  readonly dmmRedJack?: DmmRedJack
+  readonly dmmBlackJack?: DmmBlackJack
+  readonly redProbeKey?: string | null
+  readonly blackProbeKey?: string | null
+  readonly probePinned?: boolean
+  readonly clampWireId?: string
+  readonly tachoMotorId?: string
   readonly wireCountByTerminal: ReadonlyMap<string, number>
   readonly continuousWiring: boolean
   readonly showGuidedSuggestion: boolean
@@ -105,6 +148,32 @@ export interface WorkbenchStageOverlaysProps {
   readonly onSelectCameraPreset: (preset: CameraPresetId) => void
   readonly onResetCameraView: () => void
   readonly onToggleCurrentFlow: () => void
+  readonly onToggleLayoutArrangeMode?: () => void
+  readonly onToggleAudioMuted?: () => void
+  readonly onToggleQuickTargetAutoOpen?: () => void
+  readonly onToggleBenchMeterCard?: () => void
+  readonly onSwitchBenchMeter?: (meterId: BenchMeterId) => void
+  readonly onToggleBenchCardCollapsed?: () => void
+  readonly onSetBenchZoomModalOpen?: (open: boolean) => void
+  readonly onCloseBenchMeterCard?: () => void
+  readonly onFocus3dMeter?: (meterId: BenchMeterId) => void
+  readonly onReturnProbesToHolster?: () => void
+  readonly onPowerOffAll?: () => void
+  readonly onSetMeterRange?: (range: MultimeterMode) => void
+  readonly onSetDmmJacks?: (patch: { redJack?: DmmRedJack; blackJack?: DmmBlackJack }) => void
+  readonly onSetRedProbe?: (key: string | null) => void
+  readonly onSetBlackProbe?: (key: string | null) => void
+  readonly onToggleProbePinned?: () => void
+  readonly onResetMultimeterFuse?: () => void
+  readonly onSelectClampWire?: (wireId: string) => void
+  readonly onSelectTachoMotor?: (motorId: string) => void
+  readonly onCloseContextMenu?: () => void
+  readonly onFocusComponent?: (componentId: string) => void
+  readonly onOpenTuningForComponent?: (componentId: string) => void
+  readonly onOpenPediaForComponent?: (pediaId: string) => void
+  readonly onRemoveComponent?: (componentId: string) => void
+  readonly onResetWireBend?: (wireId: string) => void
+  readonly onSelectWire?: (wireId: string) => void
   readonly onToggle3dIoTags: () => void
   readonly onToggle3dIoTagForce: (
     portId: string,
@@ -292,6 +361,9 @@ function Stage3dIoTagsOverlay(props: {
 
 function StageInPlaceTuningPopover(props: {
   readonly tuningDeviceId: string
+  readonly anchor?: { readonly screenX: number; readonly screenY: number } | null
+  readonly maxX: number
+  readonly maxY: number
   readonly activeProject: PlcProject
   readonly simSnapProp?: SerializedCircuitSnapshot | null
   readonly onCloseTuning: () => void
@@ -311,15 +383,44 @@ function StageInPlaceTuningPopover(props: {
 
   if (!tuningTimer && !tuningThermal && !tuningVfd) return null
 
+  const anchoredStyle = props.anchor
+    ? {
+        left: `${clamp(Math.round(props.anchor.screenX + 24), 12, Math.max(12, props.maxX - 272))}px`,
+        top: `${clamp(Math.round(props.anchor.screenY - 24), 48, Math.max(48, props.maxY - 220))}px`,
+      }
+    : undefined
+
+  const handlePopoverWheel = (evt: React.WheelEvent<HTMLDivElement>): void => {
+    evt.stopPropagation()
+    evt.preventDefault()
+    const stepDir = evt.deltaY < 0 ? 1 : -1
+    if (tuningTimer) {
+      const next = clamp(Math.round((tuningTimer.delaySeconds + stepDir * 0.5) * 10) / 10, 0.5, 15)
+      props.onSetTimerConfig(tuningTimer.id, { delaySeconds: next })
+    } else if (tuningThermal) {
+      const next = clamp(Math.round((tuningThermal.ratedCurrentAmps + stepDir * 0.5) * 10) / 10, 1.0, 20.0)
+      props.onSetThermalConfig(tuningThermal.id, { ratedCurrentAmps: next })
+    } else if (tuningVfd) {
+      const next = clamp(Math.round(tuningVfd.outputFreqHz + stepDir), 0, 50)
+      props.onSetVfdPu(tuningVfd.id, { run: true, freqHz: next })
+    }
+  }
+
   return (
     <motion.div
       initial={{ opacity: 0, scale: 0.96, y: -6 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.96, y: -6 }}
       transition={{ duration: 0.15, ease: 'easeOut' }}
-      className="pointer-events-auto absolute top-12 right-3 z-20 w-64"
+      style={anchoredStyle}
+      onWheel={handlePopoverWheel}
+      className={cn(
+        'pointer-events-auto absolute z-20 w-64',
+        !anchoredStyle && 'top-12 right-3',
+      )}
       role="region"
       aria-label="就地参数整定"
+      data-testid="in-place-tuning-popover"
     >
       <Card className="gap-2 py-2.5 shadow-lg">
         <CardHeader className="flex flex-row items-center justify-between space-y-0 px-3 py-0">
@@ -651,12 +752,12 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
                     variant={props.showCurrentFlow ? 'secondary' : 'ghost'}
                     onClick={props.onToggleCurrentFlow}
                     className={cn(
-                      'h-6 gap-1 px-2 text-xs',
+                      'h-6 gap-1 px-1.5 text-xs',
                       props.showCurrentFlow && 'bg-primary/12 text-primary',
                     )}
                   >
                     <Zap className="size-3.5" />
-                    <span>电流透视</span>
+                    <span>电流</span>
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">高亮带电导线与得电回路</TooltipContent>
@@ -671,7 +772,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
                     onClick={props.onToggleBottomDock}
                     data-testid="stage-toggle-schematic-btn"
                     className={cn(
-                      'h-6 gap-1 px-2 text-xs',
+                      'h-6 gap-1 px-1.5 text-xs',
                       props.bottomDockOpen && 'bg-primary/12 text-primary',
                     )}
                   >
@@ -679,9 +780,78 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
                     <span>原理图</span>
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom">展开或折叠底部横幅 GB/T 4728 原理图与横版仪表</TooltipContent>
+                <TooltipContent side="bottom">展开或折叠底部横幅 GB/T 4728 交互原理图</TooltipContent>
               </Tooltip>
+
+              {props.onToggleBenchMeterCard && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant={props.activeBenchMeter ? 'secondary' : 'ghost'}
+                      onClick={props.onToggleBenchMeterCard}
+                      data-testid="stage-toggle-bench-meter-btn"
+                      className={cn(
+                        'h-6 gap-1 px-1.5 text-xs',
+                        props.activeBenchMeter && 'bg-primary/12 text-primary',
+                      )}
+                    >
+                      <Gauge className="size-3.5" />
+                      <span>仪表</span>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">
+                    激活 3D 台面仪器（万用表 / 钳表 / 转速表）与同步读数卡 (M)
+                  </TooltipContent>
+                </Tooltip>
+              )}
+
+              {props.onToggleLayoutArrangeMode && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant={props.layoutArrangeMode ? 'default' : 'ghost'}
+                      onClick={props.onToggleLayoutArrangeMode}
+                      data-testid="stage-layout-arrange-btn"
+                      className="h-6 gap-1 px-1.5 text-xs"
+                    >
+                      <Move className="size-3.5" />
+                      <span>排布</span>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">
+                    布局整理模式：断电下拖动已装 3D 元器件沿 DIN35 导轨或台面重排（导线自动重新走槽）
+                  </TooltipContent>
+                </Tooltip>
+              )}
             </>
+          )}
+
+          {props.onToggleAudioMuted && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={props.onToggleAudioMuted}
+                  aria-label={props.audioMuted ? '取消静音' : '静音仪器音效'}
+                  data-testid="stage-audio-mute-btn"
+                >
+                  {props.audioMuted ? (
+                    <VolumeX className="size-3.5 text-muted-foreground" />
+                  ) : (
+                    <Volume2 className="size-3.5" />
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {props.audioMuted ? '已静音（点击开启离线合成音效）' : '点击静音旋钮/蜂鸣/工具音效'}
+              </TooltipContent>
+            </Tooltip>
           )}
 
           {!props.drawerOpen && (
@@ -716,6 +886,33 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
         </Badge>
       )}
 
+      {/* Nearby Non-Overlapping Terminal Badges (<= 4 within 64px radius when spacing >= 28px) */}
+      {(props.nearbyTerminals?.length ?? 0) > 0 && (
+        <div
+          className="pointer-events-none absolute inset-0 z-10 overflow-clip"
+          aria-hidden="true"
+          data-testid="nearby-terminal-badges"
+        >
+          {props.nearbyTerminals!.map((b) => (
+            <span
+              key={b.key}
+              style={{
+                left: `${clamp(Math.round(b.screenX), 24, maxX - 24)}px`,
+                top: `${clamp(Math.round(b.screenY - 14), 44, maxY - 56)}px`,
+              }}
+              className={cn(
+                'mono absolute -translate-x-1/2 -translate-y-1/2 rounded-sm border px-1 py-0.5 text-[10px] leading-none font-semibold shadow-xs',
+                b.hasUnfastenedWire
+                  ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]'
+                  : 'border-border bg-popover/90 text-popover-foreground',
+              )}
+            >
+              {b.terminalId}
+            </span>
+          ))}
+        </div>
+      )}
+
       {/* 3D Terminal Hover Tooltip (clamped safely within viewport) */}
       {props.hoverTerm && (
         <div
@@ -741,9 +938,9 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             <span className="text-xs font-semibold">未紧固 · 按 E 键快捷拧紧</span>
           ) : props.activeTool === 'wire' ? (
             <span className="text-xs text-muted-foreground">
-              {props.wireStartTerm ? '点击完成接线' : '点击设为布线起点'}
+              {props.wireStartTerm ? '点击完成接线' : '点击或按住拖动连线'}
             </span>
-          ) : props.drawerTab === 'meter' ? (
+          ) : props.activeBenchMeter === 'dmm' ? (
             <span className="text-xs text-muted-foreground">
               左键红笔(+) · Shift+左键黑笔(COM)
             </span>
@@ -765,12 +962,15 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
           />
         )}
 
-      {/* In-Place Mini Parameter Popover when clicking KT / FR / VFD in 3D */}
+      {/* In-Place Anchored Parameter Popover when clicking KT / FR / VFD in 3D */}
       <AnimatePresence>
         {tuningDeviceId && (
           <StageInPlaceTuningPopover
             key={tuningDeviceId}
             tuningDeviceId={tuningDeviceId}
+            anchor={props.tuningAnchor}
+            maxX={maxX}
+            maxY={maxY}
             activeProject={activeProject}
             simSnapProp={props.simSnap}
             onCloseTuning={props.onCloseTuning}
@@ -782,6 +982,247 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
           />
         )}
       </AnimatePresence>
+
+      {/* Scheme B 3D Bench Instrument Corner Sync Readout Card + Projection Dialog */}
+      <AnimatePresence>
+        {props.activeBenchMeter &&
+          !props.isSoftIoAutomationMode &&
+          !props.wireStartTerm &&
+          props.onSwitchBenchMeter &&
+          props.onToggleBenchCardCollapsed &&
+          props.onSetBenchZoomModalOpen &&
+          props.onCloseBenchMeterCard &&
+          props.onFocus3dMeter &&
+          props.onReturnProbesToHolster &&
+          props.onPowerOffAll &&
+          props.onSetMeterRange &&
+          props.onSetDmmJacks &&
+          props.onSetRedProbe &&
+          props.onSetBlackProbe &&
+          props.onToggleProbePinned &&
+          props.onResetMultimeterFuse &&
+          props.onSelectClampWire &&
+          props.onSelectTachoMotor && (
+            <BenchInstrumentOverlayCard
+              activeMeterId={props.activeBenchMeter}
+              collapsed={Boolean(props.benchCardCollapsed)}
+              zoomModalOpen={Boolean(props.benchZoomModalOpen)}
+              activeProject={activeProject}
+              wires={props.wires ?? activeProject.wires}
+              simSnap={props.simSnap}
+              constructionMode={props.constructionMode ?? 'strict'}
+              terminals={props.terminals}
+              focusedAnchor={props.focusedAnchor ?? null}
+              meterRange={props.meterRange ?? 'VAC'}
+              meterReading={props.meterReading ?? null}
+              dmmRedJack={props.dmmRedJack ?? 'V_OHM'}
+              dmmBlackJack={props.dmmBlackJack ?? 'COM'}
+              redProbeKey={props.redProbeKey ?? null}
+              blackProbeKey={props.blackProbeKey ?? null}
+              probePinned={Boolean(props.probePinned)}
+              clampWireId={props.clampWireId ?? ''}
+              tachoMotorId={props.tachoMotorId ?? 'm1'}
+              onSwitchMeter={props.onSwitchBenchMeter}
+              onToggleCollapsed={props.onToggleBenchCardCollapsed}
+              onSetZoomModalOpen={props.onSetBenchZoomModalOpen}
+              onClose={props.onCloseBenchMeterCard}
+              onFocus3dMeter={props.onFocus3dMeter}
+              onReturnProbesToHolster={props.onReturnProbesToHolster}
+              onPowerOffAll={props.onPowerOffAll}
+              onSetMeterRange={props.onSetMeterRange}
+              onSetDmmJacks={props.onSetDmmJacks}
+              onSetRedProbe={props.onSetRedProbe}
+              onSetBlackProbe={props.onSetBlackProbe}
+              onToggleProbePinned={props.onToggleProbePinned}
+              onResetMultimeterFuse={props.onResetMultimeterFuse}
+              onSelectClampWire={props.onSelectClampWire}
+              onSelectTachoMotor={props.onSelectTachoMotor}
+            />
+          )}
+      </AnimatePresence>
+
+      {/* 3D Right-Click Floating Context Menu (Device / Wire) */}
+      {props.stageContextMenu && (
+        <div
+          className="pointer-events-auto absolute z-30 w-44 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+          style={{
+            left: `${clamp(Math.round(props.stageContextMenu.x), 8, Math.max(8, maxX - 188))}px`,
+            top: `${clamp(Math.round(props.stageContextMenu.y), 44, Math.max(44, maxY - 168))}px`,
+          }}
+          role="menu"
+          data-testid="stage-3d-context-menu"
+        >
+          {props.stageContextMenu.kind === 'device' ? (
+            (() => {
+              const cid = props.stageContextMenu.componentId
+              const comp = activeProject.components.find((c) => c.id === cid)
+              const pediaId = comp ? resolvePediaIdForCatalogId(comp.catalogId) : cid
+              const tunable =
+                comp?.catalogId === 'timer-kt' ||
+                comp?.catalogId === 'thermal-relay-fr' ||
+                comp?.catalogId === 'vfd-general'
+              return (
+                <div className="flex flex-col gap-0.5">
+                  <div className="mono flex items-center justify-between px-2 py-1 text-xs font-semibold text-muted-foreground">
+                    <span>{comp?.designator ?? cid.toUpperCase()}</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      onClick={props.onCloseContextMenu}
+                      aria-label="关闭菜单"
+                    >
+                      <X className="size-3" />
+                    </Button>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="h-7 w-full justify-start gap-2 px-2 text-xs"
+                    onClick={() => {
+                      props.onFocusComponent?.(cid)
+                      props.onCloseContextMenu?.()
+                    }}
+                  >
+                    <Crosshair className="size-3.5" />
+                    <span>聚焦近景</span>
+                  </Button>
+                  {tunable && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="h-7 w-full justify-start gap-2 px-2 text-xs"
+                      onClick={() => {
+                        props.onOpenTuningForComponent?.(cid)
+                        props.onCloseContextMenu?.()
+                      }}
+                    >
+                      <Sliders className="size-3.5" />
+                      <span>就地参数整定</span>
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="h-7 w-full justify-start gap-2 px-2 text-xs"
+                    onClick={() => {
+                      props.onOpenPediaForComponent?.(pediaId)
+                      props.onCloseContextMenu?.()
+                    }}
+                  >
+                    <BookOpen className="size-3.5" />
+                    <span>3D 百科拆解</span>
+                  </Button>
+                  {cid !== 'src' && (
+                    <>
+                      <Separator className="my-0.5" />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="h-7 w-full justify-start gap-2 px-2 text-xs text-destructive hover:text-destructive"
+                        onClick={() => {
+                          props.onRemoveComponent?.(cid)
+                          props.onCloseContextMenu?.()
+                        }}
+                      >
+                        <Trash2 className="size-3.5" />
+                        <span>拆卸元器件</span>
+                      </Button>
+                    </>
+                  )}
+                </div>
+              )
+            })()
+          ) : (
+            (() => {
+              const wid = props.stageContextMenu.wireId
+              const wObj = (props.wires ?? activeProject.wires).find((w) => w.id === wid)
+              const loose = wObj ? !isWireFullyTightened(wObj) : false
+              return (
+                <div className="flex flex-col gap-0.5">
+                  <div className="mono flex items-center justify-between px-2 py-1 text-xs font-semibold text-muted-foreground">
+                    <span>导线快捷操作</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      onClick={props.onCloseContextMenu}
+                      aria-label="关闭菜单"
+                    >
+                      <X className="size-3" />
+                    </Button>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="h-7 w-full justify-start gap-2 px-2 text-xs"
+                    onClick={() => {
+                      props.onSelectWire?.(wid)
+                      props.onCloseContextMenu?.()
+                    }}
+                  >
+                    <Sliders className="size-3.5" />
+                    <span>选中编辑 / 拔插改接</span>
+                  </Button>
+                  {loose && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="h-7 w-full justify-start gap-2 px-2 text-xs"
+                      onClick={() => {
+                        props.onUpdateSelectedWire(wid, {
+                          screwTightened: true,
+                          fromScrewTightened: true,
+                          toScrewTightened: true,
+                        })
+                        props.onCloseContextMenu?.()
+                      }}
+                    >
+                      <Wrench className="size-3.5" />
+                      <span>紧固两端螺钉</span>
+                    </Button>
+                  )}
+                  {wObj?.bendOffset && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="h-7 w-full justify-start gap-2 px-2 text-xs"
+                      onClick={() => {
+                        props.onResetWireBend?.(wid)
+                        props.onCloseContextMenu?.()
+                      }}
+                    >
+                      <RotateCcw className="size-3.5" />
+                      <span>复位手动理线折弯</span>
+                    </Button>
+                  )}
+                  <Separator className="my-0.5" />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="h-7 w-full justify-start gap-2 px-2 text-xs text-destructive hover:text-destructive"
+                    onClick={() => {
+                      props.onRemoveSelectedWire(wid)
+                      props.onCloseContextMenu?.()
+                    }}
+                  >
+                    <Trash2 className="size-3.5" />
+                    <span>拆除导线</span>
+                  </Button>
+                </div>
+              )
+            })()
+          )}
+        </div>
+      )}
 
       {/* Recording Click Ripples */}
       {props.ripples.map((r) => (
@@ -795,7 +1236,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
         />
       ))}
 
-      {/* Floating Quick-Target Wiring Dock */}
+      {/* Right-Edge Non-Occluding Quick-Target Wiring Strip */}
       <AnimatePresence>
         {props.wireStartTerm && !props.isSoftIoAutomationMode && (
           <QuickTargetWiringDock
@@ -805,6 +1246,9 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             continuousMode={props.continuousWiring}
             showGuidedSuggestion={props.showGuidedSuggestion}
             nextWireHint={props.nextWireHint}
+            isDraggingWire={props.isDraggingWire}
+            autoOpen={props.quickTargetAutoOpen}
+            onToggleAutoOpen={props.onToggleQuickTargetAutoOpen}
             onToggleContinuous={props.onToggleContinuousWiring}
             onHoverTarget={props.onHoverQuickTarget}
             onSelectTarget={props.onSelectQuickTarget}
@@ -920,6 +1364,17 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
                     }
                   >
                     紧固
+                  </Button>
+                )}
+
+                {selectedWireObj.bendOffset && props.onResetWireBend && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => props.onResetWireBend?.(selectedWireObj.id)}
+                  >
+                    复位折线
                   </Button>
                 )}
 

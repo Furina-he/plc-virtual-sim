@@ -47,6 +47,9 @@ function cloneTopology(src: EditableTopologySnapshot): EditableTopologySnapshot 
     wires: src.wires.map((w) => ({
       ...w,
       waypoints: w.waypoints.map((pt) => [pt[0], pt[1], pt[2]]),
+      ...(w.bendOffset
+        ? { bendOffset: [w.bendOffset[0], w.bendOffset[1], w.bendOffset[2]] as [number, number, number] }
+        : {}),
     })),
     ioMappings: src.ioMappings.map((m) => ({ ...m })),
     hmiProject: src.hmiProject

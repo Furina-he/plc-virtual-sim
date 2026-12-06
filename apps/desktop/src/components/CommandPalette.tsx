@@ -100,7 +100,7 @@ export function CommandPalette(props: CommandPaletteProps) {
               </CommandItem>
               <CommandItem onSelect={() => run(() => props.onApplyLayoutPreset!('meter_fault'))}>
                 <Wrench className="size-3.5 text-muted-foreground" />
-                <span>仪表排故（3D + 横版万用表 + 右排故）</span>
+                <span>仪表排故（3D 台面万用表 + 右排故）</span>
               </CommandItem>
               <CommandItem onSelect={() => run(() => props.onApplyLayoutPreset!('focus_3d'))}>
                 <Monitor className="size-3.5 text-muted-foreground" />
@@ -115,7 +115,7 @@ export function CommandPalette(props: CommandPaletteProps) {
               {props.onToggleBottomDock && (
                 <CommandItem onSelect={() => run(() => props.onToggleBottomDock!())}>
                   <LayoutGrid className="size-3.5 text-muted-foreground" />
-                  <span>切换底部宽幅坞（原理图 / 横版万用表）</span>
+                  <span>切换底部宽幅坞（GB/T 4728 交互原理图）</span>
                 </CommandItem>
               )}
               {props.onToggleRightDock && (
@@ -170,7 +170,7 @@ export function CommandPalette(props: CommandPaletteProps) {
                 {props.onOpenMeterTab && (
                   <CommandItem onSelect={() => run(() => props.onOpenMeterTab!())}>
                     <Gauge className="size-3.5 text-muted-foreground" />
-                    <span>打开数字万用表与检测面板</span>
+                    <span>激活 3D 台面万用表与读数卡</span>
                     <CommandShortcut>
                       <Kbd>{WORKBENCH_HOTKEY_MAP.openMeter.display}</Kbd>
                     </CommandShortcut>

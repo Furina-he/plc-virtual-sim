@@ -41,6 +41,7 @@ export type CircuitComponentKind =
   | 'TERMINAL_BLOCK'
   | 'MOTOR_3P'
   | 'VFD'
+  | 'POWER_METER_3P'
 
 export interface ContactDefinition {
   readonly id: string // e.g. '1-2', '13-14', '21-22', '55-56', '67-68'
@@ -177,6 +178,17 @@ export interface LampStateSnapshot {
   readonly lit: boolean
 }
 
+export interface PowerMeter3pStateSnapshot {
+  readonly id: string
+  readonly uabV: number
+  readonly ubcV: number
+  readonly ucaV: number
+  readonly uaV: number
+  readonly ubV: number
+  readonly ucV: number
+  readonly powered: boolean
+}
+
 export interface WireTelemetrySnapshot {
   readonly id: string
   readonly currentRmsA: number
@@ -199,6 +211,7 @@ export interface CircuitStepSnapshot {
   readonly motors: ReadonlyMap<string, MotorStateSnapshot>
   readonly vfds: ReadonlyMap<string, VfdStateSnapshot>
   readonly lamps: ReadonlyMap<string, LampStateSnapshot>
+  readonly powerMeters?: ReadonlyMap<string, PowerMeter3pStateSnapshot>
   readonly wires: ReadonlyMap<string, WireTelemetrySnapshot>
   readonly events: readonly CircuitDiagnosticEvent[]
 }

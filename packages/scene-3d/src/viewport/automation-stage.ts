@@ -309,7 +309,19 @@ export class AutomationStageController {
     const resolvedTagId = tagPortId === undefined ? id : tagPortId
     if (resolvedTagId) {
       this.registerTagAnchor(resolvedTagId, x, y + 0.032, z)
+      mesh.userData.automationPortId = resolvedTagId
+      bezel.userData.automationPortId = resolvedTagId
+      const hitHalo = this.registerProceduralMesh(
+        new THREE.Mesh(
+          new THREE.SphereGeometry(radius * 2.1, 10, 8),
+          new THREE.MeshBasicMaterial({ visible: false }),
+        ),
+      )
+      hitHalo.position.set(x, y, z + radius * 0.1)
+      hitHalo.userData.automationPortId = resolvedTagId
+      hitHalo.userData.automationLedId = id
     }
+    mesh.userData.automationLedId = id
     return mesh
   }
 
@@ -404,10 +416,13 @@ export class AutomationStageController {
         asset.dispose()
         return null
       }
+      const partSlug = url.split('/').pop()?.replace(/\.glb$/i, '') ?? 'stage-part'
+      asset.root.userData.automationPartId = partSlug
       asset.root.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           obj.castShadow = true
           obj.receiveShadow = true
+          obj.userData.automationPartId = partSlug
         }
       })
       return asset
@@ -679,6 +694,9 @@ export class AutomationStageController {
         if (pump) {
           this.loadedAssets.push(pump)
           pump.root.position.set(-0.01, stageBaseY, stageCenterZ + 0.06)
+          pump.root.traverse((o) => {
+            o.userData.automationControlId = 'btn_auto_start'
+          })
           this.root.add(pump.root)
         }
       })
@@ -746,6 +764,10 @@ export class AutomationStageController {
           if (!p) return
           this.loadedAssets.push(p)
           p.root.position.set(podiumX[idx]!, stageBaseY, stageCenterZ + 0.08)
+          const teamCtrl = `btn_team_${idx + 1}`
+          p.root.traverse((o) => {
+            o.userData.automationControlId = teamCtrl
+          })
           this.root.add(p.root)
         })
         if (this.latestSnapshot?.sceneId === 'A-05') this.applyRuntimeValues(this.latestSnapshot)
@@ -1226,12 +1248,16 @@ export class AutomationStageController {
 
     if (sceneId === 'A-19') {
       // 3-floor elevator: shaft structure GLB + rising elevator cabin GLB + floor & door LEDs
-      this.addLed('hl_floor_1', 0.22, stageBaseY + 0.08, stageCenterZ + 0.14)
-      this.addLed('hl_floor_2', 0.22, stageBaseY + 0.28, stageCenterZ + 0.14)
-      this.addLed('hl_floor_3', 0.22, stageBaseY + 0.48, stageCenterZ + 0.14)
+      const f1 = this.addLed('hl_floor_1', 0.22, stageBaseY + 0.08, stageCenterZ + 0.14)
+      const f2 = this.addLed('hl_floor_2', 0.22, stageBaseY + 0.28, stageCenterZ + 0.14)
+      const f3 = this.addLed('hl_floor_3', 0.22, stageBaseY + 0.48, stageCenterZ + 0.14)
+      f1.userData.automationControlId = 'btn_car_f1'
+      f2.userData.automationControlId = 'btn_car_f2'
+      f3.userData.automationControlId = 'btn_car_f3'
       this.addLed('hl_dir_up', -0.22, stageBaseY + 0.46, stageCenterZ + 0.14)
       this.addLed('hl_dir_down', -0.22, stageBaseY + 0.4, stageCenterZ + 0.14)
-      this.addLed('door_open_glow', 0, stageBaseY + 0.12, stageCenterZ + 0.16, 0.016, false, 'sq_door_open')
+      const doorLed = this.addLed('door_open_glow', 0, stageBaseY + 0.12, stageCenterZ + 0.16, 0.016, false, 'sq_door_open')
+      doorLed.userData.automationControlId = 'btn_door_open_cmd'
 
       void Promise.all([
         this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.shaftStructure, gen, abort.signal),

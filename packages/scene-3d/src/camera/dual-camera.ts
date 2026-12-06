@@ -198,7 +198,8 @@ export class DualCameraController {
   private savedFpsPose: FpsPose | null = null
   private transition: TransitionState | null = null
 
-  // Focus orbit state around focusedTarget.lookAt
+  // Focus orbit state around mutable focusLookAt (POI)
+  private focusLookAt: [number, number, number] = [0, 1.32, -2.05]
   private orbitAzimuth = 0
   private orbitElevation = 0
   private orbitDistance = 1.27
@@ -312,15 +313,16 @@ export class DualCameraController {
 
     this.mode = 'focus'
     this.focusedTarget = target
+    this.focusLookAt = [target.lookAt[0], target.lookAt[1], target.lookAt[2]]
     const targetAngles = directionToYawPitch(target.cameraPosition, target.lookAt)
 
     // Initialize orbital offsets from target default camera pose
     const ox = target.cameraPosition[0] - target.lookAt[0]
     const oy = target.cameraPosition[1] - target.lookAt[1]
     const oz = target.cameraPosition[2] - target.lookAt[2]
-    this.orbitDistance = Math.max(0.35, Math.hypot(ox, oy, oz))
+    this.orbitDistance = Math.max(0.24, Math.hypot(ox, oy, oz))
     this.orbitAzimuth = Math.atan2(ox, oz)
-    this.orbitElevation = clamp(Math.asin(clamp(oy / this.orbitDistance, -1, 1)), -0.7, 0.7)
+    this.orbitElevation = clamp(Math.asin(clamp(oy / this.orbitDistance, -1, 1)), -0.7, 1.15)
 
     const durationMs = options.reducedMotion
       ? FOCUS_TRANSITION_REDUCED_MOTION_MS
@@ -392,29 +394,157 @@ export class DualCameraController {
     return this.getState()
   }
 
-  orbitFocus(deltaAzimuthRad: number, deltaElevationRad: number, deltaDistance = 0): CameraFrameState {
-    if (this.mode !== 'focus' || !this.focusedTarget || this.transition !== null) {
-      return this.getState()
-    }
-    this.orbitAzimuth = clamp(this.orbitAzimuth + deltaAzimuthRad, -2.6, 2.6)
-    this.orbitElevation = clamp(this.orbitElevation + deltaElevationRad, -0.35, 1.15)
-    this.orbitDistance = clamp(this.orbitDistance + deltaDistance, 0.36, 3.6)
+  getOrbitDistance(): number {
+    return this.orbitDistance
+  }
 
+  private recomputeOrbitPose(): CameraFrameState {
     const cosE = Math.cos(this.orbitElevation)
-    const cx = this.focusedTarget.lookAt[0] + Math.sin(this.orbitAzimuth) * cosE * this.orbitDistance
-    const cy = this.focusedTarget.lookAt[1] + Math.sin(this.orbitElevation) * this.orbitDistance
-    const cz = this.focusedTarget.lookAt[2] + Math.cos(this.orbitAzimuth) * cosE * this.orbitDistance
+    const cx = this.focusLookAt[0] + Math.sin(this.orbitAzimuth) * cosE * this.orbitDistance
+    const cy = this.focusLookAt[1] + Math.sin(this.orbitElevation) * this.orbitDistance
+    const cz = this.focusLookAt[2] + Math.cos(this.orbitAzimuth) * cosE * this.orbitDistance
 
     this.position = [cx, cy, cz]
-    this.lookAt = [
-      this.focusedTarget.lookAt[0],
-      this.focusedTarget.lookAt[1],
-      this.focusedTarget.lookAt[2],
-    ]
+    this.lookAt = [this.focusLookAt[0], this.focusLookAt[1], this.focusLookAt[2]]
     const angles = directionToYawPitch(this.position, this.lookAt)
     this.yaw = angles.yaw
     this.pitch = angles.pitch
     return this.getState()
+  }
+
+  private clampFocusLookAt(): void {
+    this.focusLookAt[0] = clamp(this.focusLookAt[0], -1.45, 4.1)
+    this.focusLookAt[1] = clamp(this.focusLookAt[1], 0.45, 2.25)
+    this.focusLookAt[2] = clamp(this.focusLookAt[2], -2.25, 0.55)
+  }
+
+  orbitFocus(deltaAzimuthRad: number, deltaElevationRad: number, deltaDistance = 0): CameraFrameState {
+    if (this.mode !== 'focus' || !this.focusedTarget) {
+      return this.getState()
+    }
+    if (this.transition !== null) {
+      this.transition = null
+    }
+    this.orbitAzimuth = clamp(this.orbitAzimuth + deltaAzimuthRad, -2.6, 2.6)
+    this.orbitElevation = clamp(this.orbitElevation + deltaElevationRad, -0.45, 1.2)
+    this.orbitDistance = clamp(this.orbitDistance + deltaDistance, 0.24, 3.8)
+    return this.recomputeOrbitPose()
+  }
+
+  /**
+   * Trucks (pans) the focused camera and its POI (`focusLookAt`) parallel to the view plane.
+   * Positive `deltaRightM` shifts the camera right; positive `deltaUpM` shifts the camera up.
+   */
+  panFocus(deltaRightM: number, deltaUpM: number): CameraFrameState {
+    if (this.mode !== 'focus' || !this.focusedTarget) {
+      return this.getState()
+    }
+    if (this.transition !== null) {
+      this.transition = null
+    }
+    const sinA = Math.sin(this.orbitAzimuth)
+    const cosA = Math.cos(this.orbitAzimuth)
+    const sinE = Math.sin(this.orbitElevation)
+    const cosE = Math.cos(this.orbitElevation)
+
+    // Camera screen-right vector = (cosA, 0, -sinA)
+    // Camera screen-up vector = (-sinA * sinE, cosE, -cosA * sinE)
+    const rightX = cosA
+    const rightZ = -sinA
+    const upX = -sinA * sinE
+    const upY = cosE
+    const upZ = -cosA * sinE
+
+    this.focusLookAt[0] += rightX * deltaRightM + upX * deltaUpM
+    this.focusLookAt[1] += upY * deltaUpM
+    this.focusLookAt[2] += rightZ * deltaRightM + upZ * deltaUpM
+    this.clampFocusLookAt()
+    return this.recomputeOrbitPose()
+  }
+
+  /**
+   * Zooms toward/away from the cursor world point (`dollyToCursor`, ADR-009).
+   * When zooming in (`deltaDistance < 0`), interpolates `focusLookAt` toward `cursorPoint`
+   * proportionally so the point beneath the pointer stays anchored on screen.
+   */
+  dollyFocusToPoint(deltaDistance: number, cursorPoint?: Vec3Tuple): CameraFrameState {
+    if (this.mode !== 'focus' || !this.focusedTarget) {
+      return this.getState()
+    }
+    if (this.transition !== null) {
+      this.transition = null
+    }
+    const oldDist = this.orbitDistance
+    const newDist = clamp(oldDist + deltaDistance, 0.24, 3.8)
+    const actualDelta = newDist - oldDist
+    this.orbitDistance = newDist
+
+    if (cursorPoint && Math.abs(actualDelta) > 1e-6 && oldDist > 1e-4) {
+      if (actualDelta < 0) {
+        // Zoom in: shift POI toward cursor point proportionally to distance reduction
+        const factor = clamp(-actualDelta / oldDist, 0, 0.65)
+        this.focusLookAt[0] += (cursorPoint[0] - this.focusLookAt[0]) * factor
+        this.focusLookAt[1] += (cursorPoint[1] - this.focusLookAt[1]) * factor
+        this.focusLookAt[2] += (cursorPoint[2] - this.focusLookAt[2]) * factor
+        this.clampFocusLookAt()
+      } else {
+        // Zoom out: gently nudge POI slightly away from cursor for symmetric feel
+        const factor = clamp((actualDelta / newDist) * 0.25, 0, 0.25)
+        this.focusLookAt[0] -= (cursorPoint[0] - this.focusLookAt[0]) * factor
+        this.focusLookAt[1] -= (cursorPoint[1] - this.focusLookAt[1]) * factor
+        this.focusLookAt[2] -= (cursorPoint[2] - this.focusLookAt[2]) * factor
+        this.clampFocusLookAt()
+      }
+    }
+    return this.recomputeOrbitPose()
+  }
+
+  /**
+   * Smoothly focuses onto a new world POI (e.g. double-clicking a 3D device or auto-zooming
+   * into a dense terminal cluster) while preserving `savedFpsPose` for Escape restoration.
+   */
+  setFocusPoi(
+    worldPoint: Vec3Tuple,
+    options: {
+      readonly distance?: number
+      readonly azimuth?: number
+      readonly elevation?: number
+      readonly reducedMotion?: boolean
+      readonly id?: string
+      readonly label?: string
+    } = {},
+  ): CameraFrameState {
+    const clampedPoi: [number, number, number] = [
+      clamp(worldPoint[0], -1.45, 4.1),
+      clamp(worldPoint[1], 0.45, 2.25),
+      clamp(worldPoint[2], -2.25, 0.55),
+    ]
+    const nextDist = clamp(options.distance ?? clamp(this.orbitDistance * 0.65, 0.36, 0.62), 0.24, 3.6)
+    const nextAzimuth = clamp(
+      options.azimuth ?? (this.mode === 'focus' ? this.orbitAzimuth * 0.35 : 0),
+      -2.6,
+      2.6,
+    )
+    const nextElevation = clamp(
+      options.elevation ?? (this.mode === 'focus' ? clamp(this.orbitElevation, -0.15, 0.45) : 0.08),
+      -0.45,
+      1.2,
+    )
+    const cosE = Math.cos(nextElevation)
+    const camPos: Vec3Tuple = [
+      clampedPoi[0] + Math.sin(nextAzimuth) * cosE * nextDist,
+      clampedPoi[1] + Math.sin(nextElevation) * nextDist,
+      clampedPoi[2] + Math.cos(nextAzimuth) * cosE * nextDist,
+    ]
+    return this.enterFocus(
+      {
+        id: options.id ?? this.focusedTarget?.id ?? 'poi-focus',
+        label: options.label ?? this.focusedTarget?.label ?? '器件聚焦',
+        cameraPosition: camPos,
+        lookAt: clampedPoi,
+      },
+      { reducedMotion: options.reducedMotion },
+    )
   }
 
   step(dtMs: number): CameraFrameState {

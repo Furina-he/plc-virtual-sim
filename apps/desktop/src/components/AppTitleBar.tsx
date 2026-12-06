@@ -36,13 +36,19 @@ export function AppTitleBar({
     <header
       data-testid="app-titlebar"
       className={cn(
-        'app-drag-region app-titlebar-safe-end relative z-20 flex h-[40px] w-full shrink-0 items-center justify-between gap-2 overflow-clip border-b border-border bg-sidebar px-2.5 text-sidebar-foreground',
+        'app-drag-region app-titlebar-safe-end relative z-20 flex h-[40px] w-full shrink-0 items-center gap-2 overflow-clip border-b border-border bg-sidebar px-2.5 text-sidebar-foreground',
         className,
       )}
     >
-      <div className="app-no-drag flex min-w-0 flex-1 items-center gap-1.5">{left}</div>
+      <div className="flex min-w-0 shrink items-center gap-1.5">{left}</div>
 
-      <div className="app-no-drag flex shrink-0 items-center gap-1">
+      <div
+        data-testid="titlebar-drag-spacer"
+        className="app-drag-region min-w-12 flex-1 self-stretch"
+        aria-hidden="true"
+      />
+
+      <div className="flex shrink-0 items-center gap-1">
         {right}
 
         {showDisplayToggles && (
@@ -54,6 +60,7 @@ export function AppTitleBar({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  className="app-no-drag"
                   onClick={toggleTheme}
                   aria-label={theme === 'light' ? '切换深色实训主题' : '切换浅色投影主题'}
                 >

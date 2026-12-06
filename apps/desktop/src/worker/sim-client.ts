@@ -623,6 +623,7 @@ export class SimWorkerClient {
         | 'screwTightened'
         | 'fromScrewTightened'
         | 'toScrewTightened'
+        | 'bendOffset'
       >
     >,
   ): Promise<ElectricalRuleResult<WireInstance>> {

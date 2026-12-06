@@ -143,6 +143,8 @@ export function resolveCabinetGlbPathForEngineKind(
       return INSTALLED_CABINET_ASSET_PATHS['motor-3ph'] ?? null
     case 'VFD':
       return INSTALLED_CABINET_ASSET_PATHS['vfd-general'] ?? null
+    case 'POWER_METER_3P':
+      return INSTALLED_CABINET_ASSET_PATHS['meter-power-3p'] ?? null
     default:
       return null
   }

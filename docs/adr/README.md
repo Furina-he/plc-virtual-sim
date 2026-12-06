@@ -23,3 +23,4 @@
 | [ADR-006](./006-schematic-and-workbench-ux-overhaul.md) | 工业级 GB/T 4728 交互式原理图引擎与工作台交互体验重构 | `Accepted` | 2026-12-04 |
 | [ADR-007](./007-ui-architecture-and-interaction-overhaul.md) | 前端成熟组件体系锁定（shadcn/ui Nova）与交互体验重构 | `Accepted` | 2026-12-05 |
 | [ADR-008](./008-virtual-family-ui-layout-upgrade.md) | 姊妹仓 `virtual` 同源家族 UI 与教学布局升级（并否决 `ui-vault`） | `Accepted` | 2026-12-05 |
+| [ADR-009](./009-free-3d-interaction-and-diegetic-instruments.md) | 高自由度 3D 直接交互内核与深拟真台面 3D 实体仪器体系（R9） | `Accepted` | 2026-12-07 |

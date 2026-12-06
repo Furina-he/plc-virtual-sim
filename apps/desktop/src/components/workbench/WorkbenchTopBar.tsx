@@ -378,7 +378,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                       原理对照（上 3D + 下横幅原理图）
                     </DropdownMenuRadioItem>
                     <DropdownMenuRadioItem value="meter_fault" className="text-xs">
-                      仪表排故（3D + 横版表 + 右排故）
+                      仪表排故（3D 台面表 + 右排故）
                     </DropdownMenuRadioItem>
                     <DropdownMenuRadioItem value="focus_3d" className="text-xs">
                       专注 3D（收起全部停靠栏）
@@ -413,7 +413,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                 onCheckedChange={(v) => props.onToggleBottomDock(Boolean(v))}
                 className="text-xs"
               >
-                底部宽幅坞（{isSoftIoAutomationMode ? '实时 I/O 条' : '原理图 / 横版万用表'}）
+                底部宽幅坞（{isSoftIoAutomationMode ? '实时 I/O 条' : 'GB/T 4728 交互原理图'}）
               </DropdownMenuCheckboxItem>
               <DropdownMenuCheckboxItem
                 checked={props.rightDockOpen}

@@ -30,6 +30,7 @@ export function SchematicPopoutView() {
     wires: [],
     simSnap: null,
     highlightedComponentId: null,
+    selectedWireId: null,
     hoveredTerminalKey: null,
     wiringStartKey: null,
     dmmRedKey: null,
@@ -142,6 +143,7 @@ export function SchematicPopoutView() {
           showCurrentFlow={synced.showCurrentFlow}
           activeInteractionMode={synced.activeInteractionMode}
           highlightedComponentId={synced.highlightedComponentId}
+          selectedWireId={synced.selectedWireId ?? null}
           hoveredTerminalKey={synced.hoveredTerminalKey}
           wiringStartKey={synced.wiringStartKey}
           dmmRedKey={synced.dmmRedKey}
@@ -169,6 +171,9 @@ export function SchematicPopoutView() {
               shiftKey,
             })
           }
+          onClickWire={(wireId) => sendSchematicPopoutAction({ type: 'wire_click', wireId })}
+          onRemoveWire={(wireId) => sendSchematicPopoutAction({ type: 'wire_remove', wireId })}
+          onHoverWire={(wireId) => sendSchematicPopoutAction({ type: 'wire_hover', wireId })}
         />
       </main>
     </div>

@@ -42,6 +42,7 @@ import {
   type MotorStateSnapshot,
   type MultimeterMode,
   type MultimeterReading,
+  type PowerMeter3pStateSnapshot,
   type ThermalRelayStateSnapshot,
   type TimerStateSnapshot,
   type VfdParameters,
@@ -157,6 +158,8 @@ export function listDeviceTerminalIds(dev: CircuitDeviceSpec): string[] {
       return ['U1', 'V1', 'W1', 'U2', 'V2', 'W2']
     case 'VFD':
       return ['R', 'S', 'T', 'U', 'V', 'W', 'STF', 'STR', 'RH', 'RM', 'RL', 'SD', 'AI_10V']
+    case 'POWER_METER_3P':
+      return ['UA', 'UB', 'UC', 'UN']
   }
 }
 
@@ -1390,6 +1393,15 @@ export class CircuitSimulationEngine {
           )
           break
         }
+
+        case 'POWER_METER_3P': {
+          const gSense = 1e-6 // 1 MOhm high-impedance voltage sensing channels
+          const un = this.getNode(dev.id, 'UN')
+          stampResistorBoth(this.getNode(dev.id, 'UA'), un, gSense)
+          stampResistorBoth(this.getNode(dev.id, 'UB'), un, gSense)
+          stampResistorBoth(this.getNode(dev.id, 'UC'), un, gSense)
+          break
+        }
       }
     }
 
@@ -2085,6 +2097,31 @@ export class CircuitSimulationEngine {
       lamps.set(id, { id, voltageV: l.voltageV, lit: l.lit })
     }
 
+    const powerMeters = new Map<string, PowerMeter3pStateSnapshot>()
+    for (const dev of this.devices) {
+      if (dev.kind !== 'POWER_METER_3P') continue
+      const vUa = this.getAcVoltageAtNode(this.getNode(dev.id, 'UA'))
+      const vUb = this.getAcVoltageAtNode(this.getNode(dev.id, 'UB'))
+      const vUc = this.getAcVoltageAtNode(this.getNode(dev.id, 'UC'))
+      const vUn = this.getAcVoltageAtNode(this.getNode(dev.id, 'UN'))
+      const uabV = complexAbs(complexSub(vUa, vUb))
+      const ubcV = complexAbs(complexSub(vUb, vUc))
+      const ucaV = complexAbs(complexSub(vUc, vUa))
+      const uaV = complexAbs(complexSub(vUa, vUn))
+      const ubV = complexAbs(complexSub(vUb, vUn))
+      const ucV = complexAbs(complexSub(vUc, vUn))
+      powerMeters.set(dev.id, {
+        id: dev.id,
+        uabV,
+        ubcV,
+        ucaV,
+        uaV,
+        ubV,
+        ucV,
+        powered: Math.max(uabV, ubcV, ucaV, uaV, ubV, ucV) > 40,
+      })
+    }
+
     return {
       tick: this.tick,
       simTimeSeconds: this.simTimeSeconds,
@@ -2100,6 +2137,7 @@ export class CircuitSimulationEngine {
       motors,
       vfds,
       lamps,
+      powerMeters,
       wires: new Map(this.wireTelemetry),
       events,
     }

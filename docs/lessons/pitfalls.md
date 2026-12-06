@@ -29,3 +29,7 @@
 4. **单实体 STEP 器件强行切三角面伪造爆炸与 `overflow-hidden` 焦距滚偏（R8b / R8c）：**
    - **现象：** 单实体原厂 STEP 强行按质心切片会出现锯齿断口；非滚动外壳使用 `overflow-hidden` 时 Chromium 焦点 `scrollIntoView` 会把 `40px` 顶栏滚偏出画。
    - **固定做法：** 仅真实多部件 CAD 启用 `supportsExplosion: true`，单实体器件诚实标为一体式并配合 XYZ 三轴实时剖切检视；非滚动页面壳体统一使用 `overflow-clip`。
+5. **Electron 无边框标题栏 `flex-1` 容器整块挂 `.app-no-drag` 吞噬窗口拖动区（R9 定位）：**
+   - **现象：** 在 `titleBarStyle: 'hidden'` + `titleBarOverlay` 下，独立原理图对照窗（`SchematicPopoutView.tsx`）及主窗口标题栏看似有大段空白，实际鼠标按住无法拖动整个窗口。
+   - **根因：** `apps/desktop/src/components/AppTitleBar.tsx` 将左侧 `flex-1` 伸展容器与右侧容器整块加上了 `.app-no-drag`（`-webkit-app-region: no-drag`），仅剩数像素 `gap` 暴露 `.app-drag-region`。
+   - **固定做法：** 仅对实际可交互按钮/输入框/菜单触发器应用 `.app-no-drag`（静态标题与徽章保持可拖动），并在左右槽位之间保留显式 `min-w-6 flex-1 self-stretch` 空白拖动垫片。

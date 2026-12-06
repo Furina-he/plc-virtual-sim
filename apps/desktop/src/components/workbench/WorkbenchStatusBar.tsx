@@ -199,8 +199,8 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
                 ? '收起 I/O 监控'
                 : '展开 I/O 监控'
               : props.bottomDockOpen
-                ? '收起底栏'
-                : '原理图 / 仪表'}
+                ? '收起原理图'
+                : '交互原理图'}
           </span>
         </Button>
 

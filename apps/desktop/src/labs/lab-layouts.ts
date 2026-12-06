@@ -54,25 +54,67 @@ export interface MountableCatalogDevice {
   readonly engineKind: CircuitComponentKind
   readonly widthM: number
   readonly fusePoles?: 1 | 3
+  readonly mountSurface?: 'din35' | 'bench'
 }
 
-export const MOUNTABLE_CABINET_CATALOG: readonly MountableCatalogDevice[] = [
-  { catalogId: 'mcb-3p', name: '3P 断路器 QF', designatorPrefix: 'QF', engineKind: 'MCB_3P', widthM: 0.06 },
-  { catalogId: 'fuse-rt18', name: '3P 熔断器 FU', designatorPrefix: 'FU', engineKind: 'FUSE', widthM: 0.06, fusePoles: 3 },
-  { catalogId: 'fuse-rt18-1p', name: '1P 熔断器 FU', designatorPrefix: 'FU', engineKind: 'FUSE', widthM: 0.025, fusePoles: 1 },
-  { catalogId: 'contactor-ac', name: '交流接触器 KM', designatorPrefix: 'KM', engineKind: 'CONTACTOR', widthM: 0.055 },
-  { catalogId: 'relay-ka', name: '中间继电器 KA', designatorPrefix: 'KA', engineKind: 'RELAY', widthM: 0.035 },
-  { catalogId: 'timer-kt', name: '时间继电器 KT', designatorPrefix: 'KT', engineKind: 'TIMER_RELAY', widthM: 0.055 },
-  { catalogId: 'thermal-relay-fr', name: '热继电器 FR', designatorPrefix: 'FR', engineKind: 'THERMAL_RELAY', widthM: 0.055 },
-  { catalogId: 'push-button-sb', name: '控制按钮 SB', designatorPrefix: 'SB', engineKind: 'PUSH_BUTTON', widthM: 0.04 },
-  { catalogId: 'selector-switch-sa', name: '转换开关 SA', designatorPrefix: 'SA', engineKind: 'SELECTOR_SWITCH', widthM: 0.045 },
-  { catalogId: 'limit-switch-sq', name: '行程开关 SQ', designatorPrefix: 'SQ', engineKind: 'LIMIT_SWITCH', widthM: 0.042 },
-  { catalogId: 'indicator-lamp', name: '信号指示灯 HL', designatorPrefix: 'HL', engineKind: 'INDICATOR_LAMP', widthM: 0.035 },
-  { catalogId: 'psu-24v', name: '24V 开关电源 VC', designatorPrefix: 'VC', engineKind: 'DC_POWER_SUPPLY', widthM: 0.068 },
-  { catalogId: 'terminal-block-xt', name: '接线端子排 XT', designatorPrefix: 'XT', engineKind: 'TERMINAL_BLOCK', widthM: 0.03 },
-  { catalogId: 'resistor-r', name: '限流电阻 R', designatorPrefix: 'R', engineKind: 'RESISTOR', widthM: 0.05 },
-  { catalogId: 'vfd-general', name: '通用变频器 VFD', designatorPrefix: 'VFD', engineKind: 'VFD', widthM: 0.11 },
+export interface BenchMeterCatalogItem {
+  readonly meterId: 'dmm' | 'clamp' | 'tacho'
+  readonly name: string
+  readonly shortLabel: string
+  readonly glbUrl: string
+  readonly description: string
+}
+
+export const BENCH_METER_CATALOG: readonly BenchMeterCatalogItem[] = [
+  {
+    meterId: 'dmm',
+    name: '台式数字万用表',
+    shortLabel: '万用表',
+    glbUrl: '/assets/cabinet/meter-dmm.glb',
+    description: 'V~/V⎓/Ω/通断 3D 旋钮拨档、插孔校验与柔性红黑表笔',
+  },
+  {
+    meterId: 'clamp',
+    name: '钳形电流表',
+    shortLabel: '钳形表',
+    glbUrl: '/assets/cabinet/meter-clamp.glb',
+    description: '拖近 3D 导线张开钳口卡测实时交流 RMS 电流 (A)',
+  },
+  {
+    meterId: 'tacho',
+    name: '激光光电转速表',
+    shortLabel: '转速表',
+    glbUrl: '/assets/cabinet/meter-tachometer.glb',
+    description: '激光束对准 M1/M2 电机轴端实时直测转速 (rpm)',
+  },
 ]
+
+export const MOUNTABLE_CABINET_CATALOG: readonly MountableCatalogDevice[] = [
+  { catalogId: 'mcb-3p', name: '3P 断路器 QF', designatorPrefix: 'QF', engineKind: 'MCB_3P', widthM: 0.06, mountSurface: 'din35' },
+  { catalogId: 'fuse-rt18', name: '3P 熔断器 FU', designatorPrefix: 'FU', engineKind: 'FUSE', widthM: 0.06, fusePoles: 3, mountSurface: 'din35' },
+  { catalogId: 'fuse-rt18-1p', name: '1P 熔断器 FU', designatorPrefix: 'FU', engineKind: 'FUSE', widthM: 0.025, fusePoles: 1, mountSurface: 'din35' },
+  { catalogId: 'contactor-ac', name: '交流接触器 KM', designatorPrefix: 'KM', engineKind: 'CONTACTOR', widthM: 0.055, mountSurface: 'din35' },
+  { catalogId: 'relay-ka', name: '中间继电器 KA', designatorPrefix: 'KA', engineKind: 'RELAY', widthM: 0.035, mountSurface: 'din35' },
+  { catalogId: 'timer-kt', name: '时间继电器 KT', designatorPrefix: 'KT', engineKind: 'TIMER_RELAY', widthM: 0.055, mountSurface: 'din35' },
+  { catalogId: 'thermal-relay-fr', name: '热继电器 FR', designatorPrefix: 'FR', engineKind: 'THERMAL_RELAY', widthM: 0.055, mountSurface: 'din35' },
+  { catalogId: 'push-button-sb', name: '控制按钮 SB', designatorPrefix: 'SB', engineKind: 'PUSH_BUTTON', widthM: 0.04, mountSurface: 'din35' },
+  { catalogId: 'selector-switch-sa', name: '转换开关 SA', designatorPrefix: 'SA', engineKind: 'SELECTOR_SWITCH', widthM: 0.045, mountSurface: 'din35' },
+  { catalogId: 'limit-switch-sq', name: '行程开关 SQ', designatorPrefix: 'SQ', engineKind: 'LIMIT_SWITCH', widthM: 0.042, mountSurface: 'din35' },
+  { catalogId: 'indicator-lamp', name: '信号指示灯 HL', designatorPrefix: 'HL', engineKind: 'INDICATOR_LAMP', widthM: 0.035, mountSurface: 'din35' },
+  { catalogId: 'transformer-tc', name: '控制变压器 TC', designatorPrefix: 'TC', engineKind: 'TRANSFORMER', widthM: 0.095, mountSurface: 'din35' },
+  { catalogId: 'rectifier-vc', name: '桥式整流器 VC', designatorPrefix: 'VC', engineKind: 'BRIDGE_RECTIFIER', widthM: 0.07, mountSurface: 'din35' },
+  { catalogId: 'psu-24v', name: '24V 开关电源 VC', designatorPrefix: 'VC', engineKind: 'DC_POWER_SUPPLY', widthM: 0.068, mountSurface: 'din35' },
+  { catalogId: 'terminal-block-xt', name: '接线端子排 XT', designatorPrefix: 'XT', engineKind: 'TERMINAL_BLOCK', widthM: 0.03, mountSurface: 'din35' },
+  { catalogId: 'resistor-r', name: '限流电阻 R', designatorPrefix: 'R', engineKind: 'RESISTOR', widthM: 0.05, mountSurface: 'din35' },
+  { catalogId: 'meter-power-3p', name: '三相导轨电表 PV', designatorPrefix: 'PV', engineKind: 'POWER_METER_3P', widthM: 0.096, mountSurface: 'din35' },
+  { catalogId: 'vfd-general', name: '通用变频器 VFD', designatorPrefix: 'VFD', engineKind: 'VFD', widthM: 0.11, mountSurface: 'din35' },
+  { catalogId: 'motor-3ph', name: '三相异步电机 M', designatorPrefix: 'M', engineKind: 'MOTOR_3P', widthM: 0.28, mountSurface: 'bench' },
+]
+
+export function resolveGlbUrlForCatalogItem(item: MountableCatalogDevice): string | undefined {
+  const relPath = resolveCabinetGlbPathForEngineKind(item.engineKind, item.fusePoles ?? 3)
+  return relPath ? `/${relPath.replace(/^\/+/, '')}` : undefined
+}
 
 export function resolveCatalogIdForDevice(spec: CircuitDeviceSpec): string {
   switch (spec.kind) {
@@ -110,6 +152,8 @@ export function resolveCatalogIdForDevice(spec: CircuitDeviceSpec): string {
       return 'terminal-block-xt'
     case 'VFD':
       return 'vfd-general'
+    case 'POWER_METER_3P':
+      return 'meter-power-3p'
     case 'MOTOR_3P':
       return 'motor-3ph'
   }
@@ -156,6 +200,8 @@ export function estimateDeviceWidthM(kind: CircuitComponentKind, fusePoles?: 1 |
       return 0.032
     case 'VFD':
       return 0.12
+    case 'POWER_METER_3P':
+      return 0.096
     case 'MOTOR_3P':
       return 0.28
   }
@@ -323,6 +369,8 @@ function inferEngineKindFromCatalogId(catalogId: string): CircuitComponentKind {
       return 'TERMINAL_BLOCK'
     case 'vfd-general':
       return 'VFD'
+    case 'meter-power-3p':
+      return 'POWER_METER_3P'
     case 'motor-3ph':
       return 'MOTOR_3P'
     default:
@@ -693,6 +741,7 @@ export function buildMountedComponentForCatalogPlacement(params: {
     timerDelaySeconds: params.item.engineKind === 'TIMER_RELAY' ? 5 : undefined,
     thermalResetMode: params.item.engineKind === 'THERMAL_RELAY' ? 'H' : undefined,
     resistanceOhm: params.item.engineKind === 'RESISTOR' ? 100 : undefined,
+    motorBridge: params.item.engineKind === 'MOTOR_3P' ? 'Y' : undefined,
   }
 
   const mounted: MountedComponent = {
@@ -700,7 +749,8 @@ export function buildMountedComponentForCatalogPlacement(params: {
     catalogId: params.item.catalogId,
     designator,
     position: params.position,
-    rotationY: 0,
+    rotationY: params.item.engineKind === 'MOTOR_3P' ? Math.PI / 2 : 0,
+    motorBridge: params.item.engineKind === 'MOTOR_3P' ? 'Y' : undefined,
     parameters: encodeDeviceParams(spec),
   }
 

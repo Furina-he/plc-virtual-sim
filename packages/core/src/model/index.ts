@@ -67,6 +67,7 @@ export const WireInstanceSchema = z.object({
   toScrewTightened: z.boolean().optional(),
   labelTube: z.string().max(16).optional(),
   waypoints: z.array(Vec3Schema),
+  bendOffset: Vec3Schema.optional(),
 })
 export type WireInstance = z.infer<typeof WireInstanceSchema>
 
@@ -221,6 +222,25 @@ export const PlcConnectionConfigSchema = z.object({
 })
 export type PlcConnectionConfig = z.infer<typeof PlcConnectionConfigSchema>
 
+export const BenchMeterIdSchema = z.enum(['dmm', 'clamp', 'tacho'])
+export type BenchMeterId = z.infer<typeof BenchMeterIdSchema>
+
+export const DmmRedJackSchema = z.enum(['V_OHM', 'A10', 'UNPLUGGED'])
+export type DmmRedJack = z.infer<typeof DmmRedJackSchema>
+
+export const DmmBlackJackSchema = z.enum(['COM', 'UNPLUGGED'])
+export type DmmBlackJack = z.infer<typeof DmmBlackJackSchema>
+
+export const BenchMeterLayoutSchema = z.object({
+  deployed: z.boolean().default(true),
+  position: Vec3Schema,
+  rotationY: z.number().default(0),
+  range: z.string().optional(),
+  redJack: DmmRedJackSchema.optional(),
+  blackJack: DmmBlackJackSchema.optional(),
+})
+export type BenchMeterLayout = z.infer<typeof BenchMeterLayoutSchema>
+
 export const PlcProjectSchema = z.object({
   schemaVersion: z.literal(CURRENT_PLCPROJ_SCHEMA_VERSION),
   projectId: z.string().min(1),
@@ -235,6 +255,7 @@ export const PlcProjectSchema = z.object({
   encryptedFaults: EncryptedFaultBundleSchema.optional(),
   hmiProject: HmiProjectDataSchema.optional(),
   plcConfig: PlcConnectionConfigSchema.optional(),
+  benchMeters: z.record(z.string(), BenchMeterLayoutSchema).optional(),
 })
 export type PlcProject = z.infer<typeof PlcProjectSchema>
 

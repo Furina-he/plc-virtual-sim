@@ -61,6 +61,8 @@ export interface WorkbenchBottomBarProps {
   readonly onSelectCrossSection: (size: WireCrossSectionMm2) => void
   readonly onSelectFerrule: (ferrule: WireFerrule) => void
   readonly onChangeLabelTube: (label: string) => void
+  readonly onStepStripWire?: () => void
+  readonly onStepCrimpWire?: () => void
   readonly onOneClickWirePrep: () => void
   readonly onToggleConstructionMode: () => void
   readonly onUndo: () => void
@@ -329,24 +331,52 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
                 />
 
                 {props.constructionMode === 'strict' && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
+                  <div className="flex items-center gap-1" data-testid="strict-wire-prep-controls">
+                    {props.onStepStripWire && (
                       <Button
                         type="button"
                         size="xs"
-                        variant={props.wirePrepState === 'crimped' ? 'secondary' : 'default'}
-                        className={cn(
-                          'h-7 px-2 text-xs',
-                          props.wirePrepState === 'crimped' &&
-                            'border border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)] text-[var(--signal-ok-text)]',
-                        )}
-                        onClick={props.onOneClickWirePrep}
+                        variant={props.wirePrepState !== 'raw' ? 'secondary' : 'outline'}
+                        disabled={props.wirePrepState !== 'raw'}
+                        className="h-7 px-2 text-xs"
+                        onClick={props.onStepStripWire}
                       >
-                        {props.wirePrepState === 'crimped' ? '已预制' : '一键预制'}
+                        {props.wirePrepState !== 'raw' ? '已剥线' : '1.剥线'}
                       </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">一键剥线 8 mm + 压接冷压端子</TooltipContent>
-                  </Tooltip>
+                    )}
+                    {props.onStepCrimpWire && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant={props.wirePrepState === 'crimped' ? 'secondary' : 'outline'}
+                        disabled={props.wirePrepState !== 'stripped'}
+                        className="h-7 px-2 text-xs"
+                        onClick={props.onStepCrimpWire}
+                      >
+                        {props.wirePrepState === 'crimped' ? '已压接' : '2.压接'}
+                      </Button>
+                    )}
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant={props.wirePrepState === 'crimped' ? 'secondary' : 'default'}
+                          className={cn(
+                            'h-7 px-2 text-xs',
+                            props.wirePrepState === 'crimped' &&
+                              'border border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)] text-[var(--signal-ok-text)]',
+                          )}
+                          onClick={props.onOneClickWirePrep}
+                        >
+                          {props.wirePrepState === 'crimped' ? '备线就绪' : '一键预制'}
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="top">
+                        规范施工档：接线前需剥线 8 mm 并压接冷压端子（或一键预制）
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
                 )}
               </motion.div>
             )}

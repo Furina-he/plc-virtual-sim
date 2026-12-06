@@ -48,15 +48,15 @@ describe('Phase R6 review regressions (P1/P2)', () => {
       expect(useWorkbenchStore.getState().bottomDockOpen).toBe(true)
       expect(useWorkbenchStore.getState().bottomDockTab).toBe('schematic')
 
-      // Opening meter on right stays open alongside 240px left guide (1280 - 240 - 268 = 772px >= 640px)
-      store.openDrawerTab('meter')
+      // Opening right inspector stays open alongside 240px left guide (1280 - 240 - 268 = 772px >= 640px)
+      store.openDrawerTab('fault')
       expect(useWorkbenchStore.getState().drawerOpen).toBe(true)
-      expect(useWorkbenchStore.getState().drawerTab).toBe('meter')
+      expect(useWorkbenchStore.getState().drawerTab).toBe('fault')
 
-      // Switching bottom dock to horizontal meter or PLC live I/O strip updates bottomDockTab cleanly
-      store.openBottomDockTab('meter')
-      expect(useWorkbenchStore.getState().bottomDockOpen).toBe(true)
-      expect(useWorkbenchStore.getState().bottomDockTab).toBe('meter')
+      // Scheme B (R9c): activating 3D bench DMM deploys it on bench without opening legacy duplicate 2D meter tabs
+      store.activateBenchMeter('dmm')
+      expect(useWorkbenchStore.getState().activeBenchMeter).toBe('dmm')
+      expect(useWorkbenchStore.getState().benchMeters.dmm.deployed).toBe(true)
 
       store.openBottomDockTab('plc_io')
       expect(useWorkbenchStore.getState().bottomDockOpen).toBe(true)
@@ -78,8 +78,9 @@ describe('Phase R6 review regressions (P1/P2)', () => {
     expect(bootDefault.bottomDockTab).toBe('schematic')
 
     const bootMeter = resolveInitialBootParams('?view=workbench&scene=E-01&bottom=meter&theme=dark')
-    expect(bootMeter.bottomDockOpen).toBe(true)
-    expect(bootMeter.bottomDockTab).toBe('meter')
+    expect(bootMeter.bottomDockOpen).toBe(false)
+    expect(bootMeter.bottomDockTab).toBe('schematic')
+    expect(bootMeter.initialBenchMeter).toBe('dmm')
     expect(bootMeter.theme).toBe('dark')
 
     const bootPlc = resolveInitialBootParams('?view=workbench&scene=A-09&bottom=plc_io')

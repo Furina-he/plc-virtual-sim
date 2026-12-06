@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useDraggable } from '@dnd-kit/core'
 import {
   encryptFaultBundle,
   isWireFullyTightened,
+  type BenchMeterId,
   type FaultDecorator,
   type FaultDecoratorKind,
   type MotorBridgeMode,
@@ -12,8 +14,6 @@ import {
   type WireInstance,
 } from '@plc-sim/core'
 import type {
-  MultimeterMode,
-  MultimeterReading,
   TroubleshootingDiagnosisItem,
   TroubleshootingScoreReport,
   VfdParameters,
@@ -29,8 +29,10 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronRight,
-  Power,
-  RotateCcw,
+  Crosshair,
+  Gauge,
+  GripVertical,
+  Plus,
   Trash2,
   Wrench,
 } from 'lucide-react'
@@ -71,14 +73,20 @@ import { Slider } from '@/components/ui/slider'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
+  BENCH_METER_CATALOG,
   MOUNTABLE_CABINET_CATALOG,
   resolvePediaIdForCatalogId,
+  type BenchMeterCatalogItem,
   type MountableCatalogDevice,
 } from '@/labs/lab-layouts'
 import { notify } from '@/lib/notify'
 import { cn } from '@/lib/utils'
 import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
-import type { ActiveWorkbenchTool, WorkbenchDrawerTab } from '@/store/workbench-store'
+import type {
+  ActiveWorkbenchTool,
+  BenchMetersRuntimeState,
+  WorkbenchDrawerTab,
+} from '@/store/workbench-store'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 import { PlcGatewayTab } from './PlcGatewayTab'
 
@@ -89,14 +97,6 @@ export const FAULT_KIND_LABELS: Readonly<Record<FaultDecoratorKind, string>> = {
   COIL_BURNED: '线圈烧毁断路',
   PARAM_MISCONFIG: '参数整定不当',
 }
-
-const METER_RANGES: readonly { id: MultimeterMode; label: string; unit: string; title: string }[] = [
-  { id: 'OFF', label: 'OFF', unit: '', title: '关闭' },
-  { id: 'VAC', label: 'V~', unit: 'V~', title: '交流电压' },
-  { id: 'VDC', label: 'V⎓', unit: 'V⎓', title: '直流电压' },
-  { id: 'OHM', label: 'Ω', unit: 'Ω', title: '电阻（断电）' },
-  { id: 'CONT', label: '通断', unit: 'Ω', title: '蜂鸣通断' },
-]
 
 function formatDeviceDesignator(project: PlcProject, compId: string): string {
   return project.components.find((c) => c.id === compId)?.designator ?? compId.toUpperCase()
@@ -109,30 +109,131 @@ function formatWireHumanLabel(project: PlcProject, w: WireInstance): string {
   return `${fromDes}:${w.fromTerminalId} → ${toDes}:${w.toTerminalId}${tube}`
 }
 
-function formatSiLcdReading(
-  reading: MultimeterReading | null,
-  range: MultimeterMode,
-  fuseBlownOverride: boolean,
-): { value: string; unit: string } {
-  if (range === 'OFF') return { value: 'OFF', unit: '' }
-  if (fuseBlownOverride && (range === 'OHM' || range === 'CONT')) {
-    return { value: 'FUSE', unit: 'ERR' }
-  }
-  if (!reading) return { value: '---.-', unit: range === 'VAC' ? 'V~' : range === 'VDC' ? 'V' : 'Ω' }
-  if (reading.fuseBlown && (range === 'OHM' || range === 'CONT')) {
-    return { value: 'FUSE', unit: 'ERR' }
-  }
-  if (reading.numericValue === null || !Number.isFinite(reading.numericValue)) {
-    const clean = reading.displayText.replace(/\s*(V~|V⎓|V|Ω|kΩ|MΩ)\s*$/i, '').trim()
-    return { value: clean || 'OL', unit: reading.unit || '' }
-  }
-  if (range === 'VAC' || range === 'VDC') {
-    return { value: reading.numericValue.toFixed(1), unit: range === 'VAC' ? 'V~' : 'V' }
-  }
-  if (reading.numericValue >= 1000) {
-    return { value: (reading.numericValue / 1000).toFixed(2), unit: 'kΩ' }
-  }
-  return { value: reading.numericValue.toFixed(1), unit: 'Ω' }
+function DraggableMountableRow(props: {
+  readonly item: MountableCatalogDevice
+  readonly isPending: boolean
+  readonly onSelectMount: () => void
+  readonly onQuickAutoMount: () => void
+}) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: `catalog-device:${props.item.catalogId}`,
+    data: { kind: 'catalog-device', item: props.item },
+  })
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        'flex items-center justify-between gap-1 rounded-sm border border-border/70 bg-card px-1.5 py-1 text-xs transition-none',
+        props.isPending && 'border-primary bg-primary/8',
+        isDragging && 'opacity-50 ring-1 ring-primary',
+      )}
+    >
+      <div
+        {...listeners}
+        {...attributes}
+        className="flex min-w-0 flex-1 cursor-grab items-center gap-1 select-none active:cursor-grabbing"
+        title="按住直接拖到 3D 导轨或 ESD 台面上安装"
+      >
+        <GripVertical className="size-3 shrink-0 text-muted-foreground" />
+        <span className="truncate font-medium text-foreground">{props.item.name}</span>
+        <span className="mono shrink-0 text-muted-foreground">
+          {props.item.mountSurface === 'bench'
+            ? '台面'
+            : `${Math.round(props.item.widthM * 1000)}mm`}
+        </span>
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant={props.isPending ? 'default' : 'ghost'}
+              className="size-5.5"
+              onClick={props.onSelectMount}
+              aria-label={`在 3D 选点安装 ${props.item.name}`}
+            >
+              <Crosshair className="size-3" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="left">在 3D 导轨/台面选点落位</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="outline"
+              className="size-5.5"
+              onClick={props.onQuickAutoMount}
+              aria-label={`一键自动安装 ${props.item.name}`}
+            >
+              <Plus className="size-3" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="left">一键空位安装</TooltipContent>
+        </Tooltip>
+      </div>
+    </div>
+  )
+}
+
+function DraggableBenchMeterRow(props: {
+  readonly item: BenchMeterCatalogItem
+  readonly deployed: boolean
+  readonly active: boolean
+  readonly onToggleDeploy: () => void
+  readonly onActivateAndFocus: () => void
+}) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: `bench-meter:${props.item.meterId}`,
+    data: { kind: 'bench-meter', meterId: props.item.meterId },
+  })
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        'flex flex-col gap-1.5 rounded-sm border border-border/70 bg-card p-2 text-xs',
+        props.active && 'border-primary bg-primary/6',
+        isDragging && 'opacity-50 ring-1 ring-primary',
+      )}
+    >
+      <div className="flex items-center justify-between gap-1.5">
+        <div
+          {...listeners}
+          {...attributes}
+          className="flex min-w-0 flex-1 cursor-grab items-center gap-1.5 select-none active:cursor-grabbing"
+          title="按住拖到 3D ESD 台面部署"
+        >
+          <GripVertical className="size-3.5 shrink-0 text-muted-foreground" />
+          <Gauge className="size-3.5 shrink-0 text-primary" />
+          <span className="truncate font-semibold text-foreground">{props.item.name}</span>
+        </div>
+        <Badge variant={props.deployed ? 'default' : 'outline'} className="h-4.5 px-1.5 text-xs">
+          {props.deployed ? '在台面' : '已收纳'}
+        </Badge>
+      </div>
+      <p className="text-xs text-muted-foreground">{props.item.description}</p>
+      <div className="grid grid-cols-2 gap-1">
+        <Button
+          type="button"
+          size="xs"
+          variant={props.active ? 'default' : 'outline'}
+          onClick={props.onActivateAndFocus}
+        >
+          {props.deployed ? '激活并拉近' : '上台并激活'}
+        </Button>
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          onClick={props.onToggleDeploy}
+        >
+          {props.deployed ? '收回托盘' : '放上台面'}
+        </Button>
+      </div>
+    </div>
+  )
 }
 
 export interface WorkbenchInspectorTabsProps {
@@ -144,17 +245,8 @@ export interface WorkbenchInspectorTabsProps {
   readonly focusedAnchor: KeyboardFocusItem | null
   readonly activeTool: ActiveWorkbenchTool
   readonly constructionMode: 'strict' | 'fast'
-  readonly meterRange: MultimeterMode
-  readonly meterReading: MultimeterReading | null
-  readonly redProbeKey: string | null
-  readonly blackProbeKey: string | null
-  readonly probePinned: boolean
-  readonly voltageProbeKey: string | null
-  readonly voltageProbeLit: boolean
-  readonly clampWireId: string
-  readonly clampAmps?: number
-  readonly tachoMotorId: string
-  readonly tachoRpm?: number
+  readonly activeBenchMeter?: BenchMeterId | null
+  readonly benchMeters?: BenchMetersRuntimeState
   readonly pendingMountDevice: MountableCatalogDevice | null
   readonly motorBoxOpenIds: ReadonlySet<string>
   readonly pickedSuspectTargetId?: string | null
@@ -187,20 +279,14 @@ export interface WorkbenchInspectorTabsProps {
   readonly onSelectMountDevice: (item: MountableCatalogDevice | null) => void
   readonly onQuickAutoMount: (item: MountableCatalogDevice) => void
   readonly onRemoveComponent: (componentId: string) => void
+  readonly onActivateBenchMeter?: (meterId: BenchMeterId) => void
+  readonly onToggleBenchMeterDeployed?: (meterId: BenchMeterId, deployed: boolean) => void
   readonly onTerminalClick: (item: KeyboardFocusItem) => void
   readonly onWireSelect: (wireId: string) => void
   readonly onWireTighten: (wireId: string) => void
   readonly onTightenAllWires: () => void
   readonly onWireRemove: (wireId: string) => void
   readonly onWireHover: (wireId: string | null) => void
-  readonly onSetMeterRange: (range: MultimeterMode) => void
-  readonly onSetRedProbe: (key: string | null) => void
-  readonly onSetBlackProbe: (key: string | null) => void
-  readonly onToggleProbePinned: () => void
-  readonly onResetMultimeterFuse: () => void
-  readonly onSelectClampWire: (wireId: string) => void
-  readonly onSelectTachoMotor: (motorId: string) => void
-  readonly onVoltageTestTerminal: (key: string) => void
   readonly onInjectRandomFault: () => void
   readonly onUnlockEncryptedExam: (passphrase: string) => Promise<void>
   readonly onRepairFaultTarget: (targetId: string) => Promise<void>
@@ -240,31 +326,21 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
     terminals,
     focusedAnchor,
     constructionMode,
-    meterRange,
-    meterReading,
   } = props
 
   const storeUiSnap = useSimTelemetryStore((s) =>
     props.simSnap === undefined ? s.uiSnapshot : null,
   )
   const simSnap = props.simSnap !== undefined ? props.simSnap : storeUiSnap
-  const clampAmps =
-    props.clampAmps !== undefined
-      ? props.clampAmps
-      : props.clampWireId
-        ? (simSnap?.wires[props.clampWireId]?.currentRmsA ?? 0)
-        : 0
-  const tachoRpm =
-    props.tachoRpm !== undefined
-      ? props.tachoRpm
-      : ((simSnap?.motors[props.tachoMotorId] ?? Object.values(simSnap?.motors ?? {})[0])?.rpm ?? 0)
 
   const [wireFilter, setWireFilter] = useState<'all' | 'loose'>('all')
-  const [dinOpen, setDinOpen] = useState(false)
+  const [trayTab, setTrayTab] = useState<'devices' | 'meters'>('devices')
+  const [trayOpen, setTrayOpen] = useState(true)
+  const [mountedOpen, setMountedOpen] = useState(false)
   const [locatorOpen, setLocatorOpen] = useState(false)
   const [teacherOpen, setTeacherOpen] = useState(false)
   const [termFilter, setTermFilter] = useState('')
-  const [selectedMountId, setSelectedMountId] = useState(MOUNTABLE_CABINET_CATALOG[3]!.catalogId)
+  const [catalogFilter, setCatalogFilter] = useState('')
 
   // Troubleshooting tab state (answers remain isolated in SimWorker)
   const [examPassphrase, setExamPassphrase] = useState('')
@@ -300,25 +376,16 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
   )
   const visibleWires = wireFilter === 'loose' ? unfastenedWires : wiresList
 
-  const terminalComboOptions: readonly ComboboxOption[] = useMemo(
-    () =>
-      terminals.map((t) => ({
-        value: t.id,
-        label: t.label,
-        group: formatDeviceDesignator(activeProject, t.componentId),
-      })),
-    [terminals, activeProject],
-  )
-
-  const clampWireOptions: readonly ComboboxOption[] = useMemo(
-    () =>
-      wiresList.map((w) => ({
-        value: w.id,
-        label: formatWireHumanLabel(activeProject, w),
-        group: w.crossSectionMm2 >= 1.5 ? '主回路导线' : '控制回路导线',
-      })),
-    [wiresList, activeProject],
-  )
+  const filteredCatalog = useMemo(() => {
+    const q = catalogFilter.trim().toLowerCase()
+    if (!q) return MOUNTABLE_CABINET_CATALOG
+    return MOUNTABLE_CABINET_CATALOG.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.catalogId.toLowerCase().includes(q) ||
+        item.designatorPrefix.toLowerCase().includes(q),
+    )
+  }, [catalogFilter])
 
   const suspectTargetOptions: readonly ComboboxOption[] = useMemo(() => {
     const opts: ComboboxOption[] = []
@@ -835,12 +902,8 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
     )
   }
 
-  // TAB 2: 装调 — Principle 5: Wired list AT TOP with untightened filter/tighten; DIN35 & Locator collapsed below
+  // TAB 2: 装调 — R9b/c Direct Drag-to-3D Tray (DIN35 Devices + 3D Bench Meters) + Wire List + Locator
   if (drawerTab === 'assembly') {
-    const selectedMountItem =
-      MOUNTABLE_CABINET_CATALOG.find((c) => c.catalogId === selectedMountId) ??
-      MOUNTABLE_CABINET_CATALOG[0]!
-
     return (
       <div className="flex flex-col gap-3 p-3">
         {/* TOP PRIORITY: Wired list with unfastened quick filter & ContextMenu */}
@@ -887,11 +950,11 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
           {visibleWires.length === 0 ? (
             <p className="rounded-sm border border-dashed border-border p-3 text-center text-xs text-muted-foreground">
               {wiresList.length === 0
-                ? '当前柜内暂无导线，可点击 3D 或原理图两端端子开始布线。'
+                ? '当前柜内暂无导线，可在 3D 或原理图点选/拖拽两端端子布线。'
                 : '所有已接导线螺钉均已紧固。'}
             </p>
           ) : (
-            <div className="flex flex-col divide-y divide-border/60 rounded-sm border border-border bg-card">
+            <div className="flex max-h-44 flex-col divide-y divide-border/60 overflow-y-auto rounded-sm border border-border bg-card">
               {visibleWires.map((w) => {
                 const tel = simSnap?.wires[w.id]
                 const humanLabel = formatWireHumanLabel(activeProject, w)
@@ -979,8 +1042,8 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
 
         <Separator />
 
-        {/* Collapsible: DIN35 Rail Mounting */}
-        <Collapsible open={dinOpen} onOpenChange={setDinOpen}>
+        {/* Elevated Direct-Drag Component & 3D Bench Instrument Tray (@dnd-kit) */}
+        <Collapsible open={trayOpen} onOpenChange={setTrayOpen}>
           <CollapsibleTrigger asChild>
             <Button
               type="button"
@@ -989,52 +1052,112 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
               className="h-7 w-full justify-between px-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
             >
               <span className="flex items-center gap-1">
-                {dinOpen ? (
+                {trayOpen ? (
                   <ChevronDown className="size-3.5" />
                 ) : (
                   <ChevronRight className="size-3.5" />
                 )}
-                <span>DIN35 导轨装拆</span>
+                <span>元件与 3D 仪表托盘（支持拖入 3D）</span>
+              </span>
+              <Badge variant="secondary" className="mono h-4.5 px-1.5 text-xs">
+                {MOUNTABLE_CABINET_CATALOG.length + BENCH_METER_CATALOG.length}
+              </Badge>
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="flex flex-col gap-2 pt-2" data-testid="assembly-drag-tray">
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              spacing={0}
+              value={trayTab}
+              onValueChange={(v) => {
+                if (v === 'devices' || v === 'meters') setTrayTab(v)
+              }}
+              className="w-full"
+            >
+              <ToggleGroupItem value="devices" className="h-6.5 flex-1 text-xs">
+                导轨/台面元件 ({MOUNTABLE_CABINET_CATALOG.length})
+              </ToggleGroupItem>
+              <ToggleGroupItem value="meters" className="h-6.5 flex-1 text-xs">
+                3D 台面仪表 ({BENCH_METER_CATALOG.length})
+              </ToggleGroupItem>
+            </ToggleGroup>
+
+            {trayTab === 'devices' ? (
+              <>
+                <Input
+                  type="text"
+                  className="h-7 text-xs"
+                  placeholder="搜索元件如 电机 / 电表 / 接触器..."
+                  value={catalogFilter}
+                  onChange={(e) => setCatalogFilter(e.target.value)}
+                />
+                <div className="flex max-h-56 flex-col gap-1 overflow-y-auto pr-0.5">
+                  {filteredCatalog.map((item) => (
+                    <DraggableMountableRow
+                      key={item.catalogId}
+                      item={item}
+                      isPending={props.pendingMountDevice?.catalogId === item.catalogId}
+                      onSelectMount={() =>
+                        props.onSelectMountDevice(
+                          props.pendingMountDevice?.catalogId === item.catalogId ? null : item,
+                        )
+                      }
+                      onQuickAutoMount={() => props.onQuickAutoMount(item)}
+                    />
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                {BENCH_METER_CATALOG.map((item) => {
+                  const deployed = props.benchMeters?.[item.meterId].deployed ?? false
+                  const active = props.activeBenchMeter === item.meterId
+                  return (
+                    <DraggableBenchMeterRow
+                      key={item.meterId}
+                      item={item}
+                      deployed={deployed}
+                      active={active}
+                      onToggleDeploy={() =>
+                        props.onToggleBenchMeterDeployed?.(item.meterId, !deployed)
+                      }
+                      onActivateAndFocus={() => props.onActivateBenchMeter?.(item.meterId)}
+                    />
+                  )
+                })}
+              </div>
+            )}
+          </CollapsibleContent>
+        </Collapsible>
+
+        <Separator />
+
+        {/* Collapsible: Mounted Components */}
+        <Collapsible open={mountedOpen} onOpenChange={setMountedOpen}>
+          <CollapsibleTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="h-7 w-full justify-between px-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
+            >
+              <span className="flex items-center gap-1">
+                {mountedOpen ? (
+                  <ChevronDown className="size-3.5" />
+                ) : (
+                  <ChevronRight className="size-3.5" />
+                )}
+                <span>柜内已装元器件</span>
               </span>
               <Badge variant="secondary" className="mono h-4.5 px-1.5 text-xs">
                 {activeProject.components.filter((c) => c.id !== 'src').length} 件
               </Badge>
             </Button>
           </CollapsibleTrigger>
-          <CollapsibleContent className="flex flex-col gap-2 pt-2">
-            <Select value={selectedMountId} onValueChange={setSelectedMountId}>
-              <SelectTrigger aria-label="选择待安装元器件" className="h-7.5 w-full text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {MOUNTABLE_CABINET_CATALOG.map((item) => (
-                  <SelectItem key={item.catalogId} value={item.catalogId} className="text-xs">
-                    {item.name} ({Math.round(item.widthM * 1000)} mm)
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <div className="grid grid-cols-2 gap-1.5">
-              <Button
-                type="button"
-                size="xs"
-                variant={props.pendingMountDevice ? 'default' : 'outline'}
-                onClick={() =>
-                  props.onSelectMountDevice(props.pendingMountDevice ? null : selectedMountItem)
-                }
-              >
-                {props.pendingMountDevice ? '取消 3D 落位' : '3D 导轨选点'}
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => props.onQuickAutoMount(selectedMountItem)}
-              >
-                自动空位安装
-              </Button>
-            </div>
-            <div className="flex max-h-44 flex-col divide-y divide-border/60 overflow-y-auto rounded-sm border border-border bg-card">
+          <CollapsibleContent className="pt-2">
+            <div className="flex max-h-40 flex-col divide-y divide-border/60 overflow-y-auto rounded-sm border border-border bg-card">
               {activeProject.components
                 .filter((c) => c.id !== 'src')
                 .map((c) => (
@@ -1132,310 +1255,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
     )
   }
 
-  // TAB 3: 仪表 — Principle 4: DSEG7 LCD Card + inline [立即拉闸断电] & [更换熔断器] on FUSE ERR
-  if (drawerTab === 'meter') {
-    const activeMeterMeta = METER_RANGES.find((r) => r.id === meterRange) ?? METER_RANGES[1]!
-    const fuseBlown = Boolean(meterReading?.fuseBlown || simSnap?.audit.multimeterFuseBlown)
-    const isLivePower = Boolean(simSnap?.mainPowerEnergized)
-    const lcd = formatSiLcdReading(meterReading, meterRange, fuseBlown)
-
-    return (
-      <div className="flex flex-col gap-3 p-3">
-        <section className="flex flex-col gap-2">
-          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
-            数字万用表
-          </h3>
-
-          <Card
-            className={cn(
-              'gap-1.5 border py-2.5 shadow-none',
-              fuseBlown
-                ? 'border-[var(--signal-err)] bg-[#2a0f13]'
-                : 'border-[var(--meter-lcd-border)] bg-[var(--meter-lcd-bg)]',
-            )}
-          >
-            <CardContent className="flex flex-col gap-1 px-3 py-0">
-              <span
-                className={cn(
-                  'text-xs font-medium',
-                  fuseBlown ? 'text-[#fca5a5]' : 'text-[var(--meter-lcd-muted)]',
-                )}
-              >
-                {fuseBlown
-                  ? '熔断保护 · 禁止带电测电阻'
-                  : `${activeMeterMeta.title}${meterReading?.continuityBeep ? ' · 蜂鸣导通' : ''}`}
-              </span>
-              <div
-                className="flex items-baseline justify-end gap-1.5 pt-0.5"
-                data-testid="dmm-lcd-value"
-              >
-                <span
-                  className={cn(
-                    'lcd-font text-2xl leading-none tracking-wider',
-                    fuseBlown ? 'text-[#fecaca]' : 'text-[var(--meter-lcd-fg)]',
-                  )}
-                >
-                  {lcd.value}
-                </span>
-                {lcd.unit && (
-                  <span
-                    className={cn(
-                      'mono text-xs font-semibold',
-                      fuseBlown ? 'text-[#fca5a5]' : 'text-[var(--meter-lcd-muted)]',
-                    )}
-                  >
-                    {lcd.unit}
-                  </span>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-
-          {fuseBlown && (
-            <div
-              className="grid grid-cols-2 gap-1.5"
-              data-testid="dmm-fuse-recovery-actions"
-            >
-              <Button
-                type="button"
-                size="xs"
-                variant="destructive"
-                disabled={!isLivePower}
-                className="gap-1"
-                onClick={props.onPowerOffAll}
-              >
-                <Power className="size-3" />
-                <span>立即拉闸断电</span>
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="default"
-                className="gap-1"
-                onClick={props.onResetMultimeterFuse}
-              >
-                <RotateCcw className="size-3" />
-                <span>更换熔断器</span>
-              </Button>
-            </div>
-          )}
-
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            spacing={0}
-            value={meterRange}
-            onValueChange={(v) => {
-              if (v) props.onSetMeterRange(v as MultimeterMode)
-            }}
-            aria-label="万用表量程"
-            className="w-full"
-          >
-            {METER_RANGES.map((r) => (
-              <ToggleGroupItem
-                key={r.id}
-                value={r.id}
-                className="h-7 flex-1 px-1 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-              >
-                {r.label}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            点 3D 或原理图端子：左键放<strong className="text-foreground">红笔 (+)</strong>
-            ，Shift+左键放<strong className="text-foreground">黑笔 (COM)</strong>
-          </p>
-
-          <div className="flex flex-col gap-2">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">红表笔 (+)</span>
-              <Combobox
-                ariaLabel="红表笔端子"
-                value={props.redProbeKey}
-                options={terminalComboOptions}
-                placeholder="搜索或选择红笔测点"
-                emptyOptionLabel="未搭接"
-                onChange={props.onSetRedProbe}
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">黑表笔 (COM)</span>
-              <Combobox
-                ariaLabel="黑表笔端子"
-                value={props.blackProbeKey}
-                options={terminalComboOptions}
-                placeholder="搜索或选择黑笔测点"
-                emptyOptionLabel="未搭接"
-                onChange={props.onSetBlackProbe}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-1">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="flex">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={!focusedAnchor}
-                    className="w-full px-1 text-xs"
-                    onClick={() => focusedAnchor && props.onSetRedProbe(focusedAnchor.id)}
-                  >
-                    焦点→红笔
-                  </Button>
-                </span>
-              </TooltipTrigger>
-              <TooltipContent side="top">
-                {focusedAnchor ? `将红笔搭至 ${focusedAnchor.label}` : '请先在 3D 视口选中端子焦点'}
-              </TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="flex">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={!focusedAnchor}
-                    className="w-full px-1 text-xs"
-                    onClick={() => focusedAnchor && props.onSetBlackProbe(focusedAnchor.id)}
-                  >
-                    焦点→黑笔
-                  </Button>
-                </span>
-              </TooltipTrigger>
-              <TooltipContent side="top">
-                {focusedAnchor ? `将黑笔搭至 ${focusedAnchor.label}` : '请先在 3D 视口选中端子焦点'}
-              </TooltipContent>
-            </Tooltip>
-
-            <Button
-              type="button"
-              size="xs"
-              variant={props.probePinned ? 'default' : 'outline'}
-              className="px-1 text-xs"
-              onClick={props.onToggleProbePinned}
-            >
-              {props.probePinned ? '已夹持' : '夹持锁定'}
-            </Button>
-          </div>
-
-          {terminals.some((t) => t.id.endsWith(':N') || t.id.endsWith(':PE')) && (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={() => {
-                const refTerm =
-                  terminals.find((t) => t.id.endsWith(':N')) ??
-                  terminals.find((t) => t.id.endsWith(':PE'))
-                if (refTerm) props.onSetBlackProbe(refTerm.id)
-              }}
-            >
-              黑笔鳄鱼夹固定至 N 零线
-            </Button>
-          )}
-        </section>
-
-        <Separator />
-
-        <section className="flex flex-col gap-2">
-          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
-            钳形电流表与光电转速表
-          </h3>
-
-          <div className="flex flex-col gap-1">
-            <span className="text-xs text-muted-foreground">钳形表卡测导线</span>
-            <Combobox
-              ariaLabel="钳形表导线选择"
-              value={props.clampWireId || null}
-              options={clampWireOptions}
-              placeholder="检索或点 3D 导线..."
-              emptyOptionLabel="未卡测"
-              onChange={(v) => props.onSelectClampWire(v ?? '')}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-1.5">
-            <Card className="gap-1 border-[var(--meter-lcd-border)] bg-[var(--meter-lcd-bg)] py-2 shadow-none">
-              <CardContent className="flex flex-col gap-0.5 px-2.5 py-0">
-                <span className="text-xs text-[var(--meter-lcd-muted)]">钳表电流</span>
-                <div className="flex items-baseline justify-end gap-1">
-                  <span className="lcd-font text-lg text-[var(--meter-lcd-fg)]">
-                    {clampAmps.toFixed(2)}
-                  </span>
-                  <span className="mono text-xs text-[var(--meter-lcd-muted)]">A</span>
-                </div>
-              </CardContent>
-            </Card>
-            <Card className="gap-1 border-[var(--meter-lcd-border)] bg-[var(--meter-lcd-bg)] py-2 shadow-none">
-              <CardContent className="flex flex-col gap-0.5 px-2.5 py-0">
-                <span className="text-xs text-[var(--meter-lcd-muted)]">电机转速</span>
-                <div className="flex items-baseline justify-end gap-1">
-                  <span className="lcd-font text-lg text-[var(--meter-lcd-fg)]">
-                    {Math.round(tachoRpm)}
-                  </span>
-                  <span className="mono text-xs text-[var(--meter-lcd-muted)]">rpm</span>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          {motors.length > 1 && (
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">测速目标电机</span>
-              <Select value={props.tachoMotorId} onValueChange={props.onSelectTachoMotor}>
-                <SelectTrigger aria-label="转速表电机选择" className="mono h-7 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {motors.map((m) => (
-                    <SelectItem key={m.id} value={m.id} className="mono text-xs">
-                      {formatDeviceDesignator(activeProject, m.id)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
-          <dl className="grid grid-cols-[76px_minmax(0,1fr)] gap-y-1 rounded-sm border border-border bg-card p-2 text-xs">
-            <dt className="text-muted-foreground">验电笔氖管</dt>
-            <dd
-              className={cn(
-                'mono font-medium',
-                props.voltageProbeLit ? 'text-[var(--signal-err-text)]' : 'text-foreground',
-              )}
-            >
-              {props.voltageProbeKey
-                ? props.voltageProbeLit
-                  ? '亮灯 (≥ 50 V)'
-                  : '熄灭 (安全)'
-                : '切至验电笔点击端子'}
-            </dd>
-          </dl>
-
-          {focusedAnchor && (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={() => props.onVoltageTestTerminal(focusedAnchor.id)}
-            >
-              验电笔检测当前焦点 ({focusedAnchor.label})
-            </Button>
-          )}
-        </section>
-      </div>
-    )
-  }
-
-  // TAB 4: 排故 (Zero-Jargon Troubleshooting & Encrypted Exam)
+  // TAB 3: 排故 (Zero-Jargon Troubleshooting & Encrypted Exam)
   if (drawerTab === 'fault') {
     const audit = simSnap?.audit
     const injectDisabled = audit

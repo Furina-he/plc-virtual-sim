@@ -115,6 +115,17 @@ export function pushSnapshotToViewport(
   for (const [id, vfd] of Object.entries(snap.vfds)) {
     deviceVisuals[id] = { energized: vfd.powered, lampLit: vfd.outputFreqHz > 0.2 }
   }
+  for (const [id, pm] of Object.entries(snap.powerMeters ?? {})) {
+    deviceVisuals[id] = {
+      energized: pm.powered,
+      powerMeterVoltages: {
+        uabV: pm.uabV,
+        ubcV: pm.ubcV,
+        ucaV: pm.ucaV,
+        powered: pm.powered,
+      },
+    }
+  }
   for (const [id, pressed] of Object.entries(snap.switchesPressed)) {
     deviceVisuals[id] = { ...(deviceVisuals[id] ?? {}), pressed }
   }
