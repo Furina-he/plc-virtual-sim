@@ -6,7 +6,7 @@ import {
   isWireEndpointTightened,
   PlcProjectSchema,
 } from '@plc-sim/core'
-import { CircuitEngine } from '@plc-sim/circuit-solver'
+import { CircuitSimulationEngine } from '@plc-sim/circuit-solver'
 import { computeSchematicSvgDimensions } from './components/workbench/InteractiveSchematicView'
 import {
   BENCH_METER_CATALOG,
@@ -129,8 +129,8 @@ describe('Phase R9 acceptance & regression suite', () => {
     expect(useTopologyHistoryStore.getState().wires[0]?.bendOffset).toEqual([0.035, -0.015, 0.005])
   })
 
-  it('R9b/R9c: POWER_METER_3P senses real 380V line voltages & 220V phase voltages inside MNA CircuitEngine', () => {
-    const engine = new CircuitEngine({
+  it('R9b/R9c: POWER_METER_3P senses real 380V line voltages & 220V phase voltages inside MNA CircuitSimulationEngine', () => {
+    const engine = new CircuitSimulationEngine({
       devices: [
         { id: 'src', designator: 'PWR', kind: 'THREE_PHASE_SOURCE' },
         { id: 'pv1', designator: 'PV1', kind: 'POWER_METER_3P' },
@@ -151,6 +151,15 @@ describe('Phase R9 acceptance & regression suite', () => {
     expect(pm?.uabV).toBeLessThan(395)
     expect(pm?.uaV).toBeGreaterThan(210)
     expect(pm?.uaV).toBeLessThan(230)
+
+    // Live resistance test blows fuse with single-edge violation count until reset
+    const r1 = engine.measureMultimeter('OHM', 'src:L1', 'src:N')
+    expect(r1.fuseBlown).toBe(true)
+    const countAfterFirst = engine.getLiveResistanceViolationCount()
+    expect(countAfterFirst).toBe(1)
+    const r2 = engine.measureMultimeter('OHM', 'src:L1', 'src:N')
+    expect(r2.fuseBlown).toBe(true)
+    expect(engine.getLiveResistanceViolationCount()).toBe(1)
   })
 
   it('R9c: strict-mode DMM jack validation blocks unplugged / 10A misplug, while fast mode auto-readies', () => {
