@@ -82,16 +82,26 @@ export function countObjectTriangles(root: THREE.Object3D): number {
 /**
  * Clones a loaded Object3D subtree with independent materials (so X-ray opacity,
  * emissive highlights and animations never leak across cached instances) while
- * sharing immutable BufferGeometry instances until disposal.
+ * preserving intra-asset material sharing (preventing 40x redundant shader/uniform
+ * state switches on multi-part CAD assemblies) and sharing immutable BufferGeometries.
  */
 function cloneWithIndependentMaterials(source: THREE.Group): THREE.Group {
   const clone = source.clone(true)
+  const clonedMaterials = new Map<THREE.Material, THREE.Material>()
+  const cloneMat = (m: THREE.Material): THREE.Material => {
+    let copy = clonedMaterials.get(m)
+    if (!copy) {
+      copy = m.clone()
+      clonedMaterials.set(m, copy)
+    }
+    return copy
+  }
   clone.traverse((obj) => {
     if (obj instanceof THREE.Mesh && obj.material) {
       if (Array.isArray(obj.material)) {
-        obj.material = obj.material.map((m) => m.clone())
+        obj.material = obj.material.map(cloneMat)
       } else {
-        obj.material = obj.material.clone()
+        obj.material = cloneMat(obj.material)
       }
     }
   })

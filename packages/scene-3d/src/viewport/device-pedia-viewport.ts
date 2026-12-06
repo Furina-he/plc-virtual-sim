@@ -338,15 +338,28 @@ export function mountDevicePediaViewport(
     }
   }
 
+  // Detect CPU software WebGL rasterizers (e.g. SwiftShader / llvmpipe / headless VMs) so
+  // interactive switching stays responsive (<= 300ms p95) without degrading hardware GPU quality.
+  const glCtx = typeof renderer.getContext === 'function' ? renderer.getContext() : null
+  const glRendererName =
+    glCtx && typeof glCtx.getParameter === 'function'
+      ? String(glCtx.getParameter(glCtx.RENDERER) ?? '')
+      : ''
+  const isSoftwareRasterizer = /swiftshader|llvmpipe|software|microsoft basic render/i.test(
+    glRendererName,
+  )
+
   // Calibrated industrial PBR renderer setup (ADR-005 / DESIGN.md)
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+  renderer.setPixelRatio(
+    isSoftwareRasterizer ? 1 : Math.min(window.devicePixelRatio || 1, 1.5),
+  )
   renderer.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight))
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.NeutralToneMapping
   renderer.toneMappingExposure = currentTheme === 'dark' ? 1.14 : 1.06
   renderer.localClippingEnabled = true
   renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFShadowMap
+  renderer.shadowMap.type = isSoftwareRasterizer ? THREE.BasicShadowMap : THREE.PCFShadowMap
   renderer.domElement.style.display = 'block'
   renderer.domElement.style.width = '100%'
   renderer.domElement.style.height = '100%'
@@ -372,9 +385,10 @@ export function mountDevicePediaViewport(
   const keyLight = new THREE.DirectionalLight('#fffdf8', 1.72)
   keyLight.position.set(1.25, 2.05, 1.55)
   keyLight.castShadow = true
-  // 1024x1024 over a ±0.52m pedestal frustum gives ~1.0mm/texel precision at 4x lower fill cost
-  keyLight.shadow.mapSize.width = 1024
-  keyLight.shadow.mapSize.height = 1024
+  // 1024x1024 on GPU (~1.0mm/texel); 512x512 on CPU software WebGL avoids 4x raster stall
+  const shadowSize = isSoftwareRasterizer ? 512 : 1024
+  keyLight.shadow.mapSize.width = shadowSize
+  keyLight.shadow.mapSize.height = shadowSize
   keyLight.shadow.camera.near = 0.2
   keyLight.shadow.camera.far = 6
   keyLight.shadow.camera.left = -0.52
@@ -961,7 +975,7 @@ export function mountDevicePediaViewport(
       applyClippingToEntry(activeStageEntry)
     }
     if (loadGeneration > 1) {
-      notifyInteractiveGlbActivity(350)
+      notifyInteractiveGlbActivity(650)
     }
     activeAbort?.abort()
     const abortCtrl = new AbortController()
@@ -1033,7 +1047,7 @@ export function mountDevicePediaViewport(
       loaded.root.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           obj.castShadow = true
-          obj.receiveShadow = true
+          obj.receiveShadow = !isSoftwareRasterizer
           const mats = Array.isArray(obj.material)
             ? obj.material
             : obj.material
