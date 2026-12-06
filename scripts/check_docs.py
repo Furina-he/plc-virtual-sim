@@ -74,7 +74,7 @@ PLACEHOLDER_RE = re.compile(r"(?<!\$)\{\{([A-Z][A-Z0-9_]*)\}\}")
 
 PHASE_BODY_PATTERN = (
     r"(?:20\d{2}-Q[1-4]|20\d{2}-(?:0[1-9]|1[0-2])(?!-\d{2}(?![0-9]))|"
-    r"(?:Iter|Phase|Sprint)-?\d+[a-z]?|[PMVS]\d+[a-z]?)"
+    r"(?:Iter|Phase|Sprint)-?\d+[a-z]?|[PMVSR]\d+[a-z]?)"
 )
 TBD_PHASE_RE = re.compile(rf"(?<![A-Za-z0-9_])TBD@({PHASE_BODY_PATTERN})(?![A-Za-z0-9_])", re.IGNORECASE)
 PHASE_TOKEN_RE = re.compile(rf"^{PHASE_BODY_PATTERN}$", re.IGNORECASE)

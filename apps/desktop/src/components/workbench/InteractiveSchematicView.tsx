@@ -1166,7 +1166,12 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
           <text x="98" y="528" className="gb-titleblock-title">
             {doc.title}
           </text>
-          <text x="510" y="528" className="gb-titleblock-sub">
+          <text
+            x={compact ? 924 : 822}
+            y="528"
+            textAnchor="end"
+            className="gb-titleblock-sub"
+          >
             {doc.subtitle}
           </text>
           {!compact && (

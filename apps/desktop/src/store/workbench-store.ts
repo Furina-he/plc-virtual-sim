@@ -65,20 +65,23 @@ export interface BenchMetersRuntimeState {
   }
 }
 
-export function createDefaultBenchMetersState(isAutomation = false): BenchMetersRuntimeState {
+export function createDefaultBenchMetersState(
+  isAutomation = false,
+  activeMeter: BenchMeterId | null = null,
+): BenchMetersRuntimeState {
   return {
     dmm: {
-      deployed: !isAutomation,
+      deployed: !isAutomation || activeMeter === 'dmm',
       position: [...DEFAULT_BENCH_METER_POSITIONS.dmm],
       redJack: 'V_OHM',
       blackJack: 'COM',
     },
     clamp: {
-      deployed: false,
+      deployed: activeMeter === 'clamp',
       position: [...DEFAULT_BENCH_METER_POSITIONS.clamp],
     },
     tacho: {
-      deployed: false,
+      deployed: activeMeter === 'tacho',
       position: [...DEFAULT_BENCH_METER_POSITIONS.tacho],
     },
   }
@@ -689,7 +692,10 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   constructionMode: 'strict',
   meterRange: 'VAC',
   activeBenchMeter: boot.initialBenchMeter,
-  benchMeters: createDefaultBenchMetersState(boot.resolvedScene.isAutomation),
+  benchMeters: createDefaultBenchMetersState(
+    boot.resolvedScene.isAutomation,
+    boot.initialBenchMeter,
+  ),
   benchCardCollapsed: false,
   benchZoomModalOpen: false,
   layoutArrangeMode: false,

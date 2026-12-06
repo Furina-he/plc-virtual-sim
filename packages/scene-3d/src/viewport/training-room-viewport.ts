@@ -2100,10 +2100,24 @@ export function mountTrainingRoomViewport(
     const rotor = rt.asset.anchors.pivots.get('PIVOT__ROTOR')
     const out = new THREE.Vector3()
     if (rotor) {
+      rotor.updateWorldMatrix(true, false)
+      const box = new THREE.Box3().setFromObject(rotor)
+      if (!box.isEmpty()) {
+        box.getCenter(out)
+        // Aim at the protruding drive-end shaft face (+X side of motor)
+        out.x = box.max.x
+        return [out.x, out.y, out.z]
+      }
       rotor.getWorldPosition(out)
     } else {
+      const box = new THREE.Box3().setFromObject(rt.container)
+      if (!box.isEmpty()) {
+        box.getCenter(out)
+        out.x = box.max.x
+        return [out.x, out.y, out.z]
+      }
       rt.container.getWorldPosition(out)
-      out.y += 0.08
+      out.y += 0.12
     }
     return [out.x, out.y, out.z]
   }
