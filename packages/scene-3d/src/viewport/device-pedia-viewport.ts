@@ -4,6 +4,7 @@ import { createOfflinePmremEnvironment, type OfflinePmremHandle } from '../light
 import {
   AssetCorruptedError,
   loadGlbAssetWithAnchors,
+  notifyInteractiveGlbActivity,
   type LoadedGlbAsset,
 } from '../loader/glb-loader'
 import {
@@ -426,6 +427,13 @@ export function mountDevicePediaViewport(
 
   const pendingEdgeTimers = new Set<number>()
 
+  const cancelPendingEdgeTimers = (): void => {
+    for (const timer of pendingEdgeTimers) {
+      window.clearTimeout(timer)
+    }
+    pendingEdgeTimers.clear()
+  }
+
   const scheduleDeferredCadEdges = (entry: PreparedPediaStageEntry): void => {
     if (entry.cadEdgesAttached || entry.disposed || disposed) return
     const timer = window.setTimeout(() => {
@@ -444,7 +452,7 @@ export function mountDevicePediaViewport(
         entry.cadEdgeMaterials.push(...mats)
         needsRender = true
       }
-    }, 120)
+    }, 350)
     pendingEdgeTimers.add(timer)
   }
 
@@ -787,6 +795,16 @@ export function mountDevicePediaViewport(
   }
 
   const resetView = (): void => {
+    const alreadyDefault =
+      azimuth === DEFAULT_AZIMUTH &&
+      elevation === DEFAULT_ELEVATION &&
+      distance === DEFAULT_DISTANCE &&
+      targetAzimuth === DEFAULT_AZIMUTH &&
+      targetElevation === DEFAULT_ELEVATION &&
+      targetDistance === DEFAULT_DISTANCE &&
+      panOffset.lengthSq() === 0 &&
+      targetPanOffset.lengthSq() === 0
+    if (alreadyDefault) return
     azimuth = DEFAULT_AZIMUTH
     elevation = DEFAULT_ELEVATION
     distance = DEFAULT_DISTANCE
@@ -802,6 +820,10 @@ export function mountDevicePediaViewport(
   const loadDevice = async (req: PediaLoadRequest): Promise<void> => {
     loadGeneration += 1
     const myGen = loadGeneration
+    cancelPendingEdgeTimers()
+    if (loadGeneration > 1) {
+      notifyInteractiveGlbActivity(350)
+    }
     activeAbort?.abort()
     const abortCtrl = new AbortController()
     activeAbort = abortCtrl
@@ -1195,21 +1217,26 @@ export function mountDevicePediaViewport(
       })
     },
     setExplosion: (ratio) => {
-      explosionRatio = clamp(ratio, 0, 1)
+      const next = clamp(ratio, 0, 1)
+      if (next === explosionRatio) return
+      explosionRatio = next
       applyExplosionTransforms()
       overlayDirty = true
       needsRender = true
     },
     setXray: (enabled) => {
+      if (enabled === xrayEnabled) return
       xrayEnabled = enabled
       applyXrayMaterials()
       needsRender = true
     },
     setShowTerminals: (enabled) => {
+      if (enabled === showTerminals) return
       showTerminals = enabled
       overlayDirty = true
     },
     setActionPreview: (active) => {
+      if (active === actionPreviewActive) return
       actionPreviewActive = active
       if (!active) {
         applyActionKinematics(0)

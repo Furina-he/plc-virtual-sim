@@ -160,6 +160,67 @@ const MAX_CACHED_TEMPLATES = 72
 const templateCache = new Map<string, CachedGlbTemplate>()
 const inflightLoads = new Map<string, SharedInflightGlbLoad>()
 
+// Interactive foreground priority gate so background `preloadGlbAssets` Meshopt
+// decoding never contends with user-initiated device switches on low-end CPUs.
+let activeInteractiveLoads = 0
+let interactiveQuietUntilMs = 0
+const interactiveIdleWaiters = new Set<() => void>()
+
+function flushInteractiveIdleWaiters(): void {
+  if (activeInteractiveLoads > 0) return
+  for (const resolve of interactiveIdleWaiters) {
+    resolve()
+  }
+  interactiveIdleWaiters.clear()
+}
+
+/**
+ * Signals foreground interactive 3D browsing activity so background `preloadGlbAssets`
+ * defers new main-thread Meshopt decodes until browsing pauses.
+ */
+export function notifyInteractiveGlbActivity(quietWindowMs = 320): void {
+  interactiveQuietUntilMs = Math.max(interactiveQuietUntilMs, performance.now() + quietWindowMs)
+}
+
+async function waitForInteractiveQuiet(signal?: AbortSignal): Promise<boolean> {
+  while (!signal?.aborted) {
+    if (activeInteractiveLoads > 0) {
+      await new Promise<void>((resolve) => {
+        const onDone = (): void => {
+          signal?.removeEventListener('abort', onAbort)
+          resolve()
+        }
+        const onAbort = (): void => {
+          interactiveIdleWaiters.delete(onDone)
+          resolve()
+        }
+        interactiveIdleWaiters.add(onDone)
+        signal?.addEventListener('abort', onAbort, { once: true })
+      })
+      continue
+    }
+
+    const remainingMs = interactiveQuietUntilMs - performance.now()
+    if (remainingMs > 2) {
+      await new Promise<void>((resolve) => {
+        const onAbort = (): void => {
+          clearTimeout(timer)
+          resolve()
+        }
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort)
+          resolve()
+        }, Math.min(remainingMs, 120))
+        signal?.addEventListener('abort', onAbort, { once: true })
+      })
+      continue
+    }
+
+    return true
+  }
+  return false
+}
+
 function awaitWithCallerSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise
   if (signal.aborted) {
@@ -204,6 +265,7 @@ export function clearGlbAssetCache(): void {
   }
   templateCache.clear()
   inflightLoads.clear()
+  interactiveQuietUntilMs = 0
 }
 
 export function getGlbCacheStats(): { readonly cachedUrls: number } {
@@ -321,70 +383,76 @@ export async function loadGlbAssetWithAnchors(
   }
 
   let template: CachedGlbTemplate
-  if (options.bypassCache) {
-    const buffer = await fetchGlbBytes(url, options)
-    if (options.signal?.aborted) {
-      throw new DOMException('Aborted', 'AbortError')
-    }
-    const gltf = await parseGlbBuffer(url, buffer)
-    if (options.signal?.aborted) {
-      disposeObject3DResources(gltf.scene, { disposeGeometries: true, disposeTextures: true })
-      throw new DOMException('Aborted', 'AbortError')
-    }
-    template = {
-      scene: gltf.scene,
-      triangleCount: countObjectTriangles(gltf.scene),
-      byteLength: buffer.byteLength,
-    }
-  } else {
-    let entry = inflightLoads.get(url)
-    if (!entry) {
-      const listeners = new Set<(loadedBytes: number, totalBytes: number) => void>()
-      const sharedPromise = (async (): Promise<CachedGlbTemplate> => {
-        // Shared cached fetch intentionally omits per-caller AbortSignal so a React StrictMode
-        // cleanup or rapid double-mount on caller #1 never poisons caller #2 with AbortError.
-        const buffer = await fetchGlbBytes(url, {
-          bypassCache: false,
-          onProgress: (loadedBytes, totalBytes) => {
-            for (const listener of listeners) {
-              listener(loadedBytes, totalBytes)
-            }
-          },
-        })
-        const gltf = await parseGlbBuffer(url, buffer)
-        const cachedTemplate: CachedGlbTemplate = {
-          scene: gltf.scene,
-          triangleCount: countObjectTriangles(gltf.scene),
-          byteLength: buffer.byteLength,
-        }
-        touchCacheEntry(url, cachedTemplate)
-        return cachedTemplate
-      })()
-
-      entry = { promise: sharedPromise, listeners }
-      inflightLoads.set(url, entry)
-      void sharedPromise
-        .finally(() => {
-          if (inflightLoads.get(url) === entry) {
-            inflightLoads.delete(url)
+  activeInteractiveLoads += 1
+  try {
+    if (options.bypassCache) {
+      const buffer = await fetchGlbBytes(url, options)
+      if (options.signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError')
+      }
+      const gltf = await parseGlbBuffer(url, buffer)
+      if (options.signal?.aborted) {
+        disposeObject3DResources(gltf.scene, { disposeGeometries: true, disposeTextures: true })
+        throw new DOMException('Aborted', 'AbortError')
+      }
+      template = {
+        scene: gltf.scene,
+        triangleCount: countObjectTriangles(gltf.scene),
+        byteLength: buffer.byteLength,
+      }
+    } else {
+      let entry = inflightLoads.get(url)
+      if (!entry) {
+        const listeners = new Set<(loadedBytes: number, totalBytes: number) => void>()
+        const sharedPromise = (async (): Promise<CachedGlbTemplate> => {
+          // Shared cached fetch intentionally omits per-caller AbortSignal so a React StrictMode
+          // cleanup or rapid double-mount on caller #1 never poisons caller #2 with AbortError.
+          const buffer = await fetchGlbBytes(url, {
+            bypassCache: false,
+            onProgress: (loadedBytes, totalBytes) => {
+              for (const listener of listeners) {
+                listener(loadedBytes, totalBytes)
+              }
+            },
+          })
+          const gltf = await parseGlbBuffer(url, buffer)
+          const cachedTemplate: CachedGlbTemplate = {
+            scene: gltf.scene,
+            triangleCount: countObjectTriangles(gltf.scene),
+            byteLength: buffer.byteLength,
           }
-          listeners.clear()
-        })
-        .catch(() => {
-          // Prevent unhandled rejection when all callers aborted before settlement
-        })
-    }
+          touchCacheEntry(url, cachedTemplate)
+          return cachedTemplate
+        })()
 
-    if (options.onProgress) {
-      entry.listeners.add(options.onProgress)
-    }
-    try {
-      template = await awaitWithCallerSignal(entry.promise, options.signal)
-    } finally {
+        entry = { promise: sharedPromise, listeners }
+        inflightLoads.set(url, entry)
+        void sharedPromise
+          .finally(() => {
+            if (inflightLoads.get(url) === entry) {
+              inflightLoads.delete(url)
+            }
+            listeners.clear()
+          })
+          .catch(() => {
+            // Prevent unhandled rejection when all callers aborted before settlement
+          })
+      }
+
       if (options.onProgress) {
-        entry.listeners.delete(options.onProgress)
+        entry.listeners.add(options.onProgress)
+      }
+      try {
+        template = await awaitWithCallerSignal(entry.promise, options.signal)
+      } finally {
+        if (options.onProgress) {
+          entry.listeners.delete(options.onProgress)
+        }
       }
     }
+  } finally {
+    activeInteractiveLoads = Math.max(0, activeInteractiveLoads - 1)
+    flushInteractiveIdleWaiters()
   }
 
   if (options.signal?.aborted) {
@@ -432,11 +500,13 @@ export async function preloadGlbAssets(
         ? fetchGlbBytes(upcomingUrl, { signal }).catch(() => new ArrayBuffer(0))
         : null
 
-    if (signal?.aborted) return
+    if (!(await waitForInteractiveQuiet(signal))) return
     if (templateCache.has(url) || inflightLoads.has(url)) continue
     try {
       const buffer = await currentFetch
       if (!buffer || buffer.byteLength === 0 || signal?.aborted) continue
+      if (!(await waitForInteractiveQuiet(signal))) return
+      if (templateCache.has(url) || inflightLoads.has(url)) continue
       const gltf = await parseGlbBuffer(url, buffer)
       if (signal?.aborted) return
       const triangleCount = countObjectTriangles(gltf.scene)

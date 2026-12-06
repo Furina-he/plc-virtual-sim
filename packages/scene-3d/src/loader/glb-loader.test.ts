@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { clearGlbAssetCache, loadGlbAssetWithAnchors } from './glb-loader'
+import {
+  clearGlbAssetCache,
+  getGlbCacheStats,
+  loadGlbAssetWithAnchors,
+  notifyInteractiveGlbActivity,
+  preloadGlbAssets,
+} from './glb-loader'
 
 /** Builds a minimal valid binary glTF 2.0 (.glb) buffer containing one empty scene. */
 function makeMinimalGlbBuffer(): ArrayBuffer {
@@ -71,5 +77,32 @@ describe('GLB loader shared inflight StrictMode resilience', () => {
     expect(asset2.anchors.terminals.has('TERM__1')).toBe(true)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     asset2.dispose()
+  })
+
+  it('background preloadGlbAssets yields during interactive activity and resumes cleanly once quiet', async () => {
+    const glbBytes = makeMinimalGlbBuffer()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () =>
+        new Response(glbBytes, {
+          status: 200,
+          headers: { 'content-length': String(glbBytes.byteLength) },
+        }),
+      ),
+    )
+
+    notifyInteractiveGlbActivity(120)
+    const preloadPromise = preloadGlbAssets([
+      '/assets/models/bg-1.glb',
+      '/assets/models/bg-2.glb',
+    ])
+
+    // During active interactive quiet window, background preload must not decode into cache yet
+    await new Promise((r) => setTimeout(r, 35))
+    expect(getGlbCacheStats().cachedUrls).toBe(0)
+
+    // Once quiet window elapses, background preload completes cleanly
+    await preloadPromise
+    expect(getGlbCacheStats().cachedUrls).toBe(2)
   })
 })
