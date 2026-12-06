@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { PlcDriverKind, PlcProject } from '@plc-sim/core'
+import type { PlcDriverKind, PlcProject, WiringMode } from '@plc-sim/core'
 
 export interface RecorderAppendResult {
   ok: boolean
@@ -36,6 +36,40 @@ export interface ProjectOpenIpcResult {
   error?: string
 }
 
+export interface AutosaveDraftIpcPayload {
+  sceneId: string
+  title: string
+  wiringMode: WiringMode
+  entryMode: 'guided' | 'autonomous' | 'demo' | 'troubleshoot'
+  wireCount: number
+  completedSteps: number
+  totalSteps: number
+  updatedAtIso: string
+  filePath?: string | null
+  projectSnapshot: PlcProject
+}
+
+export interface AutosaveLoadIpcResult {
+  draft: (AutosaveDraftIpcPayload & { schemaVersion: number }) | null
+  corrupted?: boolean
+  reason?: string
+}
+
+export interface SidecarLogEntryIpc {
+  timestampIso: string
+  stream: 'stdout' | 'stderr'
+  line: string
+}
+
+export interface SidecarUnexpectedExitIpcEvent {
+  arch: 'x64' | 'mx86'
+  port: number | null
+  code: number | null
+  signal: string | null
+  timestampIso: string
+  recentLogs: SidecarLogEntryIpc[]
+}
+
 export interface SidecarStartIpcResult {
   ok: boolean
   endpoint?: {
@@ -47,11 +81,21 @@ export interface SidecarStartIpcResult {
   message?: string
 }
 
+export interface BlockedNetworkRequestIpcEntry {
+  timestampIso: string
+  url: string
+  resourceType: string
+  reason: string
+}
+
 export interface DesktopBridgeApi {
   getRuntimeInfo(): Promise<{
     mode: 'mock' | 'standard'
     origin: string
     sidecarState: { running: boolean; port: number | null; arch: 'x64' | 'mx86' | 'mock' }
+    offlineGuardActive?: boolean
+    blockedNetworkCount?: number
+    blockedNetworkLogs?: BlockedNetworkRequestIpcEntry[]
   }>
   setTitleBarTheme(theme: 'light' | 'dark'): Promise<{ ok: boolean }>
   sidecar: {
@@ -61,6 +105,8 @@ export interface DesktopBridgeApi {
       status: { running: boolean; port: number | null; arch: 'x64' | 'mx86' | 'mock' }
     }>
     status(): Promise<{ running: boolean; port: number | null; arch: 'x64' | 'mx86' | 'mock' }>
+    getLogs?(): Promise<{ logs: SidecarLogEntryIpc[]; droppedLines: number }>
+    onUnexpectedExit?(listener: (event: SidecarUnexpectedExitIpcEvent) => void): () => void
   }
   recorder: {
     start(projectName: string): Promise<{ sessionId: string }>
@@ -77,6 +123,11 @@ export interface DesktopBridgeApi {
   project: {
     save(project: PlcProject, filePath?: string): Promise<ProjectSaveIpcResult>
     open(): Promise<ProjectOpenIpcResult>
+  }
+  autosave?: {
+    save(draft: AutosaveDraftIpcPayload): Promise<{ ok: boolean; error?: string }>
+    load(): Promise<AutosaveLoadIpcResult>
+    clear(): Promise<{ ok: boolean; cleared: boolean }>
   }
   schematic: {
     openPopout(sceneId: string, theme: 'light' | 'dark'): Promise<{ ok: boolean }>
@@ -96,6 +147,13 @@ const bridge: DesktopBridgeApi = {
     start: (driver, preferMx86) => ipcRenderer.invoke('sidecar:start', { driver, preferMx86 }),
     stop: () => ipcRenderer.invoke('sidecar:stop'),
     status: () => ipcRenderer.invoke('sidecar:status'),
+    getLogs: () => ipcRenderer.invoke('sidecar:logs'),
+    onUnexpectedExit: (listener) => {
+      const handler = (_evt: Electron.IpcRendererEvent, payload: SidecarUnexpectedExitIpcEvent) =>
+        listener(payload)
+      ipcRenderer.on('sidecar:unexpectedExit', handler)
+      return () => ipcRenderer.removeListener('sidecar:unexpectedExit', handler)
+    },
   },
   recorder: {
     start: (projectName) => ipcRenderer.invoke('recorder:start', { projectName }),
@@ -114,6 +172,11 @@ const bridge: DesktopBridgeApi = {
   project: {
     save: (project, filePath) => ipcRenderer.invoke('project:save', { project, filePath }),
     open: () => ipcRenderer.invoke('project:open'),
+  },
+  autosave: {
+    save: (draft) => ipcRenderer.invoke('autosave:save', draft),
+    load: () => ipcRenderer.invoke('autosave:load'),
+    clear: () => ipcRenderer.invoke('autosave:clear'),
   },
   schematic: {
     openPopout: (sceneId, theme) => ipcRenderer.invoke('schematic:openPopout', { sceneId, theme }),

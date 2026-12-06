@@ -1,10 +1,13 @@
 import * as THREE from 'three'
 import {
+  clampSampledWirePoints,
   DEFAULT_CABINET_DIN35_RAILS,
   DEFAULT_CABINET_DUCT_LAYOUT,
+  routeBenchWireThroughDucts,
   routeWireThroughDucts,
   terminalKey,
   tryPlaceOnDin35Rail,
+  type DeviceObstacleBox,
   type Din35MountedSpan,
   type MotorBridgeMode,
   type Vec3,
@@ -241,6 +244,99 @@ export function createCameraTelemetryEmitter(
       lastEmitMs = -Infinity
     },
   }
+}
+
+export const TERMINAL_HOVER_HYSTERESIS_PX = 4
+
+export interface TerminalCandidate {
+  readonly componentId: string
+  readonly terminalId: string
+  readonly key: string
+  readonly screenX: number
+  readonly screenY: number
+  readonly screenDistPx: number
+  readonly cameraDistM: number
+}
+
+export interface TerminalOcclusionRayHit {
+  readonly distance: number
+  readonly componentId: string | null
+}
+
+/**
+ * Pure occlusion predicate testing whether a camera->terminal ray is blocked by
+ * an opaque device housing before reaching the terminal point.
+ * Allows recessed bezel tolerance (`selfToleranceM`, default 28 mm) on the terminal's
+ * own device while rejecting terminals behind another foreground device (`otherToleranceM`,
+ * default 8 mm) or on the far back face of a thick housing.
+ */
+export function isTerminalOccludedByRayHits(
+  candidateComponentId: string,
+  terminalDistanceM: number,
+  hits: readonly TerminalOcclusionRayHit[],
+  options: { readonly selfToleranceM?: number; readonly otherToleranceM?: number } = {},
+): boolean {
+  const selfTol = options.selfToleranceM ?? 0.028
+  const otherTol = options.otherToleranceM ?? 0.008
+  for (const hit of hits) {
+    if (!Number.isFinite(hit.distance) || hit.distance < 0) continue
+    if (hit.componentId === candidateComponentId) {
+      if (hit.distance < terminalDistanceM - selfTol) return true
+    } else if (hit.distance < terminalDistanceM - otherTol) {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Selects the best unoccluded terminal candidate sorted by depth-aware proximity,
+ * applying optional `hysteresisPx` (default 4 px) so hover never flickers on the
+ * midpoint boundary between two adjacent terminals.
+ */
+export function pickBestVisibleTerminalCandidate(
+  candidates: readonly TerminalCandidate[],
+  isOccluded: (candidate: TerminalCandidate) => boolean,
+  options: { readonly previousHoveredKey?: string | null; readonly hysteresisPx?: number } = {},
+): TerminalCandidate | null {
+  if (candidates.length === 0) return null
+  const hysteresisPx = options.hysteresisPx ?? TERMINAL_HOVER_HYSTERESIS_PX
+  const prevKey = options.previousHoveredKey ?? null
+
+  // Depth-aware ranking: when two candidates overlap within 3 px on screen, prefer nearer depth
+  const ordered = [...candidates].sort((a, b) => {
+    if (Math.abs(a.screenDistPx - b.screenDistPx) <= 3) {
+      return a.cameraDistM - b.cameraDistM
+    }
+    return a.screenDistPx - b.screenDistPx
+  })
+
+  const visible: TerminalCandidate[] = []
+  let prevVisible: TerminalCandidate | null = null
+  for (const cand of ordered) {
+    if (isOccluded(cand)) continue
+    visible.push(cand)
+    if (prevKey && cand.key === prevKey) {
+      prevVisible = cand
+    }
+    // Once we have both the top visible candidate and resolved any previous hovered candidate, stop early
+    if (!prevKey || prevVisible !== null) {
+      if (visible.length >= 1 && (!prevKey || prevVisible !== null)) {
+        break
+      }
+    }
+  }
+
+  const best = visible[0] ?? null
+  if (!best) return null
+  if (
+    prevVisible &&
+    prevVisible.key !== best.key &&
+    best.screenDistPx + hysteresisPx >= prevVisible.screenDistPx
+  ) {
+    return prevVisible
+  }
+  return best
 }
 
 /**
@@ -1563,15 +1659,59 @@ export function mountTrainingRoomViewport(
     }
   }
 
+  // Pooled wire insulation materials & shared unfastened ring assets (avoids per-wire clones/shader churn)
+  type WireEmissiveKind = 'base' | 'overcurrent' | 'wrong' | 'selected' | 'highlight' | 'live'
+  const wireMaterialPool = new Map<string, THREE.MeshStandardMaterial>()
+  const sharedLooseRingGeo = new THREE.RingGeometry(0.0048, 0.0085, 16)
+  const sharedLooseRingMat = new THREE.MeshBasicMaterial({
+    color: '#f59e0b',
+    side: THREE.DoubleSide,
+  })
+
+  const getSharedWireMaterial = (
+    color: WireColor,
+    emissiveKind: WireEmissiveKind,
+    dimmed: boolean,
+  ): THREE.MeshStandardMaterial => {
+    const poolKey = `${color}|${emissiveKind}|${dimmed ? 'dim' : 'full'}`
+    const cached = wireMaterialPool.get(poolKey)
+    if (cached) return cached
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: WIRE_HEX_BY_COLOR[color] ?? '#25313c',
+      map: color === 'PE_YELLOW_GREEN' ? peStripeTex : null,
+      roughness: 0.38,
+      metalness: 0.06,
+      transparent: dimmed,
+      opacity: dimmed ? 0.22 : 1.0,
+      depthWrite: !dimmed,
+    })
+    if (emissiveKind === 'overcurrent') {
+      mat.emissive.set('#dc2626')
+      mat.emissiveIntensity = 0.85
+    } else if (emissiveKind === 'wrong') {
+      mat.emissive.set('#dc2626')
+      mat.emissiveIntensity = 0.65
+    } else if (emissiveKind === 'selected') {
+      mat.emissive.set('#f59e0b')
+      mat.emissiveIntensity = 0.65
+    } else if (emissiveKind === 'highlight') {
+      mat.emissive.set('#0284c7')
+      mat.emissiveIntensity = 0.55
+    } else if (emissiveKind === 'live') {
+      mat.emissive.set('#22c55e')
+      mat.emissiveIntensity = 0.36
+    }
+    wireMaterialPool.set(poolKey, mat)
+    return mat
+  }
+
   const clearWireMeshes = (): void => {
     for (const wr of wireRuntimes) {
       wiresGroup.remove(wr.mesh)
       wr.mesh.geometry.dispose()
-      if (wr.mesh.material instanceof THREE.Material) wr.mesh.material.dispose()
       for (const ring of wr.looseRings) {
         wiresGroup.remove(ring)
-        ring.geometry.dispose()
-        if (ring.material instanceof THREE.Material) ring.material.dispose()
       }
     }
     wireRuntimes = []
@@ -1701,44 +1841,34 @@ export function mountTrainingRoomViewport(
     const focusActive = Boolean(selectedWireId || highlightedWireId || focusTermKey)
 
     for (const wr of wireRuntimes) {
-      if (wr.mesh.material instanceof THREE.MeshStandardMaterial) {
-        const isOver = overSet.has(wr.wire.id)
-        const isWrong = wrongWireIdSet.has(wr.wire.id)
-        const isSelected = selectedWireId === wr.wire.id
-        const isHi = highlightedWireId === wr.wire.id
-        const touchesHoveredTerm =
-          focusTermKey !== null &&
-          (terminalKey(wr.wire.fromComponentId, wr.wire.fromTerminalId) === focusTermKey ||
-            terminalKey(wr.wire.toComponentId, wr.wire.toTerminalId) === focusTermKey)
-        const isAssociated = isSelected || isHi || touchesHoveredTerm || isWrong || isOver
-        const isLiveFlow = showCurrentFlow && energizedSet.has(wr.wire.id)
+      const isOver = overSet.has(wr.wire.id)
+      const isWrong = wrongWireIdSet.has(wr.wire.id)
+      const isSelected = selectedWireId === wr.wire.id
+      const isHi = highlightedWireId === wr.wire.id
+      const touchesHoveredTerm =
+        focusTermKey !== null &&
+        (terminalKey(wr.wire.fromComponentId, wr.wire.fromTerminalId) === focusTermKey ||
+          terminalKey(wr.wire.toComponentId, wr.wire.toTerminalId) === focusTermKey)
+      const isAssociated = isSelected || isHi || touchesHoveredTerm || isWrong || isOver
+      const isLiveFlow = showCurrentFlow && energizedSet.has(wr.wire.id)
 
-        // Subtle non-associated wire translucency when inspecting a terminal or selected wire
-        const targetOpacity = focusActive && !isAssociated ? 0.22 : 1.0
-        const needsTransparent = targetOpacity < 0.99
-        if (wr.mesh.material.transparent !== needsTransparent || Math.abs(wr.mesh.material.opacity - targetOpacity) > 0.01) {
-          wr.mesh.material.transparent = needsTransparent
-          wr.mesh.material.opacity = targetOpacity
-          wr.mesh.material.depthWrite = !needsTransparent
-          wr.mesh.material.needsUpdate = true
-        }
+      const dimmed = focusActive && !isAssociated
+      let emissiveKind: WireEmissiveKind = 'base'
+      if (isOver) {
+        emissiveKind = 'overcurrent'
+      } else if (isWrong) {
+        emissiveKind = 'wrong'
+      } else if (isSelected) {
+        emissiveKind = 'selected'
+      } else if (isHi || touchesHoveredTerm) {
+        emissiveKind = 'highlight'
+      } else if (isLiveFlow) {
+        emissiveKind = 'live'
+      }
 
-        if (isOver || isWrong) {
-          wr.mesh.material.emissive.set('#dc2626')
-          wr.mesh.material.emissiveIntensity = isOver ? 0.85 : 0.65
-        } else if (isSelected) {
-          wr.mesh.material.emissive.set('#f59e0b')
-          wr.mesh.material.emissiveIntensity = 0.65
-        } else if (isHi || touchesHoveredTerm) {
-          wr.mesh.material.emissive.set('#0284c7')
-          wr.mesh.material.emissiveIntensity = 0.55
-        } else if (isLiveFlow) {
-          wr.mesh.material.emissive.set('#22c55e')
-          wr.mesh.material.emissiveIntensity = 0.36
-        } else {
-          wr.mesh.material.emissive.set('#000000')
-          wr.mesh.material.emissiveIntensity = 0
-        }
+      const targetMat = getSharedWireMaterial(wr.wire.color, emissiveKind, dimmed)
+      if (wr.mesh.material !== targetMat) {
+        wr.mesh.material = targetMat
       }
     }
   }
@@ -1759,9 +1889,31 @@ export function mountTrainingRoomViewport(
     }
   }
 
+  const collectDeviceObstacleBoxes = (): DeviceObstacleBox[] => {
+    workstationGroup.updateWorldMatrix(true, true)
+    const boxes: DeviceObstacleBox[] = []
+    const tempBox = new THREE.Box3()
+    for (const [compId, rt] of mountedDevices.entries()) {
+      tempBox.setFromObject(rt.asset.root)
+      if (tempBox.isEmpty()) continue
+      boxes.push({
+        componentId: compId,
+        minX: tempBox.min.x,
+        maxX: tempBox.max.x,
+        minY: tempBox.min.y,
+        maxY: tempBox.max.y,
+        minZ: tempBox.min.z,
+        maxZ: tempBox.max.z,
+      })
+    }
+    return boxes
+  }
+
   const rebuildWireMeshes = (wires: readonly WireInstance[]): void => {
     currentWires = wires
     clearWireMeshes()
+
+    const deviceObstacles = collectDeviceObstacleBoxes()
 
     wires.forEach((wire, idx) => {
       const fromKey = terminalKey(wire.fromComponentId, wire.fromTerminalId)
@@ -1772,6 +1924,7 @@ export function mountTrainingRoomViewport(
 
       const fromTuple: Vec3 = [fromVec.x, fromVec.y, fromVec.z + 0.0045]
       const toTuple: Vec3 = [toVec.x, toVec.y, toVec.z + 0.0045]
+      const endpointIds = [wire.fromComponentId, wire.toComponentId]
 
       const isBenchRoute = fromTuple[1] < 1.05 || toTuple[1] < 1.05
       let waypoints: Vec3[]
@@ -1779,26 +1932,16 @@ export function mountTrainingRoomViewport(
         waypoints = [fromTuple, ...wire.waypoints.slice(1, -1), toTuple]
       } else if (isBenchRoute) {
         // Route cabinet-to-motor wires cleanly through the lower horizontal PVC duct (y=1.02)
-        // and out over the ESD bench surface (never slashing diagonally across DIN devices)
-        const fromIsMotor = fromTuple[1] < 1.05
-        const cabPt = fromIsMotor ? toTuple : fromTuple
-        const motPt = fromIsMotor ? fromTuple : toTuple
-        const lane = ((idx % 6) - 2.5) * 0.0045
-        const ductY = 1.022 + lane * 0.4
-        const ductZ = -2.018 + (idx % 3) * 0.0025
-        const exitX = Math.max(-0.56, Math.min(0.56, motPt[0] + lane))
-        const forwardPts: Vec3[] = [
-          cabPt,
-          [cabPt[0], Math.max(ductY, Math.min(cabPt[1], 1.12)), ductZ],
-          [cabPt[0], ductY, ductZ],
-          [exitX, ductY, ductZ],
-          [exitX, 0.885, ductZ + 0.04],
-          [exitX, 0.885, motPt[2] - 0.03],
-          motPt,
-        ]
-        waypoints = fromIsMotor ? forwardPts.reverse() : forwardPts
+        // and out over the ESD bench surface while avoiding mounted device housings
+        waypoints = routeBenchWireThroughDucts(fromTuple, toTuple, idx, {
+          obstacles: deviceObstacles,
+          ignoreComponentIds: endpointIds,
+        })
       } else {
-        const routed = routeWireThroughDucts(fromTuple, toTuple, DEFAULT_CABINET_DUCT_LAYOUT)
+        const routed = routeWireThroughDucts(fromTuple, toTuple, DEFAULT_CABINET_DUCT_LAYOUT, {
+          obstacles: deviceObstacles,
+          ignoreComponentIds: endpointIds,
+        })
         const zJitter = ((idx % 7) - 3) * 0.0018
         waypoints = routed.map((pt, pIdx) =>
           pIdx === 0 || pIdx === routed.length - 1 ? pt : [pt[0], pt[1], pt[2] + zJitter],
@@ -1807,38 +1950,39 @@ export function mountTrainingRoomViewport(
 
       const curvePoints = waypoints.map((p) => new THREE.Vector3(p[0], p[1], p[2]))
       if (curvePoints.length < 2) return
-      const curve = new THREE.CatmullRomCurve3(curvePoints, false, 'catmullrom', 0.18)
-      const radius = Math.min(0.0032, Math.max(0.0015, 0.0011 + Math.sqrt(wire.crossSectionMm2) * 0.0008))
+      const rawCurve = new THREE.CatmullRomCurve3(curvePoints, false, 'catmullrom', 0.18)
       const tubularSegments = Math.min(64, Math.max(16, curvePoints.length * 8))
-      const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, 8, false)
-
-      const mat = new THREE.MeshStandardMaterial({
-        color: WIRE_HEX_BY_COLOR[wire.color] ?? '#25313c',
-        map: wire.color === 'PE_YELLOW_GREEN' ? peStripeTex : null,
-        roughness: 0.38,
-        metalness: 0.06,
-      })
+      // Post-sample hard clamp prevents spline overshoot into device housings, backplane, or bench
+      const clampedTuples = clampSampledWirePoints(
+        rawCurve.getPoints(tubularSegments).map((v): Vec3 => [v.x, v.y, v.z]),
+        deviceObstacles,
+        { ignoreComponentIds: endpointIds },
+      )
+      const safeCurve = new THREE.CatmullRomCurve3(
+        clampedTuples.map((p) => new THREE.Vector3(p[0], p[1], p[2])),
+        false,
+        'centripetal',
+        0.1,
+      )
+      const radius = Math.min(0.0032, Math.max(0.0015, 0.0011 + Math.sqrt(wire.crossSectionMm2) * 0.0008))
+      const geo = new THREE.TubeGeometry(safeCurve, tubularSegments, radius, 8, false)
+      const mat = getSharedWireMaterial(wire.color, 'base', false)
 
       const mesh = new THREE.Mesh(geo, mat)
       mesh.userData.wireId = wire.id
-      mesh.castShadow = true
+      // Thin cabinet wires skip dynamic shadow-map rendering to save low-end iGPU draw budget
+      mesh.castShadow = false
+      mesh.receiveShadow = false
       wiresGroup.add(mesh)
 
       const looseRings: THREE.Mesh[] = []
       if (!wire.screwTightened) {
-        const ringGeo = new THREE.RingGeometry(0.0048, 0.0085, 16)
-        const ringMat = new THREE.MeshBasicMaterial({
-          color: '#f59e0b',
-          side: THREE.DoubleSide,
-        })
         for (const endPos of [fromTuple, toTuple]) {
-          const ring = new THREE.Mesh(ringGeo.clone(), ringMat.clone())
+          const ring = new THREE.Mesh(sharedLooseRingGeo, sharedLooseRingMat)
           ring.position.set(endPos[0], endPos[1], endPos[2] + 0.003)
           wiresGroup.add(ring)
           looseRings.push(ring)
         }
-        ringGeo.dispose()
-        ringMat.dispose()
       }
 
       wireRuntimes.push({ wire, mesh, looseRings })
@@ -2172,43 +2316,96 @@ export function mountTrainingRoomViewport(
     return { wireCount, hasUnfastenedWire }
   }
 
+  const occlusionRaycaster = new THREE.Raycaster()
+  const occlusionDir = new THREE.Vector3()
+
+  const resolveObjectComponentId = (obj: THREE.Object3D | null): string | null => {
+    let cur = obj
+    while (cur) {
+      if (typeof cur.userData?.componentId === 'string') {
+        return cur.userData.componentId
+      }
+      cur = cur.parent
+    }
+    return null
+  }
+
+  const isTerminalWorldPosOccluded = (componentId: string, worldPos: THREE.Vector3): boolean => {
+    occlusionDir.copy(worldPos).sub(threeCamera.position)
+    const dist = occlusionDir.length()
+    if (dist <= 0.02) return false
+    occlusionDir.divideScalar(dist)
+    occlusionRaycaster.set(threeCamera.position, occlusionDir)
+    occlusionRaycaster.near = 0.01
+    occlusionRaycaster.far = dist
+
+    const rawHits = occlusionRaycaster.intersectObjects(devicesGroup.children, true)
+    if (rawHits.length === 0) return false
+    const filteredHits: TerminalOcclusionRayHit[] = []
+    for (const hit of rawHits) {
+      const obj = hit.object
+      if (!(obj instanceof THREE.Mesh) || !obj.visible) continue
+      if (obj.name.startsWith('Faceplate_') || obj.name.startsWith('TERM__') || obj.userData?.isTerminalPost) {
+        continue
+      }
+      filteredHits.push({
+        distance: hit.distance,
+        componentId: resolveObjectComponentId(obj),
+      })
+    }
+    return isTerminalOccludedByRayHits(componentId, dist, filteredHits)
+  }
+
   const pickClosestTerminalWithinRadius = (
     clientX: number,
     clientY: number,
     radiusPx: number,
+    previousHoveredKey: string | null = null,
   ): (TerminalPickEvent & { readonly screenX: number; readonly screenY: number }) | null => {
     const rect = renderer.domElement.getBoundingClientRect()
     const px = clientX - rect.left
     const py = clientY - rect.top
     const proj = new THREE.Vector3()
+    const candidates: TerminalCandidate[] = []
 
-    let best: {
-      evt: TerminalPickEvent & { readonly screenX: number; readonly screenY: number }
-      dist: number
-    } | null = null
     for (const [key, worldPos] of terminalWorldPos.entries()) {
       proj.copy(worldPos).project(threeCamera)
       if (proj.z < -1 || proj.z > 1) continue
       const sx = (proj.x * 0.5 + 0.5) * rect.width
       const sy = (-proj.y * 0.5 + 0.5) * rect.height
       const d = Math.hypot(sx - px, sy - py)
-      if (d <= radiusPx && (!best || d < best.dist)) {
+      if (d <= radiusPx) {
         const sep = key.indexOf(':')
         if (sep > 0) {
-          best = {
-            dist: d,
-            evt: {
-              componentId: key.slice(0, sep),
-              terminalId: key.slice(sep + 1),
-              key,
-              screenX: sx,
-              screenY: sy,
-            },
-          }
+          candidates.push({
+            componentId: key.slice(0, sep),
+            terminalId: key.slice(sep + 1),
+            key,
+            screenX: sx,
+            screenY: sy,
+            screenDistPx: d,
+            cameraDistM: threeCamera.position.distanceTo(worldPos),
+          })
         }
       }
     }
-    return best?.evt ?? null
+
+    const picked = pickBestVisibleTerminalCandidate(
+      candidates,
+      (cand) => {
+        const pos = terminalWorldPos.get(cand.key)
+        return pos ? isTerminalWorldPosOccluded(cand.componentId, pos) : false
+      },
+      { previousHoveredKey, hysteresisPx: TERMINAL_HOVER_HYSTERESIS_PX },
+    )
+    if (!picked) return null
+    return {
+      componentId: picked.componentId,
+      terminalId: picked.terminalId,
+      key: picked.key,
+      screenX: picked.screenX,
+      screenY: picked.screenY,
+    }
   }
 
   const onContextMenu = (evt: MouseEvent): void => evt.preventDefault()
@@ -2398,11 +2595,12 @@ export function mountTrainingRoomViewport(
       return
     }
 
-    // Hover magnetic terminal detection + rubber-band wire preview
+    // Hover magnetic terminal detection (with 4 px hysteresis & housing occlusion filter) + rubber-band wire preview
     const hitTerm = pickClosestTerminalWithinRadius(
       evt.clientX,
       evt.clientY,
       TERMINAL_PICK_RADIUS_PX + 7,
+      hoveredTerminal?.key ?? null,
     )
     if (hitTerm) {
       const meta = terminalMetaMap.get(hitTerm.key)
@@ -2750,6 +2948,12 @@ export function mountTrainingRoomViewport(
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('wheel', onWheel)
       clearWireMeshes()
+      for (const mat of wireMaterialPool.values()) {
+        mat.dispose()
+      }
+      wireMaterialPool.clear()
+      sharedLooseRingGeo.dispose()
+      sharedLooseRingMat.dispose()
       disposeRubberBand()
       if (guideArcMesh) {
         guideArcMesh.geometry.dispose()

@@ -70,7 +70,7 @@ export function SchematicPopoutView() {
 
   return (
     <div
-      className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground"
+      className="flex h-full w-full flex-col overflow-clip bg-background text-foreground"
       data-surface="schematic-popout"
     >
       <AppTitleBar
@@ -134,7 +134,7 @@ export function SchematicPopoutView() {
           </span>
         }
       />
-      <main className="min-h-0 flex-1 overflow-hidden">
+      <main className="min-h-0 flex-1 overflow-clip">
         <InteractiveSchematicView
           sceneId={synced.sceneId}
           wires={synced.wires}

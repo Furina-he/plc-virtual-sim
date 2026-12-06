@@ -362,13 +362,44 @@ export function tryPlaceOnDin35Rail(params: {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Backplane PVC Wire-Duct A* Orthogonal Router (F-301)                       */
+/* Backplane PVC Wire-Duct A* Orthogonal Router & 3D Obstacle Avoidance       */
 /* -------------------------------------------------------------------------- */
 
 export interface WireDuctLayout {
   readonly horizontalDuctYs: readonly number[]
   readonly verticalRiserXs: readonly number[]
   readonly ductZ: number
+}
+
+export interface DeviceObstacleBox {
+  readonly componentId: string
+  readonly minX: number
+  readonly maxX: number
+  readonly minY: number
+  readonly maxY: number
+  readonly minZ: number
+  readonly maxZ: number
+}
+
+export interface WireClampBounds {
+  /** Minimum Z keeping wires strictly in front of the cabinet steel backplane. */
+  readonly backplaneMinZ: number
+  /** Minimum Y keeping wires above the ESD bench tabletop surface. */
+  readonly benchSurfaceMinY: number
+  /** Clearance margin around mounted device bounding boxes (meters). */
+  readonly obstacleMarginM: number
+}
+
+export const DEFAULT_WIRE_CLAMP_BOUNDS: WireClampBounds = {
+  backplaneMinZ: -2.036,
+  benchSurfaceMinY: 0.862,
+  obstacleMarginM: 0.008,
+}
+
+export interface WireRouteOptions {
+  readonly obstacles?: readonly DeviceObstacleBox[]
+  readonly ignoreComponentIds?: readonly string[]
+  readonly bounds?: Partial<WireClampBounds>
 }
 
 export const DEFAULT_CABINET_DUCT_LAYOUT: WireDuctLayout = {
@@ -387,15 +418,203 @@ function dist3(a: Vec3, b: Vec3): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 }
 
+function resolveClampBounds(partial?: Partial<WireClampBounds>): WireClampBounds {
+  return {
+    backplaneMinZ: partial?.backplaneMinZ ?? DEFAULT_WIRE_CLAMP_BOUNDS.backplaneMinZ,
+    benchSurfaceMinY: partial?.benchSurfaceMinY ?? DEFAULT_WIRE_CLAMP_BOUNDS.benchSurfaceMinY,
+    obstacleMarginM: partial?.obstacleMarginM ?? DEFAULT_WIRE_CLAMP_BOUNDS.obstacleMarginM,
+  }
+}
+
+export function pointInsideObstacleBox(
+  pt: Vec3,
+  box: DeviceObstacleBox,
+  marginM: number,
+): boolean {
+  return (
+    pt[0] >= box.minX - marginM &&
+    pt[0] <= box.maxX + marginM &&
+    pt[1] >= box.minY - marginM &&
+    pt[1] <= box.maxY + marginM &&
+    pt[2] >= box.minZ - marginM &&
+    pt[2] <= box.maxZ + marginM
+  )
+}
+
+/** Slab test checking whether 3D segment a->b intersects an inflated axis-aligned obstacle box. */
+export function segmentIntersectsObstacleBox(
+  a: Vec3,
+  b: Vec3,
+  box: DeviceObstacleBox,
+  marginM: number,
+): boolean {
+  const minB: Vec3 = [box.minX - marginM, box.minY - marginM, box.minZ - marginM]
+  const maxB: Vec3 = [box.maxX + marginM, box.maxY + marginM, box.maxZ + marginM]
+  let tMin = 0
+  let tMax = 1
+  for (let axis = 0; axis < 3; axis++) {
+    const start = a[axis]!
+    const dir = b[axis]! - start
+    if (Math.abs(dir) < 1e-8) {
+      if (start < minB[axis]! || start > maxB[axis]!) return false
+    } else {
+      let t1 = (minB[axis]! - start) / dir
+      let t2 = (maxB[axis]! - start) / dir
+      if (t1 > t2) {
+        const tmp = t1
+        t1 = t2
+        t2 = tmp
+      }
+      tMin = Math.max(tMin, t1)
+      tMax = Math.min(tMax, t2)
+      if (tMin > tMax) return false
+    }
+  }
+  return true
+}
+
+function liftPointClearOfObstacles(
+  pt: Vec3,
+  obstacles: readonly DeviceObstacleBox[],
+  bounds: WireClampBounds,
+): Vec3 {
+  let x = pt[0]
+  let y = Math.max(pt[1], bounds.benchSurfaceMinY)
+  let z = Math.max(pt[2], bounds.backplaneMinZ)
+
+  // Iterate twice in case pushing forward overlaps a second overlapping bounding box
+  for (let pass = 0; pass < 2; pass++) {
+    let adjusted = false
+    for (const box of obstacles) {
+      if (pointInsideObstacleBox([x, y, z], box, bounds.obstacleMarginM)) {
+        z = Math.max(z, box.maxZ + bounds.obstacleMarginM)
+        adjusted = true
+      }
+    }
+    if (!adjusted) break
+  }
+
+  return [x, y, z]
+}
+
+/**
+ * Post-sample hard clamp applied to `CatmullRomCurve3` sampled points (or raw waypoints)
+ * so spline overshoot never penetrates mounted device housings, the cabinet steel backplane,
+ * or drops beneath the ESD bench surface. Endpoints remain anchored on their terminals.
+ */
+export function clampSampledWirePoints(
+  points: readonly Vec3[],
+  obstacles: readonly DeviceObstacleBox[] = [],
+  options: {
+    readonly ignoreComponentIds?: readonly string[]
+    readonly bounds?: Partial<WireClampBounds>
+  } = {},
+): Vec3[] {
+  if (points.length === 0) return []
+  const bounds = resolveClampBounds(options.bounds)
+  const ignored = new Set(options.ignoreComponentIds ?? [])
+  const activeObstacles =
+    ignored.size > 0 ? obstacles.filter((o) => !ignored.has(o.componentId)) : obstacles
+
+  return points.map((pt, idx) => {
+    if (idx === 0 || idx === points.length - 1) {
+      return [pt[0], pt[1], pt[2]]
+    }
+    return liftPointClearOfObstacles(pt, activeObstacles, bounds)
+  })
+}
+
+/**
+ * Ensures consecutive waypoint segments clear obstacle boxes by inserting a forward
+ * detour bridge whenever an intermediate segment crosses a thick device housing.
+ */
+function detourWaypointsAroundObstacles(
+  waypoints: readonly Vec3[],
+  obstacles: readonly DeviceObstacleBox[],
+  bounds: WireClampBounds,
+): Vec3[] {
+  if (waypoints.length < 2 || obstacles.length === 0) {
+    return [...waypoints]
+  }
+  const result: Vec3[] = [waypoints[0]!]
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const a = result[result.length - 1]!
+    const rawB = waypoints[i + 1]!
+    const isLast = i + 1 === waypoints.length - 1
+    const b = isLast ? rawB : liftPointClearOfObstacles(rawB, obstacles, bounds)
+
+    let maxRequiredZ = -Infinity
+    for (const box of obstacles) {
+      if (segmentIntersectsObstacleBox(a, b, box, bounds.obstacleMarginM)) {
+        maxRequiredZ = Math.max(maxRequiredZ, box.maxZ + bounds.obstacleMarginM)
+      }
+    }
+
+    if (maxRequiredZ > Math.max(a[2], b[2]) + 1e-4) {
+      const bridgeA: Vec3 = [a[0], Math.max(a[1], bounds.benchSurfaceMinY), maxRequiredZ]
+      const bridgeB: Vec3 = [b[0], Math.max(b[1], bounds.benchSurfaceMinY), maxRequiredZ]
+      if (dist3(a, bridgeA) > 1e-4) result.push(bridgeA)
+      if (dist3(bridgeA, bridgeB) > 1e-4) result.push(bridgeB)
+    }
+
+    if (dist3(result[result.length - 1]!, b) > 1e-5) {
+      result.push(b)
+    }
+  }
+  return result
+}
+
+/**
+ * Routes cabinet-to-ESD-bench (motor/external) wires cleanly through the lower horizontal
+ * duct, out over the ESD bench tabletop, and around any mounted obstacle boxes.
+ */
+export function routeBenchWireThroughDucts(
+  fromPos: Vec3,
+  toPos: Vec3,
+  laneIndex = 0,
+  options: WireRouteOptions = {},
+): Vec3[] {
+  const bounds = resolveClampBounds(options.bounds)
+  const ignored = new Set(options.ignoreComponentIds ?? [])
+  const obstacles = (options.obstacles ?? []).filter((o) => !ignored.has(o.componentId))
+
+  const fromIsMotor = fromPos[1] < 1.05
+  const cabPt = fromIsMotor ? toPos : fromPos
+  const motPt = fromIsMotor ? fromPos : toPos
+  const lane = ((laneIndex % 6) - 2.5) * 0.0045
+  const ductY = 1.022 + lane * 0.4
+  const ductZ = Math.max(bounds.backplaneMinZ + 0.012, -2.018 + (laneIndex % 3) * 0.0025)
+  const benchY = Math.max(bounds.benchSurfaceMinY + 0.02, 0.885)
+  const exitX = Math.max(-0.56, Math.min(0.56, motPt[0] + lane))
+  const forwardPts: Vec3[] = [
+    cabPt,
+    [cabPt[0], Math.max(ductY, Math.min(cabPt[1], 1.12)), ductZ],
+    [cabPt[0], ductY, ductZ],
+    [exitX, ductY, ductZ],
+    [exitX, benchY, ductZ + 0.04],
+    [exitX, benchY, Math.max(ductZ + 0.05, motPt[2] - 0.03)],
+    motPt,
+  ]
+  const ordered = fromIsMotor ? forwardPts.reverse() : forwardPts
+  return detourWaypointsAroundObstacles(ordered, obstacles, bounds)
+}
+
 /**
  * Computes clean orthogonal PVC wire-duct 3D waypoints between two terminal positions
- * using A* shortest path over the cabinet horizontal ducts + vertical risers.
+ * using A* shortest path over the cabinet horizontal ducts + vertical risers,
+ * penalizing edges obstructed by mounted device bounding boxes and lifting
+ * intermediate points clear of housings, backplane, and ESD bench surface.
  */
 export function routeWireThroughDucts(
   fromPos: Vec3,
   toPos: Vec3,
   layout: WireDuctLayout = DEFAULT_CABINET_DUCT_LAYOUT,
+  options: WireRouteOptions = {},
 ): Vec3[] {
+  const bounds = resolveClampBounds(options.bounds)
+  const ignored = new Set(options.ignoreComponentIds ?? [])
+  const obstacles = (options.obstacles ?? []).filter((o) => !ignored.has(o.componentId))
+
   const ys = [...layout.horizontalDuctYs].sort((a, b) => a - b)
   const xs = [...new Set([...layout.verticalRiserXs, fromPos[0], toPos[0]])].sort((a, b) => a - b)
 
@@ -405,7 +624,11 @@ export function routeWireThroughDucts(
   for (let yi = 0; yi < ys.length; yi++) {
     for (let xi = 0; xi < xs.length; xi++) {
       const id = nodes.length
-      nodes.push({ id, pos: [xs[xi]!, ys[yi]!, layout.ductZ], neighbors: [] })
+      nodes.push({
+        id,
+        pos: [xs[xi]!, ys[yi]!, Math.max(layout.ductZ, bounds.backplaneMinZ)],
+        neighbors: [],
+      })
       gridIndex.set(`${xi},${yi}`, id)
     }
   }
@@ -434,15 +657,23 @@ export function routeWireThroughDucts(
 
   const findNearestHorizontalEntry = (p: Vec3): number => {
     let bestYIdx = 0
-    let bestDy = Infinity
+    let bestScore = Infinity
+    const xi = xs.indexOf(p[0])
     for (let yi = 0; yi < ys.length; yi++) {
       const dy = Math.abs(p[1] - ys[yi]!)
-      if (dy < bestDy) {
-        bestDy = dy
+      const targetPos: Vec3 = [p[0], ys[yi]!, Math.max(layout.ductZ, bounds.backplaneMinZ)]
+      let blockedPenalty = 0
+      for (const box of obstacles) {
+        if (segmentIntersectsObstacleBox(p, targetPos, box, bounds.obstacleMarginM)) {
+          blockedPenalty += 0.35
+        }
+      }
+      const score = dy + blockedPenalty
+      if (score < bestScore) {
+        bestScore = score
         bestYIdx = yi
       }
     }
-    const xi = xs.indexOf(p[0])
     return gridIndex.get(`${xi},${bestYIdx}`)!
   }
 
@@ -450,7 +681,7 @@ export function routeWireThroughDucts(
   const goalId = findNearestHorizontalEntry(toPos)
   const goalPos = nodes[goalId]!.pos
 
-  // A* search over compact duct graph
+  // A* search over compact duct graph with obstacle detour penalties
   const open = new Set<number>([startId])
   const cameFrom = new Map<number, number>()
   const gScore = new Float64Array(nodes.length).fill(Infinity)
@@ -470,12 +701,23 @@ export function routeWireThroughDucts(
     if (current === goalId) break
     open.delete(current)
 
+    const curPos = nodes[current]!.pos
     for (const nb of nodes[current]!.neighbors) {
-      const tentativeG = gScore[current]! + dist3(nodes[current]!.pos, nodes[nb]!.pos)
+      const nbPos = nodes[nb]!.pos
+      let obstaclePenalty = 0
+      if (obstacles.length > 0) {
+        for (const box of obstacles) {
+          if (segmentIntersectsObstacleBox(curPos, nbPos, box, bounds.obstacleMarginM)) {
+            obstaclePenalty += 1.5
+            break
+          }
+        }
+      }
+      const tentativeG = gScore[current]! + dist3(curPos, nbPos) + obstaclePenalty
       if (tentativeG < gScore[nb]!) {
         cameFrom.set(nb, current)
         gScore[nb] = tentativeG
-        fScore[nb] = tentativeG + dist3(nodes[nb]!.pos, goalPos)
+        fScore[nb] = tentativeG + dist3(nbPos, goalPos)
         open.add(nb)
       }
     }
@@ -499,5 +741,8 @@ export function routeWireThroughDucts(
       deduped.push(pt)
     }
   }
-  return deduped
+  if (obstacles.length === 0) {
+    return deduped
+  }
+  return detourWaypointsAroundObstacles(deduped, obstacles, bounds)
 }

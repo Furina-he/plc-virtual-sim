@@ -547,7 +547,7 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
   return (
     <div
       className={cn(
-        'flex w-full flex-col overflow-hidden bg-[var(--bp-bg)]',
+        'flex w-full flex-col overflow-clip bg-[var(--bp-bg)]',
         compact ? 'h-auto' : 'h-full',
       )}
       data-testid="interactive-schematic"
@@ -656,7 +656,7 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
         ref={viewportRef}
         className={cn(
           'relative min-h-0 flex-1',
-          compact ? 'overflow-hidden' : 'overflow-auto',
+          compact ? 'overflow-clip' : 'overflow-auto',
           interactive && !compact && 'cursor-grab active:cursor-grabbing',
         )}
         onWheel={handleWheel}

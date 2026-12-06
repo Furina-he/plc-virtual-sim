@@ -139,6 +139,8 @@ export interface WorkbenchStoreState {
     options?: { readonly entryMode?: ElectricalEntryMode },
   ): void
   resumeRecentSession(): void
+  hydrateAutosaveDraft(): Promise<void>
+  clearAutosaveDraft(): Promise<void>
   updateActiveProject(updater: (prev: PlcProject) => PlcProject, markDirty?: boolean): void
   markSaved(filePath: string, project?: PlcProject): void
   returnToLauncher(): void
@@ -627,7 +629,68 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
       })
       return
     }
+    if (typeof window !== 'undefined' && window.plcDesktop?.autosave) {
+      void window.plcDesktop.autosave
+        .load()
+        .then((res) => {
+          if (res.draft?.projectSnapshot) {
+            useWorkbenchStore.getState().loadProject(
+              res.draft.projectSnapshot,
+              res.draft.filePath ?? recent.filePath ?? null,
+              { entryMode: res.draft.entryMode },
+            )
+            return
+          }
+          useWorkbenchStore
+            .getState()
+            .openScene(recent.sceneId, recent.title, recent.wiringMode, recent.entryMode)
+        })
+        .catch(() => {
+          useWorkbenchStore
+            .getState()
+            .openScene(recent.sceneId, recent.title, recent.wiringMode, recent.entryMode)
+        })
+      return
+    }
     state.openScene(recent.sceneId, recent.title, recent.wiringMode, recent.entryMode)
+  },
+
+  hydrateAutosaveDraft: async () => {
+    if (typeof window === 'undefined' || !window.plcDesktop?.autosave) return
+    try {
+      const res = await window.plcDesktop.autosave.load()
+      if (!res.draft) return
+      const draft = res.draft
+      set((s) => {
+        const cur = s.recentSession
+        // Prefer atomic userData `.autosave.json` when present and at least as fresh as localStorage index
+        if (cur && cur.updatedAtIso > draft.updatedAtIso && cur.projectSnapshot) {
+          return s
+        }
+        return {
+          recentSession: {
+            sceneId: draft.sceneId,
+            title: draft.title,
+            wiringMode: draft.wiringMode,
+            entryMode: draft.entryMode,
+            wireCount: draft.wireCount,
+            completedSteps: draft.completedSteps,
+            totalSteps: draft.totalSteps,
+            updatedAtIso: draft.updatedAtIso,
+            filePath: draft.filePath ?? null,
+            projectSnapshot: draft.projectSnapshot,
+          },
+        }
+      })
+    } catch {
+      // ignore corrupted/unavailable autosave IPC gracefully
+    }
+  },
+
+  clearAutosaveDraft: async () => {
+    if (typeof window !== 'undefined' && window.plcDesktop?.autosave) {
+      await window.plcDesktop.autosave.clear().catch(() => {})
+    }
   },
 
   updateActiveProject: (updater, markDirty = true) =>
@@ -800,15 +863,43 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
       return { recentSession, sceneProgressById: nextProgress }
     })
     if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem(RECENT_SESSION_STORAGE_KEY, JSON.stringify(recentSession))
-      } catch {
-        // Fallback: if full project snapshot exceeds storage quota, persist lightweight metadata
+      const autosaveApi = window.plcDesktop?.autosave
+      if (autosaveApi) {
+        // Electron desktop: store only lightweight metadata index in localStorage and persist
+        // full project snapshots atomically under userData/.autosave.json (avoids 5 MB quota overflow)
         try {
           const { projectSnapshot: _omit, ...lite } = recentSession
           window.localStorage.setItem(RECENT_SESSION_STORAGE_KEY, JSON.stringify(lite))
         } catch {
           // Ignore sandbox errors
+        }
+        if (recentSession.projectSnapshot) {
+          void autosaveApi
+            .save({
+              sceneId: recentSession.sceneId,
+              title: recentSession.title,
+              wiringMode: recentSession.wiringMode,
+              entryMode: recentSession.entryMode,
+              wireCount: recentSession.wireCount,
+              completedSteps: recentSession.completedSteps,
+              totalSteps: recentSession.totalSteps,
+              updatedAtIso: recentSession.updatedAtIso,
+              filePath: recentSession.filePath ?? null,
+              projectSnapshot: recentSession.projectSnapshot,
+            })
+            .catch(() => {})
+        }
+      } else {
+        try {
+          window.localStorage.setItem(RECENT_SESSION_STORAGE_KEY, JSON.stringify(recentSession))
+        } catch {
+          // Fallback: if full project snapshot exceeds storage quota, persist lightweight metadata
+          try {
+            const { projectSnapshot: _omit, ...lite } = recentSession
+            window.localStorage.setItem(RECENT_SESSION_STORAGE_KEY, JSON.stringify(lite))
+          } catch {
+            // Ignore sandbox errors
+          }
         }
       }
     }

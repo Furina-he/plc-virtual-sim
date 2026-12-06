@@ -791,7 +791,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && props.onClose()}>
       <DialogContent
-        className="flex h-[90vh] max-h-[calc(100vh-20px)] w-[96vw] max-w-[1120px] flex-col gap-2.5 overflow-hidden p-4 sm:max-w-[1120px]"
+        className="flex h-[90vh] max-h-[calc(100vh-20px)] w-[96vw] max-w-[1120px] flex-col gap-2.5 overflow-clip p-4 sm:max-w-[1120px]"
         aria-label="跨品牌自由 I/O 映射工作台"
       >
         <DialogHeader className="shrink-0 gap-1">
@@ -990,7 +990,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
 
         {/* Editable Area: Default Visual 3-Col DnD OR Compact Table */}
         {!isReadOnlyCabinet && ports.length > 0 && (
-          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-clip">
             {conflicts.length > 0 && (
               <Alert
                 className="io-conflict-stripe shrink-0 border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)]/60 px-3 py-2"
@@ -1011,11 +1011,11 @@ export function IoMappingModal(props: IoMappingModalProps) {
             >
               {viewMode === 'visual' ? (
                 <div
-                  className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden md:grid-cols-[minmax(0,1fr)_minmax(290px,1.25fr)_minmax(0,1fr)]"
+                  className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-clip md:grid-cols-[minmax(0,1fr)_minmax(290px,1.25fr)_minmax(0,1fr)]"
                   data-testid="io-visual-3col"
                 >
                   {/* Column 1: 3D Field Sensor Inputs */}
-                  <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border bg-muted/20">
+                  <div className="flex min-h-0 flex-col overflow-clip rounded-md border border-border bg-muted/20">
                     <div className="flex shrink-0 items-center justify-between border-b border-border bg-sidebar px-3 py-2">
                       <span className="text-xs font-semibold text-foreground">
                         3D 传感器输入 ({inputPorts.length})
@@ -1076,7 +1076,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                   </div>
 
                   {/* Column 2: Center Siemens/Mitsubishi PLC Hardware Terminal & Status LEDs Card */}
-                  <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border bg-sidebar">
+                  <div className="flex min-h-0 flex-col overflow-clip rounded-md border border-border bg-sidebar">
                     <div className="flex shrink-0 items-center justify-between border-b border-border bg-card px-3 py-2">
                       <div className="flex items-center gap-2">
                         <Cpu className="size-4 text-primary" />
@@ -1181,7 +1181,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                   </div>
 
                   {/* Column 3: 3D Field Actuator Outputs */}
-                  <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border bg-muted/20">
+                  <div className="flex min-h-0 flex-col overflow-clip rounded-md border border-border bg-muted/20">
                     <div className="flex shrink-0 items-center justify-between border-b border-border bg-sidebar px-3 py-2">
                       <span className="text-xs font-semibold text-foreground">
                         3D 执行器输出 ({outputPorts.length})
@@ -1243,7 +1243,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                 </div>
               ) : (
                 /* Compact Table Precision View */
-                <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden" data-testid="io-table-view">
+                <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-clip" data-testid="io-table-view">
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-md border border-border bg-muted/25 px-2.5 py-2">
                     <span className="text-xs font-medium text-muted-foreground">
                       拖拽点位芯片到下方表格行快速绑定：
@@ -1475,7 +1475,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
 
         {/* Read-only 3D Cabinet Derived Table OR Empty State */}
         {isReadOnlyCabinet ? (
-          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-clip">
             <Alert
               className="shrink-0 border-primary/40 bg-primary/8 px-3 py-2"
               data-testid="io-readonly-banner"

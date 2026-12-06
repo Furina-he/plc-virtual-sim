@@ -4,8 +4,13 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CURRENT_PLCPROJ_SCHEMA_VERSION, type PlcProject } from '@plc-sim/core'
 import {
+  AUTOSAVE_FILENAME,
+  clearAutosaveDraft,
   createStarterPlcProject,
+  loadAutosaveDraft,
   loadPlcProjectFile,
+  resolveAutosaveFilePath,
+  saveAutosaveDraft,
   savePlcProjectFile,
 } from './project-storage'
 
@@ -110,5 +115,73 @@ describe('.plcproj atomic persistence & AC-5 lossless round-trip', () => {
     expect(() => loadPlcProjectFile(futurePath)).toThrow(
       'plcproj_unsupported_future_schema_version:99',
     )
+  })
+})
+
+describe('R8b-2: Atomic userData .autosave.json session draft storage', () => {
+  it('writes atomically, reloads losslessly, quarantines corrupted drafts, and clears cleanly', () => {
+    const userDataDir = mkdtempSync(join(tmpdir(), 'plc-autosave-test-'))
+    tempDirs.push(userDataDir)
+
+    expect(loadAutosaveDraft(userDataDir)).toEqual({ draft: null })
+
+    const project = createStarterPlcProject('E-01', '三相异步电动机自锁控制实训', 'FULL_CABINET_WIRING')
+    const saved = saveAutosaveDraft(userDataDir, {
+      sceneId: 'E-01',
+      title: '三相异步电动机自锁控制实训',
+      wiringMode: 'FULL_CABINET_WIRING',
+      entryMode: 'guided',
+      wireCount: 3,
+      completedSteps: 2,
+      totalSteps: 5,
+      updatedAtIso: '2026-12-06T12:00:00.000Z',
+      filePath: null,
+      projectSnapshot: project,
+    })
+
+    // Zero leftover `.tmp` files after atomic rename
+    expect(readdirSync(userDataDir)).toEqual([AUTOSAVE_FILENAME])
+
+    const loaded = loadAutosaveDraft(userDataDir)
+    expect(loaded.corrupted).toBeUndefined()
+    expect(loaded.draft).toEqual(saved)
+
+    // Corrupt JSON on disk -> falls back gracefully with corrupted=true and quarantines file
+    writeFileSync(resolveAutosaveFilePath(userDataDir), '{"sceneId":"E-01", truncated', 'utf-8')
+    const corruptJsonRes = loadAutosaveDraft(userDataDir)
+    expect(corruptJsonRes.draft).toBeNull()
+    expect(corruptJsonRes.corrupted).toBe(true)
+    expect(corruptJsonRes.reason).toBe('autosave_invalid_json')
+    expect(loadAutosaveDraft(userDataDir)).toEqual({ draft: null })
+
+    // Corrupt project schema -> falls back gracefully
+    writeFileSync(
+      resolveAutosaveFilePath(userDataDir),
+      JSON.stringify({
+        sceneId: 'E-01',
+        title: 'Bad Draft',
+        projectSnapshot: { schemaVersion: 99 },
+      }),
+      'utf-8',
+    )
+    const badSchemaRes = loadAutosaveDraft(userDataDir)
+    expect(badSchemaRes.draft).toBeNull()
+    expect(badSchemaRes.corrupted).toBe(true)
+
+    // Save again and verify clearAutosaveDraft removes it cleanly
+    saveAutosaveDraft(userDataDir, {
+      sceneId: 'E-01',
+      title: '三相异步电动机自锁控制实训',
+      wiringMode: 'FULL_CABINET_WIRING',
+      entryMode: 'guided',
+      wireCount: 0,
+      completedSteps: 0,
+      totalSteps: 5,
+      updatedAtIso: '2026-12-06T12:05:00.000Z',
+      projectSnapshot: project,
+    })
+    expect(clearAutosaveDraft(userDataDir)).toBe(true)
+    expect(clearAutosaveDraft(userDataDir)).toBe(false)
+    expect(loadAutosaveDraft(userDataDir)).toEqual({ draft: null })
   })
 })

@@ -227,7 +227,7 @@ function Stage3dIoTagsOverlay(props: {
 
   return (
     <div
-      className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+      className="pointer-events-none absolute inset-0 z-10 overflow-clip"
       aria-label="3D 设备 I/O 悬浮标签"
     >
       {tags.map((tag) => {

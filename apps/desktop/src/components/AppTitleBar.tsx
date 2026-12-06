@@ -36,7 +36,7 @@ export function AppTitleBar({
     <header
       data-testid="app-titlebar"
       className={cn(
-        'app-drag-region app-titlebar-safe-end relative z-20 flex h-[40px] w-full shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-border bg-sidebar px-2.5 text-sidebar-foreground',
+        'app-drag-region app-titlebar-safe-end relative z-20 flex h-[40px] w-full shrink-0 items-center justify-between gap-2 overflow-clip border-b border-border bg-sidebar px-2.5 text-sidebar-foreground',
         className,
       )}
     >

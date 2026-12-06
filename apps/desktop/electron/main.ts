@@ -3,7 +3,15 @@ import { extname, normalize, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, session } from 'electron'
 import type { PlcProject } from '@plc-sim/core'
-import { loadPlcProjectFile, savePlcProjectFile } from './project-storage'
+import {
+  clearAutosaveDraft,
+  loadAutosaveDraft,
+  loadPlcProjectFile,
+  saveAutosaveDraft,
+  savePlcProjectFile,
+  type AutosaveDraftRecord,
+} from './project-storage'
+import { BlockedNetworkLogBuffer, isOfflineAllowedRequestUrl } from './network-policy'
 import {
   buildSuggestedRecordingFileName,
   createRecorderSession,
@@ -60,12 +68,23 @@ protocol.registerSchemesAsPrivileged([
   },
 ])
 
+// Prevent Chromium background throttling / Win11 EcoQoS from starving the 100Hz SimWorker
+// when users switch focus to TIA Portal / GX Works2 during hardware-in-the-loop co-simulation.
+app.commandLine.appendSwitch('disable-renderer-backgrounding')
+app.commandLine.appendSwitch('disable-background-timer-throttling')
+
 let mainWindow: BrowserWindow | null = null
 let schematicWindow: BrowserWindow | null = null
 let currentWindowTheme: 'light' | 'dark' = 'light'
 const activeRecorders = new Map<string, RecorderSessionHandle>()
+const blockedNetworkLogs = new BlockedNetworkLogBuffer(100)
 const sidecarSupervisor = new SidecarSupervisor({
   testMode: process.env.PLC_SIM_MODE === 'mock' || process.env.NODE_ENV === 'test',
+})
+sidecarSupervisor.onUnexpectedExit((evt) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('sidecar:unexpectedExit', evt)
+  }
 })
 
 function buildSecurityHeaders(contentType: string): Headers {
@@ -163,6 +182,19 @@ function registerWindowLockedDisplayCapture(): void {
   })
 }
 
+function registerOfflineNetworkGuard(): void {
+  const devRendererOrigin = process.env.ELECTRON_RENDERER_URL ?? null
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    const decision = isOfflineAllowedRequestUrl(details.url, { devRendererOrigin })
+    if (!decision.allowed) {
+      blockedNetworkLogs.record(details.url, details.resourceType, decision.reason)
+      callback({ cancel: true })
+      return
+    }
+    callback({})
+  })
+}
+
 function registerDevIsolationHeaders(): void {
   if (!process.env.ELECTRON_RENDERER_URL) return
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
@@ -178,6 +210,9 @@ function registerIpcHandlers(): void {
     mode: process.env.PLC_SIM_MODE === 'mock' ? 'mock' : 'standard',
     origin: APP_ORIGIN,
     sidecarState: sidecarSupervisor.getStatus(),
+    offlineGuardActive: true,
+    blockedNetworkCount: blockedNetworkLogs.getCount(),
+    blockedNetworkLogs: blockedNetworkLogs.getEntries().slice(-20),
   }))
 
   ipcMain.handle(
@@ -229,6 +264,11 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('sidecar:status', () => sidecarSupervisor.getStatus())
 
+  ipcMain.handle('sidecar:logs', () => ({
+    logs: sidecarSupervisor.getRecentLogs(),
+    droppedLines: sidecarSupervisor.getLogBufferStats().droppedLines,
+  }))
+
   ipcMain.handle('window:setTitleBarTheme', (_evt, theme: 'light' | 'dark') => {
     currentWindowTheme = theme
     const overlay =
@@ -252,16 +292,22 @@ function registerIpcHandlers(): void {
     (_evt, payload: { sceneId: string; theme?: 'light' | 'dark' }) => {
       const theme = payload.theme ?? currentWindowTheme
       currentWindowTheme = theme
+      const nextTitle = `${payload.sceneId} · GB/T 4728 交互电气原理图`
+      const overlay =
+        theme === 'dark'
+          ? { color: '#18181b', symbolColor: '#fafafa', height: 40 }
+          : { color: '#fafafa', symbolColor: '#09090b', height: 40 }
       if (schematicWindow && !schematicWindow.isDestroyed()) {
+        schematicWindow.setTitle(nextTitle)
+        if (typeof schematicWindow.setTitleBarOverlay === 'function') {
+          schematicWindow.setTitleBarOverlay(overlay)
+        }
+        schematicWindow.setBackgroundColor(theme === 'dark' ? '#09090b' : '#ffffff')
         schematicWindow.focus()
         return { ok: true }
       }
       const preloadPath = resolve(__dirname, '../preload/preload.cjs')
       const icon = resolveAppIcon()
-      const overlay =
-        theme === 'dark'
-          ? { color: '#18181b', symbolColor: '#fafafa', height: 40 }
-          : { color: '#fafafa', symbolColor: '#09090b', height: 40 }
       const win = new BrowserWindow({
         width: 1024,
         height: 680,
@@ -273,7 +319,7 @@ function registerIpcHandlers(): void {
         titleBarOverlay: overlay,
         ...(icon ? { icon } : {}),
         backgroundColor: theme === 'dark' ? '#09090b' : '#ffffff',
-        title: `${payload.sceneId} · GB/T 4728 交互电气原理图`,
+        title: nextTitle,
         webPreferences: {
           preload: preloadPath,
           contextIsolation: true,
@@ -310,6 +356,25 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('schematic:syncState', (_evt, state: unknown) => {
     if (schematicWindow && !schematicWindow.isDestroyed()) {
+      if (state && typeof state === 'object') {
+        const s = state as { sceneId?: unknown; theme?: unknown }
+        if (typeof s.sceneId === 'string' && s.sceneId) {
+          const desiredTitle = `${s.sceneId} · GB/T 4728 交互电气原理图`
+          if (schematicWindow.getTitle() !== desiredTitle) {
+            schematicWindow.setTitle(desiredTitle)
+          }
+        }
+        if (s.theme === 'dark' || s.theme === 'light') {
+          const overlay =
+            s.theme === 'dark'
+              ? { color: '#18181b', symbolColor: '#fafafa', height: 40 }
+              : { color: '#fafafa', symbolColor: '#09090b', height: 40 }
+          if (typeof schematicWindow.setTitleBarOverlay === 'function') {
+            schematicWindow.setTitleBarOverlay(overlay)
+          }
+          schematicWindow.setBackgroundColor(s.theme === 'dark' ? '#09090b' : '#ffffff')
+        }
+      }
       schematicWindow.webContents.send('schematic:state', state)
       return { ok: true }
     }
@@ -482,6 +547,26 @@ function registerIpcHandlers(): void {
       return { opened: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
+
+  // Atomic `.autosave.json` session recovery IPC under Electron userData
+  ipcMain.handle(
+    'autosave:save',
+    (_evt, draft: Omit<AutosaveDraftRecord, 'schemaVersion'>) => {
+      try {
+        saveAutosaveDraft(app.getPath('userData'), draft)
+        return { ok: true }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+
+  ipcMain.handle('autosave:load', () => loadAutosaveDraft(app.getPath('userData')))
+
+  ipcMain.handle('autosave:clear', () => ({
+    ok: true,
+    cleared: clearAutosaveDraft(app.getPath('userData')),
+  }))
 }
 
 function resolveAppIcon(): Electron.NativeImage | undefined {
@@ -547,6 +632,7 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   const rendererDir = resolve(__dirname, '../renderer')
   registerAppProtocol(rendererDir)
+  registerOfflineNetworkGuard()
   registerDevIsolationHeaders()
   registerWindowLockedDisplayCapture()
   registerIpcHandlers()

@@ -493,8 +493,47 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       pushSnapshotToViewport(viewportRef.current, snap, motorBoxOpenIdsRef.current)
       useSimTelemetryStore.getState().ingestSnapshot(snap)
     })
+    const unsubLifecycle = client.subscribeLifecycle((evt) => {
+      if (evt.state === 'recovering') {
+        notify(
+          `仿真计算线程异常中断，正在自动恢复现场（第 ${evt.attempt}/${evt.maxAttempts} 次）…`,
+          { id: 'sim-worker-recovery', severity: 'warning' },
+        )
+      } else if (evt.state === 'recovered') {
+        notify('仿真计算线程已自动恢复并同步当前接线状态。', {
+          id: 'sim-worker-recovery',
+          severity: 'info',
+        })
+      } else if (evt.state === 'circuit_open') {
+        notify(
+          `仿真计算线程连续异常（${evt.attempt}/${evt.maxAttempts} 次），已熔断自动重启，请点击重试恢复。`,
+          {
+            id: 'sim-worker-recovery',
+            severity: 'error',
+            action: {
+              label: '重新启动仿真',
+              onClick: () => {
+                void client.retryRecovery()
+              },
+            },
+          },
+        )
+      }
+    })
+    const unsubSidecarExit = window.plcDesktop?.sidecar.onUnexpectedExit?.((evt) => {
+      void client.disconnectExternalPlc(false).catch(() => {})
+      notify(
+        `本地 PLC 桥接服务（${evt.arch}）意外退出（退出码 ${evt.code ?? evt.signal ?? '未知'}），已切换至安全冻结态，请重新连接。`,
+        {
+          id: 'sidecar-unexpected-exit',
+          severity: 'error',
+        },
+      )
+    })
     return () => {
       unsub()
+      unsubLifecycle()
+      unsubSidecarExit?.()
       client.dispose()
       if (simClientRef.current === client) {
         simClientRef.current = null
@@ -2593,7 +2632,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     (drawerOpen && drawerTab === 'meter') || (bottomDockOpen && bottomDockTab === 'meter')
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+    <div className="flex h-full w-full flex-col overflow-clip bg-background text-foreground">
       <WorkbenchTopBar
         activeProject={activeProject}
         isAutomationScene={isAutomationScene}
@@ -2655,7 +2694,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
       />
 
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-clip">
         <ResizablePanelGroup
           orientation="horizontal"
           id="plc-workbench-layout"
@@ -2678,7 +2717,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             }}
           >
             <aside
-              className="flex h-full w-full flex-col overflow-hidden border-r border-border bg-sidebar"
+              className="flex h-full w-full flex-col overflow-clip border-r border-border bg-sidebar"
               aria-label="实训步骤向导面板"
             >
               <div className="flex h-9 shrink-0 items-center justify-between gap-1.5 border-b border-border px-3">
@@ -2735,7 +2774,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                 </div>
               </div>
 
-              <div className="min-h-0 flex-1 overflow-hidden">
+              <div className="min-h-0 flex-1 overflow-clip">
                 <ScrollArea className="h-full">
                   <TaskGuideCard
                     evaluation={guidanceEval}
@@ -2773,7 +2812,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               <ResizablePanel id="wb-center-stage" minSize={220}>
                 <section
                   ref={stageSectionRef}
-                  className="relative h-full w-full overflow-hidden bg-background"
+                  className="relative h-full w-full overflow-clip bg-background"
                   data-testid="workbench-stage"
                   aria-label="三维实训视口"
                   onPointerDown={handleStagePointerDown}
@@ -3014,7 +3053,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             }}
           >
             <aside
-              className="flex h-full w-full flex-col overflow-hidden border-l border-border bg-sidebar"
+              className="flex h-full w-full flex-col overflow-clip border-l border-border bg-sidebar"
               aria-label="实训工具与检查面板"
             >
               <div className="flex h-9 shrink-0 items-center justify-between gap-0.5 border-b border-border px-1.5">

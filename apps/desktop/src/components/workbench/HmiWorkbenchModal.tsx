@@ -154,7 +154,7 @@ export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && props.onClose()}>
       <DialogContent
-        className="flex h-[90vh] max-h-[calc(100vh-20px)] w-[96vw] max-w-[1120px] flex-col gap-2 overflow-hidden p-3.5 sm:max-w-[1120px]"
+        className="flex h-[90vh] max-h-[calc(100vh-20px)] w-[96vw] max-w-[1120px] flex-col gap-2 overflow-clip p-3.5 sm:max-w-[1120px]"
         aria-label="内置 800x480 工业触摸屏组态器"
       >
         <DialogHeader className="shrink-0 gap-1">
@@ -229,7 +229,7 @@ export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex min-h-0 flex-1 gap-2.5 overflow-hidden">
+        <div className="flex min-h-0 flex-1 gap-2.5 overflow-clip">
           {showLayerSorter && (
             <aside
               className="flex w-52 shrink-0 flex-col gap-2 rounded-md border border-border bg-sidebar p-2.5"
@@ -259,7 +259,7 @@ export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
             </aside>
           )}
 
-          <div className="min-h-0 flex-1 overflow-hidden">
+          <div className="min-h-0 flex-1 overflow-clip">
             <HmiStudioCanvas
               project={project}
               brand={brand}

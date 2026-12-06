@@ -158,8 +158,8 @@
 | :--- | :--- | :--- |
 | [x] **R8a 30 Hz 性能雪崩清零** | 运行态连续 60 帧 30 Hz 快照下 `rebuildWireMeshes` 仅调用 1 次；`tubeEditDraft` 输入不被快照清空；弹窗 IPC 监听仅注册 1 次且推送 `<= 10 Hz` 去重；万用表轮询 `<= 10 Hz`；视口 `onTerminalHover / onAutomationTagsUpdate` 零冗余推送 | 定向单测 + 实机验证 |
 | [x] **R8a 排故状态机与并查集判对** | 首次测压未修复前 `ts_repair` 保持 `active`；等效接法 `wrongWireIds === []` 且通过排故验机；`E-02 / E-03 / E-04 / E-05 / E-07 / E-08` 验机里程碑正确锁存并在改线/切场景后清零 | 定向单测 + 实机交互 |
-| [ ] **R8b 运行稳定性与外网硬拦截** | Worker 崩溃自动 reject + 熔断重建；Sidecar 持续写 `stdout/stderr` 零死锁；离线外网请求 100% 阻断并记录日志；独立原理图切场景标题同步；壳体全面 `overflow-clip` 防滚偏；`userData` 原子 `.autosave` 读写与损坏恢复通过 | 单元/集成测试 + 实机 |
-| [ ] **R8b 3D 接线体验与 8+20 通关门禁** | 3D 导线绕过已装器件包围盒且不穿背板/台面；端子拾取经外壳遮挡过滤 + 4 px 滞后防抖；`full-curriculum-e2e.test.ts` 覆盖全部 8 项电工（含等效接法/排故）与 20 项 PLC 场景零报警全绿 | Vitest + `1280×720` 实机 |
+| [x] **R8b 运行稳定性与外网硬拦截** | Worker 崩溃自动 reject + 熔断重建；Sidecar 持续写 `stdout/stderr` 零死锁；离线外网请求 100% 阻断并记录日志；独立原理图切场景标题同步；壳体全面 `overflow-clip` 防滚偏；`userData` 原子 `.autosave` 读写与损坏恢复通过 | 单元/集成测试 + 实机 |
+| [x] **R8b 3D 接线体验与 8+20 通关门禁** | 3D 导线绕过已装器件包围盒且不穿背板/台面；端子拾取经外壳遮挡过滤 + 4 px 滞后防抖；`full-curriculum-e2e.test.ts` 覆盖全部 8 项电工（含等效接法/排故）与 20 项 PLC 场景零报警全绿 | Vitest + `1280×720` 实机 |
 | [ ] **R8c 38 件 4 视角 QA 与百科升级** | 38 件 `.pedia.glb` 完成 4 视角拼图逐页读图核验，错配模型已换源并登记 `THIRD_PARTY_NOTICES.md`；重点元器件具备真实 CAD 语义拆解/工业 PBR/透明罩分层与离线字体丝印；百科 XYZ 三轴剖切面可用且 `pnpm validate:assets`、`p95 <= 300ms` 全绿 | QA 图集读图 + `validate:assets` + `verify:coi` |
 | [ ] **双主题视觉验收与全量云端 CI** | `1280×720` Light / Dark 双主题实机截屏逐张读图通过（大厅、电工工作台、底部原理图/万用表、PLC 岛台、3D 百科含剖切态）；`check_docs.py --root . --check-code-refs`、`check_ui_deps.py --root .` 与 GitHub Actions `.github/workflows/ci.yml` 全部全绿 | 本机读图 + 云端 CI |
 

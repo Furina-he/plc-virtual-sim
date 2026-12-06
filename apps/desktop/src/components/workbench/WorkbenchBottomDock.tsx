@@ -207,7 +207,7 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
 
   return (
     <section
-      className="flex h-full w-full flex-col overflow-hidden border-t border-border bg-card"
+      className="flex h-full w-full flex-col overflow-clip border-t border-border bg-card"
       data-testid="workbench-bottom-dock"
       aria-label="底部宽幅工作坞"
     >
@@ -289,7 +289,7 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
       </div>
 
       {/* Body */}
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-clip">
         {effectiveTab === 'schematic' && !isSoftIoAutomationMode && (
           <InteractiveSchematicView
             sceneId={activeProject.sceneId}

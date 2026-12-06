@@ -42,6 +42,7 @@ export function App() {
       setRuntimeMode('browser-preview')
       return
     }
+    void useWorkbenchStore.getState().hydrateAutosaveDraft()
     window.plcDesktop
       .getRuntimeInfo()
       .then((info) => setRuntimeMode(info.mode))

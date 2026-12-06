@@ -48,62 +48,123 @@ import { dispatchSimKernelCommand } from './sim-dispatch'
 
 type SnapshotListener = (snapshot: SerializedCircuitSnapshot) => void
 
+export interface SimWorkerLifecycleEvent {
+  readonly state: 'recovering' | 'recovered' | 'circuit_open'
+  readonly attempt: number
+  readonly maxAttempts: number
+  readonly reason: string
+}
+
+export type SimWorkerLifecycleListener = (event: SimWorkerLifecycleEvent) => void
+
+export interface SimWorkerLike {
+  postMessage(message: unknown): void
+  terminate(): void
+  addEventListener(type: string, listener: (event: unknown) => void): void
+  removeEventListener?(type: string, listener: (event: unknown) => void): void
+}
+
+export interface SimWorkerClientOptions {
+  /** Optional custom worker factory (primarily for crash-recovery unit tests). */
+  readonly workerFactory?: () => SimWorkerLike
+  /** Maximum consecutive crash recoveries before opening the circuit breaker (default 3). */
+  readonly maxRecoveryAttempts?: number
+  /** Base exponential backoff delay in ms before spawning a replacement Worker (default 250). */
+  readonly baseBackoffMs?: number
+  /** Optional initial lifecycle listener. */
+  readonly onLifecycle?: SimWorkerLifecycleListener
+}
+
 interface PendingRpc {
   readonly resolve: (value: unknown) => void
   readonly reject: (err: Error) => void
 }
 
+type RecordedSessionContext =
+  | {
+      readonly kind: 'circuit'
+      readonly init: CircuitEngineInit
+      readonly encryptedExamLocked?: boolean
+    }
+  | {
+      readonly kind: 'lab'
+      readonly labId: StandardElectricalLabId
+      readonly constructionMode: ConstructionMode
+    }
+  | {
+      readonly kind: 'automation'
+      readonly params: {
+        readonly sceneId: BenchmarkAutomationSceneId
+        readonly brand?: PlcBrand
+        readonly targetProfile?: PlcTargetProfile
+        readonly wiringMode?: WiringMode
+        readonly ioMappings?: readonly IoMappingEntry[]
+        readonly cabinetWires?: readonly CabinetWireEndpointLike[]
+        readonly cabinetComponents?: readonly CabinetComponentLike[]
+        readonly hmiBindings?: readonly SidecarHmiBindingRule[]
+        readonly autoStartBuiltinDemo?: boolean
+      }
+    }
+
 /**
  * Typed main-thread client communicating with the 100Hz `sim.worker.ts` Web Worker.
  * Automatically attaches a 1024-byte `SharedArrayBuffer` UPI SeqLock ring when
- * `crossOriginIsolated` is true, and degrades cleanly to in-memory `SimKernel` in
- * Node/Vitest headless test runners where `Worker` is unavailable.
+ * `crossOriginIsolated` is true, handles `worker.onerror` / `onmessageerror`
+ * with pending-RPC rejection + bounded backoff recovery + circuit breaker, and
+ * degrades cleanly to in-memory `SimKernel` in Node/Vitest headless runners.
  */
 export class SimWorkerClient {
-  private worker: Worker | null = null
+  private worker: SimWorkerLike | null = null
   private fallbackKernel: SimKernel | null = null
   private fallbackTimer: ReturnType<typeof setInterval> | null = null
   private fallbackPaused = false
 
+  private readonly workerFactory: (() => SimWorkerLike) | null
+  private readonly maxRecoveryAttempts: number
+  private readonly baseBackoffMs: number
   private readonly sharedSab: SharedArrayBuffer | null
   private readonly sharedUpi: UpiSeqLockBuffer | null
   private nextRequestId = 1
   private readonly pending = new Map<number, PendingRpc>()
   private readonly listeners = new Set<SnapshotListener>()
+  private readonly lifecycleListeners = new Set<SimWorkerLifecycleListener>()
   private latestSnapshot: SerializedCircuitSnapshot | null = null
   private disposed = false
 
-  constructor() {
+  // Session replay & crash-recovery circuit breaker state
+  private lastSession: RecordedSessionContext | null = null
+  private lastConstructionMode: ConstructionMode | null = null
+  private lastAutomationRunning = false
+  private lastSimSpeed: SimSpeedMultiplier | null = null
+  private recoveryAttempts = 0
+  private circuitOpen = false
+  private recoveryTimer: ReturnType<typeof setTimeout> | null = null
+
+  constructor(options: SimWorkerClientOptions = {}) {
+    this.maxRecoveryAttempts = Math.max(1, options.maxRecoveryAttempts ?? 3)
+    this.baseBackoffMs = Math.max(0, options.baseBackoffMs ?? 250)
+    if (options.onLifecycle) {
+      this.lifecycleListeners.add(options.onLifecycle)
+    }
+
     const canSab =
       typeof SharedArrayBuffer !== 'undefined' &&
       (typeof crossOriginIsolated === 'undefined' || crossOriginIsolated === true)
     this.sharedSab = canSab ? new SharedArrayBuffer(UPI_BYTE_LENGTH) : null
     this.sharedUpi = this.sharedSab ? new UpiSeqLockBuffer(this.sharedSab) : null
 
-    if (typeof Worker !== 'undefined') {
+    this.workerFactory =
+      options.workerFactory ??
+      (typeof Worker !== 'undefined'
+        ? () =>
+            new Worker(new URL('./sim.worker.ts', import.meta.url), {
+              type: 'module',
+            })
+        : null)
+
+    if (this.workerFactory) {
       try {
-        this.worker = new Worker(new URL('./sim.worker.ts', import.meta.url), {
-          type: 'module',
-        })
-        this.worker.addEventListener('message', (evt: MessageEvent<SimWorkerOutbound>) => {
-          const msg = evt.data
-          if (!msg) return
-          if (msg.type === 'snapshot') {
-            this.latestSnapshot = msg.snapshot
-            for (const listener of this.listeners) {
-              listener(msg.snapshot)
-            }
-          } else if (msg.type === 'rpc_result') {
-            const p = this.pending.get(msg.requestId)
-            if (!p) return
-            this.pending.delete(msg.requestId)
-            if (msg.ok) {
-              p.resolve(msg.data)
-            } else {
-              p.reject(new Error(msg.error ?? 'sim_worker_rpc_failed'))
-            }
-          }
-        })
+        this.spawnAndBindWorker(this.workerFactory)
         void this.rpc({ method: 'init', sab: this.sharedSab ?? undefined }).catch(() => {})
         return
       } catch {
@@ -124,6 +185,14 @@ export class SimWorkerClient {
     return this.worker !== null
   }
 
+  get isCircuitOpen(): boolean {
+    return this.circuitOpen
+  }
+
+  get recoveryAttemptCount(): number {
+    return this.recoveryAttempts
+  }
+
   getSharedUpiBuffer(): UpiSeqLockBuffer | null {
     return this.sharedUpi
   }
@@ -140,6 +209,217 @@ export class SimWorkerClient {
     return () => {
       this.listeners.delete(listener)
     }
+  }
+
+  subscribeLifecycle(listener: SimWorkerLifecycleListener): () => void {
+    this.lifecycleListeners.add(listener)
+    return () => {
+      this.lifecycleListeners.delete(listener)
+    }
+  }
+
+  private emitLifecycle(event: SimWorkerLifecycleEvent): void {
+    for (const listener of this.lifecycleListeners) {
+      try {
+        listener(event)
+      } catch {
+        // never let UI callback failures break recovery loop
+      }
+    }
+  }
+
+  private rejectAllPending(err: Error): void {
+    for (const p of this.pending.values()) {
+      p.reject(err)
+    }
+    this.pending.clear()
+  }
+
+  private spawnAndBindWorker(factory: () => SimWorkerLike): void {
+    const w = factory()
+    this.worker = w
+
+    w.addEventListener('message', (rawEvt: unknown) => {
+      if (this.worker !== w || this.disposed) return
+      const evt = rawEvt as MessageEvent<SimWorkerOutbound>
+      const msg = evt.data
+      if (!msg) return
+      if (msg.type === 'snapshot') {
+        this.latestSnapshot = msg.snapshot
+        for (const listener of this.listeners) {
+          listener(msg.snapshot)
+        }
+      } else if (msg.type === 'rpc_result') {
+        const p = this.pending.get(msg.requestId)
+        if (!p) return
+        this.pending.delete(msg.requestId)
+        if (msg.ok) {
+          p.resolve(msg.data)
+        } else {
+          p.reject(new Error(msg.error ?? 'sim_worker_rpc_failed'))
+        }
+      }
+    })
+
+    w.addEventListener('error', (rawEvt: unknown) => {
+      if (this.worker !== w || this.disposed) return
+      const errEvt = rawEvt as { message?: string; error?: unknown }
+      const detail =
+        (typeof errEvt?.message === 'string' && errEvt.message) ||
+        (errEvt?.error instanceof Error ? errEvt.error.message : 'worker_runtime_error')
+      this.handleWorkerCrash(`worker_error:${detail}`)
+    })
+
+    w.addEventListener('messageerror', () => {
+      if (this.worker !== w || this.disposed) return
+      this.handleWorkerCrash('worker_message_deserialization_error')
+    })
+  }
+
+  private handleWorkerCrash(reason: string): void {
+    if (this.disposed) return
+
+    const crashed = this.worker
+    this.worker = null
+    try {
+      crashed?.terminate()
+    } catch {
+      // ignore termination failure on already dead worker
+    }
+
+    this.rejectAllPending(new Error(`sim_worker_crashed:${reason}`))
+
+    if (this.recoveryTimer !== null) {
+      clearTimeout(this.recoveryTimer)
+      this.recoveryTimer = null
+    }
+
+    if (!this.workerFactory) {
+      this.circuitOpen = true
+      this.emitLifecycle({
+        state: 'circuit_open',
+        attempt: this.recoveryAttempts,
+        maxAttempts: this.maxRecoveryAttempts,
+        reason,
+      })
+      return
+    }
+
+    if (this.recoveryAttempts >= this.maxRecoveryAttempts) {
+      this.circuitOpen = true
+      this.emitLifecycle({
+        state: 'circuit_open',
+        attempt: this.recoveryAttempts,
+        maxAttempts: this.maxRecoveryAttempts,
+        reason,
+      })
+      return
+    }
+
+    const attempt = this.recoveryAttempts + 1
+    this.recoveryAttempts = attempt
+    const delayMs = this.baseBackoffMs * Math.pow(2, attempt - 1)
+
+    this.emitLifecycle({
+      state: 'recovering',
+      attempt,
+      maxAttempts: this.maxRecoveryAttempts,
+      reason,
+    })
+
+    this.recoveryTimer = setTimeout(() => {
+      this.recoveryTimer = null
+      void this.performWorkerRecovery(attempt, reason)
+    }, delayMs)
+  }
+
+  private async performWorkerRecovery(attempt: number, reason: string): Promise<void> {
+    if (this.disposed || !this.workerFactory) return
+    try {
+      this.spawnAndBindWorker(this.workerFactory)
+      await this.rpc({ method: 'init', sab: this.sharedSab ?? undefined })
+      await this.replayLastSessionContext()
+      if (this.disposed || !this.worker) return
+      this.circuitOpen = false
+      this.recoveryAttempts = 0
+      this.emitLifecycle({
+        state: 'recovered',
+        attempt,
+        maxAttempts: this.maxRecoveryAttempts,
+        reason,
+      })
+    } catch (err) {
+      if (this.disposed) return
+      // If recovery itself fails and no crash handler already scheduled the next attempt, trigger crash flow
+      if (this.worker !== null) {
+        const msg = err instanceof Error ? err.message : String(err)
+        this.handleWorkerCrash(`recovery_failed:${msg}`)
+      }
+    }
+  }
+
+  private async replayLastSessionContext(): Promise<void> {
+    const session = this.lastSession
+    if (!session) return
+
+    if (session.kind === 'circuit') {
+      const snap = this.latestSnapshot
+      const hydratedInit: CircuitEngineInit = {
+        ...session.init,
+        devices: snap && snap.devices.length > 0 ? snap.devices : session.init.devices,
+        wires: snap ? snap.wireInstances : session.init.wires,
+        constructionMode: this.lastConstructionMode ?? session.init.constructionMode,
+      }
+      await this.rpc({
+        method: 'loadCircuit',
+        init: hydratedInit,
+        encryptedExamLocked: session.encryptedExamLocked,
+      })
+      return
+    }
+
+    if (session.kind === 'lab') {
+      await this.rpc({
+        method: 'loadLab',
+        labId: session.labId,
+        constructionMode: this.lastConstructionMode ?? session.constructionMode,
+      })
+      if (this.latestSnapshot && this.latestSnapshot.devices.length > 0) {
+        await this.rpc({
+          method: 'syncEditableTopology',
+          devices: this.latestSnapshot.devices,
+          wires: this.latestSnapshot.wireInstances,
+        })
+      }
+      return
+    }
+
+    if (session.kind === 'automation') {
+      const snapAuto = this.latestSnapshot?.automation
+      await this.rpc({
+        method: 'loadAutomationScene',
+        ...session.params,
+        wiringMode: snapAuto?.wiringMode ?? session.params.wiringMode,
+        ioMappings: snapAuto?.ioMappings ?? session.params.ioMappings,
+        autoStartBuiltinDemo: this.lastAutomationRunning,
+      })
+      if (this.lastSimSpeed !== null) {
+        await this.rpc({ method: 'setSimSpeed', speed: this.lastSimSpeed })
+      }
+    }
+  }
+
+  /** Manual reset when the crash circuit breaker has opened. */
+  async retryRecovery(): Promise<boolean> {
+    if (this.disposed || !this.workerFactory) return false
+    if (this.recoveryTimer !== null) {
+      clearTimeout(this.recoveryTimer)
+      this.recoveryTimer = null
+    }
+    this.circuitOpen = false
+    this.recoveryAttempts = 0
+    await this.performWorkerRecovery(1, 'manual_retry')
+    return this.worker !== null && !this.circuitOpen
   }
 
   private emitFallbackSnapshot(): void {
@@ -174,6 +454,9 @@ export class SimWorkerClient {
     if (this.disposed) {
       throw new Error('sim_client_disposed')
     }
+    if (this.circuitOpen) {
+      throw new Error('sim_worker_circuit_open')
+    }
 
     if (this.worker) {
       const requestId = this.nextRequestId++
@@ -183,8 +466,17 @@ export class SimWorkerClient {
           resolve: (v) => resolve(v as T),
           reject,
         })
-        this.worker!.postMessage(req)
+        try {
+          this.worker!.postMessage(req)
+        } catch (err) {
+          this.pending.delete(requestId)
+          reject(err instanceof Error ? err : new Error(String(err)))
+        }
       })
+    }
+
+    if (this.workerFactory && !this.fallbackKernel) {
+      throw new Error('sim_worker_recovering')
     }
 
     if (!this.fallbackKernel) {
@@ -205,14 +497,21 @@ export class SimWorkerClient {
   }
 
   loadLab(labId: StandardElectricalLabId, constructionMode: ConstructionMode): Promise<void> {
+    this.lastSession = { kind: 'lab', labId, constructionMode }
+    this.lastConstructionMode = constructionMode
     return this.rpc({ method: 'loadLab', labId, constructionMode })
   }
 
   loadCircuit(init: CircuitEngineInit, encryptedExamLocked?: boolean): Promise<void> {
+    this.lastSession = { kind: 'circuit', init, encryptedExamLocked }
+    if (init.constructionMode) {
+      this.lastConstructionMode = init.constructionMode
+    }
     return this.rpc({ method: 'loadCircuit', init, encryptedExamLocked })
   }
 
   setConstructionMode(mode: ConstructionMode): Promise<ConstructionMode> {
+    this.lastConstructionMode = mode
     return this.rpc({ method: 'setConstructionMode', mode })
   }
 
@@ -414,6 +713,8 @@ export class SimWorkerClient {
     readonly hmiBindings?: readonly SidecarHmiBindingRule[]
     readonly autoStartBuiltinDemo?: boolean
   }): Promise<{ readonly sceneId: BenchmarkAutomationSceneId; readonly title: string }> {
+    this.lastSession = { kind: 'automation', params }
+    this.lastAutomationRunning = Boolean(params.autoStartBuiltinDemo)
     return this.rpc({ method: 'loadAutomationScene', ...params })
   }
 
@@ -455,6 +756,7 @@ export class SimWorkerClient {
   }
 
   setBuiltinPlcRunning(running: boolean): Promise<boolean> {
+    this.lastAutomationRunning = running
     return this.rpc({ method: 'setBuiltinPlcRunning', running })
   }
 
@@ -485,6 +787,7 @@ export class SimWorkerClient {
   }
 
   setSimSpeed(speed: SimSpeedMultiplier): Promise<SimSpeedMultiplier> {
+    this.lastSimSpeed = speed
     return this.rpc({ method: 'setSimSpeed', speed })
   }
 
@@ -520,6 +823,10 @@ export class SimWorkerClient {
 
   dispose(): void {
     this.disposed = true
+    if (this.recoveryTimer !== null) {
+      clearTimeout(this.recoveryTimer)
+      this.recoveryTimer = null
+    }
     if (this.fallbackTimer) {
       clearInterval(this.fallbackTimer)
       this.fallbackTimer = null
@@ -528,10 +835,8 @@ export class SimWorkerClient {
       this.worker.terminate()
       this.worker = null
     }
-    for (const p of this.pending.values()) {
-      p.reject(new Error('sim_client_disposed'))
-    }
-    this.pending.clear()
+    this.rejectAllPending(new Error('sim_client_disposed'))
     this.listeners.clear()
+    this.lifecycleListeners.clear()
   }
 }

@@ -214,7 +214,7 @@ export function DevicePediaView() {
 
   return (
     <div
-      className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground"
+      className="flex h-full w-full flex-col overflow-clip bg-background text-foreground"
       data-surface="pedia"
       data-view-mode={viewMode}
       data-load-state={loadStatus.state}
@@ -268,7 +268,7 @@ export function DevicePediaView() {
       />
 
       {/* Single Collapsible Left Rail (240px) + Wide 3D Canvas (>= 720px) + 320px Knowledge Panel */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-clip">
         {leftRailOpen && (
           <aside
             className="flex w-[240px] shrink-0 flex-col border-r border-border bg-sidebar"
@@ -406,7 +406,7 @@ export function DevicePediaView() {
 
         {/* Center Big-Canvas 3D Inspection Stage (>= 720px at 1280x720) */}
         <section
-          className="pedia-stage relative flex min-w-[640px] flex-1 flex-col overflow-hidden bg-background"
+          className="pedia-stage relative flex min-w-[640px] flex-1 flex-col overflow-clip bg-background"
           aria-label="3D 元器件检视区"
         >
           {/* Top Minimal Single-Row Inspection Bar (`ADR-008` / `DESIGN.md` Section 3.3) */}
@@ -535,13 +535,13 @@ export function DevicePediaView() {
           </div>
 
           {/* 3D Canvas Container */}
-          <div className="relative min-h-0 flex-1 overflow-hidden">
+          <div className="relative min-h-0 flex-1 overflow-clip">
             <div ref={viewportContainerRef} className="stage-canvas-host" />
 
             {/* 2D Projected Leader Lines + Part Callouts + Persistent Terminal Labels */}
             {viewMode !== 'unavailable' && viewMode !== 'corrupted' && overlays.length > 0 && (
               <div
-                className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+                className="pointer-events-none absolute inset-0 z-10 overflow-clip"
                 aria-hidden="true"
               >
                 <svg className="h-full w-full">

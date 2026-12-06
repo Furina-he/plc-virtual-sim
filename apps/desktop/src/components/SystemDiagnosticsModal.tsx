@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { UPI_BYTE_LENGTH } from '@plc-sim/core'
 import {
   Dialog,
@@ -30,6 +31,32 @@ export function SystemDiagnosticsModal(props: SystemDiagnosticsModalProps) {
   const hasSab = typeof SharedArrayBuffer === 'function'
   const origin = typeof window !== 'undefined' ? window.location.origin : 'n/a'
   const bridge = simSnap?.plcBridge
+
+  const [offlineGuardInfo, setOfflineGuardInfo] = useState<{
+    readonly active: boolean
+    readonly blockedCount: number
+    readonly lastBlockedUrl: string | null
+  } | null>(null)
+
+  useEffect(() => {
+    if (!props.open || typeof window === 'undefined' || !window.plcDesktop) return
+    let active = true
+    void window.plcDesktop
+      .getRuntimeInfo()
+      .then((info) => {
+        if (!active) return
+        const logs = info.blockedNetworkLogs ?? []
+        setOfflineGuardInfo({
+          active: info.offlineGuardActive !== false,
+          blockedCount: info.blockedNetworkCount ?? 0,
+          lastBlockedUrl: logs.length > 0 ? logs[logs.length - 1]!.url : null,
+        })
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [props.open])
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
@@ -73,6 +100,16 @@ export function SystemDiagnosticsModal(props: SystemDiagnosticsModalProps) {
               <dd className="mono text-foreground">
                 {props.webglReady === false ? '无头降级' : '正常'}
               </dd>
+              {offlineGuardInfo && (
+                <>
+                  <dt className="text-muted-foreground">离线外网拦截</dt>
+                  <dd className="mono tabular text-foreground">
+                    {offlineGuardInfo.active
+                      ? `已启用 · 阻断 ${offlineGuardInfo.blockedCount} 次`
+                      : '未启用'}
+                  </dd>
+                </>
+              )}
               {simSnap && (
                 <>
                   <dt className="text-muted-foreground">仿真计算周期</dt>

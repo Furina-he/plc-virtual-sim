@@ -529,7 +529,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
 
   return (
     <div
-      className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground"
+      className="flex h-full w-full flex-col overflow-clip bg-background text-foreground"
       data-page="launcher"
     >
       {/* Unified 40px Neutral Frameless Titlebar */}
@@ -552,7 +552,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
       />
 
       {/* Two-Column Curriculum Outline Shell (192px Left Rail + Wide Right Main Area) */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-clip">
         {/* Left Narrow Navigation Rail (192px) */}
         <aside
           aria-label="主导航"
@@ -704,7 +704,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
         </aside>
 
         {/* Right Wide Main Area */}
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-background">
           <ScrollArea className="min-h-0 flex-1">
             <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-4 p-4 lg:p-5">
               {/* Top Row: Continue Recent Training Card (aligned with sister repo `virtual`) */}
@@ -1074,7 +1074,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
           <div
             ref={previewFocusAnchorRef}
             tabIndex={-1}
-            className="flex min-h-0 flex-1 flex-col overflow-hidden outline-none"
+            className="flex min-h-0 flex-1 flex-col overflow-clip outline-none"
           >
           {previewTarget?.kind === 'electrical' && (
             <>
