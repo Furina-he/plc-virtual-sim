@@ -99,8 +99,8 @@ export function hydrateBenchMetersFromProject(
       ? {
           deployed: dmmSaved.deployed,
           position: [...dmmSaved.position],
-          redJack: dmmSaved.dmmRedJack ?? 'V_OHM',
-          blackJack: dmmSaved.dmmBlackJack ?? 'COM',
+          redJack: dmmSaved.redJack ?? 'V_OHM',
+          blackJack: dmmSaved.blackJack ?? 'COM',
         }
       : base.dmm,
     clamp: clampSaved
@@ -119,16 +119,19 @@ export function serializeBenchMetersToProject(
     dmm: {
       deployed: state.dmm.deployed,
       position: [...state.dmm.position],
-      dmmRedJack: state.dmm.redJack,
-      dmmBlackJack: state.dmm.blackJack,
+      rotationY: 0,
+      redJack: state.dmm.redJack,
+      blackJack: state.dmm.blackJack,
     },
     clamp: {
       deployed: state.clamp.deployed,
       position: [...state.clamp.position],
+      rotationY: 0,
     },
     tacho: {
       deployed: state.tacho.deployed,
       position: [...state.tacho.position],
+      rotationY: 0,
     },
   }
 }
@@ -153,7 +156,7 @@ export function validateDmmJacks(
   if (range === 'OFF' || constructionMode === 'fast') {
     return { ok: true }
   }
-  if (redJack === '10A') {
+  if (redJack === 'A10') {
     return {
       ok: false,
       code: 'jack_misplugged_10a',

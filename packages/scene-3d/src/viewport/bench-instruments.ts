@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { Vec3 } from '@plc-sim/core'
+import type { BenchMeterId, DmmBlackJack, DmmRedJack, Vec3 } from '@plc-sim/core'
 import { loadGlbAssetWithAnchors, type LoadedGlbAsset } from '../loader/glb-loader'
 import {
   resolveSilkscreenAnisotropy,
@@ -7,10 +7,8 @@ import {
   SILKSCREEN_MONO_FONT,
 } from '../visuals/industrial-polish'
 
-export type BenchMeterId = 'dmm' | 'clamp' | 'tacho'
+export type { BenchMeterId, DmmBlackJack, DmmRedJack }
 export type DmmDialMode = 'OFF' | 'VAC' | 'VDC' | 'OHM' | 'CONT'
-export type DmmRedJack = 'V_OHM' | '10A' | 'UNPLUGGED'
-export type DmmBlackJack = 'COM' | 'UNPLUGGED'
 
 export const BENCH_SURFACE_Y = 0.851
 
@@ -500,7 +498,7 @@ export class BenchInstrumentsController {
   private dmmScreen: LiveScreenSurface | null = null
   private dmmDialPivot: THREE.Object3D | null = null
   private dmmDialScaleDecal: THREE.Mesh | null = null
-  private dmmJackAnchors = new Map<'10A' | 'COM' | 'V_OHM', THREE.Object3D>()
+  private dmmJackAnchors = new Map<'A10' | 'COM' | 'V_OHM', THREE.Object3D>()
   private dmmJackDecals: THREE.Mesh[] = []
   private dmmRedPlug = createBananaPlugBoot('red')
   private dmmBlackPlug = createBananaPlugBoot('black')
@@ -685,8 +683,8 @@ export class BenchInstrumentsController {
       }
 
       // 3 interactive banana jack sockets at exact physical socket centers (y = -0.0628, z = +0.0227)
-      const jackSpecs: readonly { id: '10A' | 'COM' | 'V_OHM'; x: number; label: string; color: string }[] = [
-        { id: '10A', x: -0.0241, label: '10A', color: '#f59e0b' },
+      const jackSpecs: readonly { id: 'A10' | 'COM' | 'V_OHM'; x: number; label: string; color: string }[] = [
+        { id: 'A10', x: -0.0241, label: '10A', color: '#f59e0b' },
         { id: 'COM', x: 0.0, label: 'COM', color: '#cbd5e1' },
         { id: 'V_OHM', x: 0.0241, label: 'VΩ', color: '#f87171' },
       ]
@@ -900,7 +898,7 @@ export class BenchInstrumentsController {
 
     const placePlug = (
       plug: { readonly group: THREE.Group; readonly cordExit: THREE.Object3D },
-      jackId: '10A' | 'COM' | 'V_OHM' | 'UNPLUGGED',
+      jackId: 'A10' | 'COM' | 'V_OHM' | 'UNPLUGGED',
       unpluggedOffset: THREE.Vector3,
     ): THREE.Vector3 => {
       const anchor = jackId !== 'UNPLUGGED' ? this.dmmJackAnchors.get(jackId) : undefined

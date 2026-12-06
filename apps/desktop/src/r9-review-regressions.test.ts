@@ -97,18 +97,20 @@ describe('Phase R9 acceptance & regression suite', () => {
         dmm: {
           deployed: true,
           position: [-0.52, 0.851, -1.64] as [number, number, number],
-          dmmRedJack: 'V_OHM' as const,
-          dmmBlackJack: 'COM' as const,
+          rotationY: 0,
+          redJack: 'V_OHM' as const,
+          blackJack: 'COM' as const,
         },
         clamp: {
           deployed: true,
           position: [0.54, 0.851, -1.66] as [number, number, number],
+          rotationY: 0,
         },
       },
     }
     const parsedNew = PlcProjectSchema.parse(upgraded)
     expect(parsedNew.wires[0]?.bendOffset).toEqual([0.035, -0.015, 0.005])
-    expect(parsedNew.benchMeters?.dmm?.dmmRedJack).toBe('V_OHM')
+    expect(parsedNew.benchMeters?.dmm?.redJack).toBe('V_OHM')
     expect(parsedNew.benchMeters?.clamp?.deployed).toBe(true)
 
     // 3. zundo topology history preserves & restores moved component position and wire bendOffset
@@ -161,12 +163,12 @@ describe('Phase R9 acceptance & regression suite', () => {
       ok: false,
       code: 'jack_unplugged',
     })
-    expect(validateDmmJacks('strict', 'OHM', '10A', 'COM')).toMatchObject({
+    expect(validateDmmJacks('strict', 'OHM', 'A10', 'COM')).toMatchObject({
       ok: false,
       code: 'jack_misplugged_10a',
     })
     // OFF range or fast mode never blocks
     expect(validateDmmJacks('strict', 'OFF', 'UNPLUGGED', 'UNPLUGGED').ok).toBe(true)
-    expect(validateDmmJacks('fast', 'VAC', '10A', 'UNPLUGGED').ok).toBe(true)
+    expect(validateDmmJacks('fast', 'VAC', 'A10', 'UNPLUGGED').ok).toBe(true)
   })
 })

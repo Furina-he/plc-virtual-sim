@@ -755,7 +755,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   useEffect(() => {
     viewportRef.current?.setKeyboardInteractionMode(activeTool === 'wire' ? 'wire' : 'tool')
-    viewportRef.current?.setActiveTool?.(activeTool)
+    const vpTool =
+      activeTool === 'stripper' || activeTool === 'crimper' ? 'wire' : activeTool
+    viewportRef.current?.setActiveTool?.(vpTool)
   }, [activeTool])
 
   useEffect(() => {
@@ -2073,9 +2075,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           setMeterRange(nextMode)
           return
         }
-        if (evt.part === 'jack:10A') {
+        if (evt.part === 'jack:A10') {
           benchAudio.playSwitchClick(false)
-          setDmmJacks({ redJack: benchMeters.dmm.redJack === '10A' ? 'UNPLUGGED' : '10A' })
+          setDmmJacks({ redJack: benchMeters.dmm.redJack === 'A10' ? 'UNPLUGGED' : 'A10' })
           return
         }
         if (evt.part === 'jack:V_OHM') {
@@ -2492,7 +2494,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         case 'hover_terminal':
           setHoveredSchematicTermKey(act.terminalKey)
           break
-        case 'hover_wire':
+        case 'wire_hover':
           viewportRef.current?.setHighlightedWire(act.wireId)
           break
         case 'wire_click':

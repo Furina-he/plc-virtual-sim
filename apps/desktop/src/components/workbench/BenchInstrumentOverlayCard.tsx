@@ -448,15 +448,15 @@ export function BenchInstrumentOverlayCard(props: BenchInstrumentOverlayCardProp
                       <Button
                         type="button"
                         size="xs"
-                        variant={props.dmmRedJack === '10A' ? 'destructive' : 'outline'}
+                        variant={props.dmmRedJack === 'A10' ? 'destructive' : 'outline'}
                         className="mono h-6 px-1 text-xs"
                         onClick={() =>
                           props.onSetDmmJacks({
-                            redJack: props.dmmRedJack === '10A' ? 'UNPLUGGED' : '10A',
+                            redJack: props.dmmRedJack === 'A10' ? 'UNPLUGGED' : 'A10',
                           })
                         }
                       >
-                        10A {props.dmmRedJack === '10A' ? '●' : '○'}
+                        10A {props.dmmRedJack === 'A10' ? '●' : '○'}
                       </Button>
                       <Button
                         type="button"
