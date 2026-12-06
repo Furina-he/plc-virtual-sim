@@ -77,6 +77,7 @@ import {
 } from '@/labs/lab-layouts'
 import { notify } from '@/lib/notify'
 import { cn } from '@/lib/utils'
+import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 import type { ActiveWorkbenchTool, WorkbenchDrawerTab } from '@/store/workbench-store'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 import { PlcGatewayTab } from './PlcGatewayTab'
@@ -138,7 +139,7 @@ export interface WorkbenchInspectorTabsProps {
   readonly drawerTab: WorkbenchDrawerTab
   readonly activeProject: PlcProject
   readonly activeFilePath: string | null
-  readonly simSnap: SerializedCircuitSnapshot | null
+  readonly simSnap?: SerializedCircuitSnapshot | null
   readonly terminals: readonly KeyboardFocusItem[]
   readonly focusedAnchor: KeyboardFocusItem | null
   readonly activeTool: ActiveWorkbenchTool
@@ -151,9 +152,9 @@ export interface WorkbenchInspectorTabsProps {
   readonly voltageProbeKey: string | null
   readonly voltageProbeLit: boolean
   readonly clampWireId: string
-  readonly clampAmps: number
+  readonly clampAmps?: number
   readonly tachoMotorId: string
-  readonly tachoRpm: number
+  readonly tachoRpm?: number
   readonly pendingMountDevice: MountableCatalogDevice | null
   readonly motorBoxOpenIds: ReadonlySet<string>
   readonly pickedSuspectTargetId?: string | null
@@ -236,13 +237,27 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
     drawerTab,
     activeProject,
     activeFilePath,
-    simSnap,
     terminals,
     focusedAnchor,
     constructionMode,
     meterRange,
     meterReading,
   } = props
+
+  const storeUiSnap = useSimTelemetryStore((s) =>
+    props.simSnap === undefined ? s.uiSnapshot : null,
+  )
+  const simSnap = props.simSnap !== undefined ? props.simSnap : storeUiSnap
+  const clampAmps =
+    props.clampAmps !== undefined
+      ? props.clampAmps
+      : props.clampWireId
+        ? (simSnap?.wires[props.clampWireId]?.currentRmsA ?? 0)
+        : 0
+  const tachoRpm =
+    props.tachoRpm !== undefined
+      ? props.tachoRpm
+      : ((simSnap?.motors[props.tachoMotorId] ?? Object.values(simSnap?.motors ?? {})[0])?.rpm ?? 0)
 
   const [wireFilter, setWireFilter] = useState<'all' | 'loose'>('all')
   const [dinOpen, setDinOpen] = useState(false)
@@ -1352,7 +1367,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                 <span className="text-xs text-[var(--meter-lcd-muted)]">钳表电流</span>
                 <div className="flex items-baseline justify-end gap-1">
                   <span className="lcd-font text-lg text-[var(--meter-lcd-fg)]">
-                    {props.clampAmps.toFixed(2)}
+                    {clampAmps.toFixed(2)}
                   </span>
                   <span className="mono text-xs text-[var(--meter-lcd-muted)]">A</span>
                 </div>
@@ -1363,7 +1378,7 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                 <span className="text-xs text-[var(--meter-lcd-muted)]">电机转速</span>
                 <div className="flex items-baseline justify-end gap-1">
                   <span className="lcd-font text-lg text-[var(--meter-lcd-fg)]">
-                    {Math.round(props.tachoRpm)}
+                    {Math.round(tachoRpm)}
                   </span>
                   <span className="mono text-xs text-[var(--meter-lcd-muted)]">rpm</span>
                 </div>
@@ -1446,8 +1461,16 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
               {audit?.liveSafetyViolationCount ?? 0} 次
             </dd>
             <dt className="text-muted-foreground">修复后复测</dt>
-            <dd className="text-foreground">
-              {audit?.hasPostEditMeasurement ? '已完成验证测量' : '修复后须合闸复测'}
+            <dd className="text-foreground" data-testid="fault-repair-retest-status">
+              {!audit?.hasActiveAssessment
+                ? '待注入故障题'
+                : !audit.allFaultsCleared
+                  ? audit.remainingFaultCount < audit.totalFaultCount
+                    ? `部分修复（已修 ${audit.totalFaultCount - audit.remainingFaultCount}/${audit.totalFaultCount} 处）`
+                    : '尚未完成断电修复'
+                  : audit.hasPostRepairMeasurement
+                    ? '已完成修复后合闸复测'
+                    : '已清除故障，待合闸复测'}
             </dd>
           </dl>
 

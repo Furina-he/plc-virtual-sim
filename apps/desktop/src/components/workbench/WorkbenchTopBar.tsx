@@ -64,7 +64,9 @@ export interface WorkbenchTopBarProps {
   readonly rightDockOpen: boolean
   readonly wireCount: number
   readonly qf1State: { readonly id: string; readonly closed: boolean; readonly tripped: boolean } | null
-  readonly automation: AutomationRuntimeStatus | null
+  readonly automation?: AutomationRuntimeStatus | null
+  readonly hasAutomation?: boolean
+  readonly builtinPlcRunning?: boolean
   readonly show3dIoTags: boolean
   readonly recordingStatus: RecordingStatus
   readonly recordingPreset: RecordingPreset
@@ -117,6 +119,8 @@ function formatEntryModeTag(mode: ElectricalEntryMode): string {
 export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
   const [projectMenuOpen, setProjectMenuOpen] = useState(false)
   const { activeProject, isAutomationScene, isSoftIoAutomationMode, qf1State, automation } = props
+  const hasAutomation = props.hasAutomation ?? Boolean(automation)
+  const builtinPlcRunning = props.builtinPlcRunning ?? Boolean(automation?.builtinPlcRunning)
   const isRecordingActive =
     props.recordingStatus === 'recording' || props.recordingStatus === 'paused'
   const isFinalizing = props.recordingStatus === 'finalizing'
@@ -450,7 +454,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
       }
       right={
         <div className="flex items-center gap-1">
-          {isSoftIoAutomationMode && automation ? (
+          {isSoftIoAutomationMode && hasAutomation ? (
             <>
               {/* 4. Builtin PLC Run / Pause */}
               <Tooltip>
@@ -459,24 +463,24 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                     <Button
                       type="button"
                       size="sm"
-                      variant={automation.builtinPlcRunning ? 'destructive' : 'default'}
+                      variant={builtinPlcRunning ? 'destructive' : 'default'}
                       disabled={props.isExternalPlc}
-                      onClick={() => props.onToggleBuiltinRun(!automation.builtinPlcRunning)}
+                      onClick={() => props.onToggleBuiltinRun(!builtinPlcRunning)}
                       className="h-7 gap-1 px-2.5 text-xs"
                     >
-                      {automation.builtinPlcRunning ? (
+                      {builtinPlcRunning ? (
                         <Pause className="size-3.5" />
                       ) : (
                         <Play className="size-3.5" />
                       )}
-                      <span>{automation.builtinPlcRunning ? '暂停' : '运行'}</span>
+                      <span>{builtinPlcRunning ? '暂停' : '运行'}</span>
                     </Button>
                   </span>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
                   {props.isExternalPlc
                     ? '外联 PLC 模式下由外部控制器驱动运行'
-                    : automation.builtinPlcRunning
+                    : builtinPlcRunning
                       ? '暂停内置软 PLC 扫描'
                       : '启动内置示范程序运行'}
                 </TooltipContent>

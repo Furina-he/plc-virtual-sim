@@ -1,13 +1,32 @@
-import { terminalKey, type PlcProject, type WireColor, type WireCrossSectionMm2, type WireInstance } from '@plc-sim/core'
+import {
+  evaluateElectricalTopologyEquivalence,
+  isWireFullyTightened,
+  terminalKey,
+  type MotorBridgeMode,
+  type PlcConnectionState,
+  type PlcProject,
+  type WireColor,
+  type WireCrossSectionMm2,
+  type WireInstance,
+} from '@plc-sim/core'
 import {
   buildStandardElectricalLabNetlist,
   buildVfdTestBench,
   type StandardElectricalLabId,
 } from '@plc-sim/circuit-solver'
-import { isBenchmarkAutomationSceneId } from '@plc-sim/sim-worker'
+import {
+  isBenchmarkAutomationSceneId,
+  type TroubleshootingAuditSummary,
+} from '@plc-sim/sim-worker'
 import { isStandardElectricalLabId } from '../labs/lab-layouts'
+import type { AutomationGuidanceSummary } from '../store/sim-telemetry-store'
 import type { ElectricalEntryMode, WirePhaseCode } from '../store/workbench-store'
 import type { SerializedCircuitSnapshot } from '../worker/sim-protocol'
+import {
+  advanceVerificationMilestones,
+  createInitialVerificationMilestones,
+  type VerificationMilestonesState,
+} from './verification-milestones'
 
 export type GuidanceMode = 'electrical_practice' | 'troubleshooting_exam' | 'plc_automation'
 
@@ -74,9 +93,21 @@ export interface GuidanceEvaluation {
   readonly controlTotalCount: number
 }
 
+export interface GuidanceDiscreteState {
+  readonly wires?: readonly WireInstance[]
+  readonly mainPowerEnergized?: boolean
+  readonly shortCircuitDetected?: boolean
+  readonly audit?: TroubleshootingAuditSummary | null
+  readonly motorBridges?: Readonly<Record<string, MotorBridgeMode>>
+  readonly plcBridgeState?: PlcConnectionState
+  readonly automationSummary?: AutomationGuidanceSummary | null
+}
+
 export interface GuidanceContextInput {
   readonly project: PlcProject
-  readonly simSnap: SerializedCircuitSnapshot | null
+  readonly simSnap?: SerializedCircuitSnapshot | null
+  readonly discreteState?: GuidanceDiscreteState
+  readonly verificationMilestones?: VerificationMilestonesState | null
   readonly constructionMode: 'strict' | 'fast'
   readonly electricalEntryMode?: ElectricalEntryMode
   readonly show3dIoTags?: boolean
@@ -137,22 +168,6 @@ export function wireColorLabel(color: WireColor): string {
     case 'DC_WHITE':
       return '信号白线'
   }
-}
-
-function canonicalEdgeKey(a: string, b: string): string {
-  return a < b ? `${a}<->${b}` : `${b}<->${a}`
-}
-
-function isPowerWire(w: WireInstance): boolean {
-  if (
-    w.color === 'L1_YELLOW' ||
-    w.color === 'L2_GREEN' ||
-    w.color === 'L3_RED' ||
-    w.color === 'PE_YELLOW_GREEN'
-  ) {
-    return true
-  }
-  return w.crossSectionMm2 >= 2.0
 }
 
 function getReferenceWiresForScene(sceneId: string): readonly WireInstance[] {
@@ -216,26 +231,44 @@ function markStepStatuses(
  * autonomous wiring, anti-spoiler troubleshooting exam, and PLC automation commissioning.
  */
 export function evaluateWorkbenchGuidance(input: GuidanceContextInput): GuidanceEvaluation {
-  const { project, simSnap, constructionMode } = input
+  const { project, constructionMode } = input
+  const simSnap = input.simSnap ?? null
+  const discrete = input.discreteState
   const entryMode: ElectricalEntryMode = input.electricalEntryMode ?? 'guided'
-  const wires = simSnap?.wireInstances ?? project.wires
-  const looseWireCount = wires.filter((w) => !w.screwTightened).length
+  const wires = discrete?.wires ?? simSnap?.wireInstances ?? project.wires
+  const looseWireCount = wires.filter((w) => !isWireFullyTightened(w)).length
+  const mainPowerEnergized = Boolean(discrete?.mainPowerEnergized ?? simSnap?.mainPowerEnergized)
+  const shortCircuitDetected = Boolean(
+    discrete?.shortCircuitDetected ?? simSnap?.shortCircuitDetected,
+  )
+  const audit = discrete?.audit ?? simSnap?.audit ?? null
 
   // 1. PLC Automation Scene Commissioning Guidance (A-01..A-20)
   if (isBenchmarkAutomationSceneId(project.sceneId)) {
     const auto = simSnap?.automation ?? null
     const snap = auto?.sceneSnapshot ?? null
-    const plcRunning =
-      Boolean(auto?.builtinPlcRunning) || simSnap?.plcBridge.state === 'PlcRunSynced'
+    const autoSummary = discrete?.automationSummary ?? null
+    const plcBridgeState = discrete?.plcBridgeState ?? simSnap?.plcBridge.state
+    const builtinRunning = autoSummary
+      ? autoSummary.builtinPlcRunning
+      : Boolean(auto?.builtinPlcRunning)
+    const plcRunning = builtinRunning || plcBridgeState === 'PlcRunSynced'
     const hasMappings = project.ioMappings.length > 0
-    const anyMotionOrActive = Boolean(
-      snap &&
-        (snap.conveyors.some((c) => Math.abs(c.speedMps) > 0.01) ||
-          snap.emitters.some((e) => Object.values(e.channels).some(Boolean)) ||
-          snap.sensors.some((s) => s.triggered) ||
-          snap.metrics.completedCycles > 0),
-    )
-    const alarmCount = snap?.safety.activeAlarms.length ?? 0
+    const anyMotionOrActive = autoSummary
+      ? autoSummary.anyMotionOrActive
+      : Boolean(
+          snap &&
+            (snap.conveyors.some((c) => Math.abs(c.speedMps) > 0.01) ||
+              snap.emitters.some((e) => Object.values(e.channels).some(Boolean)) ||
+              snap.sensors.some((s) => s.triggered) ||
+              snap.metrics.completedCycles > 0),
+        )
+    const alarmCount = autoSummary
+      ? autoSummary.alarmCount
+      : (snap?.safety.activeAlarms.length ?? 0)
+    const firstAlarmMessage = autoSummary
+      ? autoSummary.firstAlarmMessage
+      : (snap?.safety.activeAlarms[0]?.message ?? null)
     const zeroAlarms = alarmCount === 0
 
     const steps = markStepStatuses([
@@ -275,7 +308,7 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
             kind: 'plc_action',
             badge: '安全联锁告警',
             title: `检测到 ${alarmCount} 项工艺安全告警`,
-            detail: snap?.safety.activeAlarms[0]?.message ?? '请检查限位与互锁条件并复位场景。',
+            detail: firstAlarmMessage ?? '请检查限位与互锁条件并复位场景。',
             tone: 'err',
             ctaLabel: '查看监控面板',
           }
@@ -317,42 +350,74 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
   }
 
   // 2. Troubleshooting / Encrypted Exam Anti-Spoiler Guidance
-  const activeFaultCount = simSnap?.audit.totalFaultCount ?? 0
-  const isExamOrFaultMode = activeFaultCount > 0 || Boolean(project.encryptedFaults)
+  const activeFaultCount = audit?.totalFaultCount ?? 0
+  const isExamOrFaultMode =
+    Boolean(audit?.hasActiveAssessment) || activeFaultCount > 0 || Boolean(project.encryptedFaults)
   if (isExamOrFaultMode) {
-    const repaired = Boolean(input.repairedOnce) || Boolean(simSnap?.audit.hasPostEditMeasurement)
-    const powerOn = Boolean(simSnap?.mainPowerEnergized)
+    const examLocked =
+      Boolean(audit?.examLocked) ||
+      (Boolean(project.encryptedFaults) && !audit?.hasActiveAssessment)
+    const remainingFaultCount =
+      audit?.remainingFaultCount !== undefined ? audit.remainingFaultCount : activeFaultCount
+    const repairedFaultCount = Math.max(0, activeFaultCount - remainingFaultCount)
+    // Strict kernel-backed repair gate (R8a-2): NEVER mark `ts_repair` done before all faults are cleared!
+    const allFaultsCleared = Boolean(audit?.allFaultsCleared)
+    const hasPostRepairMeasurement = Boolean(audit?.hasPostRepairMeasurement)
+    const powerOn = mainPowerEnergized
+    const repairProgressText = examLocked
+      ? '待解锁'
+      : allFaultsCleared
+        ? hasPostRepairMeasurement
+          ? '已修全清'
+          : '已修复待复测'
+        : repairedFaultCount > 0 && activeFaultCount > 1
+          ? `已修 ${repairedFaultCount}/${activeFaultCount} 处`
+          : `共 ${activeFaultCount || '?'} 处`
+
     const steps = markStepStatuses([
       {
         id: 'ts_observe',
         title: '合闸上电观察电路异常现象',
         detail: '合上总断路器 QF1 并操作启动按钮，记录接触器吸合与电机运转异常（考核态隐藏接线提示）。',
-        done: powerOn || repaired,
+        done: powerOn || Boolean(input.meterMeasuredOnce) || allFaultsCleared,
       },
       {
         id: 'ts_schematic',
         title: '对照原理图锁定可疑支路',
         detail: '切换至「原理图」核对主回路与控制回路信号路径，规划分段测点。',
-        done: Boolean(input.schematicOpenedOnce) || Boolean(input.meterMeasuredOnce),
+        done: Boolean(input.schematicOpenedOnce) || Boolean(input.meterMeasuredOnce) || allFaultsCleared,
       },
       {
         id: 'ts_measure',
         title: '用万用表分段测量端子',
         detail: '切至右侧「仪表」选 V~ 档，点击 3D 或原理图端子放表笔（测 Ω 档前务必拉闸断电！）。',
-        done: Boolean(input.meterMeasuredOnce),
+        done: Boolean(input.meterMeasuredOnce) || allFaultsCleared,
       },
       {
         id: 'ts_repair',
         title: '拉闸断电并修复故障点',
-        detail: '拉下 QF1 断电后，在「排故」页签选择故障目标执行断电修复，避免误拆健康器件。',
-        done: repaired,
-        progressText: repaired ? '已修复待复测' : `共 ${activeFaultCount || '?'} 处`,
+        detail:
+          repairedFaultCount > 0 && !allFaultsCleared
+            ? `已修复 ${repairedFaultCount}/${activeFaultCount} 处，请继续排查并断电修复剩余 ${remainingFaultCount} 处故障。`
+            : '拉下 QF1 断电后，在「排故」页签选择故障目标执行断电修复，避免误拆健康器件。',
+        done: allFaultsCleared,
+        progressText: repairProgressText,
       },
       {
         id: 'ts_verify_submit',
         title: '合闸复测并提交排故工单',
-        detail: '重新合闸验证电路恢复正常并用仪表复测，随后提交工单获取自动评分。',
+        detail:
+          allFaultsCleared && !hasPostRepairMeasurement
+            ? '故障已清除，请合上 QF1 总闸并用万用表 V~/V⎓ 档复测确认恢复正常，随后提交工单。'
+            : '重新合闸验证电路恢复正常并用仪表复测，随后提交工单获取自动评分。',
         done: Boolean(input.ticketSubmittedPassed),
+        progressText: input.ticketSubmittedPassed
+          ? '已通过'
+          : allFaultsCleared && hasPostRepairMeasurement
+            ? '可提交工单'
+            : allFaultsCleared
+              ? '待合闸复测'
+              : '待修复',
       },
     ])
     const completedCount = steps.filter((s) => s.status === 'done').length
@@ -364,32 +429,58 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
           detail: '电路故障已定位修复并通过上电复测验证。',
           tone: 'ok',
         }
-      : !input.meterMeasuredOnce
+      : examLocked
         ? {
             kind: 'measure',
-            badge: '防剧透排故',
-            title: '对照原理图，用万用表分段测量',
-            detail: '当前存在隐藏故障，已自动隐藏参考连线提示。请打开万用表逐段排查通断与电压。',
+            badge: '加密考核',
+            title: '请先输入教师口令解锁考题',
+            detail: '当前载入了教师加密考核包，请在右侧「排故」面板输入考核口令解锁隐藏故障。',
             tone: 'warn',
-            ctaLabel: '打开万用表',
+            ctaLabel: '前往排故面板',
           }
-        : !repaired
+        : !allFaultsCleared && !input.meterMeasuredOnce
           ? {
               kind: 'measure',
-              badge: '断电修复',
-              title: '拉闸断电并修复定位到的故障点',
-              detail: '先断开 QF1 总闸，再在「排故」面板选择疑似故障目标并执行断电修复。',
-              tone: 'accent',
-              ctaLabel: '前往排故面板',
+              badge: '防剧透排故',
+              title: '对照原理图，用万用表分段测量',
+              detail: '当前存在隐藏故障，已自动隐藏参考连线提示。请打开万用表逐段排查通断与电压。',
+              tone: 'warn',
+              ctaLabel: '打开万用表',
             }
-          : {
-              kind: 'power_on',
-              badge: '复测提交',
-              title: '合闸复测后提交排故工单',
-              detail: '完成修复后需重新合闸测量验证，随后在排故面板提交诊断工单。',
-              tone: 'accent',
-              ctaLabel: '提交工单',
-            }
+          : !allFaultsCleared
+            ? {
+                kind: 'measure',
+                badge:
+                  repairedFaultCount > 0 && activeFaultCount > 1
+                    ? `部分修复 (${repairedFaultCount}/${activeFaultCount})`
+                    : '断电修复',
+                title:
+                  repairedFaultCount > 0 && activeFaultCount > 1
+                    ? `仍有 ${remainingFaultCount} 处故障待断电修复`
+                    : '拉闸断电并修复定位到的故障点',
+                detail: '先断开 QF1 总闸，再在「排故」面板选择疑似故障目标并执行断电修复。',
+                tone: 'accent',
+                ctaLabel: '前往排故面板',
+              }
+            : !hasPostRepairMeasurement
+              ? {
+                  kind: 'power_on',
+                  badge: '合闸复测',
+                  title: powerOn ? '请用万用表合闸复测验证' : '合上 QF1 总闸并复测验证',
+                  detail: powerOn
+                    ? '故障已全部清除，请用万用表 V~/V⎓ 档测量验证回路电压正常，再提交排故工单。'
+                    : '全部故障已清除，请先合上 QF1 总闸并用万用表复测电压，再提交排故工单。',
+                  tone: 'accent',
+                  ctaLabel: powerOn ? '打开万用表复测' : '合上 QF1 上电',
+                }
+              : {
+                  kind: 'power_on',
+                  badge: '提交工单',
+                  title: '已完成合闸复测，请提交排故工单',
+                  detail: '故障已清除且修复后复测证据已就绪，请在右侧「排故」面板提交诊断工单评分。',
+                  tone: 'ok',
+                  ctaLabel: '提交工单',
+                }
 
     return {
       mode: 'troubleshooting_exam',
@@ -414,125 +505,96 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
   // 3. Electrical Practice Guidance (E-01..E-08, VFD-BENCH, FREE-CABINET)
   const refWires = getReferenceWiresForScene(project.sceneId)
   const isAutonomous = entryMode === 'autonomous'
-  const refEdgeSet = new Set<string>()
-  for (const w of refWires) {
-    refEdgeSet.add(
-      canonicalEdgeKey(
-        terminalKey(w.fromComponentId, w.fromTerminalId),
-        terminalKey(w.toComponentId, w.toTerminalId),
-      ),
-    )
-  }
+  const topo =
+    refWires.length > 0
+      ? evaluateElectricalTopologyEquivalence(refWires, wires, {
+          devices: project.components,
+        })
+      : null
 
-  const currentEdgeSet = new Set<string>()
-  const wrongWires: WireInstance[] = []
-  for (const w of wires) {
-    const ek = canonicalEdgeKey(
-      terminalKey(w.fromComponentId, w.fromTerminalId),
-      terminalKey(w.toComponentId, w.toTerminalId),
-    )
-    currentEdgeSet.add(ek)
-    if (refWires.length > 0 && !refEdgeSet.has(ek)) {
-      wrongWires.push(w)
-    }
-  }
+  const wrongWires: readonly WireInstance[] = topo ? topo.wrongWires : []
+  const powerMatchedCount = topo ? topo.powerMatchedCount : 0
+  const powerTotalCount = topo ? topo.powerTotalCount : 0
+  const controlMatchedCount = topo ? topo.controlMatchedCount : 0
+  const controlTotalCount = topo ? topo.controlTotalCount : 0
 
-  const refPower = refWires.filter(isPowerWire)
-  const refControl = refWires.filter((w) => !isPowerWire(w))
-  const matchedPower = refPower.filter((w) =>
-    currentEdgeSet.has(
-      canonicalEdgeKey(
-        terminalKey(w.fromComponentId, w.fromTerminalId),
-        terminalKey(w.toComponentId, w.toTerminalId),
-      ),
-    ),
-  )
-  const matchedControl = refControl.filter((w) =>
-    currentEdgeSet.has(
-      canonicalEdgeKey(
-        terminalKey(w.fromComponentId, w.fromTerminalId),
-        terminalKey(w.toComponentId, w.toTerminalId),
-      ),
-    ),
-  )
-
-  const missingWire = isAutonomous
-    ? null
-    : (refPower.find(
-        (w) =>
-          !currentEdgeSet.has(
-            canonicalEdgeKey(
-              terminalKey(w.fromComponentId, w.fromTerminalId),
-              terminalKey(w.toComponentId, w.toTerminalId),
-            ),
-          ),
-      ) ??
-      refControl.find(
-        (w) =>
-          !currentEdgeSet.has(
-            canonicalEdgeKey(
-              terminalKey(w.fromComponentId, w.fromTerminalId),
-              terminalKey(w.toComponentId, w.toTerminalId),
-            ),
-          ),
-      ) ??
-      null)
+  const firstMissing = isAutonomous ? null : (topo?.missingWireSuggestions[0] ?? null)
 
   let nextWireHint: GuidedNextWireHint | null = null
-  if (missingWire) {
-    const fromKey = terminalKey(missingWire.fromComponentId, missingWire.fromTerminalId)
-    const toKey = terminalKey(missingWire.toComponentId, missingWire.toTerminalId)
+  if (firstMissing) {
     const fromLabel = formatTerminalLabel(
       project,
-      missingWire.fromComponentId,
-      missingWire.fromTerminalId,
+      firstMissing.fromComponentId,
+      firstMissing.fromTerminalId,
     )
-    const toLabel = formatTerminalLabel(project, missingWire.toComponentId, missingWire.toTerminalId)
-    const group = isPowerWire(missingWire) ? 'power' : 'control'
+    const toLabel = formatTerminalLabel(
+      project,
+      firstMissing.toComponentId,
+      firstMissing.toTerminalId,
+    )
+    const group = firstMissing.circuitGroup
+    const normalizedCs = normalizeCrossSectionMm2(firstMissing.crossSectionMm2)
     nextWireHint = {
-      wireId: missingWire.id,
-      fromKey,
-      toKey,
+      wireId: firstMissing.id,
+      fromKey: firstMissing.fromKey,
+      toKey: firstMissing.toKey,
       fromLabel,
       toLabel,
       circuitGroup: group,
-      color: missingWire.color,
-      phaseCode: wireColorToPhaseCode(missingWire.color),
-      crossSectionMm2: normalizeCrossSectionMm2(missingWire.crossSectionMm2),
+      color: firstMissing.color,
+      phaseCode: wireColorToPhaseCode(firstMissing.color),
+      crossSectionMm2: normalizedCs,
       reason:
         group === 'power'
-          ? `主回路：用 ${wireColorLabel(missingWire.color)} (${missingWire.crossSectionMm2} mm²) 连接 ${fromLabel} → ${toLabel}`
-          : `控制回路：用 ${wireColorLabel(missingWire.color)} (${missingWire.crossSectionMm2} mm²) 连接 ${fromLabel} → ${toLabel}`,
+          ? `主回路：用 ${wireColorLabel(firstMissing.color)} (${normalizedCs} mm²) 连接 ${fromLabel} → ${toLabel}`
+          : `控制回路：用 ${wireColorLabel(firstMissing.color)} (${normalizedCs} mm²) 连接 ${fromLabel} → ${toLabel}`,
     }
   }
 
-  const m1 = simSnap?.motors['m1']
+  const m1Bridge =
+    discrete?.motorBridges?.['m1'] ??
+    simSnap?.motors['m1']?.bridge ??
+    project.components.find((c) => c.id === 'm1')?.motorBridge
   const bridgeReady =
     project.sceneId === 'E-07'
-      ? !m1 || m1.bridge === 'NONE'
-      : !m1 || m1.bridge === 'Y' || m1.bridge === 'DELTA'
+      ? !m1Bridge || m1Bridge === 'NONE'
+      : !m1Bridge || m1Bridge === 'Y' || m1Bridge === 'DELTA'
   const componentsReady = project.components.length >= 2 && bridgeReady
-  const powerDone = refPower.length > 0 ? matchedPower.length >= refPower.length : wires.length >= 3
-  const controlDone =
-    refControl.length > 0 ? matchedControl.length >= refControl.length : wires.length >= 6
+  const powerDone = topo ? powerMatchedCount >= powerTotalCount : wires.length >= 3
+  const controlDone = topo ? controlMatchedCount >= controlTotalCount : wires.length >= 6
   const tightenedDone = wires.length > 0 && looseWireCount === 0
-  const energizedAndActive = Boolean(
-    simSnap?.mainPowerEnergized &&
-      !simSnap.shortCircuitDetected &&
-      (Object.values(simSnap.motors).some((m) => Math.abs(m.rpm) > 30) ||
-        Object.values(simSnap.contactors).some((c) => c.energized) ||
-        Object.values(simSnap.vfds).some((v) => v.outputFreqHz > 1)),
+
+  // Multi-condition verification milestone latch (R8a-3): preserves verified state on jog release/stop
+  const providedMilestones =
+    input.verificationMilestones && input.verificationMilestones.sceneId === project.sceneId
+      ? input.verificationMilestones
+      : createInitialVerificationMilestones(project.sceneId)
+  const milestones = advanceVerificationMilestones(providedMilestones, simSnap)
+  const liveOutputActive = Boolean(
+    mainPowerEnergized &&
+      !shortCircuitDetected &&
+      (milestones.achievedCount > 0 ||
+        (simSnap &&
+          (Object.values(simSnap.motors).some((m) => Math.abs(m.rpm) > 30) ||
+            Object.values(simSnap.contactors).some((c) => c.energized) ||
+            Object.values(simSnap.vfds).some((v) => v.outputFreqHz > 1)))),
   )
+  const verifiedDone = milestones.allAchieved
 
   const wrongWireIds = isAutonomous ? [] : wrongWires.map((w) => w.id)
+  const hasAnyWrongWire = wrongWires.length > 0
   const firstWrong = !isAutonomous ? wrongWires[0] : undefined
   const firstWrongLabel = firstWrong
     ? `${formatTerminalLabel(project, firstWrong.fromComponentId, firstWrong.fromTerminalId)} → ${formatTerminalLabel(project, firstWrong.toComponentId, firstWrong.toTerminalId)}`
     : undefined
 
+  // Autonomous mode with zero wrong wires & energized active operation must NOT falsely warn "power off first"
+  const autonomousRunningCleanly =
+    isAutonomous && !hasAnyWrongWire && (verifiedDone || liveOutputActive)
+
   // Build deterministic Turn-by-Turn Hero Action
   let heroAction: HeroActionPrompt
-  if (simSnap?.shortCircuitDetected) {
+  if (shortCircuitDetected) {
     heroAction = {
       kind: 'power_off',
       badge: '短路保护脱扣',
@@ -541,7 +603,11 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
       tone: 'err',
       ctaLabel: '查原理图核对',
     }
-  } else if (simSnap?.mainPowerEnergized && (!powerDone || !controlDone || wrongWireIds.length > 0)) {
+  } else if (
+    mainPowerEnergized &&
+    !autonomousRunningCleanly &&
+    (!powerDone || !controlDone || wrongWireIds.length > 0)
+  ) {
     heroAction = {
       kind: 'power_off',
       badge: '安全先决条件',
@@ -564,7 +630,7 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
       kind: 'wire_remove',
       badge: `错线告警 (${wrongWireIds.length})`,
       title: `拆除多余或接错导线：${firstWrongLabel}`,
-      detail: '该导线不在当前标准原理图回路中（已在 3D 与原理图标红），请先用剪线钳拆除。',
+      detail: '该导线跨越了不同参考网络或接入未使用端子（已在 3D 与原理图标红），请先用剪线钳拆除。',
       tone: 'err',
       ctaLabel: '定位并拆除错线',
       wrongWireId: firstWrong.id,
@@ -598,18 +664,32 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
       tone: 'accent',
       ctaLabel: '查看原理图',
     }
-  } else if (!energizedAndActive) {
-    heroAction = {
-      kind: 'power_on',
-      badge: '通电验机',
-      title: simSnap?.mainPowerEnergized
-        ? '已上电，请按启动按钮检验回路'
-        : '接线已就绪，合上 QF1 总闸验机',
-      detail: simSnap?.mainPowerEnergized
-        ? '在右侧「操控」面板或 3D 柜面按下启动按钮（如 SB2），验证接触器吸合与电机运转。'
-        : '请先合上总断路器 QF1，随后操作柜面启动按钮验证主控逻辑闭环。',
-      tone: 'ok',
-      ctaLabel: simSnap?.mainPowerEnergized ? '切至操控面板' : '合上 QF1 上电',
+  } else if (!verifiedDone) {
+    const nextPendingMilestone = milestones.items.find((m) => !m.achieved)
+    if (mainPowerEnergized && milestones.totalCount > 1 && milestones.achievedCount > 0 && nextPendingMilestone) {
+      heroAction = {
+        kind: 'power_on',
+        badge: `验机进度 (${milestones.achievedCount}/${milestones.totalCount})`,
+        title: `继续验证：${nextPendingMilestone.label}`,
+        detail: '前期工况已锁存记录，请操作柜面按钮完成剩余工况闭环验证。',
+        tone: 'accent',
+        ctaLabel: '切至操控面板',
+      }
+    } else {
+      heroAction = {
+        kind: 'power_on',
+        badge: '通电验机',
+        title: mainPowerEnergized
+          ? '已上电，请按启动按钮检验回路'
+          : '接线已就绪，合上 QF1 总闸验机',
+        detail: mainPowerEnergized
+          ? milestones.totalCount > 1
+            ? `请依次验证：${milestones.items.map((m) => m.label).join('、')}。`
+            : '在右侧「操控」面板或 3D 柜面按下启动按钮（如 SB2），验证接触器吸合与电机运转。'
+          : '请先合上总断路器 QF1，随后操作柜面启动按钮验证主控逻辑闭环。',
+        tone: 'ok',
+        ctaLabel: mainPowerEnergized ? '切至操控面板' : '合上 QF1 上电',
+      }
     }
   } else {
     heroAction = {
@@ -621,6 +701,19 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
       ctaLabel: '去排故练手',
     }
   }
+
+  const verifyStepDetail =
+    milestones.totalCount > 1
+      ? `需依次验证：${milestones.items.map((m) => (m.achieved ? `✓${m.label}` : m.label)).join(' → ')}`
+      : '合上 QF1 总断路器，按启动按钮验证吸合与电机运转。'
+
+  const verifyProgressText = shortCircuitDetected
+    ? '短路跳闸'
+    : verifiedDone
+      ? '闭环通过'
+      : milestones.totalCount > 1
+        ? `${milestones.achievedCount}/${milestones.totalCount} 工况`
+        : '待验机'
 
   const steps = markStepStatuses([
     {
@@ -638,14 +731,14 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
       title: '搭接三相主动力回路',
       detail: '选用黄/绿/红相线，按原理图连接电源 → QF1 → FU1 → KM → FR → M1。',
       done: powerDone,
-      progressText: refPower.length > 0 ? `${matchedPower.length}/${refPower.length}` : undefined,
+      progressText: powerTotalCount > 0 ? `${powerMatchedCount}/${powerTotalCount}` : undefined,
     },
     {
       id: 'el_control_wiring',
       title: '搭接控制与自锁/联锁回路',
       detail: '连接 FU2、热继常闭、停止/启动按钮、接触器线圈及自锁/互锁触点。',
       done: controlDone,
-      progressText: refControl.length > 0 ? `${matchedControl.length}/${refControl.length}` : undefined,
+      progressText: controlTotalCount > 0 ? `${controlMatchedCount}/${controlTotalCount}` : undefined,
     },
     {
       id: 'el_tighten_screws',
@@ -660,13 +753,9 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
     {
       id: 'el_power_verify',
       title: '合闸上电并操作按钮验机',
-      detail: '合上 QF1 总断路器，按启动按钮验证吸合与电机运转。',
-      done: energizedAndActive,
-      progressText: simSnap?.shortCircuitDetected
-        ? '短路跳闸'
-        : energizedAndActive
-          ? '闭环通过'
-          : '待验机',
+      detail: verifyStepDetail,
+      done: verifiedDone,
+      progressText: verifyProgressText,
     },
   ])
 
@@ -679,7 +768,7 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
         ? `有 ${looseWireCount} 根导线端子未紧固，悬停琥珀色螺钉按 E 可快速拧紧。`
         : nextWireHint
           ? `下一建议连线：${nextWireHint.fromLabel} → ${nextWireHint.toLabel}`
-          : energizedAndActive
+          : verifiedDone
             ? '回路已成功运行，可观察原理图带电路径或切至「排故」练手。'
             : heroAction.title,
     antiSpoilerLocked: false,
@@ -691,9 +780,9 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
     nextWireHint,
     wrongWireIds,
     looseWireCount,
-    powerMatchedCount: matchedPower.length,
-    powerTotalCount: refPower.length,
-    controlMatchedCount: matchedControl.length,
-    controlTotalCount: refControl.length,
+    powerMatchedCount,
+    powerTotalCount,
+    controlMatchedCount,
+    controlTotalCount,
   }
 }

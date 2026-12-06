@@ -37,7 +37,6 @@ import {
   type ProjectedAutomationTagAnchor,
   type TerminalHoverInfo,
   type TrainingRoomViewportHandle,
-  type ViewportDeviceVisualState,
   type WorkstationFocusTarget,
 } from '@plc-sim/scene-3d'
 import {
@@ -75,7 +74,19 @@ import {
 } from '@/lib/notify'
 import { cn } from '@/lib/utils'
 import { StreamingRecordingController } from '@/recorder/recording-controller'
-import { publishSchematicState, subscribeSchematicActions } from '@/schematics/popout-bridge'
+import {
+  createPopoutSyncController,
+  subscribeSchematicActions,
+  type PopoutSyncController,
+  type SchematicPopoutAction,
+  type SchematicPopoutSyncState,
+} from '@/schematics/popout-bridge'
+import {
+  areMultimeterReadingsEqual,
+  pushSnapshotToViewport,
+  startMultimeterPollLoop,
+  useSimTelemetryStore,
+} from '@/store/sim-telemetry-store'
 import {
   executeTopologyUndoRedo,
   getTopologyHistoryCounts,
@@ -108,7 +119,6 @@ import { WorkbenchInspectorTabs } from './workbench/WorkbenchInspectorTabs'
 import {
   WorkbenchStageOverlays,
   type ClickRipplePoint,
-  type Resolved3dIoTag,
 } from './workbench/WorkbenchStageOverlays'
 import { WorkbenchStatusBar } from './workbench/WorkbenchStatusBar'
 import { WorkbenchTopBar } from './workbench/WorkbenchTopBar'
@@ -155,6 +165,18 @@ function formatEntryModeLabel(mode: ElectricalEntryMode): string {
   }
 }
 
+function PopoutSyncBridge(props: {
+  readonly controllerRef: React.RefObject<PopoutSyncController | null>
+  readonly buildPayload: (snap: SerializedCircuitSnapshot | null) => SchematicPopoutSyncState
+}) {
+  const uiSnap = useSimTelemetryStore((s) => s.uiSnapshot)
+  const { controllerRef, buildPayload } = props
+  useEffect(() => {
+    controllerRef.current?.sync(buildPayload(uiSnap))
+  }, [controllerRef, buildPayload, uiSnap])
+  return null
+}
+
 export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: WorkbenchShellProps) {
   const stageSectionRef = useRef<HTMLElement | null>(null)
   const stageHostRef = useRef<HTMLDivElement | null>(null)
@@ -174,7 +196,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const [stageBounds, setStageBounds] = useState({ width: 800, height: 640 })
   const [ripples, setRipples] = useState<ClickRipplePoint[]>([])
   const [webglReady, setWebglReady] = useState(true)
-  const [simSnap, setSimSnap] = useState<SerializedCircuitSnapshot | null>(null)
   const [ioModalOpen, setIoModalOpen] = useState(false)
   const [hmiModalOpen, setHmiModalOpen] = useState(false)
   const [popoutOpen, setPopoutOpen] = useState(false)
@@ -216,9 +237,25 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const [voltageProbeKey, setVoltageProbeKey] = useState<string | null>(null)
   const [voltageProbeLit, setVoltageProbeLit] = useState(false)
   const [clampWireId, setClampWireId] = useState('')
-  const [clampAmps, setClampAmps] = useState(0)
   const [tachoMotorId, setTachoMotorId] = useState('m1')
-  const [tachoRpm, setTachoRpm] = useState(0)
+  const motorBoxOpenIdsRef = useRef<ReadonlySet<string>>(motorBoxOpenIds)
+
+  // Low-frequency & discrete simulation telemetry slices (never re-renders root at 30 Hz!)
+  const hasSimTopology = useSimTelemetryStore((s) => s.hasTopology)
+  const topologyWires = useSimTelemetryStore((s) => s.topologyWires)
+  const topologySignature = useSimTelemetryStore((s) => s.topologySignature)
+  const mainPowerEnergized = useSimTelemetryStore((s) => s.mainPowerEnergized)
+  const shortCircuitDetected = useSimTelemetryStore((s) => s.shortCircuitDetected)
+  const anyBreakerTripped = useSimTelemetryStore((s) => s.anyBreakerTripped)
+  const qf1State = useSimTelemetryStore((s) => s.qf1State)
+  const isFuseBlownInKernel = useSimTelemetryStore((s) => s.multimeterFuseBlown)
+  const simAudit = useSimTelemetryStore((s) => s.audit)
+  const plcBridgeSummary = useSimTelemetryStore((s) => s.plcBridgeSummary)
+  const hasAutomation = useSimTelemetryStore((s) => s.hasAutomation)
+  const builtinPlcRunning = useSimTelemetryStore((s) => s.builtinPlcRunning)
+  const automationGuidance = useSimTelemetryStore((s) => s.automationGuidance)
+  const motorBridges = useSimTelemetryStore((s) => s.motorBridges)
+  const verificationMilestones = useSimTelemetryStore((s) => s.verificationMilestones)
 
   // Store selectors
   const theme = useWorkbenchStore((s) => s.theme)
@@ -241,7 +278,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const selectedWireId = useWorkbenchStore((s) => s.selectedWireId)
   const constructionMode = useWorkbenchStore((s) => s.constructionMode)
   const meterRange = useWorkbenchStore((s) => s.meterRange)
-  const cameraState = useWorkbenchStore((s) => s.cameraState)
+  const cameraMode = useWorkbenchStore((s) => s.cameraState.mode)
   const terminals = useWorkbenchStore((s) => s.terminals)
   const focusedAnchor = useWorkbenchStore((s) => s.focusedAnchor)
   const recordingStatus = useWorkbenchStore((s) => s.recordingStatus)
@@ -294,8 +331,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   const isAutomationScene = isBenchmarkAutomationSceneId(activeProject.sceneId)
   const isSoftIoAutomationMode = isAutomationScene && activeProject.wiringMode === 'SOFT_IO_MAPPING'
-  const effectiveWires = simSnap?.wireInstances ?? activeProject.wires
-  const qf1State = simSnap ? Object.values(simSnap.breakers)[0] ?? null : null
+  const effectiveWires = hasSimTopology ? topologyWires : activeProject.wires
+  const latestEffectiveWiresRef = useRef<readonly WireInstance[]>(effectiveWires)
+  latestEffectiveWiresRef.current = effectiveWires
   const qf1Id = qf1State?.id ?? 'qf1'
   const isRecordingActive = recordingStatus === 'recording' || recordingStatus === 'paused'
   const isFinalizing = recordingStatus === 'finalizing'
@@ -445,12 +483,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   })
 
   // 1. Mount 100Hz SimWorkerClient (StrictMode-safe: resets loaded signature on dispose & bumps epoch)
+  // 30 Hz snapshots push directly to Three.js viewport and feed the rate-limited telemetry store.
   useEffect(() => {
     const client = new SimWorkerClient()
     simClientRef.current = client
     simClientGenRef.current += 1
     setSimClientEpoch(simClientGenRef.current)
-    const unsub = client.subscribe((snap) => setSimSnap(snap))
+    const unsub = client.subscribe((snap) => {
+      pushSnapshotToViewport(viewportRef.current, snap, motorBoxOpenIdsRef.current)
+      useSimTelemetryStore.getState().ingestSnapshot(snap)
+    })
     return () => {
       unsub()
       client.dispose()
@@ -458,7 +500,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         simClientRef.current = null
       }
       loadedProjectSignatureRef.current = ''
-      setSimSnap(null)
+      useSimTelemetryStore.getState().reset()
     }
   }, [])
 
@@ -562,9 +604,19 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   useEffect(() => {
     viewportRef.current?.setSelectedWire?.(selectedWireId)
-    const found = effectiveWires.find((w) => w.id === selectedWireId)
-    setTubeEditDraft(found?.labelTube ?? '')
-  }, [selectedWireId, effectiveWires])
+  }, [selectedWireId])
+
+  const selectedWireCommittedTube = useMemo(
+    () =>
+      selectedWireId
+        ? (effectiveWires.find((w) => w.id === selectedWireId)?.labelTube ?? '')
+        : '',
+    [selectedWireId, effectiveWires],
+  )
+
+  useEffect(() => {
+    setTubeEditDraft(selectedWireCommittedTube)
+  }, [selectedWireId, selectedWireCommittedTube])
 
   // 4. Hydrate SimWorker + 3D cabinet on new session load (StrictMode double-mount safe)
   // Waits for `simClientEpoch === simClientGenRef.current` (> 0) so effect #1's
@@ -588,7 +640,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
     fuseToastLatchedRef.current = false
     dismissAllNotifications()
+    useSimTelemetryStore.getState().reset(currentProject.sceneId, electricalEntryMode)
     setWireHintActive(false)
+    setMeterMeasuredOnce(false)
     setRepairedOnce(false)
     setTicketSubmittedPassed(false)
     setHoverTerm(null)
@@ -757,7 +811,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   useEffect(() => {
     const vp = viewportRef.current
     if (!vp || visuals.length === 0) return
-    void vp.syncSceneLayout(visuals, effectiveWires)
+    void vp.syncSceneLayout(visuals, latestEffectiveWiresRef.current)
   }, [visuals])
 
   useEffect(() => {
@@ -766,139 +820,26 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   useEffect(() => {
     if (!isBenchmarkAutomationSceneId(activeProject.sceneId)) return
-    void simClientRef.current?.syncCabinetWiringTopology(
-      activeProject.wires,
-      activeProject.components,
-    )
-  }, [activeProject.sceneId, activeProject.wires, activeProject.components])
+    const client = simClientRef.current
+    if (!client || simClientEpoch === 0 || simClientEpoch !== simClientGenRef.current) return
+    void client
+      .syncCabinetWiringTopology(activeProject.wires, activeProject.components)
+      .catch((err: unknown) => {
+        if (err instanceof Error && err.message === 'sim_client_disposed') return
+        console.error(err)
+      })
+  }, [simClientEpoch, activeProject.sceneId, activeProject.wires, activeProject.components])
 
-  // 6. Drive 3D device kinematics & lights from SimWorker snapshots
+  // 6. Re-push latest 3D snapshot immediately when user toggles a motor terminal box cover
   useEffect(() => {
-    const vp = viewportRef.current
-    if (!vp || !simSnap) return
+    motorBoxOpenIdsRef.current = motorBoxOpenIds
+    const latest = simClientRef.current?.getLatestSnapshot() ?? null
+    if (latest && viewportRef.current) {
+      pushSnapshotToViewport(viewportRef.current, latest, motorBoxOpenIds)
+    }
+  }, [motorBoxOpenIds])
 
-    const deviceVisuals: Record<string, ViewportDeviceVisualState> = {}
-    for (const [id, b] of Object.entries(simSnap.breakers)) {
-      deviceVisuals[id] = { closed: b.closed, tripped: b.tripped, energized: b.closed && !b.tripped }
-    }
-    for (const [id, km] of Object.entries(simSnap.contactors)) {
-      deviceVisuals[id] = { armaturePos: km.armaturePos, energized: km.energized }
-    }
-    for (const [id, kt] of Object.entries(simSnap.timers)) {
-      deviceVisuals[id] = { energized: kt.energized, lampLit: kt.upIndicatorOn }
-    }
-    for (const [id, fr] of Object.entries(simSnap.thermalRelays)) {
-      deviceVisuals[id] = { tripped: fr.tripped, energized: fr.heatRatio > 0.25 }
-    }
-    for (const [id, m] of Object.entries(simSnap.motors)) {
-      deviceVisuals[id] = {
-        motorRpm: m.rpm,
-        motorDirection: m.direction,
-        terminalBoxOpen: motorBoxOpenIds.has(id),
-        tripped: m.phaseLossDetected,
-      }
-    }
-    for (const [id, hl] of Object.entries(simSnap.lamps)) {
-      deviceVisuals[id] = { lampLit: hl.lit, energized: hl.lit }
-    }
-    for (const [id, vfd] of Object.entries(simSnap.vfds)) {
-      deviceVisuals[id] = { energized: vfd.powered, lampLit: vfd.outputFreqHz > 0.2 }
-    }
-    for (const [id, pressed] of Object.entries(simSnap.switchesPressed)) {
-      deviceVisuals[id] = { ...(deviceVisuals[id] ?? {}), pressed }
-    }
-
-    const overcurrentWireIds = Object.values(simSnap.wires)
-      .filter((w) => w.overcurrent)
-      .map((w) => w.id)
-
-    const energizedNodeSet = new Set(simSnap.energizedNodeIds)
-    const energizedWireIds = simSnap.wireInstances
-      .filter((w) => {
-        const tel = simSnap.wires[w.id]
-        if (tel && Math.abs(tel.currentRmsA) > 0.015) return true
-        if (!simSnap.mainPowerEnergized) return false
-        const fromK = terminalKey(w.fromComponentId, w.fromTerminalId)
-        const toK = terminalKey(w.toComponentId, w.toTerminalId)
-        return energizedNodeSet.has(fromK) && energizedNodeSet.has(toK)
-      })
-      .map((w) => w.id)
-
-    if (simSnap.automation) {
-      const autoSnap = simSnap.automation.sceneSnapshot
-      const m = autoSnap.metrics
-      if (m.motorRpm !== undefined) {
-        deviceVisuals.m1 = {
-          motorRpm: m.motorRpm,
-          motorDirection: m.motorDirection ?? 0,
-          terminalBoxOpen: motorBoxOpenIds.has('m1'),
-          tripped: autoSnap.safety.activeAlarms.length > 0,
-        }
-      }
-      if (m.vfdOutputFreqHz !== undefined) {
-        deviceVisuals.vfd1 = { energized: true, lampLit: m.vfdOutputFreqHz > 0.2 }
-      }
-      deviceVisuals.hl1 = {
-        lampLit:
-          Boolean(simSnap.automation.doPortValues.lamp_run) ||
-          Boolean(simSnap.automation.doPortValues.lamp_running) ||
-          simSnap.automation.builtinPlcRunning,
-      }
-
-      vp.applyAutomationSnapshot({
-        sceneId: autoSnap.sceneId,
-        emitters: autoSnap.emitters,
-        tanks: autoSnap.tanks,
-        conveyors: autoSnap.conveyors,
-        actuators: autoSnap.actuators,
-        sensors: autoSnap.sensors,
-        safetyAlarmCount: autoSnap.safety.activeAlarms.length,
-        vehicles: m.vehicles,
-        metrics: {
-          quizWinnerSeat: m.quizWinnerSeat,
-          armXNorm: m.armXNorm,
-          armZNorm: m.armZNorm,
-          armClamped: m.armClamped,
-          platingTankIndex: m.platingTankIndex,
-          cartStation: m.cartStation,
-          packedBoxCount: m.packedBoxCount,
-          itemsInCurrentBox: m.itemsInCurrentBox,
-          mixColorHex: m.mixColorHex,
-          fountainJets: m.fountainJets,
-          reactorTempC: m.reactorTempC,
-          reactorPressureMpa: m.reactorPressureMpa,
-          reactorHeaterPct: m.reactorHeaterPct,
-          pipePressureMpa: m.pipePressureMpa,
-          activePumpCount: m.activePumpCount,
-          grinderChuckActive: m.grinderChuckActive,
-          grinderWheelRunning: m.grinderWheelRunning,
-          grinderTableNorm: m.grinderTableNorm,
-          elevatorFloor: m.elevatorFloor,
-          elevatorDoorOpen01: m.elevatorDoorOpen01,
-        },
-      })
-    } else {
-      vp.applyAutomationSnapshot(null)
-    }
-
-    vp.applySimulationSnapshot({
-      devices: deviceVisuals,
-      overcurrentWireIds,
-      energizedWireIds,
-    })
-
-    if (clampWireId && simSnap.wires[clampWireId]) {
-      setClampAmps(simSnap.wires[clampWireId]!.currentRmsA)
-    } else {
-      setClampAmps(0)
-    }
-    const tMotor = simSnap.motors[tachoMotorId] ?? Object.values(simSnap.motors)[0]
-    if (tMotor) {
-      setTachoRpm(tMotor.rpm)
-    }
-  }, [simSnap, motorBoxOpenIds, clampWireId, tachoMotorId])
-
-  // 7. Sync 3D probes & P0-fixed edge-triggered DMM measurement (ZERO tick toast storm!)
+  // 7. Sync 3D probes & rate-limited (<= 10 Hz) DMM polling with inFlight guard and instant fuse stop
   useEffect(() => {
     viewportRef.current?.setProbeMarkers({
       redTerminalKey: redProbeKey,
@@ -908,61 +849,65 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     })
   }, [redProbeKey, blackProbeKey, voltageProbeKey, voltageProbeLit])
 
-  const isFuseBlownInKernel = Boolean(simSnap?.audit.multimeterFuseBlown)
   const isResistanceRange = meterRange === 'OHM' || meterRange === 'CONT'
 
   useEffect(() => {
     const client = simClientRef.current
     if (!client) return
     if (meterRange === 'OFF') {
-      setMeterReading({
+      const offReading: MultimeterReading = {
         mode: 'OFF',
         numericValue: null,
         unit: '',
         displayText: 'OFF',
         continuityBeep: false,
         fuseBlown: isFuseBlownInKernel,
-      })
+      }
+      setMeterReading((prev) => (areMultimeterReadingsEqual(prev, offReading) ? prev : offReading))
       return
     }
     // Never re-poll resistance once the fuse is already blown — eliminates repeat alerts & penalties
     if (isResistanceRange && isFuseBlownInKernel) {
+      const blownReading: MultimeterReading = {
+        mode: meterRange,
+        numericValue: null,
+        unit: 'Ω',
+        displayText: 'ERR: LIVE CIRCUIT',
+        continuityBeep: false,
+        fuseBlown: true,
+        errorCode: 'live_resistance_measure',
+      }
       setMeterReading((prev) =>
-        prev?.fuseBlown
-          ? prev
-          : {
-              mode: meterRange,
-              numericValue: null,
-              unit: 'Ω',
-              displayText: 'ERR: LIVE CIRCUIT',
-              continuityBeep: false,
-              fuseBlown: true,
-              errorCode: 'live_resistance_measure',
-            },
+        prev?.fuseBlown && areMultimeterReadingsEqual(prev, blownReading) ? prev : blownReading,
       )
       return
     }
     if (!redProbeKey || !blackProbeKey) {
-      setMeterReading(null)
+      setMeterReading((prev) => (prev === null ? prev : null))
       return
     }
-    let cancelled = false
-    void client
-      .measureMultimeter(meterRange, redProbeKey, blackProbeKey)
-      .then((reading) => {
-        if (cancelled) return
-        setMeterReading(reading)
-        setMeterMeasuredOnce(true)
-      })
-      .catch(() => {})
+
+    const poller = startMultimeterPollLoop({
+      mode: meterRange,
+      redProbeKey,
+      blackProbeKey,
+      intervalMs: 100,
+      measure: (mode, red, black) => client.measureMultimeter(mode, red, black),
+      onReading: (reading) => {
+        setMeterReading((prev) => (areMultimeterReadingsEqual(prev, reading) ? prev : reading))
+        setMeterMeasuredOnce((prev) => (prev ? prev : true))
+      },
+    })
     return () => {
-      cancelled = true
+      poller.stop()
     }
   }, [
+    simClientEpoch,
     meterRange,
     redProbeKey,
     blackProbeKey,
-    simSnap?.tick,
+    mainPowerEnergized,
+    topologySignature,
     isResistanceRange,
     isFuseBlownInKernel,
   ])
@@ -1004,9 +949,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   ])
 
   // Edge-triggered short-circuit trip warning
-  const anyBreakerTripped = Boolean(
-    simSnap && Object.values(simSnap.breakers).some((b) => b.tripped),
-  )
   useEffect(() => {
     notifyOnRisingEdge(
       'short-circuit-trip',
@@ -1029,12 +971,22 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     )
   }, [pendingMountDevice])
 
-  // 9. Turn-by-Turn Guidance Evaluation
+  // 9. Turn-by-Turn Guidance Evaluation (strictly driven by low-frequency & discrete state)
   const guidanceEval = useMemo(
     () =>
       evaluateWorkbenchGuidance({
         project: activeProject,
-        simSnap,
+        simSnap: null,
+        discreteState: {
+          wires: effectiveWires,
+          mainPowerEnergized,
+          shortCircuitDetected,
+          audit: simAudit,
+          motorBridges,
+          plcBridgeState: plcBridgeSummary?.state,
+          automationSummary: automationGuidance,
+        },
+        verificationMilestones,
         constructionMode,
         electricalEntryMode,
         show3dIoTags,
@@ -1045,7 +997,14 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       }),
     [
       activeProject,
-      simSnap,
+      effectiveWires,
+      mainPowerEnergized,
+      shortCircuitDetected,
+      simAudit,
+      motorBridges,
+      plcBridgeSummary?.state,
+      automationGuidance,
+      verificationMilestones,
       constructionMode,
       electricalEntryMode,
       show3dIoTags,
@@ -1175,6 +1134,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         }
         return
       }
+      useSimTelemetryStore.getState().resetVerificationMilestones(activeProject.sceneId)
       setWireStartTerm(null)
       setSelectedWireId(null)
     },
@@ -1228,7 +1188,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       setSelectedWireId(null)
     } else if (tuningDeviceId) {
       setTuningDeviceId(null)
-    } else if (cameraState.mode === 'focus') {
+    } else if (cameraMode === 'focus') {
       const vp = viewportRef.current
       if (vp?.cancelPendingOrExitFocus) {
         if (vp.cancelPendingOrExitFocus()) {
@@ -1244,7 +1204,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     rewireMode,
     selectedWireId,
     tuningDeviceId,
-    cameraState.mode,
+    cameraMode,
     setSelectedWireId,
   ])
 
@@ -1253,7 +1213,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     anyModalOpen,
     isAutomationScene,
     isSoftIoAutomationMode,
-    isFpsRoam: cameraState.mode === 'fps',
+    isFpsRoam: cameraMode === 'fps',
     viewportRef,
     onUndo: () => void handleUndoRedo('undo'),
     onRedo: () => void handleUndoRedo('redo'),
@@ -1361,8 +1321,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         return updated
       })
       if (nextProj) commitTopologySnapshot(nextProj)
+      useSimTelemetryStore.getState().resetVerificationMilestones(activeProject.sceneId)
     },
-    [updateActiveProject, commitTopologySnapshot, handleRuleError],
+    [activeProject.sceneId, updateActiveProject, commitTopologySnapshot, handleRuleError],
   )
 
   const handleTightenAllWires = useCallback(async () => {
@@ -1443,6 +1404,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     const nextProj: PlcProject = { ...activeProject, wires: [] }
     updateActiveProject(() => nextProj)
     commitTopologySnapshot(nextProj)
+    useSimTelemetryStore.getState().resetVerificationMilestones(activeProject.sceneId)
     setSelectedWireId(null)
     setWireStartTerm(null)
     notify('已清空全部柜内导线', {
@@ -1462,12 +1424,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   ])
 
   const handleRequestClearAllWires = useCallback(() => {
-    if (simSnap?.mainPowerEnergized) {
+    if (mainPowerEnergized) {
       setPendingAlert({ kind: 'live_clear_wires' })
       return
     }
     void executeClearAllWires()
-  }, [simSnap?.mainPowerEnergized, executeClearAllWires])
+  }, [mainPowerEnergized, executeClearAllWires])
 
   const handleContextualTighten = useCallback(
     async (componentId: string, terminalId: string) => {
@@ -1484,8 +1446,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         return nextProj
       })
       if (nextProj) commitTopologySnapshot(nextProj)
+      useSimTelemetryStore.getState().resetVerificationMilestones(activeProject.sceneId)
     },
-    [updateActiveProject, commitTopologySnapshot, handleRuleError],
+    [activeProject.sceneId, updateActiveProject, commitTopologySnapshot, handleRuleError],
   )
 
   const handleOneClickWirePrep = useCallback(() => {
@@ -1625,16 +1588,17 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const handleComponentAction = useCallback(
     (componentId: string) => {
       const client = simClientRef.current
-      if (!client || !simSnap) return
+      const latestSnap = client?.getLatestSnapshot() ?? null
+      if (!client || !latestSnap) return
       if (drawerTab === 'fault' && activeTool === 'select') {
         setPickedSuspectTargetId(componentId)
       }
-      const b = simSnap.breakers[componentId]
+      const b = latestSnap.breakers[componentId]
       if (b) {
         void client.setBreakerClosed(componentId, !b.closed)
         return
       }
-      if (simSnap.motors[componentId]) {
+      if (latestSnap.motors[componentId]) {
         setMotorBoxOpenIds((prev) => {
           const next = new Set(prev)
           if (next.has(componentId)) next.delete(componentId)
@@ -1644,21 +1608,21 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         return
       }
       if (
-        simSnap.timers[componentId] ||
-        simSnap.thermalRelays[componentId] ||
-        simSnap.vfds[componentId]
+        latestSnap.timers[componentId] ||
+        latestSnap.thermalRelays[componentId] ||
+        latestSnap.vfds[componentId]
       ) {
         setTuningDeviceId((cur) => (cur === componentId ? null : componentId))
         return
       }
-      if (componentId in simSnap.switchesPressed) {
+      if (componentId in latestSnap.switchesPressed) {
         void client.setSwitchPressed(componentId, true)
         window.setTimeout(() => {
           void simClientRef.current?.setSwitchPressed(componentId, false)
         }, 360)
       }
     },
-    [simSnap, drawerTab, activeTool],
+    [drawerTab, activeTool],
   )
 
   const handleMountDeviceAtPosition = useCallback(
@@ -1742,8 +1706,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         return nextProj
       })
       if (nextProj) commitTopologySnapshot(nextProj)
+      useSimTelemetryStore.getState().resetVerificationMilestones(activeProject.sceneId)
     },
-    [updateActiveProject, commitTopologySnapshot, handleRuleError],
+    [activeProject.sceneId, updateActiveProject, commitTopologySnapshot, handleRuleError],
   )
 
   useEffect(() => {
@@ -1768,9 +1733,19 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     handleMountDeviceAtPosition,
   ])
 
-  // Pop-out Schematic Window Sync
+  // Pop-out Schematic Window Sync: content-deduped <= 10 Hz controller + single-mount IPC registration
+  const popoutSyncCtrlRef = useRef<PopoutSyncController | null>(null)
+  useEffect(() => {
+    const ctrl = createPopoutSyncController({ minIntervalMs: 100 })
+    popoutSyncCtrlRef.current = ctrl
+    return () => {
+      ctrl.dispose()
+      popoutSyncCtrlRef.current = null
+    }
+  }, [])
+
   const buildPopoutPayload = useCallback(
-    () => ({
+    (snap: SerializedCircuitSnapshot | null): SchematicPopoutSyncState => ({
       sceneId: activeProject.sceneId,
       theme,
       showCurrentFlow,
@@ -1781,7 +1756,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             ? ('fault' as const)
             : ('wire' as const),
       wires: effectiveWires,
-      simSnap,
+      simSnap: snap,
       highlightedComponentId,
       hoveredTerminalKey: hoverTerm?.key ?? hoveredSchematicTermKey,
       wiringStartKey: wireStartTerm
@@ -1797,7 +1772,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       canRedo: historyCounts.redoCount > 0,
       statusBanner: wireStartTerm
         ? `起点 ${wireStartTerm.label} → 点击终点端子`
-        : simSnap?.mainPowerEnergized
+        : (snap?.mainPowerEnergized ?? mainPowerEnergized)
           ? '已合闸上电（接线前请先断电）'
           : '已断电安全 · 点击两端子直接接线',
     }),
@@ -1808,7 +1783,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       showCurrentFlow,
       drawerTab,
       effectiveWires,
-      simSnap,
+      mainPowerEnergized,
       highlightedComponentId,
       hoverTerm?.key,
       hoveredSchematicTermKey,
@@ -1823,17 +1798,14 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     ],
   )
 
-  useEffect(() => {
-    if (!popoutOpen) return
-    publishSchematicState(buildPopoutPayload())
-  }, [popoutOpen, buildPopoutPayload])
-
-  useEffect(() => {
-    const unsubActions = subscribeSchematicActions((act) => {
+  const handlePopoutAction = useCallback(
+    (act: SchematicPopoutAction) => {
       switch (act.type) {
-        case 'request_state':
-          publishSchematicState(buildPopoutPayload())
+        case 'request_state': {
+          const latestSnap = simClientRef.current?.getLatestSnapshot() ?? null
+          popoutSyncCtrlRef.current?.pushNow(buildPopoutPayload(latestSnap))
           break
+        }
         case 'hover_device':
           setHighlightedComponentId(act.componentId)
           break
@@ -1868,20 +1840,42 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           break
         }
       }
+    },
+    [buildPopoutPayload, activeProject.components, drawerTab, handleTerminalAction, handleUndoRedo],
+  )
+
+  const popoutHandlersRef = useRef({
+    onAction: handlePopoutAction,
+  })
+  popoutHandlersRef.current = {
+    onAction: handlePopoutAction,
+  }
+
+  // Register IPC / BroadcastChannel listeners ONCE per WorkbenchShell mount
+  useEffect(() => {
+    const unsubActions = subscribeSchematicActions((act) => {
+      popoutHandlersRef.current.onAction(act)
     })
-    const unsubClosed = window.plcDesktop?.schematic?.onClosed(() => setPopoutOpen(false))
+    const unsubClosed = window.plcDesktop?.schematic?.onClosed(() => {
+      setPopoutOpen(false)
+      popoutSyncCtrlRef.current?.reset()
+    })
     return () => {
       unsubActions()
       unsubClosed?.()
     }
-  }, [buildPopoutPayload, activeProject.components, drawerTab, handleTerminalAction, handleUndoRedo])
+  }, [])
 
   const handleOpenPopoutSchematic = useCallback(async () => {
     setSchematicOpenedOnce(true)
+    popoutSyncCtrlRef.current?.reset()
     if (window.plcDesktop?.schematic) {
       await window.plcDesktop.schematic.openPopout(activeProject.sceneId, theme)
       setPopoutOpen(true)
-      window.setTimeout(() => publishSchematicState(buildPopoutPayload()), 250)
+      window.setTimeout(() => {
+        const latestSnap = simClientRef.current?.getLatestSnapshot() ?? null
+        popoutSyncCtrlRef.current?.pushNow(buildPopoutPayload(latestSnap))
+      }, 250)
       return
     }
     window.open(
@@ -1960,9 +1954,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         setActiveTool(mode === 'guided' || mode === 'autonomous' ? 'wire' : 'select')
         updateActiveProject(() => nextProj)
         commitTopologySnapshot(nextProj, mode)
+        useSimTelemetryStore.getState().setSceneContext(nextProj.sceneId, mode)
+        useSimTelemetryStore.getState().resetVerificationMilestones(nextProj.sceneId)
         setWireStartTerm(null)
         setSelectedWireId(null)
         setWireHintActive(false)
+        setMeterMeasuredOnce(false)
+        setRepairedOnce(false)
         setTicketSubmittedPassed(false)
         setRedProbeKey(null)
         setBlackProbeKey(null)
@@ -1991,9 +1989,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       loadedProjectSignatureRef.current = nextSig
       loadProject(built.project, null, { entryMode: mode })
       resetTopologyHistory(nextSig, built.project, mode)
+      useSimTelemetryStore.getState().reset(built.project.sceneId, mode)
       setWireStartTerm(null)
       setSelectedWireId(null)
       setWireHintActive(false)
+      setMeterMeasuredOnce(false)
+      setRepairedOnce(false)
       setTicketSubmittedPassed(false)
       setRedProbeKey(null)
       setBlackProbeKey(null)
@@ -2027,7 +2028,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const requestSwitchElectrical = useCallback(
     (sceneId: string, mode: ElectricalEntryMode) => {
       const isSameScene = sceneId === activeProject.sceneId && !isAutomationScene
-      const isLive = Boolean(simSnap?.mainPowerEnergized)
+      const isLive = mainPowerEnergized
       if (isLive) {
         setPendingAlert({ kind: 'live_mode_switch', sceneId, mode, isSameScene })
         return
@@ -2043,7 +2044,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       }
       void executeSwitchElectrical(sceneId, mode)
     },
-    [activeProject.sceneId, isAutomationScene, simSnap?.mainPowerEnergized, effectiveWires.length, executeSwitchElectrical],
+    [activeProject.sceneId, isAutomationScene, mainPowerEnergized, effectiveWires.length, executeSwitchElectrical],
   )
 
   const handleSwitchAutomationScene = useCallback(
@@ -2056,6 +2057,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       loadedProjectSignatureRef.current = nextSig
       loadProject(built, null)
       resetTopologyHistory(nextSig, built)
+      useSimTelemetryStore.getState().reset(sceneId)
       openDrawerTab('plc')
       const presetInfo = resolveDefaultPresetForScene(sceneId)
       viewportRef.current?.enterWorkstationFocus(presetInfo.target)
@@ -2189,7 +2191,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       })
       return
     }
-    const ioMappings = (simSnap?.automation?.ioMappings ?? activeProject.ioMappings).map((m) => {
+    const latestSnap = simClientRef.current?.getLatestSnapshot() ?? null
+    const ioMappings = (latestSnap?.automation?.ioMappings ?? activeProject.ioMappings).map((m) => {
       const port = sceneDef?.ports.find((p) => p.portId === m.portId)
       const direction = port?.direction ?? 'DI'
       const parsed = parsePlcAddress(prof.brand, m.plcAddress, {
@@ -2248,12 +2251,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       return
     }
     if (evt) {
-      notify(simSnap?.plcBridge.diagnosticMessage ?? '已向本机 PLC 通讯服务发起连接。', {
+      const postSnap = simClientRef.current?.getLatestSnapshot() ?? null
+      notify(postSnap?.plcBridge.diagnosticMessage ?? '已向本机 PLC 通讯服务发起连接。', {
         id: 'plc-sidecar-conn',
         severity: 'info',
       })
     }
-  }, [activeProject, effectivePlcConfig, simSnap])
+  }, [activeProject, effectivePlcConfig])
 
   const handleDisconnectToBuiltin = useCallback(async () => {
     await window.plcDesktop?.sidecar.stop().catch(() => {})
@@ -2379,8 +2383,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         return nextProj
       })
       if (nextProj) commitTopologySnapshot(nextProj)
+      useSimTelemetryStore.getState().resetVerificationMilestones(activeProject.sceneId)
     },
-    [updateActiveProject, commitTopologySnapshot, handleRuleError],
+    [activeProject.sceneId, updateActiveProject, commitTopologySnapshot, handleRuleError],
   )
 
   const handleExportEncryptedExam = useCallback(async (examProject: PlcProject) => {
@@ -2437,7 +2442,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         setActiveTool('screwdriver')
         return
       case 'power_on':
-        if (simSnap?.mainPowerEnergized) {
+        if (hero.ctaLabel === '提交工单') {
+          openDrawerTab('fault')
+        } else if (hero.ctaLabel === '打开万用表复测') {
+          openBottomDockTab('meter')
+          setActiveTool('select')
+        } else if (mainPowerEnergized) {
           openDrawerTab('control')
         } else {
           void simClientRef.current?.setBreakerClosed(qf1Id, true)
@@ -2445,8 +2455,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         return
       case 'measure':
         if (guidanceEval.mode === 'troubleshooting_exam') {
-          openBottomDockTab('meter')
-          setActiveTool('select')
+          if (hero.ctaLabel === '前往排故面板') {
+            openDrawerTab('fault')
+          } else {
+            openBottomDockTab('meter')
+            setActiveTool('select')
+          }
         } else {
           openBottomDockTab('schematic')
           setSchematicOpenedOnce(true)
@@ -2463,7 +2477,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   }, [
     guidanceEval,
     qf1Id,
-    simSnap?.mainPowerEnergized,
+    mainPowerEnergized,
     isAutomationScene,
     powerOffAllBreakers,
     handleSetMotorBridge,
@@ -2502,60 +2516,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         : null,
     [activeProject.sceneId],
   )
-
-  const resolved3dIoTags: readonly Resolved3dIoTag[] = useMemo(() => {
-    const auto = simSnap?.automation
-    if (!isAutomationScene || !show3dIoTags || !auto) return []
-    const visibleAnchors = projectedAutoTags.filter((a) => a.visible)
-    if (visibleAnchors.length === 0) return []
-    const addrMap = new Map(auto.ioMappings.map((m) => [m.portId, m.plcAddress]))
-    const usedPortIds = new Set<string>()
-    const results: Resolved3dIoTag[] = []
-
-    for (const anchor of visibleAnchors) {
-      if (results.length >= 10) break
-      const matched = auto.ports.find(
-        (p) => !usedPortIds.has(p.portId) && p.portId === anchor.key,
-      )
-      if (!matched) continue
-      usedPortIds.add(matched.portId)
-
-      const isDig = matched.direction === 'DI' || matched.direction === 'DO'
-      const active =
-        matched.direction === 'DI'
-          ? Boolean(auto.diPortValues[matched.portId])
-          : matched.direction === 'DO'
-            ? Boolean(auto.doPortValues[matched.portId])
-            : (matched.direction === 'AI'
-                ? (auto.aiPortRaw[matched.portId] ?? 0)
-                : (auto.aoPortRaw[matched.portId] ?? 0)) > 0
-      const forceDig =
-        matched.direction === 'DI'
-          ? auto.forceDiPorts[matched.portId]
-          : matched.direction === 'DO'
-            ? auto.forceDoPorts[matched.portId]
-            : undefined
-      const analogRaw =
-        matched.direction === 'AI'
-          ? (auto.aiPortRaw[matched.portId] ?? 0)
-          : matched.direction === 'AO'
-            ? (auto.aoPortRaw[matched.portId] ?? 0)
-            : 0
-      results.push({
-        key: `${anchor.key}:${matched.portId}`,
-        portId: matched.portId,
-        label: matched.label,
-        address: addrMap.get(matched.portId) || matched.label,
-        direction: matched.direction,
-        active,
-        forced: Boolean(forceDig?.enabled),
-        analogText: isDig ? undefined : `${analogRaw}`,
-        screenX: anchor.screenX,
-        screenY: anchor.screenY,
-      })
-    }
-    return results
-  }, [isAutomationScene, show3dIoTags, simSnap?.automation, projectedAutoTags])
 
   const handleStartRecording = async (): Promise<void> => {
     try {
@@ -2646,7 +2606,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         rightDockOpen={drawerOpen}
         wireCount={effectiveWires.length}
         qf1State={qf1State}
-        automation={simSnap?.automation ?? null}
+        hasAutomation={hasAutomation}
+        builtinPlcRunning={builtinPlcRunning}
         show3dIoTags={show3dIoTags}
         recordingStatus={recordingStatus}
         recordingPreset={recordingPreset}
@@ -2830,16 +2791,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     activeTool={activeTool}
                     webglReady={webglReady}
                     stageBounds={stageBounds}
-                    cameraMode={cameraState.mode}
+                    cameraMode={cameraMode}
                     activeCameraPreset={activeCameraPreset}
                     showCurrentFlow={showCurrentFlow}
                     show3dIoTags={show3dIoTags}
                     miniStepBadge={guidanceEval.heroAction.badge}
                     miniStepTitle={guidanceEval.heroAction.title}
                     hoverTerm={hoverTerm}
-                    resolved3dIoTags={resolved3dIoTags}
+                    projectedAutoTags={projectedAutoTags}
                     tuningDeviceId={tuningDeviceId}
-                    simSnap={simSnap}
                     ripples={ripples}
                     wireStartTerm={wireStartTerm}
                     terminals={terminals}
@@ -2907,7 +2867,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     activeProject={activeProject}
                     isAutomationScene={isAutomationScene}
                     isSoftIoAutomationMode={isSoftIoAutomationMode}
-                    automation={simSnap?.automation ?? null}
                     activeAutomationDef={activeAutomationDef}
                     activeTool={activeTool}
                     wirePhase={wirePhase}
@@ -2968,8 +2927,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     isAutomationScene={isAutomationScene}
                     isSoftIoAutomationMode={isSoftIoAutomationMode}
                     wires={effectiveWires}
-                    simSnap={simSnap}
-                    automation={simSnap?.automation ?? null}
                     showCurrentFlow={showCurrentFlow}
                     activeInteractionMode={
                       isMeterInteractionActive
@@ -2997,8 +2954,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     blackProbeKey={blackProbeKey}
                     probePinned={probePinned}
                     clampWireId={clampWireId}
-                    clampAmps={clampAmps}
-                    tachoRpm={tachoRpm}
+                    tachoMotorId={tachoMotorId}
                     onChangeTab={(tab) => {
                       setBottomDockTab(tab)
                       if (tab === 'meter') setWireStartTerm(null)
@@ -3100,11 +3056,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               </div>
 
               <ScrollArea className="min-h-0 flex-1">
+                {drawerOpen && (
                 <WorkbenchInspectorTabs
                   drawerTab={drawerTab}
                   activeProject={activeProject}
                   activeFilePath={activeFilePath}
-                  simSnap={simSnap}
                   terminals={terminals}
                   focusedAnchor={focusedAnchor}
                   activeTool={activeTool}
@@ -3117,9 +3073,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   voltageProbeKey={voltageProbeKey}
                   voltageProbeLit={voltageProbeLit}
                   clampWireId={clampWireId}
-                  clampAmps={clampAmps}
                   tachoMotorId={tachoMotorId}
-                  tachoRpm={tachoRpm}
                   pendingMountDevice={pendingMountDevice}
                   motorBoxOpenIds={motorBoxOpenIds}
                   pickedSuspectTargetId={pickedSuspectTargetId}
@@ -3168,7 +3122,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   onSetVfdPu={(id, cmd) => void simClientRef.current?.setVfdPuCommand(id, cmd)}
                   onSelectMountDevice={(item) => {
                     setPendingMountDevice(item)
-                    if (item && cameraState.mode !== 'focus') {
+                    if (item && cameraMode !== 'focus') {
                       viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
                     }
                   }}
@@ -3212,6 +3166,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   }}
                   onInjectRandomFault={() => {
                     void simClientRef.current?.injectRandomPracticeFault().then((res) => {
+                      if (res.faultCount > 0 && !res.blockedByExamLock) {
+                        setRepairedOnce(false)
+                        setMeterMeasuredOnce(false)
+                        setTicketSubmittedPassed(false)
+                      }
                       notify(res.hint, { id: 'practice-fault', severity: 'info' })
                     })
                   }}
@@ -3225,6 +3184,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     )
                     if (!res) return
                     if (res.ok) {
+                      setRepairedOnce(false)
+                      setMeterMeasuredOnce(false)
+                      setTicketSubmittedPassed(false)
                       notify(`考核故障包已解锁（共 ${res.faultCount} 处隐藏故障）`, {
                         id: 'exam-unlocked',
                         severity: 'info',
@@ -3241,11 +3203,17 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                       return
                     }
                     if (res.value.repairedCount > 0) {
-                      setRepairedOnce(true)
-                      notify('已完成断电修复，请合闸并用仪表复测验证后提交工单。', {
-                        id: 'fault-repaired',
-                        severity: 'info',
-                      })
+                      const postAudit = simClientRef.current?.getLatestSnapshot()?.audit
+                      setRepairedOnce(Boolean(postAudit?.allFaultsCleared))
+                      notify(
+                        postAudit && !postAudit.allFaultsCleared
+                          ? `已断电修复 ${res.value.repairedCount} 处故障，仍有 ${postAudit.remainingFaultCount} 处待继续排查修复。`
+                          : '已清除全部隐藏故障，请合上 QF1 总闸并用万用表复测验证后提交工单。',
+                        {
+                          id: 'fault-repaired',
+                          severity: 'info',
+                        },
+                      )
                     } else if (res.value.misreplacedHealthy) {
                       notify('已更换该目标（请确认是否误换健康元件）。', {
                         id: 'fault-misreplaced',
@@ -3295,6 +3263,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   onOpenIoModal={() => setIoModalOpen(true)}
                   onOpenHmiModal={() => setHmiModalOpen(true)}
                 />
+                )}
               </ScrollArea>
             </aside>
           </ResizablePanel>
@@ -3305,15 +3274,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       <WorkbenchStatusBar
         isAutomationScene={isAutomationScene}
         isSoftIoAutomationMode={isSoftIoAutomationMode}
-        mainPowerEnergized={Boolean(simSnap?.mainPowerEnergized)}
+        mainPowerEnergized={mainPowerEnergized}
         qf1Tripped={Boolean(qf1State?.tripped)}
         wireCount={effectiveWires.length}
         unfastenedWireCount={unfastenedWireCount}
         constructionMode={constructionMode}
-        driver={simSnap?.plcBridge.driver ?? activeProject.driver}
-        plcBridgeState={simSnap?.plcBridge.state ?? 'Configured'}
-        plcRttUs={simSnap?.plcBridge.lastRttUs ?? simSnap?.upiHeader.sidecarRttUs ?? 0}
-        automation={simSnap?.automation ?? null}
+        driver={plcBridgeSummary?.driver ?? activeProject.driver}
+        plcBridgeState={plcBridgeSummary?.state ?? 'Configured'}
         recordingStatus={recordingStatus}
         recordingElapsedMs={recordingElapsedMs}
         bottomDockOpen={bottomDockOpen}
@@ -3325,6 +3292,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         }}
         onOpenDiagnostics={() => setDiagnosticsOpen(true)}
       />
+
+      {popoutOpen && (
+        <PopoutSyncBridge
+          controllerRef={popoutSyncCtrlRef}
+          buildPayload={buildPopoutPayload}
+        />
+      )}
 
       {/* Preventive AlertDialogs (live switch / live clear / cross-scene / recording leave) */}
       <WorkbenchAlertDialogs
@@ -3339,9 +3313,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       <IoMappingModal
         open={ioModalOpen}
         activeProject={activeProject}
-        automation={simSnap?.automation ?? null}
-        plcBridgeDriver={simSnap?.plcBridge.driver ?? activeProject.driver}
-        plcBridgeState={simSnap?.plcBridge.state ?? 'Configured'}
+        plcBridgeDriver={plcBridgeSummary?.driver ?? activeProject.driver}
+        plcBridgeState={plcBridgeSummary?.state ?? 'Configured'}
         canUndo={historyCounts.undoCount > 0}
         canRedo={historyCounts.redoCount > 0}
         onUndo={() => void handleUndoRedo('undo')}
@@ -3367,7 +3340,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       <HmiWorkbenchModal
         open={hmiModalOpen}
         activeProject={activeProject}
-        automation={simSnap?.automation ?? null}
         canUndo={historyCounts.undoCount > 0}
         canRedo={historyCounts.redoCount > 0}
         onUndo={() => void handleUndoRedo('undo')}
@@ -3416,7 +3388,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         open={diagnosticsOpen}
         onOpenChange={setDiagnosticsOpen}
         runtimeMode={window.plcDesktop ? 'offline-desktop' : 'browser-preview'}
-        simSnap={simSnap}
         webglReady={webglReady}
       />
     </div>

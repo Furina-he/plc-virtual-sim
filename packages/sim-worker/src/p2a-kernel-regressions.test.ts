@@ -351,4 +351,94 @@ describe('P2a kernel-owned troubleshooting evidence', () => {
     expect(withWrongDiagnosis.misreplacedPenalty).toBe(10)
     expect(withWrongDiagnosis.passed).toBe(false)
   })
+
+  it('R8a-2: never marks hasPostRepairMeasurement or allFaultsCleared on initial diagnostic measurement before repair', () => {
+    const kernel = new SimKernel()
+    const twoFaults: FaultDecorator[] = [
+      { id: 'f1', targetId: 'w_e01_self_hold_in', kind: 'OPEN_CIRCUIT' },
+      { id: 'f2', targetId: 'km1:A1', kind: 'LOOSE_TERMINAL', overrideResistanceOhm: 1800 },
+    ]
+    const engine = kernel.loadStandardElectricalLab('E-01', { faults: twoFaults })
+    step(kernel)
+
+    // First diagnostic voltage measurement BEFORE any repair must NOT mark repaired/post-repair retested
+    const diagRead = kernel.measureMultimeter('VAC', 'sb1:2', 'src:N')
+    expect(diagRead.numericValue).toBeGreaterThan(218)
+    const auditBeforeRepair = kernel.getTroubleshootingAuditSummary()
+    expect(auditBeforeRepair.totalFaultCount).toBe(2)
+    expect(auditBeforeRepair.remainingFaultCount).toBe(2)
+    expect(auditBeforeRepair.allFaultsCleared).toBe(false)
+    expect(auditBeforeRepair.hasEffectiveRepair).toBe(false)
+    expect(auditBeforeRepair.hasPostRepairMeasurement).toBe(false)
+    expect(auditBeforeRepair.hasPostEditMeasurement).toBe(false)
+
+    // Power off and repair only 1 of 2 faults -> partial repair state
+    engine.setBreakerClosed('qf1', false)
+    const rep1 = kernel.repairFaultTarget('w_e01_self_hold_in')
+    expect(rep1.ok).toBe(true)
+    const auditPartial = kernel.getTroubleshootingAuditSummary()
+    expect(auditPartial.remainingFaultCount).toBe(1)
+    expect(auditPartial.allFaultsCleared).toBe(false)
+    expect(auditPartial.hasEffectiveRepair).toBe(true)
+    expect(auditPartial.hasPostRepairMeasurement).toBe(false)
+
+    // Repair 2nd fault -> allFaultsCleared becomes true, still awaiting powered post-repair remeasurement
+    const rep2 = kernel.repairFaultTarget('km1:A1')
+    expect(rep2.ok).toBe(true)
+    step(kernel)
+    // Measuring while main breaker is still OFF must NOT satisfy post-repair powered remeasurement
+    kernel.measureMultimeter('VAC', 'src:L1', 'src:N')
+    const auditClearedUnpowered = kernel.getTroubleshootingAuditSummary()
+    expect(auditClearedUnpowered.remainingFaultCount).toBe(0)
+    expect(auditClearedUnpowered.allFaultsCleared).toBe(true)
+    expect(auditClearedUnpowered.hasPostRepairMeasurement).toBe(false)
+    expect(auditClearedUnpowered.hasPostEditMeasurement).toBe(false)
+
+    // Close QF1 and take valid powered VAC measurement -> unlocks post-repair retest evidence
+    engine.setBreakerClosed('qf1', true)
+    step(kernel)
+    kernel.measureMultimeter('VAC', 'km1:13', 'src:N')
+    const auditVerified = kernel.getTroubleshootingAuditSummary()
+    expect(auditVerified.allFaultsCleared).toBe(true)
+    expect(auditVerified.hasPostRepairMeasurement).toBe(true)
+    expect(auditVerified.hasPostEditMeasurement).toBe(true)
+  })
+
+  it('R8a-3: accepts electrically equivalent rewiring during troubleshooting repair verification', () => {
+    const kernel = new SimKernel()
+    const engine = kernel.loadStandardElectricalLab('E-01', { faults })
+    step(kernel)
+
+    // Power off, remove faulty w_e01_self_hold_in (sb1:2 -> km1:13), clear fault,
+    // and replace with electrically equivalent sb2:3 -> km1:13 (same equipotential net as sb1:2)
+    engine.setBreakerClosed('qf1', false)
+    expect(kernel.removeWire('w_e01_self_hold_in', 'cutter').ok).toBe(true)
+    expect(kernel.repairFaultTarget('w_e01_self_hold_in').ok).toBe(true)
+    const addEquiv = kernel.addWire({
+      id: 'w_equiv_self_hold',
+      fromComponentId: 'sb2',
+      fromTerminalId: '3',
+      toComponentId: 'km1',
+      toTerminalId: '13',
+      color: 'CTRL_RED',
+      crossSectionMm2: 1.0,
+      ferrule: 'PIN',
+      screwTightened: true,
+      waypoints: [],
+    })
+    expect(addEquiv.ok).toBe(true)
+
+    // Power on, verify circuit physically works & remeasure under power
+    engine.setBreakerClosed('qf1', true)
+    engine.setSwitchPressed('sb2', true)
+    step(kernel, 5)
+    engine.setSwitchPressed('sb2', false)
+    step(kernel, 40)
+    expect(kernel.getLastCircuitSnapshot()?.contactors.get('km1')?.energized).toBe(true)
+    kernel.measureMultimeter('VAC', 'km1:A1', 'km1:A2')
+
+    const report = kernel.submitTroubleshootingTicket(diagnoses)
+    expect(report.score).toBe(100)
+    expect(report.passed).toBe(true)
+  })
 })

@@ -44,11 +44,12 @@ import {
   WORKBENCH_HOTKEY_MAP,
 } from '@/lib/hotkeys'
 import { cn } from '@/lib/utils'
+import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 
 export interface HmiWorkbenchModalProps {
   readonly open: boolean
   readonly activeProject: PlcProject
-  readonly automation: AutomationRuntimeStatus | null
+  readonly automation?: AutomationRuntimeStatus | null
   readonly canUndo?: boolean
   readonly canRedo?: boolean
   readonly onUndo?: () => void
@@ -93,7 +94,11 @@ function SortableHmiLayerRow({ widget }: { readonly widget: HmiWidgetConfig }) {
 }
 
 export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
-  const { open, activeProject, automation } = props
+  const { open, activeProject } = props
+  const storeAuto = useSimTelemetryStore((s) =>
+    open && props.automation === undefined ? (s.uiSnapshot?.automation ?? null) : null,
+  )
+  const automation = props.automation !== undefined ? props.automation : storeAuto
   useModalHotkeyIsolation(open)
 
   useScopedHotkey(

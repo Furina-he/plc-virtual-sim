@@ -113,3 +113,180 @@ export function subscribeSchematicActions(
   }
   return () => {}
 }
+
+/**
+ * Computes a semantic content signature for pop-out schematic sync payloads.
+ * Deliberately excludes high-frequency clock fields (`tick`, `simTimeSeconds`, `solverTimeUs`,
+ * `upiHeader`) so steady-state 30 Hz simulation frames emit zero redundant IPC traffic.
+ */
+export function computePopoutPayloadSignature(state: SchematicPopoutSyncState): string {
+  const wiresSig = state.wires
+    .map(
+      (w) =>
+        `${w.id}:${w.fromComponentId}:${w.fromTerminalId}-${w.toComponentId}:${w.toTerminalId}:${w.color}:${w.screwTightened ? 1 : 0}:${w.fromScrewTightened === false ? 0 : 1}:${w.toScrewTightened === false ? 0 : 1}:${w.labelTube ?? ''}`,
+    )
+    .join(',')
+
+  let simSig = 'null'
+  const snap = state.simSnap
+  if (snap) {
+    const breakers = Object.values(snap.breakers)
+      .map((b) => `${b.id}:${b.closed ? 1 : 0}:${b.tripped ? 1 : 0}`)
+      .join(',')
+    const contactors = Object.values(snap.contactors)
+      .map((c) => `${c.id}:${c.energized ? 1 : 0}`)
+      .join(',')
+    const timers = Object.values(snap.timers)
+      .map((t) => `${t.id}:${t.energized ? 1 : 0}:${t.timedOut ? 1 : 0}`)
+      .join(',')
+    const thermals = Object.values(snap.thermalRelays)
+      .map((fr) => `${fr.id}:${fr.tripped ? 1 : 0}`)
+      .join(',')
+    const lamps = Object.values(snap.lamps)
+      .map((l) => `${l.id}:${l.lit ? 1 : 0}`)
+      .join(',')
+    const switches = Object.entries(snap.switchesPressed)
+      .map(([id, pressed]) => `${id}:${pressed ? 1 : 0}`)
+      .join(',')
+    const motors = Object.values(snap.motors)
+      .map((m) => `${m.id}:${Math.abs(m.rpm) > 20 ? Math.sign(m.rpm) : 0}:${Math.round(m.rpm / 25)}:${m.bridge}`)
+      .join(',')
+    const vfds = Object.values(snap.vfds)
+      .map((v) => `${v.id}:${v.powered ? 1 : 0}:${Math.round(v.outputFreqHz * 2)}`)
+      .join(',')
+    const flowSig = state.showCurrentFlow
+      ? `e=${snap.energizedNodeIds.join(',')}|i=${Object.values(snap.wires)
+          .filter((w) => Math.abs(w.currentRmsA) > 0.015)
+          .map((w) => w.id)
+          .join(',')}`
+      : ''
+    simSig =
+      `${snap.mainPowerEnergized ? 1 : 0}|${snap.shortCircuitDetected ? 1 : 0}|` +
+      `${breakers}|${contactors}|${timers}|${thermals}|${lamps}|${switches}|${motors}|${vfds}|${flowSig}`
+  }
+
+  const hintSig = state.nextWireHint
+    ? `${state.nextWireHint.wireId}:${state.nextWireHint.fromKey}:${state.nextWireHint.toKey}`
+    : ''
+
+  return [
+    state.sceneId,
+    state.theme,
+    state.showCurrentFlow ? '1' : '0',
+    state.activeInteractionMode,
+    state.highlightedComponentId ?? '',
+    state.hoveredTerminalKey ?? '',
+    state.wiringStartKey ?? '',
+    state.dmmRedKey ?? '',
+    state.dmmBlackKey ?? '',
+    hintSig,
+    state.antiSpoilerLocked ? '1' : '0',
+    state.wrongWireIds.join(','),
+    (state.mountedComponentIds ?? []).join(','),
+    state.canUndo ? '1' : '0',
+    state.canRedo ? '1' : '0',
+    state.statusBanner ?? '',
+    wiresSig,
+    simSig,
+  ].join('#')
+}
+
+export interface PopoutSyncControllerOptions {
+  readonly minIntervalMs?: number
+  readonly publish?: (state: SchematicPopoutSyncState) => void
+  readonly now?: () => number
+}
+
+export interface PopoutSyncController {
+  /** Deduplicated and throttled (`<= 10 Hz` by default) state sync with trailing flush. */
+  sync(state: SchematicPopoutSyncState): boolean
+  /** Immediately pushes state regardless of throttle or signature (used for `request_state`). */
+  pushNow(state: SchematicPopoutSyncState): void
+  reset(): void
+  dispose(): void
+}
+
+export function createPopoutSyncController(
+  options: PopoutSyncControllerOptions = {},
+): PopoutSyncController {
+  const minIntervalMs = options.minIntervalMs ?? 100
+  const publish = options.publish ?? publishSchematicState
+  const now = options.now ?? (() => Date.now())
+
+  let lastPublishedSignature: string | null = null
+  let lastPublishMs = -Infinity
+  let pendingState: SchematicPopoutSyncState | null = null
+  let pendingSignature: string | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  const clearPendingTimer = (): void => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+
+  const flushNow = (state: SchematicPopoutSyncState, signature: string): void => {
+    clearPendingTimer()
+    pendingState = null
+    pendingSignature = null
+    lastPublishedSignature = signature
+    lastPublishMs = now()
+    publish(state)
+  }
+
+  return {
+    sync(state) {
+      const signature = computePopoutPayloadSignature(state)
+      if (signature === lastPublishedSignature && pendingState === null) {
+        return false
+      }
+      if (signature === pendingSignature) {
+        return false
+      }
+
+      const elapsed = now() - lastPublishMs
+      if (elapsed >= minIntervalMs) {
+        flushNow(state, signature)
+        return true
+      }
+
+      pendingState = state
+      pendingSignature = signature
+      if (timer === null) {
+        const waitMs = Math.max(1, minIntervalMs - elapsed)
+        timer = setTimeout(() => {
+          timer = null
+          const next = pendingState
+          const nextSig = pendingSignature
+          pendingState = null
+          pendingSignature = null
+          if (!next || nextSig === null || nextSig === lastPublishedSignature) return
+          lastPublishedSignature = nextSig
+          lastPublishMs = now()
+          publish(next)
+        }, waitMs)
+      }
+      return false
+    },
+
+    pushNow(state) {
+      const signature = computePopoutPayloadSignature(state)
+      flushNow(state, signature)
+    },
+
+    reset() {
+      clearPendingTimer()
+      lastPublishedSignature = null
+      lastPublishMs = -Infinity
+      pendingState = null
+      pendingSignature = null
+    },
+
+    dispose() {
+      clearPendingTimer()
+      pendingState = null
+      pendingSignature = null
+    },
+  }
+}

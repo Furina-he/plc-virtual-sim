@@ -50,6 +50,199 @@ import {
 export type ViewportTheme = 'light' | 'dark'
 
 /**
+ * Computes a deterministic geometric/visual signature for a cabinet wire list.
+ * Used by `syncWires` to avoid destroying and rebuilding 3D `TubeGeometry` meshes
+ * when 30 Hz simulation snapshots deliver cloned wire arrays with unchanged topology.
+ */
+export function computeWireMeshSignature(wires: readonly WireInstance[]): string {
+  if (wires.length === 0) return '0'
+  const parts: string[] = new Array(wires.length)
+  for (let i = 0; i < wires.length; i++) {
+    const w = wires[i]!
+    const wp =
+      w.waypoints.length > 0
+        ? w.waypoints.map((p) => `${p[0].toFixed(4)},${p[1].toFixed(4)},${p[2].toFixed(4)}`).join(';')
+        : ''
+    parts[i] =
+      `${w.id}|${w.fromComponentId}:${w.fromTerminalId}|${w.toComponentId}:${w.toTerminalId}|` +
+      `${w.color}|${w.crossSectionMm2}|${w.ferrule}|${w.screwTightened ? 1 : 0}|` +
+      `${w.fromScrewTightened === undefined ? '' : w.fromScrewTightened ? 1 : 0}|` +
+      `${w.toScrewTightened === undefined ? '' : w.toScrewTightened ? 1 : 0}|` +
+      `${w.labelTube ?? ''}|${wp}`
+  }
+  return `${wires.length}#${parts.join('~')}`
+}
+
+export interface WireMeshSyncGuard {
+  sync(wires: readonly WireInstance[]): boolean
+  reset(): void
+  getCurrentWires(): readonly WireInstance[]
+  getLastSignature(): string | null
+}
+
+/**
+ * Guards 3D wire mesh rebuilds using `computeWireMeshSignature`.
+ * When the signature is unchanged, updates the latest wire array reference without rebuilding geometry.
+ */
+export function createWireMeshSyncGuard(
+  onRebuild: (wires: readonly WireInstance[]) => void,
+): WireMeshSyncGuard {
+  let lastSignature: string | null = null
+  let currentWires: readonly WireInstance[] = []
+  return {
+    sync(wires) {
+      const nextSignature = computeWireMeshSignature(wires)
+      currentWires = wires
+      if (lastSignature !== null && nextSignature === lastSignature) {
+        return false
+      }
+      lastSignature = nextSignature
+      onRebuild(wires)
+      return true
+    },
+    reset() {
+      lastSignature = null
+    },
+    getCurrentWires() {
+      return currentWires
+    },
+    getLastSignature() {
+      return lastSignature
+    },
+  }
+}
+
+export function isSameTerminalHoverInfo(
+  a: TerminalHoverInfo | null,
+  b: TerminalHoverInfo | null,
+): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.key === b.key &&
+    a.wireCount === b.wireCount &&
+    a.hasUnfastenedWire === b.hasUnfastenedWire &&
+    Math.round(a.screenX) === Math.round(b.screenX) &&
+    Math.round(a.screenY) === Math.round(b.screenY)
+  )
+}
+
+export function createTerminalHoverEmitter(
+  onEmit?: (info: TerminalHoverInfo | null) => void,
+): {
+  emit(next: TerminalHoverInfo | null): boolean
+  getLastEmitted(): TerminalHoverInfo | null
+  reset(): void
+} {
+  let lastEmitted: TerminalHoverInfo | null = null
+  return {
+    emit(next) {
+      if (isSameTerminalHoverInfo(lastEmitted, next)) return false
+      lastEmitted = next
+      onEmit?.(next)
+      return true
+    },
+    getLastEmitted() {
+      return lastEmitted
+    },
+    reset() {
+      lastEmitted = null
+    },
+  }
+}
+
+export function areProjectedAutomationTagsEqual(
+  a: readonly ProjectedAutomationTagAnchor[],
+  b: readonly ProjectedAutomationTagAnchor[],
+): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const ta = a[i]!
+    const tb = b[i]!
+    if (
+      ta.key !== tb.key ||
+      ta.visible !== tb.visible ||
+      Math.round(ta.screenX) !== Math.round(tb.screenX) ||
+      Math.round(ta.screenY) !== Math.round(tb.screenY)
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+export function createAutomationTagsEmitter(
+  onEmit?: (tags: readonly ProjectedAutomationTagAnchor[]) => void,
+): {
+  emit(tags: readonly ProjectedAutomationTagAnchor[]): boolean
+  getLastEmitted(): readonly ProjectedAutomationTagAnchor[]
+  reset(): void
+} {
+  let lastEmitted: readonly ProjectedAutomationTagAnchor[] = []
+  return {
+    emit(tags) {
+      if (areProjectedAutomationTagsEqual(lastEmitted, tags)) return false
+      lastEmitted = tags
+      onEmit?.(tags)
+      return true
+    },
+    getLastEmitted() {
+      return lastEmitted
+    },
+    reset() {
+      lastEmitted = []
+    },
+  }
+}
+
+export function createCameraTelemetryEmitter(
+  onEmit?: (state: CameraFrameState) => void,
+  minIntervalMs = 100,
+): {
+  emit(next: CameraFrameState, nowMs?: number, force?: boolean): boolean
+  reset(): void
+} {
+  let lastEmitted: CameraFrameState | null = null
+  let lastEmitMs = -Infinity
+  return {
+    emit(next, nowMs = performance.now(), force = false) {
+      const discreteChanged =
+        !lastEmitted ||
+        lastEmitted.mode !== next.mode ||
+        lastEmitted.focusedTargetId !== next.focusedTargetId ||
+        lastEmitted.transitioning !== next.transitioning
+      if (force || discreteChanged) {
+        lastEmitted = next
+        lastEmitMs = nowMs
+        onEmit?.(next)
+        return true
+      }
+      const continuousChanged =
+        lastEmitted.position[0] !== next.position[0] ||
+        lastEmitted.position[1] !== next.position[1] ||
+        lastEmitted.position[2] !== next.position[2] ||
+        lastEmitted.lookAt[0] !== next.lookAt[0] ||
+        lastEmitted.lookAt[1] !== next.lookAt[1] ||
+        lastEmitted.lookAt[2] !== next.lookAt[2] ||
+        lastEmitted.yaw !== next.yaw ||
+        lastEmitted.pitch !== next.pitch
+      if (!continuousChanged || nowMs - lastEmitMs < minIntervalMs) {
+        return false
+      }
+      lastEmitted = next
+      lastEmitMs = nowMs
+      onEmit?.(next)
+      return true
+    },
+    reset() {
+      lastEmitted = null
+      lastEmitMs = -Infinity
+    },
+  }
+}
+
+/**
  * Computes exact physical 3D rotor angular displacement (radians) for a motor over `dtSec`.
  * Handles both signed-RPM snapshots (e.g. MNA engine E-05 reverse: rpm < 0, dir = -1)
  * and unsigned-magnitude snapshots (e.g. A-09/A-10 VFD: rpm >= 0, dir = -1 | 0 | 1)
@@ -470,8 +663,12 @@ export function mountTrainingRoomViewport(
   const focusRing = new KeyboardFocusRing()
   let keyboardInteractionMode: KeyboardInteractionMode = 'wire'
 
-  const syncCameraTelemetry = (): void => {
-    options.onCameraChange?.(cameraCtrl.getState())
+  const cameraEmitter = createCameraTelemetryEmitter(options.onCameraChange, 100)
+  const terminalHoverEmitter = createTerminalHoverEmitter(options.onTerminalHover)
+  const automationTagsEmitter = createAutomationTagsEmitter(options.onAutomationTagsUpdate)
+
+  const syncCameraTelemetry = (nowMs = performance.now(), force = false): void => {
+    cameraEmitter.emit(cameraCtrl.getState(), nowMs, force)
   }
   const syncFocusTelemetry = (): void => {
     options.onKeyboardFocusChange?.(focusRing.getActiveItem(), focusRing.getPendingWireStart())
@@ -513,7 +710,7 @@ export function mountTrainingRoomViewport(
   const exitWorkstationFocus = (): void => {
     cameraCtrl.exitFocus({ reducedMotion })
     hoveredTerminal = null
-    options.onTerminalHover?.(null)
+    terminalHoverEmitter.emit(null)
     syncCameraTelemetry()
     syncFocusTelemetry()
   }
@@ -1650,6 +1847,10 @@ export function mountTrainingRoomViewport(
     applyWireEmissives()
   }
 
+  const wireSyncGuard = createWireMeshSyncGuard((wires) => {
+    rebuildWireMeshes(wires)
+  })
+
   const disposeMountedDevice = (rt: MountedDeviceRuntime): void => {
     devicesGroup.remove(rt.container)
     if (rt.labelSprite) {
@@ -1858,7 +2059,8 @@ export function mountTrainingRoomViewport(
 
     if (disposed || myGen !== layoutGeneration) return
     refreshTerminalIndexAndFocusRing()
-    rebuildWireMeshes(wires)
+    wireSyncGuard.reset()
+    wireSyncGuard.sync(wires)
     applyComponentHighlight()
     options.onAssetStatus?.({
       loaded: mountedDevices.size > 0 && !firstError,
@@ -2132,7 +2334,7 @@ export function mountTrainingRoomViewport(
       if (hoveredTerminal) {
         hoveredTerminal = null
         hoverMarker.visible = false
-        options.onTerminalHover?.(null)
+        terminalHoverEmitter.emit(null)
         applyWireEmissives()
       }
       disposeRubberBand()
@@ -2150,7 +2352,7 @@ export function mountTrainingRoomViewport(
       if (hoveredTerminal) {
         hoveredTerminal = null
         hoverMarker.visible = false
-        options.onTerminalHover?.(null)
+        terminalHoverEmitter.emit(null)
         applyWireEmissives()
       }
       return
@@ -2214,9 +2416,12 @@ export function mountTrainingRoomViewport(
         wireCount: counts.wireCount,
         hasUnfastenedWire: counts.hasUnfastenedWire,
       }
+      const prevKey = hoveredTerminal?.key ?? null
       hoveredTerminal = nextInfo
-      options.onTerminalHover?.(nextInfo)
-      applyWireEmissives()
+      terminalHoverEmitter.emit(nextInfo)
+      if (prevKey !== nextInfo.key) {
+        applyWireEmissives()
+      }
 
       const pos = terminalWorldPos.get(hitTerm.key)
       if (pos) {
@@ -2237,7 +2442,7 @@ export function mountTrainingRoomViewport(
       if (hoveredTerminal) {
         hoveredTerminal = null
         hoverMarker.visible = false
-        options.onTerminalHover?.(null)
+        terminalHoverEmitter.emit(null)
         applyWireEmissives()
       }
       if (wirePreviewCfg.startKey) {
@@ -2311,7 +2516,7 @@ export function mountTrainingRoomViewport(
       next.mode !== prev.mode ||
       next.transitioning !== prev.transitioning
     ) {
-      syncCameraTelemetry()
+      syncCameraTelemetry(nowMs)
     }
 
     threeCamera.position.set(next.position[0], next.position[1], next.position[2])
@@ -2395,7 +2600,7 @@ export function mountTrainingRoomViewport(
           }
         }
       }
-      options.onAutomationTagsUpdate(placed)
+      automationTagsEmitter.emit(placed)
     }
 
     rafId = requestAnimationFrame(animate)
@@ -2428,7 +2633,8 @@ export function mountTrainingRoomViewport(
     },
     syncSceneLayout,
     syncWires: (wires) => {
-      rebuildWireMeshes(wires)
+      currentWires = wires
+      wireSyncGuard.sync(wires)
     },
     applySimulationSnapshot,
     applyAutomationSnapshot: (snap) => {

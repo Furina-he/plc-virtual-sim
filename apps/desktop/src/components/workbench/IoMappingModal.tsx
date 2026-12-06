@@ -64,6 +64,7 @@ import {
   WORKBENCH_HOTKEY_MAP,
 } from '@/lib/hotkeys'
 import { cn } from '@/lib/utils'
+import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 
 type IoViewMode = 'visual' | 'table'
 
@@ -107,7 +108,7 @@ export function resolveIoCardPlcStatus(input: {
 export interface IoMappingModalProps {
   readonly open: boolean
   readonly activeProject: PlcProject
-  readonly automation: AutomationRuntimeStatus | null
+  readonly automation?: AutomationRuntimeStatus | null
   readonly plcBridgeDriver?: PlcDriverKind
   readonly plcBridgeState?: string
   readonly canUndo?: boolean
@@ -477,7 +478,11 @@ function VisualPlcTerminalSlot({
 }
 
 export function IoMappingModal(props: IoMappingModalProps) {
-  const { open, activeProject, automation } = props
+  const { open, activeProject } = props
+  const storeAuto = useSimTelemetryStore((s) =>
+    open && props.automation === undefined ? (s.uiSnapshot?.automation ?? null) : null,
+  )
+  const automation = props.automation !== undefined ? props.automation : storeAuto
   useModalHotkeyIsolation(open)
 
   useScopedHotkey(

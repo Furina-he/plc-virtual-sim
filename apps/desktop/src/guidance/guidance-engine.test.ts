@@ -27,6 +27,10 @@ function makeBaseSimSnap(overrides: Partial<SerializedCircuitSnapshot> = {}): Se
     audit: {
       hasActiveAssessment: false,
       totalFaultCount: 0,
+      remainingFaultCount: 0,
+      allFaultsCleared: false,
+      hasEffectiveRepair: false,
+      hasPostRepairMeasurement: false,
       liveSafetyViolationCount: 0,
       multimeterFuseBlown: false,
       hasPostEditMeasurement: false,
@@ -95,6 +99,10 @@ describe('Workbench Pedagogical Guidance Engine (R2)', () => {
         audit: {
           hasActiveAssessment: true,
           totalFaultCount: 2,
+          remainingFaultCount: 2,
+          allFaultsCleared: false,
+          hasEffectiveRepair: false,
+          hasPostRepairMeasurement: false,
           liveSafetyViolationCount: 0,
           multimeterFuseBlown: false,
           hasPostEditMeasurement: false,
@@ -127,5 +135,353 @@ describe('Workbench Pedagogical Guidance Engine (R2)', () => {
     expect(evalPlc.steps[0]?.status).toBe('done')
     expect(evalPlc.steps[1]?.status).toBe('done')
     expect(evalPlc.steps[2]?.status).toBe('active')
+  })
+
+  it('R8a-2: keeps ts_repair active after first diagnostic measurement until allFaultsCleared is true, then guides retest -> submit', () => {
+    const { project } = buildProjectFromStandardLab('E-01', { includeReferenceWires: true })
+
+    // 1. After measuring voltage BEFORE repairing (2 faults still remaining): ts_repair MUST stay active!
+    const evalUnrepaired = evaluateWorkbenchGuidance({
+      project,
+      simSnap: makeBaseSimSnap({
+        mainPowerEnergized: true,
+        wireInstances: project.wires,
+        audit: {
+          hasActiveAssessment: true,
+          totalFaultCount: 2,
+          remainingFaultCount: 2,
+          allFaultsCleared: false,
+          hasEffectiveRepair: false,
+          hasPostRepairMeasurement: false,
+          liveSafetyViolationCount: 0,
+          multimeterFuseBlown: false,
+          hasPostEditMeasurement: false,
+          examMode: 'practice',
+          examLocked: false,
+          canSubmitTicket: true,
+          canInjectPracticeFault: true,
+        },
+      }),
+      constructionMode: 'strict',
+      meterMeasuredOnce: true,
+      repairedOnce: false,
+    })
+    expect(evalUnrepaired.steps.find((s) => s.id === 'ts_repair')?.status).toBe('active')
+    expect(evalUnrepaired.heroAction.badge).not.toBe('提交工单')
+
+    // 2. Partial repair (1 of 2 cleared): ts_repair remains active showing `已修 1/2 处`
+    const evalPartial = evaluateWorkbenchGuidance({
+      project,
+      simSnap: makeBaseSimSnap({
+        mainPowerEnergized: false,
+        wireInstances: project.wires,
+        audit: {
+          hasActiveAssessment: true,
+          totalFaultCount: 2,
+          remainingFaultCount: 1,
+          allFaultsCleared: false,
+          hasEffectiveRepair: true,
+          hasPostRepairMeasurement: false,
+          liveSafetyViolationCount: 0,
+          multimeterFuseBlown: false,
+          hasPostEditMeasurement: false,
+          examMode: 'practice',
+          examLocked: false,
+          canSubmitTicket: true,
+          canInjectPracticeFault: true,
+        },
+      }),
+      constructionMode: 'strict',
+      meterMeasuredOnce: true,
+      repairedOnce: true,
+    })
+    const partialRepairStep = evalPartial.steps.find((s) => s.id === 'ts_repair')
+    expect(partialRepairStep?.status).toBe('active')
+    expect(partialRepairStep?.progressText).toBe('已修 1/2 处')
+
+    // 3. All faults cleared, before powered retest -> ts_repair done, hero prompts 合闸复测
+    const evalClearedWaitRetest = evaluateWorkbenchGuidance({
+      project,
+      simSnap: makeBaseSimSnap({
+        mainPowerEnergized: false,
+        wireInstances: project.wires,
+        audit: {
+          hasActiveAssessment: true,
+          totalFaultCount: 2,
+          remainingFaultCount: 0,
+          allFaultsCleared: true,
+          hasEffectiveRepair: true,
+          hasPostRepairMeasurement: false,
+          liveSafetyViolationCount: 0,
+          multimeterFuseBlown: false,
+          hasPostEditMeasurement: false,
+          examMode: 'practice',
+          examLocked: false,
+          canSubmitTicket: true,
+          canInjectPracticeFault: true,
+        },
+      }),
+      constructionMode: 'strict',
+      meterMeasuredOnce: true,
+      repairedOnce: true,
+    })
+    expect(evalClearedWaitRetest.steps.find((s) => s.id === 'ts_repair')?.status).toBe('done')
+    expect(evalClearedWaitRetest.heroAction.badge).toBe('合闸复测')
+
+    // 4. Post-repair powered measurement done -> hero prompts 提交工单
+    const evalReadySubmit = evaluateWorkbenchGuidance({
+      project,
+      simSnap: makeBaseSimSnap({
+        mainPowerEnergized: true,
+        wireInstances: project.wires,
+        audit: {
+          hasActiveAssessment: true,
+          totalFaultCount: 2,
+          remainingFaultCount: 0,
+          allFaultsCleared: true,
+          hasEffectiveRepair: true,
+          hasPostRepairMeasurement: true,
+          liveSafetyViolationCount: 0,
+          multimeterFuseBlown: false,
+          hasPostEditMeasurement: true,
+          examMode: 'practice',
+          examLocked: false,
+          canSubmitTicket: true,
+          canInjectPracticeFault: true,
+        },
+      }),
+      constructionMode: 'strict',
+      meterMeasuredOnce: true,
+      repairedOnce: true,
+    })
+    expect(evalReadySubmit.heroAction.badge).toBe('提交工单')
+  })
+
+  it('R8a-3: accepts equivalent wiring in autonomous & guided modes without falsely warning power-off', () => {
+    const { project } = buildProjectFromStandardLab('E-01', { includeReferenceWires: true })
+    // Replace w_e01_self_hold_in (sb1:2 -> km1:13) with equivalent sb2:3 -> km1:13
+    const equivWires = project.wires.map((w) =>
+      w.id === 'w_e01_self_hold_in'
+        ? { ...w, fromComponentId: 'sb2', fromTerminalId: '3' }
+        : w,
+    )
+    const runningSnap = makeBaseSimSnap({
+      mainPowerEnergized: true,
+      wireInstances: equivWires,
+      contactors: {
+        km1: { id: 'km1', coilVoltageV: 220, armaturePos: 1, energized: true, chatterEvents: 0 },
+      },
+      motors: {
+        m1: {
+          id: 'm1',
+          bridge: 'Y',
+          rpm: 1440,
+          direction: 1,
+          torqueNm: 2,
+          loadTorqueNm: 1.8,
+          windingVoltagesV: [220, 220, 220],
+          windingCurrentsA: [3, 3, 3],
+          dcBrakeCurrentA: 0,
+          phaseLossDetected: false,
+          stalled: false,
+        },
+      },
+    })
+
+    const guidedEval = evaluateWorkbenchGuidance({
+      project: { ...project, wires: equivWires },
+      simSnap: runningSnap,
+      constructionMode: 'strict',
+      electricalEntryMode: 'guided',
+    })
+    expect(guidedEval.wrongWireIds).toEqual([])
+    expect(guidedEval.nextWireHint).toBeNull()
+    expect(guidedEval.heroAction.kind).toBe('complete')
+
+    const autoEval = evaluateWorkbenchGuidance({
+      project: { ...project, wires: equivWires },
+      simSnap: runningSnap,
+      constructionMode: 'strict',
+      electricalEntryMode: 'autonomous',
+    })
+    expect(autoEval.heroAction.kind).toBe('complete')
+    expect(autoEval.heroAction.title).not.toContain('拉闸断电')
+  })
+
+  it('R8a-3: latches verification milestones across E-02/E-03/E-04/E-05/E-07/E-08 and clears on wire edit', async () => {
+    const { createSimTelemetryStore } = await import('../store/sim-telemetry-store')
+
+    const motorSnap = (id: string, rpm: number, dcBrakeCurrentA = 0) => ({
+      id,
+      bridge: 'Y' as const,
+      rpm,
+      direction: (rpm > 0 ? 1 : rpm < 0 ? -1 : 0) as -1 | 0 | 1,
+      torqueNm: 2,
+      loadTorqueNm: 1.8,
+      windingVoltagesV: [220, 220, 220] as const,
+      windingCurrentsA: [3, 3, 3] as const,
+      dcBrakeCurrentA,
+      phaseLossDetected: false,
+      stalled: false,
+    })
+    const kmSnap = (id: string, energized: boolean) => ({
+      id,
+      coilVoltageV: energized ? 220 : 0,
+      armaturePos: energized ? 1 : 0,
+      energized,
+      chatterEvents: 0,
+    })
+
+    // 1. E-02 (Jog): hold SB1 latches done; releasing SB1 and coasting to 0 rpm keeps done!
+    const e02Proj = buildProjectFromStandardLab('E-02', { includeReferenceWires: true }).project
+    const store = createSimTelemetryStore({ minIntervalMs: 100 })
+    store.getState().reset('E-02', 'guided')
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: true,
+        wireInstances: e02Proj.wires,
+        switchesPressed: { sb1: true },
+        contactors: { km1: kmSnap('km1', true) },
+        motors: { m1: motorSnap('m1', 520) },
+      }),
+      1000,
+    )
+    expect(store.getState().verificationMilestones.allAchieved).toBe(true)
+
+    // Release SB1 -> motor coasts down to 0 rpm, contactor drops out -> milestone stays latched!
+    const releasedSnap = makeBaseSimSnap({
+      mainPowerEnergized: true,
+      wireInstances: e02Proj.wires,
+      switchesPressed: { sb1: false },
+      contactors: { km1: kmSnap('km1', false) },
+      motors: { m1: motorSnap('m1', 0) },
+    })
+    store.getState().ingestSnapshot(releasedSnap, 1200)
+    expect(store.getState().verificationMilestones.allAchieved).toBe(true)
+    const e02Eval = evaluateWorkbenchGuidance({
+      project: e02Proj,
+      simSnap: releasedSnap,
+      verificationMilestones: store.getState().verificationMilestones,
+      constructionMode: 'strict',
+    })
+    expect(e02Eval.steps.find((s) => s.id === 'el_power_verify')?.status).toBe('done')
+    expect(e02Eval.heroAction.kind).toBe('complete')
+
+    // Editing a wire automatically clears latched verification milestones!
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: false,
+        wireInstances: e02Proj.wires.slice(1),
+      }),
+      1400,
+    )
+    expect(store.getState().verificationMilestones.allAchieved).toBe(false)
+    expect(store.getState().verificationMilestones.achievedCount).toBe(0)
+
+    // 2. E-03 (Sequential start): M1 run alone -> 1/2; M1 + M2 run -> 2/2
+    store.getState().reset('E-03', 'guided')
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: true,
+        contactors: { km1: kmSnap('km1', true), km2: kmSnap('km2', false) },
+        motors: { m1: motorSnap('m1', 1400), m2: motorSnap('m2', 0) },
+      }),
+      2000,
+    )
+    expect(store.getState().verificationMilestones.achievedCount).toBe(1)
+    expect(store.getState().verificationMilestones.allAchieved).toBe(false)
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: true,
+        contactors: { km1: kmSnap('km1', true), km2: kmSnap('km2', true) },
+        motors: { m1: motorSnap('m1', 1400), m2: motorSnap('m2', 1400) },
+      }),
+      2200,
+    )
+    expect(store.getState().verificationMilestones.allAchieved).toBe(true)
+
+    // 3. E-04 (Two-station): SB12 latches 1/2, SB22 latches 2/2
+    store.getState().reset('E-04', 'guided')
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: true,
+        switchesPressed: { sb12: true, sb22: false },
+        contactors: { km1: kmSnap('km1', true) },
+      }),
+      3000,
+    )
+    expect(store.getState().verificationMilestones.achievedCount).toBe(1)
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: true,
+        switchesPressed: { sb12: false, sb22: true },
+        contactors: { km1: kmSnap('km1', true) },
+      }),
+      3200,
+    )
+    expect(store.getState().verificationMilestones.allAchieved).toBe(true)
+
+    // 4. E-05 (Forward / Reverse): forward latches 1/2, reverse latches 2/2
+    store.getState().reset('E-05', 'guided')
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: true,
+        contactors: { km1: kmSnap('km1', true), km2: kmSnap('km2', false) },
+        motors: { m1: motorSnap('m1', 1200) },
+      }),
+      4000,
+    )
+    expect(store.getState().verificationMilestones.achievedCount).toBe(1)
+    expect(store.getState().verificationMilestones.allAchieved).toBe(false)
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: true,
+        contactors: { km1: kmSnap('km1', false), km2: kmSnap('km2', true) },
+        motors: { m1: motorSnap('m1', -1200) },
+      }),
+      4200,
+    )
+    expect(store.getState().verificationMilestones.allAchieved).toBe(true)
+
+    // 5. E-07 (Y-Delta): KM+KMY latches 1/2, KM+KMD latches 2/2
+    store.getState().reset('E-07', 'guided')
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: true,
+        contactors: { km: kmSnap('km', true), kmy: kmSnap('kmy', true), kmd: kmSnap('kmd', false) },
+      }),
+      5000,
+    )
+    expect(store.getState().verificationMilestones.achievedCount).toBe(1)
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: true,
+        contactors: { km: kmSnap('km', true), kmy: kmSnap('kmy', false), kmd: kmSnap('kmd', true) },
+      }),
+      5200,
+    )
+    expect(store.getState().verificationMilestones.allAchieved).toBe(true)
+
+    // 6. E-08 (Dynamic braking): KM1 run latches 1/2, KM2 DC brake latches 2/2
+    store.getState().reset('E-08', 'guided')
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: true,
+        contactors: { km1: kmSnap('km1', true), km2: kmSnap('km2', false) },
+        motors: { m1: motorSnap('m1', 1400, 0) },
+      }),
+      6000,
+    )
+    expect(store.getState().verificationMilestones.achievedCount).toBe(1)
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: true,
+        contactors: { km1: kmSnap('km1', false), km2: kmSnap('km2', true) },
+        motors: { m1: motorSnap('m1', 400, 12.5) },
+      }),
+      6200,
+    )
+    expect(store.getState().verificationMilestones.allAchieved).toBe(true)
+    store.getState().reset()
   })
 })

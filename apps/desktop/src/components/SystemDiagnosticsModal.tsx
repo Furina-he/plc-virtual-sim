@@ -8,6 +8,7 @@ import {
 } from '@/components/ui/dialog'
 import { Separator } from '@/components/ui/separator'
 import { useModalHotkeyIsolation } from '@/lib/hotkeys'
+import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 
 export interface SystemDiagnosticsModalProps {
@@ -20,11 +21,15 @@ export interface SystemDiagnosticsModalProps {
 
 export function SystemDiagnosticsModal(props: SystemDiagnosticsModalProps) {
   useModalHotkeyIsolation(props.open)
+  const storeSnap = useSimTelemetryStore((s) =>
+    props.open && props.simSnap === undefined ? s.uiSnapshot : null,
+  )
+  const simSnap = props.simSnap !== undefined ? props.simSnap : storeSnap
 
   const coi = typeof window !== 'undefined' ? window.crossOriginIsolated : false
   const hasSab = typeof SharedArrayBuffer === 'function'
   const origin = typeof window !== 'undefined' ? window.location.origin : 'n/a'
-  const bridge = props.simSnap?.plcBridge
+  const bridge = simSnap?.plcBridge
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
@@ -68,11 +73,11 @@ export function SystemDiagnosticsModal(props: SystemDiagnosticsModalProps) {
               <dd className="mono text-foreground">
                 {props.webglReady === false ? '无头降级' : '正常'}
               </dd>
-              {props.simSnap && (
+              {simSnap && (
                 <>
                   <dt className="text-muted-foreground">仿真计算周期</dt>
                   <dd className="mono tabular text-foreground">
-                    100 Hz · Tick #{props.simSnap.upiHeader.tick}
+                    100 Hz · Tick #{simSnap.upiHeader.tick}
                   </dd>
                   <dt className="text-muted-foreground">外联桥接代次</dt>
                   <dd className="mono tabular text-foreground">

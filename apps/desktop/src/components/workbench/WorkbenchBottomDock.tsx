@@ -22,6 +22,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { GuidedNextWireHint } from '@/guidance/guidance-engine'
 import { cn } from '@/lib/utils'
+import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 import type { BottomDockTab } from '@/store/workbench-store'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 import { InteractiveSchematicView } from './InteractiveSchematicView'
@@ -77,8 +78,8 @@ export interface WorkbenchBottomDockProps {
   readonly isAutomationScene: boolean
   readonly isSoftIoAutomationMode: boolean
   readonly wires: readonly WireInstance[]
-  readonly simSnap: SerializedCircuitSnapshot | null
-  readonly automation: AutomationRuntimeStatus | null
+  readonly simSnap?: SerializedCircuitSnapshot | null
+  readonly automation?: AutomationRuntimeStatus | null
   readonly showCurrentFlow: boolean
   readonly activeInteractionMode: 'wire' | 'probe' | 'fault' | 'inspect'
   readonly highlightedComponentId: string | null
@@ -97,8 +98,9 @@ export interface WorkbenchBottomDockProps {
   readonly blackProbeKey: string | null
   readonly probePinned: boolean
   readonly clampWireId: string
-  readonly clampAmps: number
-  readonly tachoRpm: number
+  readonly clampAmps?: number
+  readonly tachoMotorId?: string
+  readonly tachoRpm?: number
   // Callbacks
   readonly onChangeTab: (tab: BottomDockTab) => void
   readonly onClose: () => void
@@ -135,7 +137,24 @@ export interface WorkbenchBottomDockProps {
  * 3. Live PLC I/O Monitor Strip with 1-click online Force
  */
 export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
-  const { activeProject, simSnap, automation, isSoftIoAutomationMode, terminals, wires } = props
+  const { activeProject, isSoftIoAutomationMode, terminals, wires } = props
+  const storeUiSnap = useSimTelemetryStore((s) =>
+    props.simSnap === undefined ? s.uiSnapshot : null,
+  )
+  const simSnap = props.simSnap !== undefined ? props.simSnap : storeUiSnap
+  const automation =
+    props.automation !== undefined ? props.automation : (simSnap?.automation ?? null)
+  const clampAmps =
+    props.clampAmps !== undefined
+      ? props.clampAmps
+      : props.clampWireId
+        ? (simSnap?.wires[props.clampWireId]?.currentRmsA ?? 0)
+        : 0
+  const tachoRpm =
+    props.tachoRpm !== undefined
+      ? props.tachoRpm
+      : ((simSnap?.motors[props.tachoMotorId ?? 'm1'] ?? Object.values(simSnap?.motors ?? {})[0])
+          ?.rpm ?? 0)
 
   const effectiveTab: BottomDockTab = isSoftIoAutomationMode
     ? 'plc_io'
@@ -384,14 +403,14 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
                   <div className="flex items-baseline justify-between rounded-md border border-[var(--meter-lcd-border)] bg-[var(--meter-lcd-bg)] px-2.5 py-1.5">
                     <span className="text-xs text-[var(--meter-lcd-muted)]">钳表</span>
                     <span className="lcd-font text-sm text-[var(--meter-lcd-fg)]">
-                      {props.clampAmps.toFixed(2)}{' '}
+                      {clampAmps.toFixed(2)}{' '}
                       <span className="mono text-xs text-[var(--meter-lcd-muted)]">A</span>
                     </span>
                   </div>
                   <div className="flex items-baseline justify-between rounded-md border border-[var(--meter-lcd-border)] bg-[var(--meter-lcd-bg)] px-2.5 py-1.5">
                     <span className="text-xs text-[var(--meter-lcd-muted)]">转速</span>
                     <span className="lcd-font text-sm text-[var(--meter-lcd-fg)]">
-                      {Math.round(props.tachoRpm)}{' '}
+                      {Math.round(tachoRpm)}{' '}
                       <span className="mono text-xs text-[var(--meter-lcd-muted)]">rpm</span>
                     </span>
                   </div>

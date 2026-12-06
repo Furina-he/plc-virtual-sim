@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from 'react'
-import { isWireFullyTightened, terminalKey, type WireColor, type WireInstance } from '@plc-sim/core'
+import {
+  evaluateElectricalTopologyEquivalence,
+  isWireFullyTightened,
+  terminalKey,
+  type ElectricalTopologyWireLike,
+  type WireColor,
+  type WireInstance,
+} from '@plc-sim/core'
 import { ExternalLink, Maximize2, Minus, MoveHorizontal, Plus, Zap } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -377,6 +384,29 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
     [viewportSize.width, viewportSize.height, doc.viewBox, fitMode, zoom],
   )
 
+  const docRefWires: readonly ElectricalTopologyWireLike[] = useMemo(
+    () =>
+      doc.wires.map((w) => ({
+        id: w.refWireId,
+        fromComponentId: w.fromComponentId,
+        fromTerminalId: w.fromTerminalId,
+        toComponentId: w.toComponentId,
+        toTerminalId: w.toTerminalId,
+        color: w.color,
+        crossSectionMm2: w.circuitGroup === 'power' ? 2.5 : 1.0,
+      })),
+    [doc.wires],
+  )
+
+  const topologyEval = useMemo(
+    () =>
+      evaluateElectricalTopologyEquivalence(docRefWires, props.wires, {
+        classifyReferenceWire: (rw) =>
+          (rw.crossSectionMm2 ?? 1.0) >= 2.0 ? 'power' : 'control',
+      }),
+    [docRefWires, props.wires],
+  )
+
   const wiredEdgeMap = useMemo(() => {
     const map = new Map<string, WireInstance>()
     for (const w of props.wires) {
@@ -397,39 +427,24 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
     return map
   }, [doc.anchors])
 
-  const refEdgeSet = useMemo(() => {
-    const s = new Set<string>()
-    for (const w of doc.wires) {
-      s.add(edgeKey(w.fromKey, w.toKey))
-    }
-    return s
-  }, [doc.wires])
-
   const wrongWireIdSet = useMemo(() => new Set(props.wrongWireIds ?? []), [props.wrongWireIds])
 
   const extraUserWires = useMemo(() => {
-    if (compact) return []
-    return props.wires.filter((w) => {
-      const ek = edgeKey(
-        terminalKey(w.fromComponentId, w.fromTerminalId),
-        terminalKey(w.toComponentId, w.toTerminalId),
-      )
-      return !refEdgeSet.has(ek) || wrongWireIdSet.has(w.id)
-    })
-  }, [compact, props.wires, refEdgeSet, wrongWireIdSet])
+    if (compact || props.antiSpoilerLocked) return []
+    return props.wires.filter(
+      (w) => topologyEval.wrongWireIdSet.has(w.id) || wrongWireIdSet.has(w.id),
+    )
+  }, [compact, props.antiSpoilerLocked, props.wires, topologyEval, wrongWireIdSet])
 
   const nextHintEdge =
     !props.antiSpoilerLocked && props.nextWireHint
       ? edgeKey(props.nextWireHint.fromKey, props.nextWireHint.toKey)
       : null
 
-  const matchedCount = useMemo(() => {
-    let c = 0
-    for (const w of doc.wires) {
-      if (wiredEdgeMap.has(edgeKey(w.fromKey, w.toKey))) c += 1
-    }
-    return c
-  }, [doc.wires, wiredEdgeMap])
+  const matchedCount = useMemo(
+    () => Math.min(doc.wires.length, topologyEval.matchedEdgeCount),
+    [doc.wires.length, topologyEval.matchedEdgeCount],
+  )
 
   const energizedNow = Boolean(props.simSnap?.mainPowerEnergized)
   const flowOn = props.showCurrentFlow && energizedNow
@@ -806,9 +821,19 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
           {doc.wires.map((w) => {
             const ek = edgeKey(w.fromKey, w.toKey)
             const matched = wiredEdgeMap.get(ek)
+            const equivalentConnected =
+              Boolean(matched) || topologyEval.areTerminalsConnected(w.fromKey, w.toKey)
             const isGuided = nextHintEdge === ek
-            const isLoose = Boolean(matched && !isWireFullyTightened(matched))
-            const isWired = Boolean(matched) || compact
+            const componentWires =
+              !matched && equivalentConnected
+                ? topologyEval.getValidWiresInComponent(w.fromKey)
+                : []
+            const isLoose = Boolean(
+              matched
+                ? !isWireFullyTightened(matched)
+                : componentWires.some((cw) => !isWireFullyTightened(cw)),
+            )
+            const isWired = equivalentConnected || compact
 
             const wireTelemetry = matched ? props.simSnap?.wires[matched.id] : undefined
             const isEnergized =

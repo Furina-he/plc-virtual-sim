@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { formatDurationClock } from '@/recorder/recording-controller'
 import { cn } from '@/lib/utils'
+import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 import type { RecordingStatus } from '@/store/workbench-store'
 
 export interface WorkbenchStatusBarProps {
@@ -17,8 +18,8 @@ export interface WorkbenchStatusBarProps {
   readonly constructionMode: ConstructionMode
   readonly driver: PlcDriverKind
   readonly plcBridgeState: string
-  readonly plcRttUs: number
-  readonly automation: AutomationRuntimeStatus | null
+  readonly plcRttUs?: number
+  readonly automation?: AutomationRuntimeStatus | null
   readonly recordingStatus: RecordingStatus
   readonly recordingElapsedMs: number
   readonly bottomDockOpen: boolean
@@ -66,14 +67,25 @@ function resolvePlcStatusPresentation(
  * Zero engineering jargon; strictly reports truthful power, tightening, PLC 3-state, and recording state.
  */
 export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
+  const needsStoreTelemetry =
+    (props.isSoftIoAutomationMode && props.automation === undefined) ||
+    (props.driver !== 'BUILTIN_IEC' && props.plcRttUs === undefined)
+  const storeSnap = useSimTelemetryStore((s) => (needsStoreTelemetry ? s.uiSnapshot : null))
+  const automation =
+    props.automation !== undefined ? props.automation : (storeSnap?.automation ?? null)
+  const plcRttUs =
+    props.plcRttUs !== undefined
+      ? props.plcRttUs
+      : (storeSnap?.plcBridge.lastRttUs ?? storeSnap?.upiHeader.sidecarRttUs ?? 0)
+
   const isRecordingActive =
     props.recordingStatus === 'recording' || props.recordingStatus === 'paused'
 
   const plcStatus = resolvePlcStatusPresentation(
     props.driver,
     props.plcBridgeState,
-    Boolean(props.automation?.builtinPlcRunning),
-    props.plcRttUs,
+    Boolean(automation?.builtinPlcRunning),
+    plcRttUs,
   )
 
   return (
@@ -89,13 +101,13 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
               <span className={cn('size-2 shrink-0 rounded-full', plcStatus.dotClass)} />
               <span className="mono">{plcStatus.label}</span>
             </span>
-            {props.automation && (
+            {automation && (
               <>
                 <Separator orientation="vertical" className="h-3" />
                 <span className="truncate">
-                  {props.automation.sceneSnapshot.metrics.phaseLabel} · 循环{' '}
+                  {automation.sceneSnapshot.metrics.phaseLabel} · 循环{' '}
                   <span className="mono text-foreground">
-                    {props.automation.sceneSnapshot.metrics.completedCycles}
+                    {automation.sceneSnapshot.metrics.completedCycles}
                   </span>{' '}
                   次
                 </span>

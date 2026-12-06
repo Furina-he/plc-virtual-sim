@@ -1,8 +1,8 @@
 import {
+  areWireTopologiesEquivalent,
   decryptFaultBundle,
   isWireFullyTightened,
   resolveDriverIoProfile,
-  terminalKey,
   tightenWiresAtTerminal,
   UPI_AI_COUNT,
   UPI_AO_COUNT,
@@ -100,6 +100,10 @@ export type ExamSessionMode =
 export interface TroubleshootingAuditSummary {
   readonly hasActiveAssessment: boolean
   readonly totalFaultCount: number
+  readonly remainingFaultCount: number
+  readonly allFaultsCleared: boolean
+  readonly hasEffectiveRepair: boolean
+  readonly hasPostRepairMeasurement: boolean
   readonly liveSafetyViolationCount: number
   readonly multimeterFuseBlown: boolean
   readonly hasPostEditMeasurement: boolean
@@ -112,13 +116,6 @@ export interface TroubleshootingAuditSummary {
 export interface RepairTargetResult {
   readonly repairedCount: number
   readonly misreplacedHealthy: boolean
-}
-
-function wireConnection(wire: WireInstance): string {
-  return JSON.stringify([
-    terminalKey(wire.fromComponentId, wire.fromTerminalId),
-    terminalKey(wire.toComponentId, wire.toTerminalId),
-  ].sort())
 }
 
 function hasLiveElectricalAnomaly(snapshot: CircuitStepSnapshot): boolean {
@@ -148,10 +145,12 @@ export class SimKernel {
   private lastCircuitSnapshot: CircuitStepSnapshot | null = null
   private assessmentFaults: FaultDecorator[] = []
   private assessmentDevices: CircuitDeviceSpec[] = []
-  private assessmentConnections: string[] = []
+  private assessmentReferenceWires: WireInstance[] = []
   private liveWiringViolationCount = 0
   private removedHealthyComponentIds: string[] = []
   private measuredCircuitRevision: number | null = null
+  private hasValidRepairAction = false
+  private measuredPostRepairRevision: number | null = null
   private examMode: ExamSessionMode = 'none'
 
   readonly automation: AutomationSceneCoordinator
@@ -241,10 +240,15 @@ export class SimKernel {
       ? []
       : (init.faults ?? []).map((fault) => ({ ...fault }))
     this.assessmentDevices = init.devices.map((device) => ({ ...device }))
-    this.assessmentConnections = init.wires.map(wireConnection).sort()
+    this.assessmentReferenceWires = init.wires.map((wire) => ({
+      ...wire,
+      waypoints: wire.waypoints.map((pt) => [pt[0], pt[1], pt[2]]),
+    }))
     this.liveWiringViolationCount = 0
     this.removedHealthyComponentIds = []
     this.measuredCircuitRevision = null
+    this.hasValidRepairAction = false
+    this.measuredPostRepairRevision = null
     this.examMode = options?.encryptedExamLocked
       ? 'locked_encrypted_pack'
       : this.assessmentFaults.length > 0
@@ -282,7 +286,13 @@ export class SimKernel {
   }
 
   setFaults(faults: readonly FaultDecorator[]): void {
-    this.circuitEngine?.setFaults(faults)
+    if (!this.circuitEngine) return
+    const prevCount = this.circuitEngine.getFaults().length
+    this.circuitEngine.setFaults(faults)
+    if (this.assessmentFaults.length > 0 && faults.length < prevCount) {
+      this.hasValidRepairAction = true
+    }
+    this.measuredPostRepairRevision = null
   }
 
   private validateWireEndpointsExist(wire: WireInstance): ElectricalRuleResult<void> {
@@ -327,6 +337,7 @@ export class SimKernel {
       return endpointCheck
     }
     this.circuitEngine.setWires([...this.circuitEngine.getWires(), res.value])
+    this.measuredPostRepairRevision = null
     return this.auditElectricalRule(res)
   }
 
@@ -346,6 +357,7 @@ export class SimKernel {
     })
     if (res.ok) {
       this.circuitEngine.setWires(res.value)
+      this.measuredPostRepairRevision = null
     }
     return this.auditElectricalRule(res)
   }
@@ -442,10 +454,12 @@ export class SimKernel {
       }
       const nextWires = existing.map((w, i) => (i === idx ? nextWire : w))
       this.circuitEngine.setWires(nextWires)
+      this.measuredPostRepairRevision = null
       return { ok: true, value: nextWire }
     }
     const nextWires = existing.map((w, i) => (i === idx ? candidate : w))
     this.circuitEngine.setWires(nextWires)
+    this.measuredPostRepairRevision = null
     return { ok: true, value: candidate }
   }
 
@@ -459,23 +473,35 @@ export class SimKernel {
     if (!this.circuitEngine) {
       return { ok: false, code: 'component_not_found', message: '尚未加载电路。' }
     }
-    return this.auditElectricalRule(
+    const res = this.auditElectricalRule(
       this.circuitEngine.replaceEditableTopology(params.devices, params.wires),
     )
+    if (res.ok) {
+      this.measuredPostRepairRevision = null
+    }
+    return res
   }
 
   setMotorBridge(motorId: string, bridge: MotorBridgeMode): ElectricalRuleResult<MotorBridgeMode> {
     if (!this.circuitEngine) {
       return { ok: false, code: 'component_not_found', message: '尚未加载电路。' }
     }
-    return this.auditElectricalRule(this.circuitEngine.setMotorBridge(motorId, bridge))
+    const res = this.auditElectricalRule(this.circuitEngine.setMotorBridge(motorId, bridge))
+    if (res.ok) {
+      this.measuredPostRepairRevision = null
+    }
+    return res
   }
 
   addComponent(spec: CircuitDeviceSpec): ElectricalRuleResult<CircuitDeviceSpec> {
     if (!this.circuitEngine) {
       return { ok: false, code: 'component_not_found', message: '尚未加载电路。' }
     }
-    return this.auditElectricalRule(this.circuitEngine.addDevice(spec))
+    const res = this.auditElectricalRule(this.circuitEngine.addDevice(spec))
+    if (res.ok) {
+      this.measuredPostRepairRevision = null
+    }
+    return res
   }
 
   removeComponent(componentId: string): ElectricalRuleResult<CircuitDeviceSpec[]> {
@@ -483,6 +509,9 @@ export class SimKernel {
       return { ok: false, code: 'component_not_found', message: '尚未加载电路。' }
     }
     const result = this.circuitEngine.removeDevice(componentId)
+    if (result.ok) {
+      this.measuredPostRepairRevision = null
+    }
     if (result.ok && !this.assessmentFaults.some(
       (fault) => fault.targetId === componentId || fault.targetId.startsWith(`${componentId}:`),
     )) {
@@ -517,6 +546,8 @@ export class SimKernel {
     const remaining = active.filter((f) => !matchesTarget(f.targetId))
     const repairedCount = active.length - remaining.length
     if (repairedCount > 0) {
+      this.hasValidRepairAction = true
+      this.measuredPostRepairRevision = null
       this.circuitEngine.setFaults(remaining)
       return { ok: true, value: { repairedCount, misreplacedHealthy: false } }
     }
@@ -568,10 +599,15 @@ export class SimKernel {
     }
     this.assessmentFaults = faults.map((f) => ({ ...f }))
     this.assessmentDevices = this.circuitEngine.getDevices().map((d) => ({ ...d }))
-    this.assessmentConnections = this.circuitEngine.getWires().map(wireConnection).sort()
+    this.assessmentReferenceWires = this.circuitEngine.getWires().map((wire) => ({
+      ...wire,
+      waypoints: wire.waypoints.map((pt) => [pt[0], pt[1], pt[2]]),
+    }))
     this.liveWiringViolationCount = 0
     this.removedHealthyComponentIds = []
     this.measuredCircuitRevision = null
+    this.hasValidRepairAction = false
+    this.measuredPostRepairRevision = null
     this.examMode = this.assessmentFaults.length > 0 ? 'practice' : 'none'
     this.circuitEngine.setFaults(this.assessmentFaults)
     return { faultCount: this.assessmentFaults.length }
@@ -651,14 +687,30 @@ export class SimKernel {
     const engine = this.circuitEngine
     const examLocked = this.examMode === 'locked_encrypted_pack'
     const hasActiveAssessment = !examLocked && this.assessmentFaults.length > 0
+    const totalFaultCount = examLocked ? 0 : this.assessmentFaults.length
+    const remainingFaultCount = hasActiveAssessment && engine ? engine.getFaults().length : 0
+    const allFaultsCleared = hasActiveAssessment && engine !== null && remainingFaultCount === 0
+    const hasEffectiveRepair =
+      hasActiveAssessment &&
+      (this.hasValidRepairAction || allFaultsCleared || remainingFaultCount < totalFaultCount)
+    const hasPostRepairMeasurement =
+      allFaultsCleared &&
+      engine !== null &&
+      this.measuredPostRepairRevision === engine.getCircuitRevision()
+    const hasPostEditMeasurement = hasActiveAssessment
+      ? hasPostRepairMeasurement
+      : engine !== null && this.measuredCircuitRevision === engine.getCircuitRevision()
     return {
       hasActiveAssessment,
-      totalFaultCount: examLocked ? 0 : this.assessmentFaults.length,
+      totalFaultCount,
+      remainingFaultCount,
+      allFaultsCleared,
+      hasEffectiveRepair,
+      hasPostRepairMeasurement,
       liveSafetyViolationCount:
         this.liveWiringViolationCount + (engine?.getLiveResistanceViolationCount() ?? 0),
       multimeterFuseBlown: engine?.isMultimeterFuseBlown() ?? false,
-      hasPostEditMeasurement:
-        engine !== null && this.measuredCircuitRevision === engine.getCircuitRevision(),
+      hasPostEditMeasurement,
       examMode: this.examMode,
       examLocked,
       canSubmitTicket: hasActiveAssessment,
@@ -691,6 +743,7 @@ export class SimKernel {
     })
     if (res.ok) {
       this.circuitEngine.setWires(res.value.wires)
+      this.measuredPostRepairRevision = null
     }
     return this.auditElectricalRule(res)
   }
@@ -714,7 +767,17 @@ export class SimKernel {
     const reading = this.circuitEngine.measureMultimeter(mode, redProbeTerminalKey, blackProbeTerminalKey)
     if ((mode === 'VAC' || mode === 'VDC') && reading.numericValue !== null &&
       !reading.errorCode && this.circuitEngine.getLastSnapshot()) {
-      this.measuredCircuitRevision = this.circuitEngine.getCircuitRevision()
+      const rev = this.circuitEngine.getCircuitRevision()
+      this.measuredCircuitRevision = rev
+      const examLocked = this.examMode === 'locked_encrypted_pack'
+      const hasActiveAssessment = !examLocked && this.assessmentFaults.length > 0
+      if (
+        hasActiveAssessment &&
+        this.circuitEngine.getFaults().length === 0 &&
+        this.circuitEngine.isMainPowerEnergized()
+      ) {
+        this.measuredPostRepairRevision = rev
+      }
     }
     return reading
   }
@@ -739,8 +802,14 @@ export class SimKernel {
   private isCircuitVerifiedHealthy(): boolean {
     const engine = this.circuitEngine
     const snapshot = engine?.getLastSnapshot()
+    const examLocked = this.examMode === 'locked_encrypted_pack'
+    const hasActiveAssessment = !examLocked && this.assessmentFaults.length > 0
+    const requiredRevision = hasActiveAssessment
+      ? this.measuredPostRepairRevision
+      : this.measuredCircuitRevision
+
     if (!engine || !snapshot || engine.getFaults().length > 0 ||
-      this.measuredCircuitRevision !== engine.getCircuitRevision() ||
+      requiredRevision !== engine.getCircuitRevision() ||
       snapshot.energizedNodeIds.length === 0 || hasLiveElectricalAnomaly(snapshot) ||
       (engine.getConstructionMode() === 'strict' &&
         engine.getWires().some((wire) => !isWireFullyTightened(wire))) ||
@@ -752,9 +821,11 @@ export class SimKernel {
       (expected.kind !== 'MOTOR_3P' || snapshot.motors.get(expected.id)?.bridge === (expected.motorBridge ?? 'Y')),
     )) return false
 
-    const connections = engine.getWires().map(wireConnection).sort()
-    return connections.length === this.assessmentConnections.length &&
-      connections.every((connection, i) => connection === this.assessmentConnections[i])
+    return areWireTopologiesEquivalent(
+      this.assessmentReferenceWires,
+      engine.getWires(),
+      { devices: this.assessmentDevices },
+    )
   }
 
   measureClampCurrent(wireId: string): number {

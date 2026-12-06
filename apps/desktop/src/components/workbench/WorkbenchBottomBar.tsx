@@ -35,6 +35,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { WORKBENCH_HOTKEY_MAP } from '@/lib/hotkeys'
 import { cn } from '@/lib/utils'
+import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 import type { ActiveWorkbenchTool, WirePhaseCode } from '@/store/workbench-store'
 
 export type CameraPresetId = 'cabinet' | 'motor' | 'island' | 'top' | 'overview' | 'fps'
@@ -43,7 +44,7 @@ export interface WorkbenchBottomBarProps {
   readonly activeProject: PlcProject
   readonly isAutomationScene: boolean
   readonly isSoftIoAutomationMode: boolean
-  readonly automation: AutomationRuntimeStatus | null
+  readonly automation?: AutomationRuntimeStatus | null
   readonly activeAutomationDef: BenchmarkSceneDefinition | null
   readonly activeTool: ActiveWorkbenchTool
   readonly wirePhase: WirePhaseCode
@@ -140,16 +141,23 @@ function ToolIcon({ tool }: { readonly tool: ActiveWorkbenchTool }) {
  * Anchored bottom-left so bottom-right stays completely clear for `sonner` Toaster notifications.
  */
 export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
+  const storeAuto = useSimTelemetryStore((s) =>
+    props.isSoftIoAutomationMode && props.automation === undefined
+      ? (s.uiSnapshot?.automation ?? null)
+      : null,
+  )
+  const automation = props.automation !== undefined ? props.automation : storeAuto
+
   return (
     <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-10 flex items-end justify-start gap-2">
-      {props.isSoftIoAutomationMode && props.automation && props.activeAutomationDef ? (
+      {props.isSoftIoAutomationMode && automation && props.activeAutomationDef ? (
         <div
           className="pointer-events-auto flex max-w-[calc(100%-16px)] flex-wrap items-center gap-2 rounded-md border border-border bg-card/95 px-2.5 py-1.5 shadow-md"
           role="toolbar"
           aria-label="自动化场景现场操控台"
         >
           <Badge variant="secondary" className="mono h-6 shrink-0 rounded-sm px-2 text-xs">
-            {props.activeProject.sceneId} · {props.automation.sceneSnapshot.metrics.phaseLabel}
+            {props.activeProject.sceneId} · {automation.sceneSnapshot.metrics.phaseLabel}
           </Badge>
 
           <Tooltip>
@@ -173,7 +181,7 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
             <div className="flex flex-wrap items-center gap-2.5">
               {props.activeAutomationDef.operatorControls.slice(0, 4).map((ctrl) => {
                 const val =
-                  props.automation!.sceneSnapshot.operatorControls[ctrl.id] ?? ctrl.defaultValue
+                  automation.sceneSnapshot.operatorControls[ctrl.id] ?? ctrl.defaultValue
                 if (ctrl.kind === 'slider') {
                   const numVal = Number(val)
                   return (
