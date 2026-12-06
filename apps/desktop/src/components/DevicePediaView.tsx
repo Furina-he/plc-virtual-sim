@@ -183,7 +183,7 @@ export function DevicePediaView() {
 
     setExplosionPct(0)
     setActionPreview(false)
-    setClipping(DEFAULT_PEDIA_CLIPPING)
+    setClipping((prev) => (isAnyPediaClippingActive(prev) ? DEFAULT_PEDIA_CLIPPING : prev))
     vp.setExplosion(0)
     vp.setActionPreview(false)
     vp.setClipping(DEFAULT_PEDIA_CLIPPING)

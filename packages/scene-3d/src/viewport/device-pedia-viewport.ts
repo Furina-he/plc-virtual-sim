@@ -159,7 +159,7 @@ interface PartRuntimeEntry {
   readonly spec: PediaExplosionPartSpec
   readonly node: THREE.Object3D
   readonly restPosition: THREE.Vector3
-  readonly localCenter: THREE.Vector3
+  localCenter: THREE.Vector3 | null
 }
 
 interface PivotRuntimeEntry {
@@ -181,6 +181,7 @@ interface PreparedPediaStageEntry {
   readonly cadEdgeMaterials: THREE.LineBasicMaterial[]
   cadEdgesAttached: boolean
   clippingApplied: boolean
+  xrayApplied: boolean
   disposed: boolean
   readonly materialOriginals: Map<THREE.Material, OriginalMaterialState>
   readonly outerLayerMaterials: Set<THREE.Material>
@@ -607,27 +608,36 @@ export function mountDevicePediaViewport(
     entry.clippingApplied = active
   }
 
-  const applyXrayMaterials = (): void => {
-    for (const [mat, orig] of materialOriginals.entries()) {
-      const isOuter = outerLayerMaterials.has(mat)
-      if (xrayEnabled && isOuter) {
-        mat.transparent = true
-        mat.opacity = 0.24
-        mat.depthWrite = false
-      } else {
-        mat.transparent = orig.transparent
-        mat.opacity = orig.opacity
-        mat.depthWrite = orig.depthWrite
-      }
-      mat.needsUpdate = true
+  const applyXrayMaterials = (entry: PreparedPediaStageEntry | null = activeStageEntry): void => {
+    if (!entry) return
+    if (!xrayEnabled && !entry.xrayApplied) {
+      // Fast path: avoid triggering PBR shader recompilation when X-ray is inactive and untouched
+      return
     }
+    for (const [mat, orig] of entry.materialOriginals.entries()) {
+      const isOuter = entry.outerLayerMaterials.has(mat)
+      const nextTransparent = xrayEnabled && isOuter ? true : orig.transparent
+      const nextOpacity = xrayEnabled && isOuter ? 0.24 : orig.opacity
+      const nextDepthWrite = xrayEnabled && isOuter ? false : orig.depthWrite
+      if (
+        mat.transparent !== nextTransparent ||
+        mat.opacity !== nextOpacity ||
+        mat.depthWrite !== nextDepthWrite
+      ) {
+        mat.transparent = nextTransparent
+        mat.opacity = nextOpacity
+        mat.depthWrite = nextDepthWrite
+        mat.needsUpdate = true
+      }
+    }
+    entry.xrayApplied = xrayEnabled
   }
 
   let explodedCenterOffset = new THREE.Vector3(0, 0, 0)
   let explodedFitRadius = NORMALIZED_TARGET_RADIUS
 
   const recomputeExplodedBounds = (): void => {
-    if (!activeStageEntry) {
+    if (!activeStageEntry || explosionRatio <= 0.001) {
       explodedCenterOffset.set(0, 0, 0)
       explodedFitRadius = NORMALIZED_TARGET_RADIUS
       return
@@ -746,6 +756,13 @@ export function mountDevicePediaViewport(
     // 1. Exploded sub-part callouts (visible when explosionRatio > 0.06)
     if (explosionRatio > 0.06 && partEntries.length > 0) {
       partEntries.forEach((entry, idx) => {
+        if (!entry.localCenter) {
+          const partBox = new THREE.Box3().setFromObject(entry.node)
+          const wc = partBox.isEmpty()
+            ? entry.node.getWorldPosition(new THREE.Vector3())
+            : partBox.getCenter(new THREE.Vector3())
+          entry.localCenter = entry.node.worldToLocal(wc.clone())
+        }
         worldVec.copy(entry.localCenter)
         entry.node.localToWorld(worldVec)
         const pt = project(worldVec)
@@ -875,7 +892,7 @@ export function mountDevicePediaViewport(
       explosionRatio = 0
     }
     applyExplosionTransforms()
-    applyXrayMaterials()
+    applyXrayMaterials(entry)
     applyClippingToEntry(entry)
     applyActionKinematics(0)
     overlayDirty = true
@@ -1100,21 +1117,16 @@ export function mountDevicePediaViewport(
         (size.z * displayScale) / 2,
       ]
 
-      // Index PART__L* explosion entries
+      // Index PART__L* explosion entries (defer Box3 localCenter until explosion > 0.06)
       const entryPartEntries: PartRuntimeEntry[] = []
       for (const spec of req.explosionParts) {
         const node = loaded.anchors.parts.get(spec.nodeName)
         if (!node) continue
-        const partBox = new THREE.Box3().setFromObject(node)
-        const worldCenter = partBox.isEmpty()
-          ? node.getWorldPosition(new THREE.Vector3())
-          : partBox.getCenter(new THREE.Vector3())
-        const localCenter = node.worldToLocal(worldCenter.clone())
         entryPartEntries.push({
           spec,
           node,
           restPosition: node.position.clone(),
-          localCenter,
+          localCenter: null,
         })
       }
 
@@ -1157,6 +1169,7 @@ export function mountDevicePediaViewport(
         cadEdgeMaterials: [],
         cadEdgesAttached: false,
         clippingApplied: false,
+        xrayApplied: false,
         disposed: false,
         materialOriginals: entryMaterialOriginals,
         outerLayerMaterials: entryOuterLayerMaterials,
@@ -1363,10 +1376,16 @@ export function mountDevicePediaViewport(
     setXray: (enabled) => {
       if (enabled === xrayEnabled) return
       xrayEnabled = enabled
-      applyXrayMaterials()
+      applyXrayMaterials(activeStageEntry)
       needsRender = true
     },
     setClipping: (config) => {
+      const prevActive = isAnyPediaClippingActive(clippingConfig)
+      const nextActive = isAnyPediaClippingActive(config)
+      if (!prevActive && !nextActive) {
+        clippingConfig = config
+        return
+      }
       clippingConfig = config
       applyClippingToEntry(activeStageEntry)
       needsRender = true
