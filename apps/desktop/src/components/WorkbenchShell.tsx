@@ -500,10 +500,20 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           { id: 'sim-worker-recovery', severity: 'warning' },
         )
       } else if (evt.state === 'recovered') {
-        notify('仿真计算线程已自动恢复并同步当前接线状态。', {
-          id: 'sim-worker-recovery',
-          severity: 'info',
-        })
+        if (evt.externalPlcFrozen) {
+          notify(
+            '仿真计算线程已自动恢复；原外部 PLC 同步已中断并进入安全冻结态，请重新连接外部 PLC 或手动切回内置软 PLC。',
+            {
+              id: 'sim-worker-recovery',
+              severity: 'warning',
+            },
+          )
+        } else {
+          notify('仿真计算线程已自动恢复并同步当前接线与排故状态。', {
+            id: 'sim-worker-recovery',
+            severity: 'info',
+          })
+        }
       } else if (evt.state === 'circuit_open') {
         notify(
           `仿真计算线程连续异常（${evt.attempt}/${evt.maxAttempts} 次），已熔断自动重启，请点击重试恢复。`,

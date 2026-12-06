@@ -524,9 +524,158 @@ export function clampSampledWirePoints(
   })
 }
 
+function segmentIntersectsAnyObstacle(
+  a: Vec3,
+  b: Vec3,
+  obstacles: readonly DeviceObstacleBox[],
+  marginM: number,
+): boolean {
+  for (const box of obstacles) {
+    if (segmentIntersectsObstacleBox(a, b, box, marginM)) {
+      return true
+    }
+  }
+  return false
+}
+
+function polylineLength(points: readonly Vec3[]): number {
+  let len = 0
+  for (let i = 0; i < points.length - 1; i++) {
+    len += dist3(points[i]!, points[i + 1]!)
+  }
+  return len
+}
+
+function dedupePolyline(points: readonly Vec3[], minDist = 1e-4): Vec3[] {
+  const out: Vec3[] = []
+  for (const pt of points) {
+    const prev = out[out.length - 1]
+    if (!prev || dist3(prev, pt) > minDist) {
+      out.push([pt[0], pt[1], pt[2]])
+    }
+  }
+  if (out.length === 1 && points.length >= 2) {
+    const last = points[points.length - 1]!
+    out.push([last[0], last[1], last[2]])
+  }
+  return out
+}
+
+function findDetourBridgeForSegment(
+  a: Vec3,
+  b: Vec3,
+  obstacles: readonly DeviceObstacleBox[],
+  bounds: WireClampBounds,
+): Vec3[] | null {
+  const margin = bounds.obstacleMarginM
+  const hitBoxes = obstacles.filter((box) => segmentIntersectsObstacleBox(a, b, box, margin))
+  if (hitBoxes.length === 0) return null
+
+  const clearPad = margin + 0.0025
+  let uMinX = Infinity
+  let uMaxX = -Infinity
+  let uMinY = Infinity
+  let uMaxY = -Infinity
+  let uMaxZ = -Infinity
+  for (const box of hitBoxes) {
+    uMinX = Math.min(uMinX, box.minX - clearPad)
+    uMaxX = Math.max(uMaxX, box.maxX + clearPad)
+    uMinY = Math.min(uMinY, box.minY - clearPad)
+    uMaxY = Math.max(uMaxY, box.maxY + clearPad)
+    uMaxZ = Math.max(uMaxZ, box.maxZ + clearPad)
+  }
+
+  const safeYA = Math.max(a[1], bounds.benchSurfaceMinY)
+  const safeYB = Math.max(b[1], bounds.benchSurfaceMinY)
+  const safeZA = Math.max(a[2], bounds.backplaneMinZ)
+  const safeZB = Math.max(b[2], bounds.backplaneMinZ)
+  const clearZ = Math.max(uMaxZ, safeZA, safeZB)
+  const clearYTop = Math.max(uMaxY, safeYA, safeYB)
+
+  const candidates: Vec3[][] = [
+    // 1. Front (+Z) bridge in front of the device housing
+    [
+      [a[0], safeYA, clearZ],
+      [b[0], safeYB, clearZ],
+    ],
+    // 2. Top (+Y) bridge over the housing
+    [
+      [a[0], clearYTop, safeZA],
+      [b[0], clearYTop, safeZB],
+    ],
+    // 3. Left (-X) bridge around the housing
+    [
+      [uMinX, safeYA, safeZA],
+      [uMinX, safeYB, safeZB],
+    ],
+    // 4. Right (+X) bridge around the housing
+    [
+      [uMaxX, safeYA, safeZA],
+      [uMaxX, safeYB, safeZB],
+    ],
+    // 5. 2-axis lateral + front escapes (for endpoints tucked directly behind an obstacle shadow)
+    [
+      [uMinX, safeYA, safeZA],
+      [uMinX, safeYA, clearZ],
+      [b[0], safeYB, clearZ],
+    ],
+    [
+      [uMaxX, safeYA, safeZA],
+      [uMaxX, safeYA, clearZ],
+      [b[0], safeYB, clearZ],
+    ],
+    [
+      [a[0], safeYA, clearZ],
+      [uMinX, safeYB, clearZ],
+      [uMinX, safeYB, safeZB],
+    ],
+    [
+      [a[0], safeYA, clearZ],
+      [uMaxX, safeYB, clearZ],
+      [uMaxX, safeYB, safeZB],
+    ],
+  ]
+
+  if (uMinY >= bounds.benchSurfaceMinY) {
+    candidates.push([
+      [a[0], uMinY, safeZA],
+      [b[0], uMinY, safeZB],
+    ])
+  }
+
+  let bestStrict: { path: Vec3[]; len: number } | null = null
+  let bestSurface: { path: Vec3[]; len: number } | null = null
+
+  for (const mid of candidates) {
+    const full = dedupePolyline([a, ...mid, b], 1e-4)
+    let surfaceClear = true
+    let marginClear = true
+    for (let i = 0; i < full.length - 1; i++) {
+      const p = full[i]!
+      const q = full[i + 1]!
+      if (segmentIntersectsAnyObstacle(p, q, obstacles, 0)) {
+        surfaceClear = false
+        marginClear = false
+        break
+      }
+      if (marginClear && segmentIntersectsAnyObstacle(p, q, obstacles, margin * 0.5)) {
+        marginClear = false
+      }
+    }
+    const len = polylineLength(full)
+    if (marginClear && (!bestStrict || len < bestStrict.len)) {
+      bestStrict = { path: full.slice(1, -1), len }
+    } else if (surfaceClear && (!bestSurface || len < bestSurface.len)) {
+      bestSurface = { path: full.slice(1, -1), len }
+    }
+  }
+
+  return bestStrict?.path ?? bestSurface?.path ?? candidates[0]!
+}
+
 /**
- * Ensures consecutive waypoint segments clear obstacle boxes by inserting a forward
- * detour bridge whenever an intermediate segment crosses a thick device housing.
+ * Ensures consecutive waypoint segments clear obstacle boxes by inserting the shortest
+ * collision-free detour bridge whenever an intermediate segment intersects a device housing.
  */
 function detourWaypointsAroundObstacles(
   waypoints: readonly Vec3[],
@@ -536,32 +685,107 @@ function detourWaypointsAroundObstacles(
   if (waypoints.length < 2 || obstacles.length === 0) {
     return [...waypoints]
   }
-  const result: Vec3[] = [waypoints[0]!]
-  for (let i = 0; i < waypoints.length - 1; i++) {
-    const a = result[result.length - 1]!
-    const rawB = waypoints[i + 1]!
-    const isLast = i + 1 === waypoints.length - 1
-    const b = isLast ? rawB : liftPointClearOfObstacles(rawB, obstacles, bounds)
+  let current = dedupePolyline(waypoints, 1e-4)
+  for (let pass = 0; pass < 3; pass++) {
+    let anyDetour = false
+    const next: Vec3[] = [current[0]!]
+    for (let i = 0; i < current.length - 1; i++) {
+      const a = next[next.length - 1]!
+      const rawB = current[i + 1]!
+      const isLast = i + 1 === current.length - 1
+      const b = isLast ? rawB : liftPointClearOfObstacles(rawB, obstacles, bounds)
 
-    let maxRequiredZ = -Infinity
-    for (const box of obstacles) {
-      if (segmentIntersectsObstacleBox(a, b, box, bounds.obstacleMarginM)) {
-        maxRequiredZ = Math.max(maxRequiredZ, box.maxZ + bounds.obstacleMarginM)
+      const bridge = findDetourBridgeForSegment(a, b, obstacles, bounds)
+      if (bridge && bridge.length > 0) {
+        anyDetour = true
+        for (const pt of bridge) {
+          if (dist3(next[next.length - 1]!, pt) > 1e-4) {
+            next.push(pt)
+          }
+        }
+      }
+      if (dist3(next[next.length - 1]!, b) > 1e-4) {
+        next.push(b)
       }
     }
-
-    if (maxRequiredZ > Math.max(a[2], b[2]) + 1e-4) {
-      const bridgeA: Vec3 = [a[0], Math.max(a[1], bounds.benchSurfaceMinY), maxRequiredZ]
-      const bridgeB: Vec3 = [b[0], Math.max(b[1], bounds.benchSurfaceMinY), maxRequiredZ]
-      if (dist3(a, bridgeA) > 1e-4) result.push(bridgeA)
-      if (dist3(bridgeA, bridgeB) > 1e-4) result.push(bridgeB)
-    }
-
-    if (dist3(result[result.length - 1]!, b) > 1e-5) {
-      result.push(b)
-    }
+    current = next
+    if (!anyDetour) break
   }
-  return result
+  return current
+}
+
+/**
+ * Produces a collision-verified 3D wire polyline from either archived `wire.waypoints`
+ * or newly duct-routed waypoints: clamps interior points clear of the backplane/bench,
+ * detours every intersecting segment around mounted device obstacle boxes, and applies
+ * gentle corner bevels strictly where the beveled chord also clears all obstacles.
+ */
+export function buildObstacleClearedWirePolyline(
+  rawWaypoints: readonly Vec3[],
+  obstacles: readonly DeviceObstacleBox[] = [],
+  options: {
+    readonly ignoreComponentIds?: readonly string[]
+    readonly bounds?: Partial<WireClampBounds>
+    readonly bevelRadiusM?: number
+  } = {},
+): Vec3[] {
+  if (rawWaypoints.length < 2) {
+    return rawWaypoints.map((p) => [p[0], p[1], p[2]])
+  }
+  const bounds = resolveClampBounds(options.bounds)
+  const ignored = new Set(options.ignoreComponentIds ?? [])
+  const activeObstacles =
+    ignored.size > 0 ? obstacles.filter((o) => !ignored.has(o.componentId)) : obstacles
+
+  const clamped = clampSampledWirePoints(rawWaypoints, activeObstacles, { bounds })
+  const detoured = detourWaypointsAroundObstacles(clamped, activeObstacles, bounds)
+  if (detoured.length <= 2) {
+    return detoured
+  }
+
+  const maxBevel = Math.max(0, options.bevelRadiusM ?? 0.008)
+  if (maxBevel < 1e-4) {
+    return detoured
+  }
+
+  const beveled: Vec3[] = [detoured[0]!]
+  for (let i = 1; i < detoured.length - 1; i++) {
+    const prev = detoured[i - 1]!
+    const curr = detoured[i]!
+    const next = detoured[i + 1]!
+    const dPrev = dist3(prev, curr)
+    const dNext = dist3(curr, next)
+    const r = Math.min(maxBevel, dPrev * 0.25, dNext * 0.25)
+    if (r >= 0.0015) {
+      const tPrev = r / dPrev
+      const tNext = r / dNext
+      const q1: Vec3 = [
+        curr[0] + (prev[0] - curr[0]) * tPrev,
+        curr[1] + (prev[1] - curr[1]) * tPrev,
+        curr[2] + (prev[2] - curr[2]) * tPrev,
+      ]
+      const q2: Vec3 = [
+        curr[0] + (next[0] - curr[0]) * tNext,
+        curr[1] + (next[1] - curr[1]) * tNext,
+        curr[2] + (next[2] - curr[2]) * tNext,
+      ]
+      const withinBounds =
+        q1[2] >= bounds.backplaneMinZ - 1e-6 &&
+        q2[2] >= bounds.backplaneMinZ - 1e-6 &&
+        q1[1] >= bounds.benchSurfaceMinY - 1e-6 &&
+        q2[1] >= bounds.benchSurfaceMinY - 1e-6
+      const clear =
+        withinBounds &&
+        !segmentIntersectsAnyObstacle(q1, q2, activeObstacles, bounds.obstacleMarginM * 0.35)
+      if (clear) {
+        beveled.push(q1, q2)
+        continue
+      }
+    }
+    beveled.push(curr)
+  }
+  beveled.push(detoured[detoured.length - 1]!)
+  return dedupePolyline(beveled, 1e-4)
 }
 
 /**

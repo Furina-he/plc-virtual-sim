@@ -18,6 +18,7 @@ import {
   type ViewportTheme,
 } from '@plc-sim/scene-3d'
 import { AUTOMATION_SCENES, ELECTRICAL_LABS } from '@plc-sim/training-packs'
+import { notify } from '../lib/notify'
 import { DEFAULT_PEDIA_DEVICE_ID } from '../pedia/pedia-helpers'
 
 export type AppSurface = 'launcher' | 'workbench' | 'pedia' | 'schematic-popout'
@@ -116,6 +117,7 @@ export interface WorkbenchStoreState {
   recordingElapsedMs: number
   recordingBytes: number
   notice: InlineBannerNotice | null
+  autosaveError: string | null
   recentSession: RecentTrainingSession | null
   sceneProgressById: Readonly<Record<string, SceneProgressSummary>>
 
@@ -138,7 +140,7 @@ export interface WorkbenchStoreState {
     filePath: string | null,
     options?: { readonly entryMode?: ElectricalEntryMode },
   ): void
-  resumeRecentSession(): void
+  resumeRecentSession(): Promise<void>
   hydrateAutosaveDraft(): Promise<void>
   clearAutosaveDraft(): Promise<void>
   updateActiveProject(updater: (prev: PlcProject) => PlcProject, markDirty?: boolean): void
@@ -172,7 +174,7 @@ export interface WorkbenchStoreState {
   toggleClickRipple(): void
   setRecordingProgress(elapsedMs: number, bytes: number): void
   setNotice(notice: InlineBannerNotice | null): void
-  saveRecentSession(session: RecentTrainingSession): void
+  saveRecentSession(session: RecentTrainingSession): Promise<boolean>
 }
 
 const DEFAULT_LAB = ELECTRICAL_LABS[0]!
@@ -462,6 +464,28 @@ export function resolveInitialBootParams(search: string): {
 
 const boot = resolveInitialBootParams(typeof window !== 'undefined' ? window.location.search : '')
 
+/** Monotonic sequence guarding out-of-order async autosave completions. */
+let latestAutosaveSeq = 0
+
+function persistLightweightRecentIndex(session: RecentTrainingSession): void {
+  if (typeof window === 'undefined') return
+  try {
+    const { projectSnapshot: _omit, ...lite } = session
+    window.localStorage.setItem(RECENT_SESSION_STORAGE_KEY, JSON.stringify(lite))
+  } catch {
+    // Ignore storage sandbox errors
+  }
+}
+
+function clearStoredRecentIndex(): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.removeItem(RECENT_SESSION_STORAGE_KEY)
+  } catch {
+    // Ignore storage sandbox errors
+  }
+}
+
 export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   surface: boot.surface,
   theme: boot.theme,
@@ -517,6 +541,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   recordingElapsedMs: 0,
   recordingBytes: 0,
   notice: null,
+  autosaveError: null,
   recentSession: readStoredRecentSession(),
   sceneProgressById: readStoredSceneProgress(),
 
@@ -619,7 +644,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
       }
     }),
 
-  resumeRecentSession: () => {
+  resumeRecentSession: async () => {
     const state = useWorkbenchStore.getState()
     const recent = state.recentSession
     if (!recent) return
@@ -630,10 +655,10 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
       return
     }
     if (typeof window !== 'undefined' && window.plcDesktop?.autosave) {
-      void window.plcDesktop.autosave
-        .load()
-        .then((res) => {
-          if (res.draft?.projectSnapshot) {
+      try {
+        const res = await window.plcDesktop.autosave.load()
+        if (res.draft?.projectSnapshot) {
+          if (res.draft.sceneId === recent.sceneId) {
             useWorkbenchStore.getState().loadProject(
               res.draft.projectSnapshot,
               res.draft.filePath ?? recent.filePath ?? null,
@@ -641,15 +666,49 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
             )
             return
           }
-          useWorkbenchStore
-            .getState()
-            .openScene(recent.sceneId, recent.title, recent.wiringMode, recent.entryMode)
+          // Defense-in-depth: never silently open a mismatched older draft when index diverged
+          const diskSession: RecentTrainingSession = {
+            sceneId: res.draft.sceneId,
+            title: res.draft.title,
+            wiringMode: res.draft.wiringMode,
+            entryMode: res.draft.entryMode,
+            wireCount: res.draft.wireCount,
+            completedSteps: res.draft.completedSteps,
+            totalSteps: res.draft.totalSteps,
+            updatedAtIso: res.draft.updatedAtIso,
+            filePath: res.draft.filePath ?? null,
+            projectSnapshot: res.draft.projectSnapshot,
+          }
+          persistLightweightRecentIndex(diskSession)
+          const msg = `自动保存草稿与最近会话索引不一致（磁盘实际保存的是 ${res.draft.sceneId}·${res.draft.title}），已停止静默回退并同步「继续实训」记录，请确认后重新打开。`
+          set({
+            recentSession: diskSession,
+            autosaveError: msg,
+            notice: { severity: 'error', code: 'autosave_mismatch', message: msg },
+          })
+          notify(msg, { id: 'autosave-mismatch', severity: 'error' })
+          return
+        }
+        if (res.corrupted) {
+          const msg = '自动保存草稿文件已损坏，无法恢复原接线快照；已按空画布打开该场景。'
+          set({
+            autosaveError: res.reason ?? msg,
+            notice: { severity: 'error', code: 'autosave_corrupted', message: msg },
+          })
+          notify(msg, { id: 'autosave-corrupted', severity: 'error' })
+        }
+        useWorkbenchStore
+          .getState()
+          .openScene(recent.sceneId, recent.title, recent.wiringMode, recent.entryMode)
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err)
+        const msg = `读取自动保存草稿失败（${detail}），无法恢复上次保存的接线进度。`
+        set({
+          autosaveError: detail,
+          notice: { severity: 'error', code: 'autosave_load_failed', message: msg },
         })
-        .catch(() => {
-          useWorkbenchStore
-            .getState()
-            .openScene(recent.sceneId, recent.title, recent.wiringMode, recent.entryMode)
-        })
+        notify(msg, { id: 'autosave-load-failed', severity: 'error' })
+      }
       return
     }
     state.openScene(recent.sceneId, recent.title, recent.wiringMode, recent.entryMode)
@@ -659,31 +718,60 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
     if (typeof window === 'undefined' || !window.plcDesktop?.autosave) return
     try {
       const res = await window.plcDesktop.autosave.load()
-      if (!res.draft) return
+      if (res.corrupted) {
+        clearStoredRecentIndex()
+        const msg = '检测到上次自动保存草稿已损坏，已隔离损坏文件；请使用手动工程文件或重新进入场景。'
+        set((s) => ({
+          recentSession: s.recentSession?.projectSnapshot ? s.recentSession : null,
+          autosaveError: res.reason ?? msg,
+          notice: { severity: 'error', code: 'autosave_corrupted', message: msg },
+        }))
+        notify(msg, { id: 'autosave-corrupted', severity: 'error' })
+        return
+      }
+      if (!res.draft) {
+        set((s) => {
+          if (s.recentSession && !s.recentSession.projectSnapshot) {
+            clearStoredRecentIndex()
+            return { recentSession: null }
+          }
+          return s
+        })
+        return
+      }
       const draft = res.draft
+      const diskSession: RecentTrainingSession = {
+        sceneId: draft.sceneId,
+        title: draft.title,
+        wiringMode: draft.wiringMode,
+        entryMode: draft.entryMode,
+        wireCount: draft.wireCount,
+        completedSteps: draft.completedSteps,
+        totalSteps: draft.totalSteps,
+        updatedAtIso: draft.updatedAtIso,
+        filePath: draft.filePath ?? null,
+        projectSnapshot: draft.projectSnapshot,
+      }
       set((s) => {
         const cur = s.recentSession
-        // Prefer atomic userData `.autosave.json` when present and at least as fresh as localStorage index
+        // Keep in-memory session only if it already holds a newer committed snapshot
         if (cur && cur.updatedAtIso > draft.updatedAtIso && cur.projectSnapshot) {
           return s
         }
+        persistLightweightRecentIndex(diskSession)
         return {
-          recentSession: {
-            sceneId: draft.sceneId,
-            title: draft.title,
-            wiringMode: draft.wiringMode,
-            entryMode: draft.entryMode,
-            wireCount: draft.wireCount,
-            completedSteps: draft.completedSteps,
-            totalSteps: draft.totalSteps,
-            updatedAtIso: draft.updatedAtIso,
-            filePath: draft.filePath ?? null,
-            projectSnapshot: draft.projectSnapshot,
-          },
+          recentSession: diskSession,
+          autosaveError: null,
         }
       })
-    } catch {
-      // ignore corrupted/unavailable autosave IPC gracefully
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      const msg = `启动加载自动保存草稿失败（${detail}）。`
+      set({
+        autosaveError: detail,
+        notice: { severity: 'error', code: 'autosave_load_failed', message: msg },
+      })
+      notify(msg, { id: 'autosave-load-failed', severity: 'error' })
     }
   },
 
@@ -842,66 +930,110 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   setRecordingProgress: (recordingElapsedMs, recordingBytes) =>
     set({ recordingElapsedMs, recordingBytes }),
   setNotice: (notice) => set({ notice }),
-  saveRecentSession: (recentSession) => {
-    set((s) => {
-      const nextProgress: Record<string, SceneProgressSummary> = {
-        ...s.sceneProgressById,
-        [recentSession.sceneId]: {
+  saveRecentSession: async (recentSession) => {
+    const commitSessionIndex = (): void => {
+      set((s) => {
+        const nextProgress: Record<string, SceneProgressSummary> = {
+          ...s.sceneProgressById,
+          [recentSession.sceneId]: {
+            completedSteps: recentSession.completedSteps,
+            totalSteps: recentSession.totalSteps,
+            wireCount: recentSession.wireCount,
+            updatedAtIso: recentSession.updatedAtIso,
+          },
+        }
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.setItem(SCENE_PROGRESS_STORAGE_KEY, JSON.stringify(nextProgress))
+          } catch {
+            // Ignore storage quota errors
+          }
+        }
+        return { recentSession, sceneProgressById: nextProgress, autosaveError: null }
+      })
+    }
+
+    const autosaveApi = typeof window !== 'undefined' ? window.plcDesktop?.autosave : undefined
+    if (autosaveApi) {
+      if (!recentSession.projectSnapshot) {
+        // Without a full snapshot to commit to disk, only update progress if it matches the already-committed scene
+        const cur = useWorkbenchStore.getState().recentSession
+        if (cur && cur.sceneId === recentSession.sceneId) {
+          persistLightweightRecentIndex({ ...recentSession, projectSnapshot: cur.projectSnapshot })
+          commitSessionIndex()
+          return true
+        }
+        return false
+      }
+      const seq = ++latestAutosaveSeq
+      try {
+        const result = await autosaveApi.save({
+          sceneId: recentSession.sceneId,
+          title: recentSession.title,
+          wiringMode: recentSession.wiringMode,
+          entryMode: recentSession.entryMode,
+          wireCount: recentSession.wireCount,
           completedSteps: recentSession.completedSteps,
           totalSteps: recentSession.totalSteps,
-          wireCount: recentSession.wireCount,
           updatedAtIso: recentSession.updatedAtIso,
-        },
-      }
-      if (typeof window !== 'undefined') {
-        try {
-          window.localStorage.setItem(SCENE_PROGRESS_STORAGE_KEY, JSON.stringify(nextProgress))
-        } catch {
-          // Ignore storage quota errors
+          filePath: recentSession.filePath ?? null,
+          projectSnapshot: recentSession.projectSnapshot,
+        })
+        if (seq !== latestAutosaveSeq) {
+          return false
         }
+        if (result?.ok) {
+          persistLightweightRecentIndex(recentSession)
+          commitSessionIndex()
+          return true
+        }
+        const detail = result?.error ?? 'disk_write_failed'
+        const msg = `自动保存草稿失败（${detail}），大厅「继续实训」已保留上次成功存档，请手动保存工程文件。`
+        set({
+          autosaveError: detail,
+          notice: { severity: 'error', code: 'autosave_failed', message: msg },
+        })
+        notify(msg, { id: 'autosave-failed', severity: 'error' })
+        return false
+      } catch (err) {
+        if (seq !== latestAutosaveSeq) {
+          return false
+        }
+        const detail = err instanceof Error ? err.message : String(err)
+        const msg = `自动保存草稿失败（${detail}），大厅「继续实训」已保留上次成功存档，请手动保存工程文件。`
+        set({
+          autosaveError: detail,
+          notice: { severity: 'error', code: 'autosave_failed', message: msg },
+        })
+        notify(msg, { id: 'autosave-failed', severity: 'error' })
+        return false
       }
-      return { recentSession, sceneProgressById: nextProgress }
-    })
+    }
+
     if (typeof window !== 'undefined') {
-      const autosaveApi = window.plcDesktop?.autosave
-      if (autosaveApi) {
-        // Electron desktop: store only lightweight metadata index in localStorage and persist
-        // full project snapshots atomically under userData/.autosave.json (avoids 5 MB quota overflow)
+      try {
+        window.localStorage.setItem(RECENT_SESSION_STORAGE_KEY, JSON.stringify(recentSession))
+        commitSessionIndex()
+        return true
+      } catch {
+        // Fallback: if full project snapshot exceeds browser storage quota, persist lightweight metadata
         try {
-          const { projectSnapshot: _omit, ...lite } = recentSession
-          window.localStorage.setItem(RECENT_SESSION_STORAGE_KEY, JSON.stringify(lite))
-        } catch {
-          // Ignore sandbox errors
-        }
-        if (recentSession.projectSnapshot) {
-          void autosaveApi
-            .save({
-              sceneId: recentSession.sceneId,
-              title: recentSession.title,
-              wiringMode: recentSession.wiringMode,
-              entryMode: recentSession.entryMode,
-              wireCount: recentSession.wireCount,
-              completedSteps: recentSession.completedSteps,
-              totalSteps: recentSession.totalSteps,
-              updatedAtIso: recentSession.updatedAtIso,
-              filePath: recentSession.filePath ?? null,
-              projectSnapshot: recentSession.projectSnapshot,
-            })
-            .catch(() => {})
-        }
-      } else {
-        try {
-          window.localStorage.setItem(RECENT_SESSION_STORAGE_KEY, JSON.stringify(recentSession))
-        } catch {
-          // Fallback: if full project snapshot exceeds storage quota, persist lightweight metadata
-          try {
-            const { projectSnapshot: _omit, ...lite } = recentSession
-            window.localStorage.setItem(RECENT_SESSION_STORAGE_KEY, JSON.stringify(lite))
-          } catch {
-            // Ignore sandbox errors
-          }
+          persistLightweightRecentIndex(recentSession)
+          commitSessionIndex()
+          return true
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err)
+          const msg = `浏览器本地草稿保存失败（${detail}），请手动导出工程文件。`
+          set({
+            autosaveError: detail,
+            notice: { severity: 'error', code: 'autosave_failed', message: msg },
+          })
+          notify(msg, { id: 'autosave-failed', severity: 'error' })
+          return false
         }
       }
     }
+    commitSessionIndex()
+    return true
   },
 }))

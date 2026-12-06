@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import {
-  clampSampledWirePoints,
+  buildObstacleClearedWirePolyline,
   DEFAULT_CABINET_DIN35_RAILS,
   DEFAULT_CABINET_DUCT_LAYOUT,
   routeBenchWireThroughDucts,
@@ -757,6 +757,40 @@ interface WireMeshRuntime {
  * - Khronos NeutralToneMapping + balanced 3-point studio lighting + 2048px soft shadows + contact shadows;
  * - Hover terminal tooltips, curved 3D rubber-band wire preview, guided hint arcs, and 3D I/O tag projection.
  */
+/**
+ * Builds an overshoot-free piecewise linear `CurvePath` from an obstacle-cleared wire
+ * polyline so `TubeGeometry` centerline segments strictly stay on the verified path and
+ * never bow back into mounted device bounding boxes (unlike re-fitting a second Catmull-Rom spline).
+ */
+export function buildSafeWireTubeCurve(
+  rawWaypoints: readonly Vec3[],
+  obstacles: readonly DeviceObstacleBox[] = [],
+  options: { readonly ignoreComponentIds?: readonly string[] } = {},
+): {
+  readonly polyline: readonly Vec3[]
+  readonly curve: THREE.CurvePath<THREE.Vector3>
+  readonly tubularSegments: number
+} {
+  const polyline = buildObstacleClearedWirePolyline(rawWaypoints, obstacles, {
+    ignoreComponentIds: options.ignoreComponentIds,
+  })
+  const curve = new THREE.CurvePath<THREE.Vector3>()
+  let totalLen = 0
+  for (let i = 0; i < polyline.length - 1; i++) {
+    const a = polyline[i]!
+    const b = polyline[i + 1]!
+    const va = new THREE.Vector3(a[0], a[1], a[2])
+    const vb = new THREE.Vector3(b[0], b[1], b[2])
+    const segLen = va.distanceTo(vb)
+    if (segLen > 1e-5) {
+      curve.add(new THREE.LineCurve3(va, vb))
+      totalLen += segLen
+    }
+  }
+  const tubularSegments = Math.min(128, Math.max(24, Math.ceil(totalLen / 0.008)))
+  return { polyline, curve, tubularSegments }
+}
+
 export function mountTrainingRoomViewport(
   options: TrainingRoomViewportOptions,
 ): TrainingRoomViewportHandle {
@@ -1960,22 +1994,15 @@ export function mountTrainingRoomViewport(
         )
       }
 
-      const curvePoints = waypoints.map((p) => new THREE.Vector3(p[0], p[1], p[2]))
-      if (curvePoints.length < 2) return
-      const rawCurve = new THREE.CatmullRomCurve3(curvePoints, false, 'catmullrom', 0.18)
-      const tubularSegments = Math.min(64, Math.max(16, curvePoints.length * 8))
-      // Post-sample hard clamp prevents spline overshoot into device housings, backplane, or bench
-      const clampedTuples = clampSampledWirePoints(
-        rawCurve.getPoints(tubularSegments).map((v): Vec3 => [v.x, v.y, v.z]),
+      if (waypoints.length < 2) return
+      // Run BOTH archived-waypoint wires and freshly routed wires through segment-level obstacle
+      // detouring + piecewise-linear CurvePath so TubeGeometry never penetrates device housings.
+      const { curve: safeCurve, tubularSegments } = buildSafeWireTubeCurve(
+        waypoints,
         deviceObstacles,
         { ignoreComponentIds: endpointIds },
       )
-      const safeCurve = new THREE.CatmullRomCurve3(
-        clampedTuples.map((p) => new THREE.Vector3(p[0], p[1], p[2])),
-        false,
-        'centripetal',
-        0.1,
-      )
+      if (safeCurve.curves.length === 0) return
       const radius = Math.min(0.0032, Math.max(0.0015, 0.0011 + Math.sqrt(wire.crossSectionMm2) * 0.0008))
       const geo = new THREE.TubeGeometry(safeCurve, tubularSegments, radius, 8, false)
       const mat = getSharedWireMaterial(wire.color, 'base', false)

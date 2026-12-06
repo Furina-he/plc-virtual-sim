@@ -6,12 +6,28 @@ export interface VerificationMilestoneItem {
   readonly achieved: boolean
 }
 
+export interface E04RuntimeTracker {
+  /** Whether KM1 was energized on the previous valid energized snapshot. */
+  readonly prevKm1Energized: boolean
+  /** Start button that initiated the current continuous KM1 run from rest. */
+  readonly activeRunSource: 'sb12' | 'sb22' | null
+  /** Stop button pressed while KM1 was running (handles multi-tick armature release delay). */
+  readonly pendingStopSource: 'sb11' | 'sb21' | null
+}
+
+const INITIAL_E04_TRACKER: E04RuntimeTracker = {
+  prevKm1Energized: false,
+  activeRunSource: null,
+  pendingStopSource: null,
+}
+
 export interface VerificationMilestonesState {
   readonly sceneId: string
   readonly items: readonly VerificationMilestoneItem[]
   readonly achievedCount: number
   readonly totalCount: number
   readonly allAchieved: boolean
+  readonly e04Tracker?: E04RuntimeTracker
 }
 
 interface MilestoneRule {
@@ -27,6 +43,13 @@ function isAnyDefaultOutputActive(snap: SerializedCircuitSnapshot): boolean {
     Object.values(snap.vfds).some((v) => v.outputFreqHz > 1)
   )
 }
+
+const E04_MILESTONE_DEFINITIONS: readonly { readonly id: string; readonly label: string }[] = [
+  { id: 'e04_station_a_start', label: '甲地 SB12 独立启动' },
+  { id: 'e04_station_a_stop', label: '甲地 SB11 可靠停机' },
+  { id: 'e04_station_b_start', label: '乙地 SB22 独立启动' },
+  { id: 'e04_station_b_stop', label: '乙地 SB21 可靠停机' },
+]
 
 const SCENE_MILESTONE_RULES: Readonly<Record<string, readonly MilestoneRule[]>> = {
   'E-02': [
@@ -55,22 +78,6 @@ const SCENE_MILESTONE_RULES: Readonly<Record<string, readonly MilestoneRule[]>> 
           Boolean(snap.contactors['km2']?.energized) || Math.abs(snap.motors['m2']?.rpm ?? 0) > 30
         return m1Active && m2Active
       },
-    },
-  ],
-  'E-04': [
-    {
-      id: 'e04_station_a',
-      label: '甲地 SB12 启动吸合',
-      check: (snap) =>
-        Boolean(snap.switchesPressed['sb12']) &&
-        (Boolean(snap.contactors['km1']?.energized) || Math.abs(snap.motors['m1']?.rpm ?? 0) > 30),
-    },
-    {
-      id: 'e04_station_b',
-      label: '乙地 SB22 启动吸合',
-      check: (snap) =>
-        Boolean(snap.switchesPressed['sb22']) &&
-        (Boolean(snap.contactors['km1']?.energized) || Math.abs(snap.motors['m1']?.rpm ?? 0) > 30),
     },
   ],
   'E-05': [
@@ -145,6 +152,21 @@ function rulesForScene(sceneId: string): readonly MilestoneRule[] {
 }
 
 export function createInitialVerificationMilestones(sceneId: string): VerificationMilestonesState {
+  if (sceneId === 'E-04') {
+    const items: VerificationMilestoneItem[] = E04_MILESTONE_DEFINITIONS.map((def) => ({
+      id: def.id,
+      label: def.label,
+      achieved: false,
+    }))
+    return {
+      sceneId,
+      items,
+      achievedCount: 0,
+      totalCount: items.length,
+      allAchieved: false,
+      e04Tracker: INITIAL_E04_TRACKER,
+    }
+  }
   const rules = rulesForScene(sceneId)
   const items: VerificationMilestoneItem[] = rules.map((r) => ({
     id: r.id,
@@ -160,6 +182,111 @@ export function createInitialVerificationMilestones(sceneId: string): Verificati
   }
 }
 
+function advanceE04TwoStationMilestones(
+  prev: VerificationMilestonesState,
+  snap: SerializedCircuitSnapshot | null,
+): VerificationMilestonesState {
+  const prevTracker = prev.e04Tracker ?? INITIAL_E04_TRACKER
+  if (!snap || !snap.mainPowerEnergized || snap.shortCircuitDetected) {
+    // Power loss or short-circuit clears the in-flight run edge tracker without crediting a stop button
+    if (
+      prevTracker.prevKm1Energized ||
+      prevTracker.activeRunSource !== null ||
+      prevTracker.pendingStopSource !== null
+    ) {
+      return { ...prev, e04Tracker: INITIAL_E04_TRACKER }
+    }
+    return prev
+  }
+  if (prev.allAchieved) {
+    return prev
+  }
+
+  const km1On = Boolean(snap.contactors['km1']?.energized)
+  const sb12 = Boolean(snap.switchesPressed['sb12'])
+  const sb22 = Boolean(snap.switchesPressed['sb22'])
+  const sb11 = Boolean(snap.switchesPressed['sb11'])
+  const sb21 = Boolean(snap.switchesPressed['sb21'])
+
+  let nextActiveRunSource = prevTracker.activeRunSource
+  let nextPendingStopSource = prevTracker.pendingStopSource
+  const newlyAchieved = new Set<string>()
+
+  if (!prevTracker.prevKm1Energized && km1On) {
+    // Rising edge OFF -> ON: only the station button pressed from rest proves independent start
+    if (sb12 && !sb22) {
+      nextActiveRunSource = 'sb12'
+      newlyAchieved.add('e04_station_a_start')
+    } else if (sb22 && !sb12) {
+      nextActiveRunSource = 'sb22'
+      newlyAchieved.add('e04_station_b_start')
+    } else {
+      nextActiveRunSource = null
+    }
+    nextPendingStopSource = null
+  } else if (prevTracker.prevKm1Energized && km1On) {
+    // Continuous run: pressing the other station's start button does NOT prove independent start.
+    // Record stop button press while energized to handle 15-20 ms armature drop hysteresis.
+    if (sb11 && !sb21) {
+      nextPendingStopSource = 'sb11'
+    } else if (sb21 && !sb11) {
+      nextPendingStopSource = 'sb21'
+    }
+  } else if (prevTracker.prevKm1Energized && !km1On) {
+    // Falling edge ON -> OFF: credit the station stop button that actually dropped KM1
+    if ((sb11 && !sb21) || (!sb21 && prevTracker.pendingStopSource === 'sb11')) {
+      newlyAchieved.add('e04_station_a_stop')
+    } else if ((sb21 && !sb11) || (!sb11 && prevTracker.pendingStopSource === 'sb21')) {
+      newlyAchieved.add('e04_station_b_stop')
+    }
+    nextActiveRunSource = null
+    nextPendingStopSource = null
+  } else {
+    nextActiveRunSource = null
+    nextPendingStopSource = null
+  }
+
+  const trackerChanged =
+    prevTracker.prevKm1Energized !== km1On ||
+    prevTracker.activeRunSource !== nextActiveRunSource ||
+    prevTracker.pendingStopSource !== nextPendingStopSource
+
+  let itemsChanged = false
+  const nextItems = prev.items.map((item) => {
+    if (!item.achieved && newlyAchieved.has(item.id)) {
+      itemsChanged = true
+      return { ...item, achieved: true }
+    }
+    return item
+  })
+
+  if (!itemsChanged && !trackerChanged) {
+    return prev
+  }
+
+  const nextTracker: E04RuntimeTracker = trackerChanged
+    ? {
+        prevKm1Energized: km1On,
+        activeRunSource: nextActiveRunSource,
+        pendingStopSource: nextPendingStopSource,
+      }
+    : prevTracker
+
+  if (!itemsChanged) {
+    return { ...prev, e04Tracker: nextTracker }
+  }
+
+  const achievedCount = nextItems.filter((item) => item.achieved).length
+  return {
+    sceneId: prev.sceneId,
+    items: nextItems,
+    achievedCount,
+    totalCount: nextItems.length,
+    allAchieved: nextItems.length > 0 && achievedCount >= nextItems.length,
+    e04Tracker: nextTracker,
+  }
+}
+
 /**
  * Monotonically advances verification milestones (`false -> true`) under energized,
  * short-circuit-free operation. Returns the exact same `prev` reference when nothing changes.
@@ -168,6 +295,9 @@ export function advanceVerificationMilestones(
   prev: VerificationMilestonesState,
   snap: SerializedCircuitSnapshot | null,
 ): VerificationMilestonesState {
+  if (prev.sceneId === 'E-04') {
+    return advanceE04TwoStationMilestones(prev, snap)
+  }
   if (!snap || !snap.mainPowerEnergized || snap.shortCircuitDetected) {
     return prev
   }

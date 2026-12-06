@@ -245,6 +245,15 @@ export interface CircuitEngineInit {
   readonly constructionMode?: ConstructionMode
 }
 
+export interface CircuitRecoveryState {
+  readonly faults: readonly FaultDecorator[]
+  readonly multimeterFuseBlown: boolean
+  readonly liveResistanceViolationCount: number
+  readonly circuitRevision: number
+  readonly breakerClosedById: Readonly<Record<string, boolean>>
+  readonly motorBridgeById: Readonly<Record<string, MotorBridgeMode>>
+}
+
 /**
  * Dual-channel 50Hz AC phasor + DC superposition MNA engine (ADR-003 / F-302..F-305).
  *
@@ -860,6 +869,62 @@ export class CircuitSimulationEngine {
 
   isMultimeterFuseBlown(): boolean {
     return this.multimeterFuseBlown
+  }
+
+  /**
+   * Captures fault decorators, safety-audit counters, breaker/motor states, and
+   * circuit revision so a recovered Worker restores identical grading evidence.
+   */
+  exportRecoveryState(): CircuitRecoveryState {
+    const breakerClosedById: Record<string, boolean> = {}
+    for (const [id, br] of this.breakers.entries()) {
+      breakerClosedById[id] = br.closed
+    }
+    const motorBridgeById: Record<string, MotorBridgeMode> = {}
+    for (const [id, mot] of this.motors.entries()) {
+      motorBridgeById[id] = mot.bridge
+    }
+    return {
+      faults: this.faults.map((f) => ({ ...f })),
+      multimeterFuseBlown: this.multimeterFuseBlown,
+      liveResistanceViolationCount: this.liveResistanceViolationCount,
+      circuitRevision: this.circuitRevision,
+      breakerClosedById,
+      motorBridgeById,
+    }
+  }
+
+  /**
+   * Restores captured fault decorators, audit counters, breaker/motor states, and
+   * exact `circuitRevision` after a Worker rebuild without resetting measurement proofs.
+   */
+  restoreRecoveryState(state: CircuitRecoveryState): void {
+    this.faults = state.faults.map((f) => ({ ...f }))
+    this.multimeterFuseBlown = Boolean(state.multimeterFuseBlown)
+    this.liveResistanceViolationCount = Math.max(0, Math.floor(state.liveResistanceViolationCount))
+    for (const [id, closed] of Object.entries(state.breakerClosedById)) {
+      const br = this.breakers.get(id)
+      if (br) {
+        br.closed = Boolean(closed)
+        if (!br.closed) {
+          br.tripped = false
+        }
+      }
+    }
+    for (const [id, bridge] of Object.entries(state.motorBridgeById)) {
+      const mot = this.motors.get(id)
+      if (mot) {
+        mot.bridge = bridge
+      }
+      const devIdx = this.devices.findIndex((d) => d.id === id)
+      if (devIdx >= 0) {
+        const updated: CircuitDeviceSpec = { ...this.devices[devIdx]!, motorBridge: bridge }
+        this.devices[devIdx] = updated
+        this.deviceMap.set(id, updated)
+      }
+    }
+    this.circuitRevision = state.circuitRevision
+    this.lastSnapshot = null
   }
 
   /* ------------------------------------------------------------------------ */

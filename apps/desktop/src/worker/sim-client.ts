@@ -35,6 +35,7 @@ import {
   type BenchmarkAutomationSceneId,
   type PlcBridgeSessionSnapshot,
   type RepairTargetResult,
+  type SimKernelTroubleshootingRecoveryState,
   type SimSpeedMultiplier,
 } from '@plc-sim/sim-worker'
 import {
@@ -53,6 +54,8 @@ export interface SimWorkerLifecycleEvent {
   readonly attempt: number
   readonly maxAttempts: number
   readonly reason: string
+  /** True when recovery replayed an automation session whose external PLC sync was lost and frozen. */
+  readonly externalPlcFrozen?: boolean
 }
 
 export type SimWorkerLifecycleListener = (event: SimWorkerLifecycleEvent) => void
@@ -135,7 +138,15 @@ export class SimWorkerClient {
   private lastSession: RecordedSessionContext | null = null
   private lastConstructionMode: ConstructionMode | null = null
   private lastAutomationRunning = false
+  private lastExternalDriver: PlcDriverKind | null = null
+  private lastTroubleshootingRecovery: SimKernelTroubleshootingRecoveryState | null = null
+  private lastUnlockedExamArgs: {
+    readonly init: Omit<CircuitEngineInit, 'faults'>
+    readonly bundle: EncryptedFaultBundle
+    readonly passphrase: string
+  } | null = null
   private lastSimSpeed: SimSpeedMultiplier | null = null
+  private recovering = false
   private recoveryAttempts = 0
   private circuitOpen = false
   private recoveryTimer: ReturnType<typeof setTimeout> | null = null
@@ -246,6 +257,15 @@ export class SimWorkerClient {
       if (!msg) return
       if (msg.type === 'snapshot') {
         this.latestSnapshot = msg.snapshot
+        if (!this.recovering) {
+          if (msg.recoveryCheckpoint !== undefined) {
+            this.lastTroubleshootingRecovery = msg.recoveryCheckpoint
+          }
+          if (msg.snapshot.plcBridge.driver !== 'BUILTIN_IEC') {
+            this.lastExternalDriver = msg.snapshot.plcBridge.driver
+            this.lastAutomationRunning = false
+          }
+        }
         for (const listener of this.listeners) {
           listener(msg.snapshot)
         }
@@ -335,10 +355,11 @@ export class SimWorkerClient {
 
   private async performWorkerRecovery(attempt: number, reason: string): Promise<void> {
     if (this.disposed || !this.workerFactory) return
+    this.recovering = true
     try {
       this.spawnAndBindWorker(this.workerFactory)
       await this.rpc({ method: 'init', sab: this.sharedSab ?? undefined })
-      await this.replayLastSessionContext()
+      const replayOutcome = await this.replayLastSessionContext()
       if (this.disposed || !this.worker) return
       this.circuitOpen = false
       this.recoveryAttempts = 0
@@ -347,6 +368,7 @@ export class SimWorkerClient {
         attempt,
         maxAttempts: this.maxRecoveryAttempts,
         reason,
+        externalPlcFrozen: replayOutcome.externalPlcFrozen,
       })
     } catch (err) {
       if (this.disposed) return
@@ -355,12 +377,14 @@ export class SimWorkerClient {
         const msg = err instanceof Error ? err.message : String(err)
         this.handleWorkerCrash(`recovery_failed:${msg}`)
       }
+    } finally {
+      this.recovering = false
     }
   }
 
-  private async replayLastSessionContext(): Promise<void> {
+  private async replayLastSessionContext(): Promise<{ readonly externalPlcFrozen: boolean }> {
     const session = this.lastSession
-    if (!session) return
+    if (!session) return { externalPlcFrozen: false }
 
     if (session.kind === 'circuit') {
       const snap = this.latestSnapshot
@@ -370,12 +394,37 @@ export class SimWorkerClient {
         wires: snap ? snap.wireInstances : session.init.wires,
         constructionMode: this.lastConstructionMode ?? session.init.constructionMode,
       }
-      await this.rpc({
-        method: 'loadCircuit',
-        init: hydratedInit,
-        encryptedExamLocked: session.encryptedExamLocked,
-      })
-      return
+      if (this.lastTroubleshootingRecovery) {
+        await this.rpc({
+          method: 'loadCircuit',
+          init: { ...hydratedInit, faults: [] },
+          encryptedExamLocked: false,
+        })
+        await this.rpc({
+          method: 'restoreTroubleshootingRecoveryState',
+          state: this.lastTroubleshootingRecovery,
+        })
+      } else if (this.lastUnlockedExamArgs) {
+        const { init: examInit, bundle, passphrase } = this.lastUnlockedExamArgs
+        await this.rpc({
+          method: 'loadEncryptedExamBundle',
+          init: {
+            ...examInit,
+            devices: hydratedInit.devices,
+            wires: hydratedInit.wires,
+            constructionMode: hydratedInit.constructionMode,
+          },
+          bundle,
+          passphrase,
+        })
+      } else {
+        await this.rpc({
+          method: 'loadCircuit',
+          init: hydratedInit,
+          encryptedExamLocked: session.encryptedExamLocked,
+        })
+      }
+      return { externalPlcFrozen: false }
     }
 
     if (session.kind === 'lab') {
@@ -391,22 +440,46 @@ export class SimWorkerClient {
           wires: this.latestSnapshot.wireInstances,
         })
       }
-      return
+      if (this.lastTroubleshootingRecovery) {
+        await this.rpc({
+          method: 'restoreTroubleshootingRecoveryState',
+          state: this.lastTroubleshootingRecovery,
+        })
+      }
+      return { externalPlcFrozen: false }
     }
 
     if (session.kind === 'automation') {
       const snapAuto = this.latestSnapshot?.automation
+      const externalDriver =
+        this.lastExternalDriver ??
+        (this.latestSnapshot?.plcBridge &&
+        this.latestSnapshot.plcBridge.driver !== 'BUILTIN_IEC'
+          ? this.latestSnapshot.plcBridge.driver
+          : null)
+
       await this.rpc({
         method: 'loadAutomationScene',
         ...session.params,
         wiringMode: snapAuto?.wiringMode ?? session.params.wiringMode,
         ioMappings: snapAuto?.ioMappings ?? session.params.ioMappings,
-        autoStartBuiltinDemo: this.lastAutomationRunning,
+        // External PLC disconnect MUST enter DisconnectedFrozen; never auto-start built-in soft PLC.
+        autoStartBuiltinDemo: externalDriver ? false : this.lastAutomationRunning,
       })
+      if (externalDriver) {
+        this.lastAutomationRunning = false
+        await this.rpc({
+          method: 'enterExternalDisconnectedFrozen',
+          driver: externalDriver,
+          reason: 'sim_worker_restarted_external_sync_lost',
+        })
+        return { externalPlcFrozen: true }
+      }
       if (this.lastSimSpeed !== null) {
         await this.rpc({ method: 'setSimSpeed', speed: this.lastSimSpeed })
       }
     }
+    return { externalPlcFrozen: false }
   }
 
   /** Manual reset when the crash circuit breaker has opened. */
@@ -499,6 +572,10 @@ export class SimWorkerClient {
   loadLab(labId: StandardElectricalLabId, constructionMode: ConstructionMode): Promise<void> {
     this.lastSession = { kind: 'lab', labId, constructionMode }
     this.lastConstructionMode = constructionMode
+    this.lastExternalDriver = null
+    this.lastAutomationRunning = false
+    this.lastTroubleshootingRecovery = null
+    this.lastUnlockedExamArgs = null
     return this.rpc({ method: 'loadLab', labId, constructionMode })
   }
 
@@ -507,6 +584,10 @@ export class SimWorkerClient {
     if (init.constructionMode) {
       this.lastConstructionMode = init.constructionMode
     }
+    this.lastExternalDriver = null
+    this.lastAutomationRunning = false
+    this.lastTroubleshootingRecovery = null
+    this.lastUnlockedExamArgs = null
     return this.rpc({ method: 'loadCircuit', init, encryptedExamLocked })
   }
 
@@ -680,12 +761,26 @@ export class SimWorkerClient {
     return this.rpc({ method: 'injectPracticeFaults', faults })
   }
 
-  loadEncryptedExamBundle(
+  async loadEncryptedExamBundle(
     init: Omit<CircuitEngineInit, 'faults'>,
     bundle: EncryptedFaultBundle,
     passphrase: string,
   ): Promise<{ readonly ok: true; readonly faultCount: number } | { readonly ok: false; readonly message: string }> {
-    return this.rpc({ method: 'loadEncryptedExamBundle', init, bundle, passphrase })
+    const res = await this.rpc<
+      { readonly ok: true; readonly faultCount: number } | { readonly ok: false; readonly message: string }
+    >({ method: 'loadEncryptedExamBundle', init, bundle, passphrase })
+    if (res.ok) {
+      this.lastSession = {
+        kind: 'circuit',
+        init: { ...init, faults: [] },
+        encryptedExamLocked: false,
+      }
+      if (init.constructionMode) {
+        this.lastConstructionMode = init.constructionMode
+      }
+      this.lastUnlockedExamArgs = { init, bundle, passphrase }
+    }
+    return res
   }
 
   repairFaultTarget(targetId: string): Promise<ElectricalRuleResult<RepairTargetResult>> {
@@ -714,11 +809,17 @@ export class SimWorkerClient {
     readonly autoStartBuiltinDemo?: boolean
   }): Promise<{ readonly sceneId: BenchmarkAutomationSceneId; readonly title: string }> {
     this.lastSession = { kind: 'automation', params }
-    this.lastAutomationRunning = Boolean(params.autoStartBuiltinDemo)
+    this.lastTroubleshootingRecovery = null
+    this.lastUnlockedExamArgs = null
+    this.lastAutomationRunning = this.lastExternalDriver
+      ? false
+      : Boolean(params.autoStartBuiltinDemo)
     return this.rpc({ method: 'loadAutomationScene', ...params })
   }
 
   unloadAutomationScene(): Promise<boolean> {
+    this.lastExternalDriver = null
+    this.lastAutomationRunning = false
     return this.rpc({ method: 'unloadAutomationScene' })
   }
 
@@ -756,7 +857,9 @@ export class SimWorkerClient {
   }
 
   setBuiltinPlcRunning(running: boolean): Promise<boolean> {
-    this.lastAutomationRunning = running
+    if (this.lastExternalDriver === null) {
+      this.lastAutomationRunning = running
+    }
     return this.rpc({ method: 'setBuiltinPlcRunning', running })
   }
 
@@ -797,6 +900,10 @@ export class SimWorkerClient {
     readonly mockPreset?: 'echo' | 'vfd_drive' | 'multi_speed'
     readonly regenerateTemplate?: boolean
   }): Promise<SidecarConnectionEvent> {
+    if (params.driver !== 'BUILTIN_IEC') {
+      this.lastExternalDriver = params.driver
+      this.lastAutomationRunning = false
+    }
     return this.rpc({ method: 'connectExternalPlcMock', ...params })
   }
 
@@ -814,10 +921,20 @@ export class SimWorkerClient {
     readonly config: Omit<SidecarHandshakeConfig, 'sessionEpoch'>
     readonly regenerateTemplate?: boolean
   }): Promise<SidecarConnectionEvent> {
+    if (params.config.driver !== 'BUILTIN_IEC') {
+      this.lastExternalDriver = params.config.driver
+      this.lastAutomationRunning = false
+    }
     return this.rpc({ method: 'connectExternalPlcSidecar', ...params })
   }
 
   disconnectExternalPlc(switchToBuiltin = false): Promise<PlcBridgeSessionSnapshot> {
+    if (switchToBuiltin) {
+      this.lastExternalDriver = null
+      this.lastAutomationRunning = false
+    } else {
+      this.lastAutomationRunning = false
+    }
     return this.rpc({ method: 'disconnectExternalPlc', switchToBuiltin })
   }
 

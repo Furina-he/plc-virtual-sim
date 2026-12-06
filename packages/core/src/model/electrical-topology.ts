@@ -72,6 +72,12 @@ export interface ElectricalTopologyEvaluation<
   readonly wrongWires: readonly TUser[]
   readonly wrongWireIds: readonly string[]
   readonly wrongWireIdSet: ReadonlySet<string>
+  /** Redundant same-net cycle wires inside a 2/2-saturated component that block connecting remaining terminals of that net. */
+  readonly saturatedLoopWires: readonly TUser[]
+  readonly saturatedLoopWireIds: readonly string[]
+  readonly saturatedLoopWireIdSet: ReadonlySet<string>
+  /** Number of missing inter-component merges currently blocked by 2/2 terminal saturation (never emitted as illegal suggestions). */
+  readonly blockedMissingEdgeCount: number
   /** Valid user wires lying strictly within a single reference equipotential net. */
   readonly validWires: readonly TUser[]
   /** Exactly `N - 1` minus achieved-merges missing edges needed to complete all reference nets, bypassing `2/2` saturated terminals. */
@@ -425,10 +431,16 @@ export function evaluateElectricalTopologyEquivalence<
     list.push(w)
   }
 
-  // 4. Compute exact `N - 1` missing wire suggestions per reference net, bypassing `2/2` saturated terminals
+  // 4. Compute exact `N - 1` missing wire suggestions per reference net, NEVER recommending a 3rd wire
+  // onto a terminal already at `maxWiresPerTerminal` (2/2). When a closed same-net loop saturates every
+  // terminal in a disconnected component, report the redundant cycle wire(s) in `saturatedLoopWires`.
   const planDsu = validUserDsu.clone()
-  const planDegree = new Map<string, number>(validDegree)
+  const planDegree = new Map<string, number>(terminalDegree)
   const missingWireSuggestions: MissingWireSuggestion<TRef>[] = []
+  const saturatedLoopWires: TUser[] = []
+  const saturatedLoopSeenIds = new Set<string>()
+  let blockedPowerCount = 0
+  let blockedControlCount = 0
 
   const countNetComponents = (terminals: readonly string[]): number => {
     const roots = new Set<string>()
@@ -436,6 +448,37 @@ export function evaluateElectricalTopologyEquivalence<
       roots.add(planDsu.find(t))
     }
     return roots.size
+  }
+
+  const collectRedundantCycleWiresForSaturatedComponents = (netTerms: readonly string[]): void => {
+    const compRoots = new Set<string>()
+    for (const t of netTerms) {
+      compRoots.add(validUserDsu.find(t))
+    }
+    for (const compRoot of compRoots) {
+      const compTerms = netTerms.filter((t) => validUserDsu.find(t) === compRoot)
+      const hasOpenTerminal = compTerms.some(
+        (t) => (terminalDegree.get(t) ?? 0) < maxWiresPerTerminal,
+      )
+      if (hasOpenTerminal) continue
+      const compWires = validWiresByCompRoot.get(compRoot) ?? []
+      if (compWires.length === 0) continue
+
+      const treeDsu = new DisjointSet()
+      for (const [a, b] of internalBridges) {
+        treeDsu.union(a, b)
+      }
+      for (const w of compWires) {
+        const u = terminalKey(w.fromComponentId, w.fromTerminalId)
+        const v = terminalKey(w.toComponentId, w.toTerminalId)
+        if (!treeDsu.union(u, v)) {
+          if (!saturatedLoopSeenIds.has(w.id)) {
+            saturatedLoopSeenIds.add(w.id)
+            saturatedLoopWires.push(w)
+          }
+        }
+      }
+    }
   }
 
   for (const netId of refNetOrder) {
@@ -479,7 +522,7 @@ export function evaluateElectricalTopologyEquivalence<
       }
 
       // Priority 2: a hub terminal is already saturated (2/2) by equivalent wiring -> synthesize
-      // an equivalent edge between unsaturated (< 2) terminals across two distinct components.
+      // an equivalent edge strictly between unsaturated (< 2) terminals across two distinct components.
       const templateEdge = netEdges.find((re) => !planDsu.connected(re.fromKey, re.toKey)) ?? netEdges[0]!
       const compFromRoot = planDsu.find(templateEdge.fromKey)
       const compToRoot = planDsu.find(templateEdge.toKey)
@@ -505,7 +548,7 @@ export function evaluateElectricalTopologyEquivalence<
       let toPick = pickBestOpenInComponent(compToRoot, templateEdge.toKey)
 
       if (!fromPick || !toPick) {
-        // Fallback across any two distinct components of this net that still have open terminals
+        // Fallback across any two distinct components of this net that still have open (< 2) terminals
         const openByComp: { root: string; key: string }[] = []
         const seenComp = new Set<string>()
         for (const t of netTerms) {
@@ -519,9 +562,13 @@ export function evaluateElectricalTopologyEquivalence<
           fromPick = openByComp[0]!.key
           toPick = openByComp[1]!.key
         } else {
-          // Absolute saturation fallback to guarantee loop termination
-          fromPick = templateEdge.fromKey
-          toPick = templateEdge.toKey
+          // At least one disconnected component is 100% saturated (2/2 on every terminal, e.g. closed loop).
+          // NEVER emit an illegal 3rd-wire suggestion; surface redundant loop wire(s) to disconnect first.
+          const remainingMerges = Math.max(1, countNetComponents(netTerms) - 1)
+          if (templateEdge.group === 'power') blockedPowerCount += remainingMerges
+          else blockedControlCount += remainingMerges
+          collectRedundantCycleWiresForSaturatedComponents(netTerms)
+          break
         }
       }
 
@@ -555,8 +602,8 @@ export function evaluateElectricalTopologyEquivalence<
     return a.circuitGroup === 'power' ? -1 : 1
   })
 
-  let missingPowerCount = 0
-  let missingControlCount = 0
+  let missingPowerCount = blockedPowerCount
+  let missingControlCount = blockedControlCount
   for (const s of missingWireSuggestions) {
     if (s.circuitGroup === 'power') missingPowerCount += 1
     else missingControlCount += 1
@@ -569,10 +616,14 @@ export function evaluateElectricalTopologyEquivalence<
 
   const wrongWireIds = wrongWires.map((w) => w.id)
   const wrongWireIdSet = new Set(wrongWireIds)
+  const saturatedLoopWireIds = saturatedLoopWires.map((w) => w.id)
+  const saturatedLoopWireIdSet = new Set(saturatedLoopWireIds)
+  const blockedMissingEdgeCount = blockedPowerCount + blockedControlCount
 
   const isEquivalent =
     wrongWires.length === 0 &&
     missingWireSuggestions.length === 0 &&
+    blockedMissingEdgeCount === 0 &&
     terminalLimitViolations.length === 0
 
   return {
@@ -580,6 +631,10 @@ export function evaluateElectricalTopologyEquivalence<
     wrongWires,
     wrongWireIds,
     wrongWireIdSet,
+    saturatedLoopWires,
+    saturatedLoopWireIds,
+    saturatedLoopWireIdSet,
+    blockedMissingEdgeCount,
     validWires,
     missingWireSuggestions,
     powerMatchedCount,

@@ -513,12 +513,16 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
       : null
 
   const wrongWires: readonly WireInstance[] = topo ? topo.wrongWires : []
+  const saturatedLoopWires: readonly WireInstance[] = topo ? topo.saturatedLoopWires : []
   const powerMatchedCount = topo ? topo.powerMatchedCount : 0
   const powerTotalCount = topo ? topo.powerTotalCount : 0
   const controlMatchedCount = topo ? topo.controlMatchedCount : 0
   const controlTotalCount = topo ? topo.controlTotalCount : 0
 
-  const firstMissing = isAutonomous ? null : (topo?.missingWireSuggestions[0] ?? null)
+  const firstMissing =
+    isAutonomous || saturatedLoopWires.length > 0
+      ? null
+      : (topo?.missingWireSuggestions[0] ?? null)
 
   let nextWireHint: GuidedNextWireHint | null = null
   if (firstMissing) {
@@ -581,11 +585,17 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
   )
   const verifiedDone = milestones.allAchieved
 
-  const wrongWireIds = isAutonomous ? [] : wrongWires.map((w) => w.id)
+  const wrongWireIds = isAutonomous
+    ? []
+    : [...wrongWires.map((w) => w.id), ...saturatedLoopWires.map((w) => w.id)]
   const hasAnyWrongWire = wrongWires.length > 0
   const firstWrong = !isAutonomous ? wrongWires[0] : undefined
   const firstWrongLabel = firstWrong
     ? `${formatTerminalLabel(project, firstWrong.fromComponentId, firstWrong.fromTerminalId)} → ${formatTerminalLabel(project, firstWrong.toComponentId, firstWrong.toTerminalId)}`
+    : undefined
+  const firstSaturatedLoop = !isAutonomous ? saturatedLoopWires[0] : undefined
+  const firstSaturatedLoopLabel = firstSaturatedLoop
+    ? `${formatTerminalLabel(project, firstSaturatedLoop.fromComponentId, firstSaturatedLoop.fromTerminalId)} → ${formatTerminalLabel(project, firstSaturatedLoop.toComponentId, firstSaturatedLoop.toTerminalId)}`
     : undefined
 
   // Autonomous mode with zero wrong wires & energized active operation must NOT falsely warn "power off first"
@@ -628,13 +638,25 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
   } else if (firstWrong && firstWrongLabel) {
     heroAction = {
       kind: 'wire_remove',
-      badge: `错线告警 (${wrongWireIds.length})`,
+      badge: `错线告警 (${wrongWires.length})`,
       title: `拆除多余或接错导线：${firstWrongLabel}`,
       detail: '该导线跨越了不同参考网络或接入未使用端子（已在 3D 与原理图标红），请先用剪线钳拆除。',
       tone: 'err',
       ctaLabel: '定位并拆除错线',
       wrongWireId: firstWrong.id,
       wrongWireLabel: firstWrongLabel,
+    }
+  } else if (firstSaturatedLoop && firstSaturatedLoopLabel) {
+    heroAction = {
+      kind: 'wire_remove',
+      badge: '端子孔位已满 (2/2)',
+      title: `先拆除同网多余环路导线：${firstSaturatedLoopLabel}`,
+      detail:
+        '同电位端子形成闭环导致孔位全部占满（单端子最多压接 2 根导线），无法接入剩余端子；请先用剪线钳拆除该多余环路导线腾出接线孔。',
+      tone: 'warn',
+      ctaLabel: '定位并拆除环路导线',
+      wrongWireId: firstSaturatedLoop.id,
+      wrongWireLabel: firstSaturatedLoopLabel,
     }
   } else if (nextWireHint) {
     heroAction = {

@@ -402,25 +402,67 @@ describe('Workbench Pedagogical Guidance Engine (R2)', () => {
     )
     expect(store.getState().verificationMilestones.allAchieved).toBe(true)
 
-    // 3. E-04 (Two-station): SB12 latches 1/2, SB22 latches 2/2
+    // 3. E-04 (Two-station): pressing SB22 while already running from SB12 MUST NOT pass!
+    // Must verify independent start from rest + stop from both stations (SB12, SB11, SB22, SB21).
     store.getState().reset('E-04', 'guided')
+    // Press SB12 from rest -> KM1 energizes (1/4)
     store.getState().ingestSnapshot(
       makeBaseSimSnap({
         mainPowerEnergized: true,
-        switchesPressed: { sb12: true, sb22: false },
+        switchesPressed: { sb12: true, sb22: false, sb11: false, sb21: false },
         contactors: { km1: kmSnap('km1', true) },
       }),
       3000,
     )
     expect(store.getState().verificationMilestones.achievedCount).toBe(1)
+    expect(store.getState().verificationMilestones.allAchieved).toBe(false)
+
+    // Press SB22 while KM1 is STILL running -> MUST remain 1/4 and NOT pass!
     store.getState().ingestSnapshot(
       makeBaseSimSnap({
         mainPowerEnergized: true,
-        switchesPressed: { sb12: false, sb22: true },
+        switchesPressed: { sb12: false, sb22: true, sb11: false, sb21: false },
         contactors: { km1: kmSnap('km1', true) },
+      }),
+      3100,
+    )
+    expect(store.getState().verificationMilestones.achievedCount).toBe(1)
+    expect(store.getState().verificationMilestones.allAchieved).toBe(false)
+
+    // Press SB11 -> KM1 drops out -> station A stop verified (2/4)
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: true,
+        switchesPressed: { sb12: false, sb22: false, sb11: true, sb21: false },
+        contactors: { km1: kmSnap('km1', false) },
       }),
       3200,
     )
+    expect(store.getState().verificationMilestones.achievedCount).toBe(2)
+    expect(store.getState().verificationMilestones.allAchieved).toBe(false)
+
+    // Press SB22 from stopped state -> KM1 energizes -> station B independent start verified (3/4)
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: true,
+        switchesPressed: { sb12: false, sb22: true, sb11: false, sb21: false },
+        contactors: { km1: kmSnap('km1', true) },
+      }),
+      3300,
+    )
+    expect(store.getState().verificationMilestones.achievedCount).toBe(3)
+    expect(store.getState().verificationMilestones.allAchieved).toBe(false)
+
+    // Press SB21 -> KM1 drops out -> station B stop verified (4/4 -> allAchieved!)
+    store.getState().ingestSnapshot(
+      makeBaseSimSnap({
+        mainPowerEnergized: true,
+        switchesPressed: { sb12: false, sb22: false, sb11: false, sb21: true },
+        contactors: { km1: kmSnap('km1', false) },
+      }),
+      3400,
+    )
+    expect(store.getState().verificationMilestones.achievedCount).toBe(4)
     expect(store.getState().verificationMilestones.allAchieved).toBe(true)
 
     // 4. E-05 (Forward / Reverse): forward latches 1/2, reverse latches 2/2
@@ -485,5 +527,46 @@ describe('Workbench Pedagogical Guidance Engine (R2)', () => {
     )
     expect(store.getState().verificationMilestones.allAchieved).toBe(true)
     store.getState().reset()
+  })
+
+  it('R8 review P2-2: guides student to remove redundant closed-loop wire instead of suggesting a 3rd wire to a 2/2 terminal', () => {
+    const { project } = buildProjectFromStandardLab('E-04', { includeReferenceWires: true })
+    // Remove w_e04_c6 (sb22:3 -> km1:13) and close a 3-terminal triangle (sb21:2 -> sb22:3)
+    // so sb21:2, sb12:3, and sb22:3 are ALL saturated at 2/2 while km1:13 is unconnected.
+    const wiresWithoutKm13 = project.wires.filter(
+      (w) =>
+        !(
+          (w.fromComponentId === 'km1' && w.fromTerminalId === '13') ||
+          (w.toComponentId === 'km1' && w.toTerminalId === '13')
+        ),
+    )
+    const closedLoopWire = {
+      id: 'w_student_closed_triangle',
+      fromComponentId: 'sb22',
+      fromTerminalId: '3',
+      toComponentId: 'sb21',
+      toTerminalId: '2',
+      color: 'CTRL_RED' as const,
+      crossSectionMm2: 1.0,
+      ferrule: 'PIN' as const,
+      screwTightened: true,
+      waypoints: [] as const,
+    }
+    const loopedWires = [...wiresWithoutKm13, closedLoopWire]
+
+    const ev = evaluateWorkbenchGuidance({
+      project: { ...project, wires: loopedWires },
+      simSnap: makeBaseSimSnap({
+        mainPowerEnergized: false,
+        wireInstances: loopedWires,
+      }),
+      constructionMode: 'strict',
+      electricalEntryMode: 'guided',
+    })
+
+    expect(ev.nextWireHint).toBeNull()
+    expect(ev.heroAction.kind).toBe('wire_remove')
+    expect(ev.heroAction.badge).toContain('2/2')
+    expect(ev.wrongWireIds).toContain('w_student_closed_triangle')
   })
 })

@@ -41,6 +41,7 @@ import {
   listDeviceTerminalIds,
   type CircuitDeviceSpec,
   type CircuitEngineInit,
+  type CircuitRecoveryState,
   type CircuitStepSnapshot,
   type MultimeterMode,
   type MultimeterReading,
@@ -116,6 +117,19 @@ export interface TroubleshootingAuditSummary {
 export interface RepairTargetResult {
   readonly repairedCount: number
   readonly misreplacedHealthy: boolean
+}
+
+export interface SimKernelTroubleshootingRecoveryState {
+  readonly examMode: ExamSessionMode
+  readonly assessmentFaults: readonly FaultDecorator[]
+  readonly assessmentDevices: readonly CircuitDeviceSpec[]
+  readonly assessmentReferenceWires: readonly WireInstance[]
+  readonly liveWiringViolationCount: number
+  readonly removedHealthyComponentIds: readonly string[]
+  readonly measuredCircuitRevision: number | null
+  readonly hasValidRepairAction: boolean
+  readonly measuredPostRepairRevision: number | null
+  readonly circuitState: CircuitRecoveryState
 }
 
 function hasLiveElectricalAnomaly(snapshot: CircuitStepSnapshot): boolean {
@@ -683,6 +697,56 @@ export class SimKernel {
     this.circuitEngine?.resetMultimeterFuse()
   }
 
+  /**
+   * Exports troubleshooting faults, unlocked exam mode, safety violations, misdisassembly
+   * records, and post-repair verification evidence strictly for Worker crash recovery.
+   */
+  exportTroubleshootingRecoveryState(): SimKernelTroubleshootingRecoveryState | null {
+    if (!this.circuitEngine) {
+      return null
+    }
+    return {
+      examMode: this.examMode,
+      assessmentFaults: this.assessmentFaults.map((f) => ({ ...f })),
+      assessmentDevices: this.assessmentDevices.map((d) => ({ ...d })),
+      assessmentReferenceWires: this.assessmentReferenceWires.map((w) => ({
+        ...w,
+        waypoints: w.waypoints.map((pt) => [pt[0], pt[1], pt[2]]),
+      })),
+      liveWiringViolationCount: this.liveWiringViolationCount,
+      removedHealthyComponentIds: [...this.removedHealthyComponentIds],
+      measuredCircuitRevision: this.measuredCircuitRevision,
+      hasValidRepairAction: this.hasValidRepairAction,
+      measuredPostRepairRevision: this.measuredPostRepairRevision,
+      circuitState: this.circuitEngine.exportRecoveryState(),
+    }
+  }
+
+  /**
+   * Restores troubleshooting assessment state and audit evidence into the active circuit
+   * engine after a Worker rebuild.
+   */
+  restoreTroubleshootingRecoveryState(state: SimKernelTroubleshootingRecoveryState): boolean {
+    if (!this.circuitEngine) {
+      return false
+    }
+    this.examMode = state.examMode
+    this.assessmentFaults = state.assessmentFaults.map((f) => ({ ...f }))
+    this.assessmentDevices = state.assessmentDevices.map((d) => ({ ...d }))
+    this.assessmentReferenceWires = state.assessmentReferenceWires.map((w) => ({
+      ...w,
+      waypoints: w.waypoints.map((pt) => [pt[0], pt[1], pt[2]]),
+    }))
+    this.liveWiringViolationCount = Math.max(0, Math.floor(state.liveWiringViolationCount))
+    this.removedHealthyComponentIds = [...state.removedHealthyComponentIds]
+    this.measuredCircuitRevision = state.measuredCircuitRevision
+    this.hasValidRepairAction = Boolean(state.hasValidRepairAction)
+    this.measuredPostRepairRevision = state.measuredPostRepairRevision
+    this.circuitEngine.restoreRecoveryState(state.circuitState)
+    this.lastCircuitSnapshot = null
+    return true
+  }
+
   getTroubleshootingAuditSummary(): TroubleshootingAuditSummary {
     const engine = this.circuitEngine
     const examLocked = this.examMode === 'locked_encrypted_pack'
@@ -973,6 +1037,31 @@ export class SimKernel {
       w.setSimSpeedPermille(this.getEffectiveSpeed() * 1000)
       w.setStatusFlags(this.statusFlags())
     })
+  }
+
+  /**
+   * Forces the kernel into external-PLC `DisconnectedFrozen` state (DO/AO zeroed, 1.0x locked,
+   * built-in soft PLC halted) after a Worker restart while an external session was active.
+   */
+  enterExternalDisconnectedFrozen(
+    driver: PlcDriverKind,
+    reason = 'sim_worker_restarted_external_sync_lost',
+  ): PlcBridgeSessionSnapshot {
+    if (!isExternalPlcDriver(driver)) {
+      return this.getPlcBridgeSnapshot()
+    }
+    this.driver = driver
+    this.missedExternalCycles = 3
+    this.automation.setBuiltinPlcRunning(false)
+    this.plcBridge.enterDisconnectedFrozen(driver, reason)
+    this.connectionState = 'DisconnectedFrozen'
+    this.automation.setEmergencyFrozen(true)
+    this.freezeOutputs()
+    this.upi.writeFrame((w) => {
+      w.setSimSpeedPermille(this.getEffectiveSpeed() * 1000)
+      w.setStatusFlags(this.statusFlags())
+    })
+    return this.getPlcBridgeSnapshot()
   }
 
   getPlcBridgeSnapshot(): PlcBridgeSessionSnapshot {

@@ -3,13 +3,20 @@ import {
   clampSampledWirePoints,
   DEFAULT_CABINET_DUCT_LAYOUT,
   DEFAULT_WIRE_CLAMP_BOUNDS,
+  encryptFaultBundle,
   pointInsideObstacleBox,
   routeBenchWireThroughDucts,
   routeWireThroughDucts,
+  segmentIntersectsObstacleBox,
+  UPI_STATUS_DISCONNECTED_FROZEN,
+  UPI_STATUS_EXTERNAL_PLC_LOCKED_1X,
   type DeviceObstacleBox,
   type Vec3,
 } from '@plc-sim/core'
+import { buildStandardElectricalLabNetlist } from '@plc-sim/circuit-solver'
+import { SimKernel } from '@plc-sim/sim-worker'
 import {
+  buildSafeWireTubeCurve,
   isTerminalOccludedByRayHits,
   pickBestVisibleTerminalCandidate,
   TERMINAL_HOVER_HYSTERESIS_PX,
@@ -19,13 +26,24 @@ import {
   BlockedNetworkLogBuffer,
   isOfflineAllowedRequestUrl,
 } from '../electron/network-policy'
+import { dispatchSimKernelCommand } from './worker/sim-dispatch'
 import { createFixedStepScheduler } from './worker/sim.worker'
 import {
   SimWorkerClient,
   type SimWorkerLifecycleEvent,
   type SimWorkerLike,
 } from './worker/sim-client'
-import type { SimRpcRequest, SimWorkerOutbound } from './worker/sim-protocol'
+import {
+  serializeCircuitState,
+  type SimRpcRequest,
+  type SimWorkerOutbound,
+} from './worker/sim-protocol'
+import {
+  RECENT_SESSION_STORAGE_KEY,
+  useWorkbenchStore,
+  type RecentTrainingSession,
+} from './store/workbench-store'
+import { buildProjectFromStandardLab } from './labs/lab-layouts'
 
 class FakeControllableWorker implements SimWorkerLike {
   readonly sent: SimRpcRequest[] = []
@@ -76,6 +94,103 @@ class FakeControllableWorker implements SimWorkerLike {
 
   triggerMessageError(): void {
     this.emit('messageerror', {})
+  }
+
+  terminate(): void {
+    this.terminated = true
+  }
+}
+
+/** Real SimKernel-backed Worker harness matching `sim.worker.ts` snapshot + checkpoint emission. */
+class RealKernelTestWorker implements SimWorkerLike {
+  readonly sent: SimRpcRequest[] = []
+  terminated = false
+  kernel = new SimKernel()
+  private readonly handlers = new Map<string, Set<(evt: unknown) => void>>()
+
+  addEventListener(type: string, listener: (evt: unknown) => void): void {
+    let set = this.handlers.get(type)
+    if (!set) {
+      set = new Set()
+      this.handlers.set(type, set)
+    }
+    set.add(listener)
+  }
+
+  removeEventListener(type: string, listener: (evt: unknown) => void): void {
+    this.handlers.get(type)?.delete(listener)
+  }
+
+  private emit(type: string, evt: unknown): void {
+    for (const h of this.handlers.get(type) ?? []) {
+      h(evt)
+    }
+  }
+
+  private emitSnapshot(): void {
+    const engine = this.kernel.getCircuitEngine()
+    const upiSnap = this.kernel.upi.readSnapshot()
+    const snapshot = serializeCircuitState({
+      snap: this.kernel.getLastCircuitSnapshot(),
+      constructionMode: engine?.getConstructionMode() ?? 'fast',
+      mainPowerEnergized: engine?.isMainPowerEnergized() ?? false,
+      devices: engine?.getDevices() ?? [],
+      wireInstances: engine?.getWires() ?? [],
+      switchesPressed: engine?.getSwitchesPressedSnapshot() ?? {},
+      audit: this.kernel.getTroubleshootingAuditSummary(),
+      automation: this.kernel.getAutomationStatus(),
+      plcBridge: this.kernel.getPlcBridgeSnapshot(),
+      upiHeader: {
+        tick: upiSnap.telemetry.tick,
+        solverTimeUs: upiSnap.telemetry.solverTimeUs,
+        sidecarRttUs: upiSnap.telemetry.sidecarRttUs,
+        simSpeedPermille: upiSnap.telemetry.simSpeedPermille,
+        statusFlags: upiSnap.telemetry.statusAndFaultFlags,
+      },
+    })
+    const msg: SimWorkerOutbound = {
+      type: 'snapshot',
+      snapshot,
+      recoveryCheckpoint: this.kernel.exportTroubleshootingRecoveryState(),
+    }
+    this.emit('message', { data: msg })
+  }
+
+  postMessage(message: unknown): void {
+    const req = message as SimRpcRequest
+    this.sent.push(req)
+    void dispatchSimKernelCommand(this.kernel, req, {
+      onReplaceKernel: (next) => {
+        this.kernel = next
+      },
+    })
+      .then(({ data, mutated }) => {
+        if (this.terminated) return
+        const reply: SimWorkerOutbound = {
+          type: 'rpc_result',
+          requestId: req.requestId,
+          ok: true,
+          data,
+        }
+        this.emit('message', { data: reply })
+        if (mutated) {
+          this.emitSnapshot()
+        }
+      })
+      .catch((err) => {
+        if (this.terminated) return
+        const reply: SimWorkerOutbound = {
+          type: 'rpc_result',
+          requestId: req.requestId,
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        }
+        this.emit('message', { data: reply })
+      })
+  }
+
+  crash(message = 'simulated_worker_crash'): void {
+    this.emit('error', { message })
   }
 
   terminate(): void {
@@ -382,5 +497,330 @@ describe('Phase R8b-2 — 3D wire obstacle avoidance, post-clamp, occluded termi
       { previousHoveredKey: 'km1:1' },
     )
     expect(switched?.key).toBe('km1:3')
+  })
+
+  it('R8 review P2-3: archived wires with explicit waypoints strictly clear VFD obstacle box along rendered TubeGeometry centerline', () => {
+    const thickVfdObstacle: DeviceObstacleBox = {
+      componentId: 'vfd1',
+      minX: -0.08,
+      maxX: 0.08,
+      minY: 1.25,
+      maxY: 1.55,
+      minZ: -2.04,
+      maxZ: -1.89,
+    }
+
+    // Archived wire with explicit waypoints passing directly across the thick VFD box
+    const archivedWaypoints: Vec3[] = [
+      [-0.25, 1.44, -2.01],
+      [-0.12, 1.44, -2.01],
+      [0.0, 1.44, -1.96],
+      [0.12, 1.44, -2.01],
+      [0.25, 1.44, -2.01],
+    ]
+
+    const { polyline, curve, tubularSegments } = buildSafeWireTubeCurve(archivedWaypoints, [
+      thickVfdObstacle,
+    ])
+    expect(polyline.length).toBeGreaterThanOrEqual(4)
+    expect(curve.curves.length).toBeGreaterThan(0)
+
+    // Verify EVERY segment of the cleared polyline clears the VFD housing
+    for (let i = 0; i < polyline.length - 1; i++) {
+      expect(
+        segmentIntersectsObstacleBox(polyline[i]!, polyline[i + 1]!, thickVfdObstacle, 0),
+        `polyline seg ${i}`,
+      ).toBe(false)
+    }
+
+    // Verify EVERY segment of the rendered TubeGeometry centerline clears the VFD housing
+    const tubeCenterline = curve
+      .getSpacedPoints(tubularSegments)
+      .map((v): Vec3 => [v.x, v.y, v.z])
+    let intersectingSegments = 0
+    for (let i = 0; i < tubeCenterline.length - 1; i++) {
+      if (segmentIntersectsObstacleBox(tubeCenterline[i]!, tubeCenterline[i + 1]!, thickVfdObstacle, 0)) {
+        intersectingSegments += 1
+      }
+    }
+    expect(intersectingSegments).toBe(0)
+  })
+})
+
+describe('R8 Review P1 regressions — External PLC freeze, troubleshooting/exam audit recovery & atomic autosave consistency', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('R8 review P1-1: enters DisconnectedFrozen on Worker crash during active external PLC session and never auto-starts built-in soft PLC', async () => {
+    vi.useFakeTimers()
+    const workers: RealKernelTestWorker[] = []
+    const events: SimWorkerLifecycleEvent[] = []
+
+    const client = new SimWorkerClient({
+      workerFactory: () => {
+        const w = new RealKernelTestWorker()
+        workers.push(w)
+        return w
+      },
+      maxRecoveryAttempts: 3,
+      baseBackoffMs: 50,
+      onLifecycle: (e) => events.push(e),
+    })
+
+    // 1. Start A-10 with built-in demo running, then switch to external PLC loopback
+    await client.loadAutomationScene({
+      sceneId: 'A-10',
+      autoStartBuiltinDemo: true,
+    })
+    expect(client.getLatestSnapshot()?.automation?.builtinPlcRunning).toBe(true)
+
+    await client.connectExternalPlcMock({
+      driver: 'SIEMENS_PLCSIM',
+      cpuRunning: true,
+    })
+    expect(client.getLatestSnapshot()?.plcBridge.driver).toBe('SIEMENS_PLCSIM')
+    expect(client.getLatestSnapshot()?.plcBridge.state).toBe('PlcRunSynced')
+    expect(client.getLatestSnapshot()?.automation?.builtinPlcRunning).toBe(false)
+
+    // 2. Crash Worker #1 -> recover Worker #2
+    workers[0]!.crash('external_session_worker_trap')
+    await vi.advanceTimersByTimeAsync(80)
+    expect(workers).toHaveLength(2)
+
+    const loadCall = workers[1]!.sent.find((r) => r.method === 'loadAutomationScene')
+    expect(loadCall?.method === 'loadAutomationScene' && loadCall.autoStartBuiltinDemo).toBe(false)
+    expect(workers[1]!.sent.some((r) => r.method === 'enterExternalDisconnectedFrozen')).toBe(true)
+
+    const snapAfter = client.getLatestSnapshot()
+    expect(snapAfter?.plcBridge.driver).toBe('SIEMENS_PLCSIM')
+    expect(snapAfter?.plcBridge.state).toBe('DisconnectedFrozen')
+    expect(snapAfter?.automation?.builtinPlcRunning).toBe(false)
+    expect(workers[1]!.kernel.automation.isEmergencyFrozen).toBe(true)
+    expect((snapAfter?.upiHeader.statusFlags ?? 0) & UPI_STATUS_DISCONNECTED_FROZEN).not.toBe(0)
+    expect((snapAfter?.upiHeader.statusFlags ?? 0) & UPI_STATUS_EXTERNAL_PLC_LOCKED_1X).not.toBe(0)
+    expect(snapAfter?.upiHeader.simSpeedPermille).toBe(1000)
+
+    const recoveredEvt = events.find((e) => e.state === 'recovered')
+    expect(recoveredEvt?.externalPlcFrozen).toBe(true)
+    client.dispose()
+  })
+
+  it('R8 review P1-2: preserves E-01 hidden practice faults, safety violations, misdisassembly, post-repair proof & unlocked teacher exam across Worker crashes', async () => {
+    vi.useFakeTimers()
+    const workers: RealKernelTestWorker[] = []
+
+    const client = new SimWorkerClient({
+      workerFactory: () => {
+        const w = new RealKernelTestWorker()
+        workers.push(w)
+        return w
+      },
+      maxRecoveryAttempts: 3,
+      baseBackoffMs: 40,
+    })
+
+    // Part A: E-01 troubleshooting session with hidden fault + live violation + healthy misrepair
+    await client.loadLab('E-01', 'strict')
+    const injected = await client.injectPracticeFaults([
+      { id: 'f_coil', targetId: 'km1', kind: 'COIL_BURNED' },
+    ])
+    expect(injected.faultCount).toBe(1)
+
+    // Energize QF1 and trigger a live-wiring safety violation
+    await client.setBreakerClosed('qf1', true)
+    const liveWireRes = await client.addWire({
+      id: 'w_illegal_live',
+      fromComponentId: 'sb2',
+      fromTerminalId: '3',
+      toComponentId: 'km1',
+      toTerminalId: 'A1',
+      color: 'CTRL_RED',
+      crossSectionMm2: 1.0,
+      ferrule: 'PIN',
+      screwTightened: true,
+      waypoints: [],
+    })
+    expect(liveWireRes.ok).toBe(false)
+
+    // Power off and mis-repair a healthy target ('sb1')
+    await client.setBreakerClosed('qf1', false)
+    const misRepair = await client.repairFaultTarget('sb1')
+    expect(misRepair.ok && misRepair.value.misreplacedHealthy).toBe(true)
+
+    expect(client.getLatestSnapshot()?.audit.remainingFaultCount).toBe(1)
+    expect(client.getLatestSnapshot()?.audit.canSubmitTicket).toBe(true)
+    expect(client.getLatestSnapshot()?.audit.liveSafetyViolationCount).toBe(1)
+
+    // Crash Worker #1 -> recover Worker #2
+    workers[0]!.crash('e01_troubleshoot_crash')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(workers).toHaveLength(2)
+
+    const recoveredAudit = client.getLatestSnapshot()?.audit
+    expect(recoveredAudit?.totalFaultCount).toBe(1)
+    expect(recoveredAudit?.remainingFaultCount).toBe(1)
+    expect(recoveredAudit?.canSubmitTicket).toBe(true)
+    expect(recoveredAudit?.liveSafetyViolationCount).toBe(1)
+    expect(recoveredAudit?.examMode).toBe('practice')
+
+    // Repair real fault, re-energize, measure VAC post-repair -> crash Worker #2 -> recover Worker #3
+    const repaired = await client.repairFaultTarget('km1')
+    expect(repaired.ok && repaired.value.repairedCount).toBe(1)
+    await client.setBreakerClosed('qf1', true)
+    await client.measureMultimeter('VAC', 'qf1:T1', 'qf1:T2')
+    expect(client.getLatestSnapshot()?.audit.hasPostRepairMeasurement).toBe(true)
+
+    workers[1]!.crash('post_repair_crash')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(workers).toHaveLength(3)
+
+    expect(client.getLatestSnapshot()?.audit.allFaultsCleared).toBe(true)
+    expect(client.getLatestSnapshot()?.audit.hasPostRepairMeasurement).toBe(true)
+    const report = await client.submitTroubleshootingTicket([
+      { targetId: 'km1', kind: 'COIL_BURNED' },
+    ])
+    expect(report.hitCount).toBe(1)
+    expect(report.totalFaults).toBe(1)
+    expect(report.safetyViolationPenalty).toBeGreaterThan(0)
+    expect(report.misreplacedPenalty).toBeGreaterThan(0)
+    expect(report.score).toBeGreaterThan(0)
+
+    // Part B: Unlocked encrypted teacher exam survives Worker crash without reverting to locked state
+    const tpl = buildStandardElectricalLabNetlist('E-01')
+    const bundle = await encryptFaultBundle(
+      [{ id: 'exam_f1', targetId: 'km1', kind: 'COIL_BURNED' }],
+      'teacher-pass-2026',
+    )
+    await client.loadCircuit(
+      { devices: tpl.devices, wires: tpl.wires, constructionMode: 'strict', faults: [] },
+      true,
+    )
+    expect(client.getLatestSnapshot()?.audit.examMode).toBe('locked_encrypted_pack')
+
+    const unlocked = await client.loadEncryptedExamBundle(
+      { devices: tpl.devices, wires: tpl.wires, constructionMode: 'strict' },
+      bundle,
+      'teacher-pass-2026',
+    )
+    expect(unlocked.ok).toBe(true)
+    expect(client.getLatestSnapshot()?.audit.examMode).toBe('active_teacher_exam')
+    expect(client.getLatestSnapshot()?.audit.remainingFaultCount).toBe(1)
+
+    workers[2]!.crash('unlocked_exam_crash')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(workers).toHaveLength(4)
+
+    expect(client.getLatestSnapshot()?.audit.examMode).toBe('active_teacher_exam')
+    expect(client.getLatestSnapshot()?.audit.examLocked).toBe(false)
+    expect(client.getLatestSnapshot()?.audit.remainingFaultCount).toBe(1)
+    expect(client.getLatestSnapshot()?.audit.canSubmitTicket).toBe(true)
+
+    client.dispose()
+  })
+
+  it('R8 review P1-3: does not overwrite Launcher recentSession index when disk autosave returns { ok: false } and surfaces failure error', async () => {
+    const e01 = buildProjectFromStandardLab('E-01', { includeReferenceWires: true }).project
+    const e04 = buildProjectFromStandardLab('E-04', { includeReferenceWires: true }).project
+
+    const storageMap = new Map<string, string>()
+    let diskDraft: (RecentTrainingSession & { schemaVersion: number }) | null = null
+    let failNextSave = false
+
+    const mockWindow = {
+      localStorage: {
+        getItem: (k: string) => storageMap.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storageMap.set(k, v)
+        },
+        removeItem: (k: string) => {
+          storageMap.delete(k)
+        },
+      },
+      plcDesktop: {
+        autosave: {
+          save: async (draft: RecentTrainingSession) => {
+            if (failNextSave) {
+              return { ok: false, error: 'ENOSPC: no space left on device' }
+            }
+            diskDraft = { ...draft, schemaVersion: 1 }
+            return { ok: true }
+          },
+          load: async () => ({ draft: diskDraft }),
+          clear: async () => {
+            diskDraft = null
+            return { ok: true, cleared: true }
+          },
+        },
+      },
+    }
+
+    vi.stubGlobal('window', mockWindow)
+    try {
+      useWorkbenchStore.setState({
+        surface: 'launcher',
+        recentSession: null,
+        autosaveError: null,
+        notice: null,
+      })
+
+      // 1. E-01 saves cleanly -> commits store & localStorage index
+      const ok1 = await useWorkbenchStore.getState().saveRecentSession({
+        sceneId: 'E-01',
+        title: e01.name,
+        wiringMode: e01.wiringMode,
+        entryMode: 'guided',
+        wireCount: e01.wires.length,
+        completedSteps: 3,
+        totalSteps: 5,
+        updatedAtIso: '2026-12-06T10:00:00.000Z',
+        projectSnapshot: e01,
+      })
+      expect(ok1).toBe(true)
+      expect(useWorkbenchStore.getState().recentSession?.sceneId).toBe('E-01')
+      expect(JSON.parse(storageMap.get(RECENT_SESSION_STORAGE_KEY)!).sceneId).toBe('E-01')
+
+      // 2. E-04 disk save fails ({ ok: false }) -> MUST NOT overwrite recentSession or localStorage!
+      failNextSave = true
+      const ok2 = await useWorkbenchStore.getState().saveRecentSession({
+        sceneId: 'E-04',
+        title: e04.name,
+        wiringMode: e04.wiringMode,
+        entryMode: 'guided',
+        wireCount: e04.wires.length,
+        completedSteps: 1,
+        totalSteps: 5,
+        updatedAtIso: '2026-12-06T10:05:00.000Z',
+        projectSnapshot: e04,
+      })
+      expect(ok2).toBe(false)
+      expect(useWorkbenchStore.getState().recentSession?.sceneId).toBe('E-01')
+      expect(JSON.parse(storageMap.get(RECENT_SESSION_STORAGE_KEY)!).sceneId).toBe('E-01')
+      expect(useWorkbenchStore.getState().autosaveError).toContain('ENOSPC')
+      expect(useWorkbenchStore.getState().notice?.code).toBe('autosave_failed')
+
+      // 3. Defense-in-depth: if localStorage index somehow diverged (E-04 without snapshot vs E-01 on disk),
+      // resumeRecentSession MUST NOT silently open E-01; it warns & resyncs index instead.
+      useWorkbenchStore.setState({
+        surface: 'launcher',
+        recentSession: {
+          sceneId: 'E-04',
+          title: e04.name,
+          wiringMode: e04.wiringMode,
+          entryMode: 'guided',
+          wireCount: 0,
+          completedSteps: 0,
+          totalSteps: 5,
+          updatedAtIso: '2026-12-06T10:05:00.000Z',
+        },
+        notice: null,
+      })
+      await useWorkbenchStore.getState().resumeRecentSession()
+      expect(useWorkbenchStore.getState().surface).toBe('launcher')
+      expect(useWorkbenchStore.getState().notice?.code).toBe('autosave_mismatch')
+      expect(useWorkbenchStore.getState().recentSession?.sceneId).toBe('E-01')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

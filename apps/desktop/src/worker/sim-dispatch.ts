@@ -423,5 +423,17 @@ export async function dispatchSimKernelCommand(
       k.stepOnce()
       return { data: k.getPlcBridgeSnapshot(), mutated: true }
     }
+    case 'enterExternalDisconnectedFrozen': {
+      const snap = k.enterExternalDisconnectedFrozen(cmd.driver, cmd.reason)
+      k.stepOnce()
+      return { data: snap, mutated: true }
+    }
+    case 'restoreTroubleshootingRecoveryState': {
+      const restored = k.restoreTroubleshootingRecoveryState(cmd.state)
+      if (restored) {
+        k.stepOnce()
+      }
+      return { data: restored, mutated: restored }
+    }
   }
 }

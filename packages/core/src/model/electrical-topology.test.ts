@@ -199,4 +199,34 @@ describe('electrical-topology Union-Find equivalence (R8a-3)', () => {
     ])
     expect(resOver.isEquivalent).toBe(false)
   })
+
+  it('never suggests a 3rd wire to a 2/2 saturated closed triangle loop and reports saturatedLoopWires (R8 review P2-2)', () => {
+    // E-04 4-terminal net: {sb21:2, sb12:3, sb22:3, km1:13}
+    const e04Ref = [
+      wire('w_c4', 'sb21', '2', 'sb12', '3'),
+      wire('w_c5', 'sb12', '3', 'sb22', '3'),
+      wire('w_c6', 'sb22', '3', 'km1', '13'),
+    ]
+    // Student wires a closed triangle among the first 3 terminals (all 3 hit 2/2), leaving km1:13 isolated
+    const triangleUser = [
+      wire('u1', 'sb21', '2', 'sb12', '3'),
+      wire('u2', 'sb12', '3', 'sb22', '3'),
+      wire('u3', 'sb22', '3', 'sb21', '2'),
+    ]
+    const res = evaluateElectricalTopologyEquivalence(e04Ref, triangleUser)
+    expect(res.isEquivalent).toBe(false)
+    expect(res.wrongWires).toEqual([])
+    expect(res.blockedMissingEdgeCount).toBe(1)
+    expect(res.controlMatchedCount).toBe(2)
+    expect(res.controlTotalCount).toBe(3)
+    expect(res.saturatedLoopWires.length).toBeGreaterThanOrEqual(1)
+    expect(res.saturatedLoopWireIds).toContain('u3')
+
+    // Hard invariant: NO suggestion may ever touch a terminal already at degree >= 2
+    for (const s of res.missingWireSuggestions) {
+      expect(res.terminalDegree.get(s.fromKey) ?? 0).toBeLessThan(2)
+      expect(res.terminalDegree.get(s.toKey) ?? 0).toBeLessThan(2)
+    }
+    expect(res.missingWireSuggestions).toEqual([])
+  })
 })

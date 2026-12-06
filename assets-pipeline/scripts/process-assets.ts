@@ -315,11 +315,11 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     engineSpec: { id: 'vc', designator: 'VC', kind: 'BRIDGE_RECTIFIER' },
     buildPedia: false,
     dinMounted: true,
-    targetWidthM: 0.068,
-    rotation: 'rotX90',
+    targetWidthM: 0.056,
+    rotation: 'rotX-90',
     originMode: 'din-back-center',
-    cabinetTargetTris: 2_600,
-    pediaTargetTris: 5_000,
+    cabinetTargetTris: 2_200,
+    pediaTargetTris: 4_000,
   },
   {
     outputStem: 'resistor-r',
@@ -562,14 +562,14 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     pediaId: 'meter-tachometer',
     buildPedia: true,
     dinMounted: false,
-    maxDimensionM: 0.145,
+    maxDimensionM: 0.115,
     rotation: 'none',
     originMode: 'center',
-    emitterName: 'EMIT__LASER',
-    emitterColor: [0.95, 0.12, 0.12],
+    emitterName: 'EMIT__LED',
+    emitterColor: [0.95, 0.16, 0.12],
     explosionStrategy: 'depth-z',
-    cabinetTargetTris: 2_200,
-    pediaTargetTris: 8_500,
+    cabinetTargetTris: 2_400,
+    pediaTargetTris: 9_000,
   },
   {
     outputStem: 'meter-power-3p',
@@ -1469,24 +1469,15 @@ function applyDeviceSpecificPbrOverrides(
   }
 
   if (stem === 'rectifier-vc') {
-    for (const mat of doc.getRoot().listMaterials()) {
-      const n = mat.getName().toLowerCase()
-      if (n.includes('pcb_green')) {
-        mat.setBaseColorFactor([0.018, 0.16, 0.065, 1]).setMetallicFactor(0.08).setRoughnessFactor(0.38)
-      } else if (n.includes('md_term')) {
-        mat.setBaseColorFactor([0.045, 0.34, 0.11, 1]).setMetallicFactor(0.04).setRoughnessFactor(0.44)
-      } else if (n.includes('md_cap')) {
-        mat.setBaseColorFactor([0.035, 0.075, 0.18, 1]).setMetallicFactor(0.12).setRoughnessFactor(0.36)
-      } else if (n.includes('can_steel') || n.includes('tin')) {
-        mat.setBaseColorFactor([0.52, 0.56, 0.60, 1]).setMetallicFactor(0.86).setRoughnessFactor(0.24)
-      } else if (n.includes('gold')) {
-        mat.setBaseColorFactor([0.74, 0.50, 0.07, 1]).setMetallicFactor(0.90).setRoughnessFactor(0.22)
-      } else if (n.includes('led_green')) {
-        mat.setBaseColorFactor([0.04, 0.72, 0.18, 0.72]).setMetallicFactor(0.04).setRoughnessFactor(0.14).setAlphaMode('BLEND')
-      } else if (n.includes('led_red')) {
-        mat.setBaseColorFactor([0.78, 0.05, 0.05, 0.72]).setMetallicFactor(0.04).setRoughnessFactor(0.14).setAlphaMode('BLEND')
+    const epoxyMat = makeMat('rectifier_epoxy_body', [0.036, 0.040, 0.048, 1], 0.08, 0.44)
+    const pinMat = makeMat('rectifier_tinned_leads', [0.58, 0.62, 0.66, 1], 0.88, 0.22)
+    for (const node of scene.listChildren()) {
+      if (!node.getMesh()) continue
+      const n = node.getName().toLowerCase()
+      if (n.includes('brep_part_1')) {
+        setNodeMat(node, pinMat)
       } else {
-        mat.setBaseColorFactor([0.032, 0.038, 0.046, 1]).setMetallicFactor(0.08).setRoughnessFactor(0.48)
+        setNodeMat(node, epoxyMat)
       }
     }
     return
@@ -1606,29 +1597,37 @@ function applyDeviceSpecificPbrOverrides(
     return
   }
 
-  // 9. Micro-Epsilon optoNCDT ILR1171-125 Dual-Aperture Optical Laser Meter
+  // 9. Fritz Kuebler GmbH Codix 542 (6.542.012.300) Industrial Electronic Digital Tachometer
   if (stem === 'meter-tachometer') {
-    const bodyMat = makeMat('laser_anodized_body', [0.065, 0.095, 0.138, 1], 0.34, 0.38)
-    const collarMat = makeMat('laser_alu_collar', [0.48, 0.52, 0.56, 1], 0.82, 0.26)
-    const lensMat = makeMat('laser_ruby_lens', [0.22, 0.02, 0.03, 0.78], 0.10, 0.08, true)
-    const connMat = makeMat('laser_m12_steel', [0.54, 0.58, 0.62, 1], 0.86, 0.24)
+    const bezelMat = makeMat('tach_front_bezel', [0.038, 0.044, 0.054, 1], 0.08, 0.40)
+    const housingMat = makeMat('tach_din_housing', [0.14, 0.16, 0.19, 1], 0.08, 0.48)
+    const displayMat = makeMat('tach_led_window', [0.16, 0.022, 0.028, 0.86], 0.10, 0.10, true)
+    const keyMat = makeMat('tach_setting_keys', [0.06, 0.24, 0.46, 1], 0.06, 0.42)
+    const clampMat = makeMat('tach_clamp_collar', [0.34, 0.37, 0.41, 1], 0.56, 0.34)
+    const termBlockMat = makeMat('tach_rear_terminal_block', [0.045, 0.28, 0.12, 1], 0.05, 0.44)
+    const screwMat = makeMat('tach_terminal_steel', [0.58, 0.62, 0.66, 1], 0.88, 0.22)
     const depthSpan = Math.max(1e-4, bounds.max[2] - bounds.min[2])
     for (const node of scene.listChildren()) {
       const mesh = node.getMesh()
       if (!mesh) continue
+      const n = node.getName()
       const b = computeMeshBounds(mesh)
       const cz = (b.min[2] + b.max[2]) / 2
-      const dz = b.max[2] - b.min[2]
       const zNorm = (cz - bounds.min[2]) / depthSpan
-      const n = node.getName()
-      if (zNorm > 0.94 && dz < depthSpan * 0.08) {
-        setNodeMat(node, lensMat)
-      } else if (zNorm < 0.16) {
-        setNodeMat(node, connMat)
-      } else if (n === 'step_part_0' || n === 'step_part_19') {
-        setNodeMat(node, collarMat)
+      if (n === 'step_part_1') {
+        setNodeMat(node, keyMat)
+      } else if (n === 'step_part_2') {
+        setNodeMat(node, bezelMat)
+      } else if (n === 'step_part_3') {
+        setNodeMat(node, displayMat)
+      } else if (n === 'step_part_6' || n === 'step_part_7') {
+        setNodeMat(node, screwMat)
+      } else if (n === 'step_part_8' || n === 'step_part_9' || n === 'step_part_10' || n === 'step_part_11' || zNorm < 0.24) {
+        setNodeMat(node, termBlockMat)
+      } else if (n === 'step_part_12') {
+        setNodeMat(node, clampMat)
       } else {
-        setNodeMat(node, bodyMat)
+        setNodeMat(node, housingMat)
       }
     }
     return
@@ -2009,6 +2008,24 @@ function placeTerminalAnchors(
     }
     for (const id of terminalIds) {
       const p = coords[id] ?? [0, topY, frontRowZ]
+      scene.addChild(doc.createNode(`TERM__${id}`).setTranslation(p))
+    }
+    return
+  }
+
+  // B80C5000 single-phase inline 4-pin silicon bridge rectifier: align TERM__* directly onto the 4 bottom metallic leads
+  if (recipe.outputStem === 'rectifier-vc') {
+    const cx = (bounds.min[0] + bounds.max[0]) / 2
+    const pinY = bounds.min[1] + height * 0.08
+    const pinZ = bounds.max[2] - depth * 0.32
+    const pinCoords: Record<string, [number, number, number]> = {
+      DC_NEG: [cx - width * 0.415, pinY, pinZ],
+      AC1: [cx - width * 0.138, pinY, pinZ],
+      AC2: [cx + width * 0.138, pinY, pinZ],
+      DC_POS: [cx + width * 0.415, pinY, pinZ],
+    }
+    for (const id of terminalIds) {
+      const p = pinCoords[id] ?? [cx, pinY, pinZ]
       scene.addChild(doc.createNode(`TERM__${id}`).setTranslation(p))
     }
     return

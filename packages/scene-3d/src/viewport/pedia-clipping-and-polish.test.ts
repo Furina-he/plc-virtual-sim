@@ -7,6 +7,7 @@ import {
   resolveSilkscreenAnisotropy,
   SILKSCREEN_MONO_FONT,
   SILKSCREEN_SANS_FONT,
+  type PediaClippingConfig,
 } from '../index'
 
 describe('R8c 3D Device Pedia XYZ clipping planes & offline silkscreen helpers', () => {
@@ -48,5 +49,94 @@ describe('R8c 3D Device Pedia XYZ clipping planes & offline silkscreen helpers',
     expect(resolveSilkscreenAnisotropy(16)).toBe(8)
     expect(SILKSCREEN_MONO_FONT).toContain('JetBrains Mono Variable')
     expect(SILKSCREEN_SANS_FONT).toContain('Noto Sans SC Variable')
+  })
+
+  it('R8 review P3-1: double-click / resetView clears active clipping planes and notifies onClippingChange', async () => {
+    const { mountDevicePediaViewport } = await import('./device-pedia-viewport')
+    const domListeners = new Map<string, Set<() => void>>()
+    const fakeCanvas = {
+      style: {},
+      addEventListener: (type: string, fn: () => void) => {
+        let s = domListeners.get(type)
+        if (!s) {
+          s = new Set()
+          domListeners.set(type, s)
+        }
+        s.add(fn)
+      },
+      removeEventListener: (type: string, fn: () => void) => {
+        domListeners.get(type)?.delete(fn)
+      },
+      setPointerCapture: () => {},
+    } as unknown as HTMLCanvasElement
+
+    const fakeRenderer = {
+      domElement: fakeCanvas,
+      localClippingEnabled: false,
+      toneMapping: THREE.NoToneMapping,
+      toneMappingExposure: 1,
+      outputColorSpace: THREE.SRGBColorSpace,
+      shadowMap: { enabled: false, type: THREE.PCFSoftShadowMap },
+      setPixelRatio: () => {},
+      setSize: () => {},
+      render: () => {},
+      dispose: () => {},
+    } as unknown as THREE.WebGLRenderer
+
+    const prevRO = globalThis.ResizeObserver
+    const prevWin = globalThis.window
+    const prevRaf = globalThis.requestAnimationFrame
+    const prevCancelRaf = globalThis.cancelAnimationFrame
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    globalThis.window = {
+      devicePixelRatio: 1,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    } as unknown as Window & typeof globalThis
+    globalThis.requestAnimationFrame = () => 1
+    globalThis.cancelAnimationFrame = () => {}
+
+    try {
+      const clippingUpdates: PediaClippingConfig[] = []
+      const container = {
+        clientWidth: 800,
+        clientHeight: 600,
+        innerHTML: '',
+        appendChild: () => fakeCanvas,
+      } as unknown as HTMLElement
+
+      const vp = mountDevicePediaViewport({
+        container,
+        createRenderer: () => fakeRenderer,
+        onClippingChange: (cfg) => clippingUpdates.push(cfg),
+      })
+      expect(vp.webglAvailable).toBe(true)
+
+      vp.setClipping({
+        x: { enabled: true, positionPct: 10, flipped: false },
+        y: { enabled: false, positionPct: 0, flipped: false },
+        z: { enabled: false, positionPct: 0, flipped: false },
+      })
+
+      // Fire double-click on canvas -> must clear clipping AND notify React toolbar callback
+      for (const fn of domListeners.get('dblclick') ?? []) {
+        fn()
+      }
+
+      expect(clippingUpdates).toHaveLength(1)
+      expect(clippingUpdates[0]).toEqual(DEFAULT_PEDIA_CLIPPING)
+      expect(isAnyPediaClippingActive(clippingUpdates[0]!)).toBe(false)
+      vp.dispose()
+    } finally {
+      globalThis.ResizeObserver = prevRO
+      globalThis.window = prevWin
+      globalThis.requestAnimationFrame = prevRaf
+      globalThis.cancelAnimationFrame = prevCancelRaf
+    }
   })
 })

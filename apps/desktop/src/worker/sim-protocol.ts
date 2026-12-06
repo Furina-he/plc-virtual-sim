@@ -41,6 +41,7 @@ import type {
   BenchmarkAutomationSceneId,
   PlcBridgeSessionSnapshot,
   RepairTargetResult,
+  SimKernelTroubleshootingRecoveryState,
   SimSpeedMultiplier,
   TroubleshootingAuditSummary,
 } from '@plc-sim/sim-worker'
@@ -316,6 +317,15 @@ export type SimRpcPayload =
       readonly regenerateTemplate?: boolean
     }
   | { readonly method: 'disconnectExternalPlc'; readonly switchToBuiltin?: boolean }
+  | {
+      readonly method: 'enterExternalDisconnectedFrozen'
+      readonly driver: PlcDriverKind
+      readonly reason?: string
+    }
+  | {
+      readonly method: 'restoreTroubleshootingRecoveryState'
+      readonly state: SimKernelTroubleshootingRecoveryState
+    }
 
 export type SimRpcRequest = SimRpcPayload & { readonly requestId: number }
 
@@ -330,6 +340,11 @@ export type SimWorkerOutbound =
   | {
       readonly type: 'snapshot'
       readonly snapshot: SerializedCircuitSnapshot
+      /**
+       * Private kernel recovery checkpoint consumed exclusively inside `SimWorkerClient`
+       * and never forwarded to renderer stores/UI (keeps hidden fault targets private).
+       */
+      readonly recoveryCheckpoint?: SimKernelTroubleshootingRecoveryState | null
     }
 
 export type SimRuleResult<T> = ElectricalRuleResult<T>

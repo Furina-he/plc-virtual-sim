@@ -8,7 +8,7 @@ import { inflateRawSync } from 'node:zlib'
 export interface RegisteredAssetSource {
   readonly key: string
   readonly filename: string
-  readonly format: 'step' | 'zip-step' | 'glb' | 'hdr' | 'texture'
+  readonly format: 'step' | 'zip-step' | 'zip-brep' | 'glb' | 'hdr' | 'texture'
   readonly zipEntryChain?: readonly string[]
   readonly targetRelativeRawPath?: string
   readonly url: string
@@ -221,6 +221,40 @@ async function main(): Promise<void> {
     if (src.format === 'glb') {
       copyFileSync(dlPath, rawOut)
       console.log(`[reproduce] Staged upstream GLB -> ${src.key}.raw.glb`)
+      continue
+    }
+
+    if (src.format === 'zip-brep') {
+      if (!src.zipEntryChain || src.zipEntryChain.length === 0) {
+        throw new Error(`Source "${src.key}" has format "zip-brep" without zipEntryChain`)
+      }
+      const archiveBuf = readFileSync(dlPath)
+      const brepPaths: string[] = []
+      for (let idx = 0; idx < src.zipEntryChain.length; idx++) {
+        const entry = src.zipEntryChain[idx]!
+        const partBuf = extractZipEntry(archiveBuf, entry)
+        const partPath = resolve(extractedDir, `${src.key}__part_${idx}.brp`)
+        writeFileSync(partPath, partBuf)
+        brepPaths.push(partPath)
+      }
+      if (!stepConverterDir) {
+        stepConverterDir = ensureStepConverterInstalled(cacheDir)
+      }
+      execFileSync(
+        process.execPath,
+        [
+          stepScript,
+          '--format',
+          'brep',
+          '--inputs',
+          brepPaths.join(','),
+          '--output',
+          rawOut,
+          '--converter-dir',
+          stepConverterDir,
+        ],
+        { stdio: 'inherit' },
+      )
       continue
     }
 

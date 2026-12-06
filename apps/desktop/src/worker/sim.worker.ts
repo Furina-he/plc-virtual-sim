@@ -101,6 +101,7 @@ if (isWorkerRuntime) {
     const msg: SimWorkerOutbound = {
       type: 'snapshot',
       snapshot: buildSnapshot(),
+      recoveryCheckpoint: kernel.exportTroubleshootingRecoveryState(),
     }
     self.postMessage(msg)
   }

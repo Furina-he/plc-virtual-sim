@@ -153,6 +153,7 @@ export function DevicePediaView() {
       theme: useWorkbenchStore.getState().theme,
       onLoadStatus: (st) => setLoadStatus(st),
       onOverlayUpdate: (labels) => setOverlays(labels),
+      onClippingChange: (cfg) => setClipping(cfg),
     })
     viewportRef.current = handle
 

@@ -274,6 +274,23 @@ export class PlcBridgeSession {
     this.enterEmergencyFreeze('watchdog_timeout_frozen', reason)
   }
 
+  /**
+   * Restores a freshly rebuilt Worker into external-PLC `DisconnectedFrozen` state so an
+   * active external session never silently falls back to running the built-in soft PLC.
+   */
+  enterDisconnectedFrozen(
+    driver: PlcDriverKind,
+    detail = 'sim_worker_restarted_external_sync_lost',
+  ): void {
+    if (driver === 'BUILTIN_IEC') return
+    this.stopCycleLoop()
+    this.adapter = null
+    this.lastHandshakeConfig = null
+    this.driver = driver
+    this.missedCycles = 3
+    this.enterEmergencyFreeze('watchdog_timeout_frozen', detail)
+  }
+
   private isEpochActiveAndNotFrozen(expectedEpoch: number): boolean {
     return this.sessionEpoch === expectedEpoch && this.state !== 'DisconnectedFrozen'
   }

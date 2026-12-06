@@ -19,6 +19,13 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]
     if (token === '--input' && argv[i + 1]) out.input = resolve(argv[++i])
+    else if (token === '--inputs' && argv[i + 1]) {
+      out.inputs = argv[++i]
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((p) => resolve(p))
+    } else if (token === '--format' && argv[i + 1]) out.format = argv[++i].trim().toLowerCase()
     else if (token === '--output' && argv[i + 1]) out.output = resolve(argv[++i])
     else if (token === '--converter-dir' && argv[i + 1]) out.converterDir = resolve(argv[++i])
   }
@@ -53,20 +60,42 @@ function toMaterialKey(rgb) {
     .join(',')
 }
 
-async function convertStepToRawGlb(inputPath, outputPath, converterDir) {
+async function convertStepToRawGlb(inputPaths, outputPath, converterDir, format = 'step') {
   const initOcct = loadOcctFactory(converterDir)
   const occt = await initOcct()
-  const stepBytes = new Uint8Array(readFileSync(inputPath))
-  const result = occt.ReadStepFile(stepBytes, {
+  const tessParams = {
     linearUnit: 'millimeter',
     linearDeflectionType: 'bounding_box_ratio',
     linearDeflection: 0.0025,
     angularDeflection: 0.5,
-  })
-
-  if (!result || !result.success || !Array.isArray(result.meshes) || result.meshes.length === 0) {
-    throw new Error(`OpenCASCADE STEP import returned 0 meshes for ${inputPath}`)
   }
+  const combinedMeshes = []
+  for (let fileIdx = 0; fileIdx < inputPaths.length; fileIdx++) {
+    const inPath = inputPaths[fileIdx]
+    const rawBytes = new Uint8Array(readFileSync(inPath))
+    const result =
+      format === 'brep'
+        ? occt.ReadBrepFile(rawBytes, tessParams)
+        : occt.ReadStepFile(rawBytes, tessParams)
+    if (!result || !result.success || !Array.isArray(result.meshes) || result.meshes.length === 0) {
+      throw new Error(`OpenCASCADE ${format.toUpperCase()} import returned 0 meshes for ${inPath}`)
+    }
+    for (let mIdx = 0; mIdx < result.meshes.length; mIdx++) {
+      const m = result.meshes[mIdx]
+      const fallbackName =
+        format === 'brep'
+          ? `brep_part_${fileIdx}_${mIdx}`
+          : `step_part_${combinedMeshes.length}`
+      combinedMeshes.push({
+        ...m,
+        name:
+          typeof m.name === 'string' && m.name.trim().length > 0
+            ? m.name.trim()
+            : fallbackName,
+      })
+    }
+  }
+  const result = { success: true, meshes: combinedMeshes }
 
   const doc = new Document()
   const buffer = doc.createBuffer()
@@ -183,24 +212,31 @@ async function convertStepToRawGlb(inputPath, outputPath, converterDir) {
   })
 
   if (scene.listChildren().length === 0) {
-    throw new Error(`STEP conversion produced 0 valid scene nodes for ${inputPath}`)
+    throw new Error(
+      `${format.toUpperCase()} conversion produced 0 valid scene nodes for ${inputPaths.join(', ')}`,
+    )
   }
 
   mkdirSync(dirname(outputPath), { recursive: true })
   const io = new NodeIO()
   await io.write(outputPath, doc)
   console.log(
-    `[step-to-raw-glb] ${inputPath} -> ${outputPath} (${scene.listChildren().length} parts)`,
+    `[step-to-raw-glb] ${inputPaths.join(' + ')} -> ${outputPath} (${scene.listChildren().length} parts)`,
   )
 }
 
 const args = parseArgs(process.argv.slice(2))
-if (!args.input || !args.output) {
-  console.error('Usage: node step-to-raw-glb.mjs --input <file.step> --output <file.raw.glb>')
+const inputList = args.inputs && args.inputs.length > 0 ? args.inputs : args.input ? [args.input] : []
+if (inputList.length === 0 || !args.output) {
+  console.error(
+    'Usage: node step-to-raw-glb.mjs (--input <file.step> | --inputs <a.brp,b.brp> --format brep) --output <file.raw.glb>',
+  )
   process.exit(1)
 }
 
-convertStepToRawGlb(args.input, args.output, args.converterDir).catch((err) => {
-  console.error('[step-to-raw-glb] ERROR:', err)
-  process.exit(1)
-})
+convertStepToRawGlb(inputList, args.output, args.converterDir, args.format ?? 'step').catch(
+  (err) => {
+    console.error('[step-to-raw-glb] ERROR:', err)
+    process.exit(1)
+  },
+)

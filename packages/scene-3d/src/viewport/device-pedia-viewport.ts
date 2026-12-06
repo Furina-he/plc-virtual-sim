@@ -67,6 +67,10 @@ export interface DevicePediaViewportOptions {
   readonly theme?: ViewportTheme
   readonly onLoadStatus?: (status: PediaLoadStatus) => void
   readonly onOverlayUpdate?: (labels: readonly ProjectedPediaLabel[]) => void
+  /** Invoked when viewport-internal reset (double-click / R key / resetView) clears active XYZ clipping. */
+  readonly onClippingChange?: (config: PediaClippingConfig) => void
+  /** Optional renderer factory override (primarily for headless unit testing). */
+  readonly createRenderer?: () => THREE.WebGLRenderer
 }
 
 export type PediaClippingAxis = 'x' | 'y' | 'z'
@@ -199,11 +203,13 @@ export function mountDevicePediaViewport(
 
   let renderer: THREE.WebGLRenderer | null = null
   try {
-    renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: 'default',
-      preserveDrawingBuffer: false,
-    })
+    renderer = options.createRenderer
+      ? options.createRenderer()
+      : new THREE.WebGLRenderer({
+          antialias: true,
+          powerPreference: 'default',
+          preserveDrawingBuffer: false,
+        })
   } catch {
     renderer = null
   }
@@ -895,6 +901,12 @@ export function mountDevicePediaViewport(
   }
 
   const resetView = (): void => {
+    const wasClipping = isAnyPediaClippingActive(clippingConfig)
+    if (wasClipping) {
+      clippingConfig = DEFAULT_PEDIA_CLIPPING
+      applyClippingToEntry(activeStageEntry)
+      options.onClippingChange?.(DEFAULT_PEDIA_CLIPPING)
+    }
     const alreadyDefault =
       azimuth === DEFAULT_AZIMUTH &&
       elevation === DEFAULT_ELEVATION &&
@@ -904,7 +916,13 @@ export function mountDevicePediaViewport(
       targetDistance === DEFAULT_DISTANCE &&
       panOffset.lengthSq() === 0 &&
       targetPanOffset.lengthSq() === 0
-    if (alreadyDefault) return
+    if (alreadyDefault) {
+      if (wasClipping) {
+        overlayDirty = true
+        needsRender = true
+      }
+      return
+    }
     azimuth = DEFAULT_AZIMUTH
     elevation = DEFAULT_ELEVATION
     distance = DEFAULT_DISTANCE
