@@ -422,13 +422,15 @@ export class AutomationStageController {
       new THREE.Mesh(
         new THREE.SphereGeometry(radius, 14, 10),
         new THREE.MeshStandardMaterial({
-          color: '#3c4b59',
+          color: '#1e293b',
           emissive: '#000000',
-          roughness: 0.22,
-          metalness: 0.08,
+          emissiveIntensity: 0,
+          roughness: 0.30,
+          metalness: 0.0,
         }),
       ),
     )
+    mesh.userData.glowRadius = radius
     mesh.position.set(x, y, z + radius * 0.1)
     this.namedLeds.set(id, mesh)
     const resolvedTagId = tagPortId === undefined ? id : tagPortId
@@ -523,11 +525,14 @@ export class AutomationStageController {
     glassTube.position.set(x, bottomY + height / 2, z)
   }
 
-  private setLedState(id: string, lit: boolean, activeHex: string, offHex = '#475569'): void {
+  private setLedState(id: string, lit: boolean, activeHex: string, offHex = '#1e293b'): void {
     const mesh = this.namedLeds.get(id)
     if (!mesh || !(mesh.material instanceof THREE.MeshStandardMaterial)) return
     mesh.material.color.set(lit ? activeHex : offHex)
     mesh.material.emissive.set(lit ? activeHex : '#000000')
+    mesh.material.emissiveIntensity = lit ? 1.35 : 0
+    mesh.userData.glowLit = lit
+    mesh.userData.glowHex = activeHex
   }
 
   private async loadStageGlb(
@@ -632,7 +637,8 @@ export class AutomationStageController {
 
     const baseX = -0.56
     const spacingX = 0.095
-    const stationZ = STAGE_CENTER_Z + 0.34
+    // Tightened apron Z so field pushbuttons stay grouped near the process mechanism inside the compact 1.00m island deck
+    const stationZ = STAGE_CENTER_Z + 0.25
 
     // Immediate hit halos + colored status rings (zero wait before async GLB finishes)
     specs.forEach((ctrl, idx) => {
@@ -2147,6 +2153,37 @@ export class AutomationStageController {
       pushLocal('ns_green', new THREE.Vector3(0.22, 0.3, -0.16))
     }
     return out
+  }
+
+  /**
+   * Appends world-space active indicator LEDs & traffic lamps into a shared caller-owned
+   * list so the viewport renders ALL cabinet + island glows in a single additive InstancedMesh draw call.
+   */
+  collectLitIndicatorGlows(
+    out: Array<{ readonly x: number; readonly y: number; readonly z: number; readonly sizeM: number; readonly color: THREE.Color }>,
+    tmpVec: THREE.Vector3,
+  ): void {
+    if (!this.root.visible) return
+    const pushIfLit = (mesh: THREE.Mesh, baseRadius: number): void => {
+      if (!mesh.visible || !(mesh.material instanceof THREE.MeshStandardMaterial)) return
+      const em = mesh.material.emissive
+      if (em.r + em.g + em.b <= 0.08 || mesh.material.emissiveIntensity <= 0.05) return
+      mesh.getWorldPosition(tmpVec)
+      out.push({
+        x: tmpVec.x,
+        y: tmpVec.y,
+        z: tmpVec.z,
+        sizeM: baseRadius * ISLAND_LOCAL_SCALE * 5.2,
+        color: em,
+      })
+    }
+    for (const mesh of this.namedLeds.values()) {
+      const r = typeof mesh.userData.glowRadius === 'number' ? mesh.userData.glowRadius : 0.012
+      pushIfLit(mesh, r)
+    }
+    for (const lamp of this.trafficLamps.values()) {
+      pushIfLit(lamp, 0.016)
+    }
   }
 
   dispose(): void {

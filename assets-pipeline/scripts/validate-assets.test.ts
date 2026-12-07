@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Document } from '@gltf-transform/core'
+import { KHRMaterialsTransmission } from '@gltf-transform/extensions'
 import { describe, expect, it } from 'vitest'
 import {
   countDocumentTriangles,
@@ -226,5 +227,69 @@ describe('.glb asset validator', () => {
       { mode: 'pedia', baseDir: resolve(repoRoot, 'assets') },
     )
     expect(xtReport.anchors.parts.length).toBe(0)
+  })
+
+  it('rejects unclassified materials, out-of-range preset PBR params, overexposed white plastic & KHR_materials_transmission', () => {
+    const makeWithMat = (configure: (doc: Document, mat: ReturnType<Document['createMaterial']>) => void) => {
+      const doc = new Document()
+      const buf = doc.createBuffer()
+      const scene = doc.createScene('Scene')
+      const mat = doc.createMaterial('TestMat')
+      configure(doc, mat)
+      const pos = doc.createAccessor().setType('VEC3').setArray(new Float32Array(9)).setBuffer(buf)
+      const prim = doc.createPrimitive().setAttribute('POSITION', pos).setMaterial(mat)
+      scene.addChild(doc.createNode('PART__L0_BODY').setMesh(doc.createMesh('M').addPrimitive(prim)))
+      scene.addChild(doc.createNode('TERM__L1'))
+      return doc
+    }
+
+    // 1. Missing extras.plcMaterialPreset
+    const docUnclass = makeWithMat((_d, m) => {
+      m.setRoughnessFactor(0.7).setMetallicFactor(0)
+    })
+    const repUnclass = validateGlbDocument(docUnclass, 'assets/cabinet/test.glb', { mode: 'cabinet' })
+    expect(repUnclass.ok).toBe(false)
+    expect(repUnclass.issues.some((i) => i.code === 'unclassified_material_preset')).toBe(true)
+
+    // 2. Roughness outside industrial_plastic [0.65, 0.75]
+    const docBadRange = makeWithMat((_d, m) => {
+      m.setRoughnessFactor(0.35).setMetallicFactor(0).setExtras({ plcMaterialPreset: 'industrial_plastic' })
+    })
+    const repBadRange = validateGlbDocument(docBadRange, 'assets/cabinet/test.glb', { mode: 'cabinet' })
+    expect(repBadRange.ok).toBe(false)
+    expect(repBadRange.issues.some((i) => i.code === 'material_preset_out_of_range')).toBe(true)
+
+    // 3. Overexposed neutral white plastic (> 0.40 linear luminance)
+    const docOverexp = makeWithMat((_d, m) => {
+      m.setBaseColorFactor([0.85, 0.86, 0.88, 1])
+        .setRoughnessFactor(0.7)
+        .setMetallicFactor(0)
+        .setExtras({ plcMaterialPreset: 'industrial_plastic' })
+    })
+    const repOverexp = validateGlbDocument(docOverexp, 'assets/cabinet/test.glb', { mode: 'cabinet' })
+    expect(repOverexp.ok).toBe(false)
+    expect(repOverexp.issues.some((i) => i.code === 'overexposed_white_plastic')).toBe(true)
+
+    // 4. Forbidden KHR_materials_transmission extension
+    const docTrans = makeWithMat((d, m) => {
+      const ext = d.createExtension(KHRMaterialsTransmission)
+      m.setRoughnessFactor(0.15)
+        .setMetallicFactor(0)
+        .setExtras({ plcMaterialPreset: 'transparent_cover' })
+        .setExtension('KHR_materials_transmission', ext.createTransmission().setTransmissionFactor(0.8))
+    })
+    const repTrans = validateGlbDocument(docTrans, 'assets/scenes/test.glb', { mode: 'scene' })
+    expect(repTrans.ok).toBe(false)
+    expect(repTrans.issues.some((i) => i.code === 'forbidden_transmission_extension')).toBe(true)
+
+    // 5. Valid calibrated industrial_plastic passes
+    const docValid = makeWithMat((_d, m) => {
+      m.setBaseColorFactor([0.33, 0.35, 0.37, 1])
+        .setRoughnessFactor(0.7)
+        .setMetallicFactor(0)
+        .setExtras({ plcMaterialPreset: 'industrial_plastic' })
+    })
+    const repValid = validateGlbDocument(docValid, 'assets/cabinet/test.glb', { mode: 'cabinet' })
+    expect(repValid.ok).toBe(true)
   })
 })

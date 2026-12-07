@@ -13,6 +13,15 @@ import {
   type StandardElectricalLabId,
 } from '@plc-sim/circuit-solver'
 import { DEVICE_PEDIA_CATALOG, getDevicePediaById } from '@plc-sim/training-packs'
+import {
+  collectReferencedMaterials,
+  colorSaturation,
+  linearLuminance,
+  MATERIAL_PRESET_EXTRA_KEY,
+  MATERIAL_PRESET_SPECS,
+  VALID_MATERIAL_PRESET_IDS,
+  type MaterialPresetId,
+} from './material-presets'
 
 export type AssetValidationMode = 'cabinet' | 'pedia' | 'scene'
 
@@ -32,6 +41,8 @@ export interface AssetValidationOptions {
   readonly expectedExplosionParts?: readonly string[]
   readonly expectedPivotParentParts?: Readonly<Record<string, string>>
   readonly requireActionAnchor?: boolean
+  /** Enforce the 7 industrial PBR material presets & zero KHR_materials_transmission (`DESIGN.md` §6.1). Defaults to true for non-fixture assets. */
+  readonly validateMaterialPresets?: boolean
 }
 
 export interface AssetValidationIssue {
@@ -51,6 +62,10 @@ export interface AssetValidationIssue {
     | 'provenance_hash_mismatch'
     | 'missing_source_manifest_entry'
     | 'scene_budget_exceeded'
+    | 'forbidden_transmission_extension'
+    | 'unclassified_material_preset'
+    | 'material_preset_out_of_range'
+    | 'overexposed_white_plastic'
   readonly message: string
 }
 
@@ -88,6 +103,7 @@ export interface AssetProvenanceRecord {
 
 export interface AssetManifest {
   readonly schemaVersion: 1
+  readonly materialPipelineVersion?: string
   readonly generatedAt: string
   readonly environment?: {
     readonly outputPath: string
@@ -485,6 +501,73 @@ export function validateGlbDocument(
 
   const normalizedPath = filePath.replace(/\\/g, '/').toLowerCase()
   const isFixture = normalizedPath.includes('/fixtures/')
+  const checkMaterials = options.validateMaterialPresets ?? !isFixture
+
+  if (checkMaterials) {
+    const usedExtNames = new Set(doc.getRoot().listExtensionsUsed().map((e) => e.extensionName))
+    if (usedExtNames.has('KHR_materials_transmission')) {
+      issues.push({
+        severity: 'error',
+        code: 'forbidden_transmission_extension',
+        message: `Asset "${filePath}" declares forbidden KHR_materials_transmission extension (use standard alpha blend transparent_cover preset)`,
+      })
+    }
+
+    const EPS = 1e-3
+    for (const mat of collectReferencedMaterials(doc)) {
+      const mName = mat.getName() || '<unnamed>'
+      if (mat.getExtension('KHR_materials_transmission')) {
+        issues.push({
+          severity: 'error',
+          code: 'forbidden_transmission_extension',
+          message: `Material "${mName}" uses forbidden KHR_materials_transmission extension`,
+        })
+      }
+      const extras = (mat.getExtras() ?? {}) as Record<string, unknown>
+      const rawPreset = extras[MATERIAL_PRESET_EXTRA_KEY]
+      if (typeof rawPreset !== 'string' || !VALID_MATERIAL_PRESET_IDS.has(rawPreset)) {
+        issues.push({
+          severity: 'error',
+          code: 'unclassified_material_preset',
+          message: `Material "${mName}" is missing valid extras.${MATERIAL_PRESET_EXTRA_KEY} (expected one of 7 DESIGN.md §6.1 presets)`,
+        })
+        continue
+      }
+      const spec = MATERIAL_PRESET_SPECS[rawPreset as MaterialPresetId]
+      const rough = mat.getRoughnessFactor()
+      const metal = mat.getMetallicFactor()
+      if (rough < spec.roughnessMin - EPS || rough > spec.roughnessMax + EPS) {
+        issues.push({
+          severity: 'error',
+          code: 'material_preset_out_of_range',
+          message: `Material "${mName}" (${spec.id}) roughness=${rough.toFixed(3)} outside [${spec.roughnessMin}, ${spec.roughnessMax}]`,
+        })
+      }
+      if (metal < spec.metalnessMin - EPS || metal > spec.metalnessMax + EPS) {
+        issues.push({
+          severity: 'error',
+          code: 'material_preset_out_of_range',
+          message: `Material "${mName}" (${spec.id}) metalness=${metal.toFixed(3)} outside [${spec.metalnessMin}, ${spec.metalnessMax}]`,
+        })
+      }
+      if (
+        spec.id === 'industrial_plastic' &&
+        !mat.getBaseColorTexture() &&
+        spec.maxNeutralLinearLuminance !== undefined
+      ) {
+        const [r, g, b] = mat.getBaseColorFactor()
+        const sat = colorSaturation(r!, g!, b!)
+        const lum = linearLuminance(r!, g!, b!)
+        if (sat < 0.22 && lum > spec.maxNeutralLinearLuminance + EPS) {
+          issues.push({
+            severity: 'error',
+            code: 'overexposed_white_plastic',
+            message: `Material "${mName}" (industrial_plastic) linear luminance=${lum.toFixed(3)} exceeds cap ${spec.maxNeutralLinearLuminance}`,
+          })
+        }
+      }
+    }
+  }
 
   return {
     filePath,

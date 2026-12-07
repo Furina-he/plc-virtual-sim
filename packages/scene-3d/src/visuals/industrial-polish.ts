@@ -302,6 +302,74 @@ export function createRadialContactShadowTexture(): THREE.CanvasTexture | null {
 }
 
 /**
+ * Generates a soft rounded-rectangle ambient-occlusion contact shadow texture mounted
+ * flush on the perforated cabinet backplane directly behind each DIN35 component
+ * (`DESIGN.md` §6.2 — zero post-processing / SSAO).
+ */
+export function createSoftBackplaneShadowTexture(): THREE.CanvasTexture | null {
+  const c = makeCanvas(128, 128)
+  if (!c) return null
+  const { canvas, ctx } = c
+
+  ctx.clearRect(0, 0, 128, 128)
+  // Layer soft inset rounded rectangles with radial feathering for natural box contact AO
+  const layers = [
+    { pad: 6, r: 22, alpha: 0.09 },
+    { pad: 12, r: 18, alpha: 0.14 },
+    { pad: 18, r: 14, alpha: 0.20 },
+    { pad: 24, r: 10, alpha: 0.28 },
+    { pad: 30, r: 8, alpha: 0.34 },
+  ]
+  for (const l of layers) {
+    const x = l.pad
+    const y = l.pad
+    const w = 128 - l.pad * 2
+    const h = 128 - l.pad * 2
+    const rad = l.r
+    ctx.fillStyle = `rgba(8, 16, 26, ${l.alpha})`
+    ctx.beginPath()
+    ctx.moveTo(x + rad, y)
+    ctx.lineTo(x + w - rad, y)
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad)
+    ctx.lineTo(x + w, y + h - rad)
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h)
+    ctx.lineTo(x + rad, y + h)
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad)
+    ctx.lineTo(x, y + rad)
+    ctx.quadraticCurveTo(x, y, x + rad, y)
+    ctx.closePath()
+    ctx.fill()
+  }
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+/**
+ * Generates a smooth radial white additive glow sprite texture shared across all
+ * lit `EMIT__*` indicators and automation signal LEDs (`DESIGN.md` §6.2 — zero Bloom).
+ */
+export function createIndicatorGlowTexture(): THREE.CanvasTexture | null {
+  const c = makeCanvas(128, 128)
+  if (!c) return null
+  const { canvas, ctx } = c
+
+  const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 62)
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.96)')
+  grad.addColorStop(0.18, 'rgba(255, 255, 255, 0.72)')
+  grad.addColorStop(0.42, 'rgba(255, 255, 255, 0.28)')
+  grad.addColorStop(0.72, 'rgba(255, 255, 255, 0.08)')
+  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)')
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, 128, 128)
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+/**
  * Generates a high-DPI industrial faceplate silkscreen decal (brand strip, model code,
  * designator badge, IEC symbol micro-mark, and top/bottom terminal numbering) for DIN devices.
  */
@@ -345,18 +413,18 @@ function resolveFaceplateMeta(engineKind: string, catalogId: string): {
   switch (engineKind) {
     case 'MCB_3P':
       return {
-        accent: '#00798c',
-        bg: '#f2f6f9',
-        ink: '#14202b',
+        accent: '#006d7d',
+        bg: '#d7dfe6',
+        ink: '#020617',
         modelCode: 'DZ47-63  C16',
         topPins: '1/L1   3/L2   5/L3',
         botPins: '2/T1   4/T2   6/T3',
       }
     case 'FUSE':
       return {
-        accent: '#d97706',
-        bg: '#f3f6f8',
-        ink: '#14202b',
+        accent: '#b45309',
+        bg: '#d9dfe5',
+        ink: '#020617',
         modelCode: 'RT18-32X  10×38',
         topPins: '1   3   5',
         botPins: '2   4   6',
@@ -390,18 +458,18 @@ function resolveFaceplateMeta(engineKind: string, catalogId: string): {
       }
     case 'TIMER_RELAY':
       return {
-        accent: '#0284c7',
-        bg: '#eef3f7',
-        ink: '#14202b',
+        accent: '#0369a1',
+        bg: '#d6dfe6',
+        ink: '#020617',
         modelCode: 'JSZ3A  A1/A2 ON/OFF',
         topPins: 'A1  A2  13  14  21  22',
         botPins: '55NC 56 | 67NO 68',
       }
     case 'RELAY':
       return {
-        accent: '#00798c',
-        bg: '#eef3f7',
-        ink: '#14202b',
+        accent: '#006d7d',
+        bg: '#d6dfe6',
+        ink: '#020617',
         modelCode: 'MY4N-J  AC220V',
         topPins: '13  14  21  22',
         botPins: 'A1  A2  43  44',
@@ -418,8 +486,8 @@ function resolveFaceplateMeta(engineKind: string, catalogId: string): {
     case 'DC_POWER_SUPPLY':
       return {
         accent: '#15803d',
-        bg: '#e9eff4',
-        ink: '#14202b',
+        bg: '#d7dfe6',
+        ink: '#020617',
         modelCode: 'DR-120-24  24V⎓',
         topPins: 'L   N   PE',
         botPins: '+V   +V   -V   -V',
@@ -427,8 +495,8 @@ function resolveFaceplateMeta(engineKind: string, catalogId: string): {
     case 'BRIDGE_RECTIFIER':
       return {
         accent: '#15803d',
-        bg: '#e9eff4',
-        ink: '#14202b',
+        bg: '#d7dfe6',
+        ink: '#020617',
         modelCode: 'BRIDGE-30A  AC/DC',
         topPins: 'AC1 (~)   AC2 (~)',
         botPins: '+DC         -DC',
@@ -454,8 +522,8 @@ function resolveFaceplateMeta(engineKind: string, catalogId: string): {
     default:
       return {
         accent: '#00798c',
-        bg: '#edf2f6',
-        ink: '#14202b',
+        bg: '#d7dfe6',
+        ink: '#020617',
         modelCode: catalogId.toUpperCase(),
         topPins: '',
         botPins: '',
@@ -513,42 +581,38 @@ export function createDeviceFaceplateMesh(spec: DeviceFaceplateSpec): THREE.Mesh
     ctx.textAlign = 'right'
     ctx.fillText('IEC 60947', 244, 19)
 
-    // Top terminal silkscreen
-    if (meta.topPins) {
-      ctx.fillStyle = meta.ink
-      ctx.globalAlpha = 0.82
-      ctx.font = `600 13px ${SILKSCREEN_MONO_FONT}`
+    // Top terminal silkscreen (high >= 4.5:1 physical ink contrast across both themes)
+    const isLightPlate =
+      meta.bg === '#d7dfe6' || meta.bg === '#d6dfe6' || meta.bg === '#d9dfe5'
+    const drawCrispText = (text: string, x: number, y: number, font: string, maxWidth = 236): void => {
+      ctx.font = font
       ctx.textAlign = 'center'
-      ctx.fillText(meta.topPins, 128, 52)
-      ctx.globalAlpha = 1
+      ctx.fillStyle = meta.ink
+      if (isLightPlate) {
+        ctx.strokeStyle = meta.ink
+        ctx.lineWidth = 0.75
+        ctx.lineJoin = 'round'
+        ctx.strokeText(text, x, y, maxWidth)
+      }
+      ctx.fillText(text, x, y, maxWidth)
+    }
+
+    if (meta.topPins) {
+      drawCrispText(meta.topPins, 128, 52, `800 14px ${SILKSCREEN_MONO_FONT}`)
     }
 
     // Center model nameplate box
-    ctx.fillStyle =
-      meta.bg === '#f2f6f9' ||
-      meta.bg === '#eef3f7' ||
-      meta.bg === '#f3f6f8' ||
-      meta.bg === '#e9eff4'
-        ? 'rgba(15, 61, 76, 0.08)'
-        : 'rgba(255, 255, 255, 0.08)'
+    ctx.fillStyle = isLightPlate ? 'rgba(15, 23, 42, 0.04)' : 'rgba(255, 255, 255, 0.08)'
     ctx.fillRect(14, 68, 228, 42)
     ctx.strokeStyle = meta.accent
     ctx.lineWidth = 2
     ctx.strokeRect(14, 68, 228, 42)
 
-    ctx.fillStyle = meta.ink
-    ctx.font = `700 15px ${SILKSCREEN_MONO_FONT}`
-    ctx.textAlign = 'center'
-    ctx.fillText(meta.modelCode, 128, 90)
+    drawCrispText(meta.modelCode, 128, 90, `800 17px ${SILKSCREEN_MONO_FONT}`, 218)
 
     // Bottom terminal silkscreen
     if (meta.botPins) {
-      ctx.fillStyle = meta.ink
-      ctx.globalAlpha = 0.85
-      ctx.font = `600 13px ${SILKSCREEN_MONO_FONT}`
-      ctx.textAlign = 'center'
-      ctx.fillText(meta.botPins, 128, 134)
-      ctx.globalAlpha = 1
+      drawCrispText(meta.botPins, 128, 134, `800 14px ${SILKSCREEN_MONO_FONT}`)
     }
 
     ctx.restore()
@@ -564,10 +628,11 @@ export function createDeviceFaceplateMesh(spec: DeviceFaceplateSpec): THREE.Mesh
   const plateW = Math.min(spec.widthM * 0.84, 0.092)
   const plateH = Math.min(spec.heightM * 0.34, 0.044)
   const geo = new THREE.PlaneGeometry(plateW, plateH)
+  // Conforms strictly to `nameplate_silkscreen` preset (`DESIGN.md` §6.1: roughness 0.60–0.70, metalness 0.00)
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
-    roughness: 0.44,
-    metalness: 0.08,
+    roughness: 0.70,
+    metalness: 0.0,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,

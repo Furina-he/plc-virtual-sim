@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-06T18:44:40.146Z",
+  "materialPipelineVersion": "p7c-v1",
+  "generatedAt": "2026-12-07T19:33:46.032Z",
   "environment": {
     "outputPath": "assets/env/studio_small_09_1k.hdr",
     "sourceVendor": "Poly Haven (Sergej Majboroda)",
@@ -20,7 +21,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002145510/en-GB/3DFile/002145510_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "4647c3676bfd18a7ffa79a4663253fb8414a36d95cf9e28ce85cbbdc365e4ced",
-      "outputSha256": "9183e363c765417421789b1e3f789dafc8f77ef75cce3ea4d9cfd20d2446d414",
+      "outputSha256": "68e02142a5b641d764b0c7adb8f0f54f3b2b592e086e3180a00c320c40745ae4",
       "triangleCount": 5494
     },
     {
@@ -33,7 +34,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002145510/en-GB/3DFile/002145510_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "4647c3676bfd18a7ffa79a4663253fb8414a36d95cf9e28ce85cbbdc365e4ced",
-      "outputSha256": "1c9459ad16e35a731a470ca4bf8b1cd07fbe7417ce763fb9074ebb65a95c67b2",
+      "outputSha256": "7e21a4ab03711d60e892979f81c6fc307bc89b00c09aa58b94b19d64c73dbee8",
       "triangleCount": 21558
     },
     {
@@ -46,7 +47,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002540203/en-GB/3DFile/002540203_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "9885c72b7061256354e2ad02807ef1b441449240e5c02e9337fb37dc7dece089",
-      "outputSha256": "9bec31139eb05ff3881b3b9e89185b427a2062254cd4f8ba2ab52a4ba1311dfc",
+      "outputSha256": "be894c3b5c3a6cbe0c30b0f2001dc1b023b6b575583d0a6f15a0927e445ef560",
       "triangleCount": 5604
     },
     {
@@ -59,7 +60,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002540203/en-GB/3DFile/002540203_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "9885c72b7061256354e2ad02807ef1b441449240e5c02e9337fb37dc7dece089",
-      "outputSha256": "7efe7d7866e12190b714337152870d0e8e5e5449271da23e67e5f3cf5bacc551",
+      "outputSha256": "18476e9586998f1703a9ea50c3b6fd77208791e88c2edfa5eb8d65ef9a5fe516",
       "triangleCount": 8896
     },
     {
@@ -71,7 +72,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002540201/en-GB/3DFile/002540201_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "d9a0fa985b4b1b477ca33f5bee50631a93cd1b43117391144191ec0b08d220fb",
-      "outputSha256": "f6df0ceb6ad8689bb36a40414bf10037f874abd55fd516963a2116fcd53e68d1",
+      "outputSha256": "89029c9948a20cb8925fffe2283532a30203fb3a39a13abca30e2d3740859133",
       "triangleCount": 4820
     },
     {
@@ -84,7 +85,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/004641051/en-GB/3DFile/004641051_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "cae5bf84aeef7e31393f89e675e82e1b5f98cd09d2d5819361ea81746c5adce8",
-      "outputSha256": "55c81e3e875c5574b4c3f31d43ceb93e980d72d3f9c078b2fa19cf937e5c8285",
+      "outputSha256": "702d5df2eed0464bd906b2ea0c709ba8d30f7b9a8dab8d7ca34d79d49c3e6154",
       "triangleCount": 6988
     },
     {
@@ -97,7 +98,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/004641051/en-GB/3DFile/004641051_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "cae5bf84aeef7e31393f89e675e82e1b5f98cd09d2d5819361ea81746c5adce8",
-      "outputSha256": "e631e6c0b65b01e520bb369b1145d6d3f70b033b3836e795ae9bc4b4ecdcc3de",
+      "outputSha256": "d5a972e601bdd6468fe41315fc973c90770a814396733006d90b1e0a1ad23a50",
       "triangleCount": 21216
     },
     {
@@ -110,7 +111,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002473062/en-GB/3DFile/002473062_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "d3b8b71523396555ab4808f52b5a6a46c697387ab39e0f171a84bbde102b8617",
-      "outputSha256": "e031ccfe3b2b72c8415b04a6cf73e9dbf8a47ebb35f71372703b4d60c7f8504a",
+      "outputSha256": "009100dc48a70d5f8a47a08329e9f1f8e4916e5f34f70b4ace4cc3fdad902120",
       "triangleCount": 3048
     },
     {
@@ -123,7 +124,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002473062/en-GB/3DFile/002473062_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "d3b8b71523396555ab4808f52b5a6a46c697387ab39e0f171a84bbde102b8617",
-      "outputSha256": "2b492a0336cf2b7963aa6c0bfe75a17b4bbd235a7e2303b9a33af02ecd7ed9fa",
+      "outputSha256": "4cdbea84abe0468ded71824b6783914c2b600ff2f15735b725394356b442b163",
       "triangleCount": 3048
     },
     {
@@ -136,7 +137,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002470003/en-GB/3DFile/002470003_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "e7c326cbec9efaf1398b5df478350a9eb8a1ad096bde6f7c7e238994e4f08e2d",
-      "outputSha256": "ec025aad1cac4db6b6be9ba4ef4e386f725d7f0f218829c0d662afeb5105768f",
+      "outputSha256": "1f834ef730bccc8a02968acd7b238ab8ae4fb73be6022e9033579a7846cb77c8",
       "triangleCount": 4896
     },
     {
@@ -149,7 +150,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002470003/en-GB/3DFile/002470003_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "e7c326cbec9efaf1398b5df478350a9eb8a1ad096bde6f7c7e238994e4f08e2d",
-      "outputSha256": "9e9c94946d548d01d32fc6bedc1384ea751668993fa7a553431ca5c7b381c2d3",
+      "outputSha256": "28c3d4ec821dd8f4e0b66bef2b1fbe1b6570b8744cfacb65a718a658f6b224d8",
       "triangleCount": 4896
     },
     {
@@ -162,7 +163,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/004641400/en-GB/3DFile/004641400_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "ec864e3df322a0bb8273c7444412c23c757358f24ff24cf57dee58d342b8cd13",
-      "outputSha256": "e48a3b8e3686696d1174c877b5e24790d96bde4535244a6b24ca888c180cc1c7",
+      "outputSha256": "c308df6d507946b76b86f9aefe8ad2dedc9261468607237b8fffa3e9bf711e17",
       "triangleCount": 6292
     },
     {
@@ -175,7 +176,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/004641400/en-GB/3DFile/004641400_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "ec864e3df322a0bb8273c7444412c23c757358f24ff24cf57dee58d342b8cd13",
-      "outputSha256": "ef6f3e44afaccb01b1135bb263805cf4dd69fc94248bfe29ebc7269525dfaa0b",
+      "outputSha256": "1729d180f5d4f07549eb2cd336bf4bcdc5f99764c8927a43bb6540cc46ccce41",
       "triangleCount": 15818
     },
     {
@@ -188,7 +189,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/004774073/en-GB/3DFile/004774073_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "a0f381d013bcdaf10de60cd26e823529c195f3ee308604268796d30838dedbb0",
-      "outputSha256": "e0f64ebe90b207012e8528f086ae2d56e423d87df998b46924471b9b103b491c",
+      "outputSha256": "bc10f254d97e720faff5791f52f5f110b7e803c93df89f249970044a3fdc7d49",
       "triangleCount": 7964
     },
     {
@@ -201,7 +202,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/004774073/en-GB/3DFile/004774073_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "a0f381d013bcdaf10de60cd26e823529c195f3ee308604268796d30838dedbb0",
-      "outputSha256": "2c4e702b0b61198c50e485731c8c9a13b761a5c67d8568da2f7652271cf9a7f1",
+      "outputSha256": "0e82f51e50934008e5b94e743cb3345288243f451218b61cea2e2f9bad9d99fe",
       "triangleCount": 16962
     },
     {
@@ -213,7 +214,7 @@
       "sourceUrl": "https://api.sprecherschuh.com/library/autocad/pilotdevices/get/D7_-P_3d.stp",
       "license": "Manufacturer Public 3D CAD (Sprecher + Schuh)",
       "sourceSha256": "09b4e6b960c7db83fe9725ab924fc7299aa54937afe75b33faed06ea51848210",
-      "outputSha256": "026d5aaac17a6863dc5c9515c3529deb90aed19f642cd1ba9289b8bd71c7b507",
+      "outputSha256": "17219bf4a148b1f60002b68ad1429d331c0d584a0593603aa471e71e986370d5",
       "triangleCount": 5120
     },
     {
@@ -226,7 +227,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002411006/en-GB/3DFile/002411006_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "586f3e92cffa8c38146c126a821f8f75ea214708589153dec58b5deaa4f653e7",
-      "outputSha256": "944a89094fb9c4723660e7add05d3ddd82425d6cfe8758625f62f286e79e6a23",
+      "outputSha256": "0ba53c0ab124ce29ac67cce4947360b6b121a48ff09830ee20a5e0bc2da91ed2",
       "triangleCount": 4639
     },
     {
@@ -239,7 +240,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002411006/en-GB/3DFile/002411006_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "586f3e92cffa8c38146c126a821f8f75ea214708589153dec58b5deaa4f653e7",
-      "outputSha256": "95556098967ca419012b093960bcf45edd6493ef4f34632a50bb9534ac310049",
+      "outputSha256": "360740dd7611f8e4e40719e29b7f286b078d4bc2c2896e6b5ad253fa84cfbcbd",
       "triangleCount": 4639
     },
     {
@@ -252,7 +253,7 @@
       "sourceUrl": "https://api.sprecherschuh.com/library/autocad/terminals/get/V7-W4_3d.STP",
       "license": "Manufacturer Public 3D CAD (Sprecher + Schuh)",
       "sourceSha256": "bac8b0d526805cbf12be5e131eb43126fcbcb2c612d71e1b2ab75c295fee4161",
-      "outputSha256": "e22cbce91fc958da6ff9f78d9abbe5530dd14037d6d6e6a141d035f2918c46df",
+      "outputSha256": "6014ac95494a25e64115e789b29316e6e1f77387c9c7fa540a0e4de343403d76",
       "triangleCount": 420
     },
     {
@@ -265,7 +266,7 @@
       "sourceUrl": "https://api.sprecherschuh.com/library/autocad/terminals/get/V7-W4_3d.STP",
       "license": "Manufacturer Public 3D CAD (Sprecher + Schuh)",
       "sourceSha256": "bac8b0d526805cbf12be5e131eb43126fcbcb2c612d71e1b2ab75c295fee4161",
-      "outputSha256": "e22cbce91fc958da6ff9f78d9abbe5530dd14037d6d6e6a141d035f2918c46df",
+      "outputSha256": "6014ac95494a25e64115e789b29316e6e1f77387c9c7fa540a0e4de343403d76",
       "triangleCount": 420
     },
     {
@@ -278,7 +279,7 @@
       "sourceUrl": "https://download.lenze.com/AKB/German/201700151/smv_cad_3d_step_G1-J1.zip",
       "license": "Manufacturer Public 3D CAD (Lenze SE)",
       "sourceSha256": "ae184018f39854fd2bd1d4c529b653951f5fa76b95a68256ea9563a7dd1e3c55",
-      "outputSha256": "fa350a30e8f6484f5348c4153c3425fcd72116201d71d5fd93fe09d62f92db43",
+      "outputSha256": "b60f0e7d0f13c52656984fd0a0e03526281cfa33cb93d9e730f302fe93ed924e",
       "triangleCount": 4875
     },
     {
@@ -291,7 +292,7 @@
       "sourceUrl": "https://download.lenze.com/AKB/German/201700151/smv_cad_3d_step_G1-J1.zip",
       "license": "Manufacturer Public 3D CAD (Lenze SE)",
       "sourceSha256": "ae184018f39854fd2bd1d4c529b653951f5fa76b95a68256ea9563a7dd1e3c55",
-      "outputSha256": "3c5b90aac0f0834143268be9a265b4bec8e16e2dcbf0a2db8744679c8c1d7c69",
+      "outputSha256": "ae27bf1b89d005307f5c2ca59e13d32026ee627f3d91e10aa86ee9ee7f24cd09",
       "triangleCount": 18865
     },
     {
@@ -304,7 +305,7 @@
       "sourceUrl": "https://configuratorv3.electroadda.com/c/3D_drawings_download/CA100L-B3-IC411-2-4-6-8-TB%20TOP.STEP",
       "license": "Manufacturer Public 3D CAD (Electro Adda)",
       "sourceSha256": "9ec5848ef68beede0859629ea739fed8daf46439751b14f89e8319b41adc680c",
-      "outputSha256": "17be87cfd38f55f4297c4b3fc96093239136523939311f811a2aa800752e5373",
+      "outputSha256": "81a7885022723bd5b54f685d3e87ee5f9c1cc831a18d79f09ad2ca7652de2ae1",
       "triangleCount": 5854
     },
     {
@@ -317,7 +318,7 @@
       "sourceUrl": "https://configuratorv3.electroadda.com/c/3D_drawings_download/CA100L-B3-IC411-2-4-6-8-TB%20TOP.STEP",
       "license": "Manufacturer Public 3D CAD (Electro Adda)",
       "sourceSha256": "9ec5848ef68beede0859629ea739fed8daf46439751b14f89e8319b41adc680c",
-      "outputSha256": "de1c44843f4eca3676c746eafb2f77a5c9dbd079d6a3a37df3205b55c491315f",
+      "outputSha256": "7d6bac91a80828defbc6ff47c79566a615bae09baa2bb92ecd75ddf6ca50cf56",
       "triangleCount": 16600
     },
     {
@@ -329,8 +330,8 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/001102304/en-GB/3DFile/001102304_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "4364435583f97966d61067f3747f2067148636a22a6cee5f03266b5073c317d2",
-      "outputSha256": "ffdd684c299735f568fd7b736d58846a5fd34ccad430f5016ff804d681e5a157",
-      "triangleCount": 7844
+      "outputSha256": "5e45a48c77bad638046187c88586fc0d348988b3a406b5b3704a288a1c82dfed",
+      "triangleCount": 7878
     },
     {
       "outputPath": "assets/cabinet/rectifier-vc.glb",
@@ -341,7 +342,7 @@
       "sourceUrl": "https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/abe9eaf5243196137c68b25dda740b30dae6a423/Electronics%20Parts/Semiconductors/BridgeRectifierB80C5000.FCStd",
       "license": "CC-BY-3.0",
       "sourceSha256": "e2a1e9dc1833d8b0967e897d02eb3f84d91b95568440efaf1bb1b18fad937f68",
-      "outputSha256": "e1439ecf6b1a3ef4ab23a3cd1e0758369e01762776291c0b9507dc1545b70801",
+      "outputSha256": "b33a69ae0637fb3fb5688d4bb9341a7d8b6edf922c80153eabad8e7f3c839fbe",
       "triangleCount": 894
     },
     {
@@ -353,7 +354,7 @@
       "sourceUrl": "https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/master/Electronics%20Parts/Resistors/Resistencia%20generica.step",
       "license": "CC-BY-3.0",
       "sourceSha256": "2b047dfa0579e23d600e7cabe8529a2984891daefbce41c3460296e048f6425e",
-      "outputSha256": "7572ae7d3d048901e97f4a334fbda529a7dd4111d28c77f6bb156bfd83fa51ae",
+      "outputSha256": "202527e2a03d208c0d845c1cc48c4cccdc37c3e49c7a93321e0589826e51d387",
       "triangleCount": 3254
     },
     {
@@ -366,7 +367,7 @@
       "sourceUrl": "https://api.sprecherschuh.com/library/autocad/pilotdevices/get/D7_-S_3d.stp",
       "license": "Manufacturer Public 3D CAD (Sprecher + Schuh)",
       "sourceSha256": "705b46d81686dc6e13b294a5f08219a3caedbb2c17c68235f311963e768cdb38",
-      "outputSha256": "d3e0c42492a1a2aff8e90f1fd584e926f0e41aa9870a20069e3498f2be9e9b60",
+      "outputSha256": "1b2343ad82a833baff3d41c9362f4791a425f777000d586be16e2b620eab9b06",
       "triangleCount": 4296
     },
     {
@@ -379,7 +380,7 @@
       "sourceUrl": "https://api.sprecherschuh.com/library/autocad/pilotdevices/get/D7_-S_3d.stp",
       "license": "Manufacturer Public 3D CAD (Sprecher + Schuh)",
       "sourceSha256": "705b46d81686dc6e13b294a5f08219a3caedbb2c17c68235f311963e768cdb38",
-      "outputSha256": "d3e0c42492a1a2aff8e90f1fd584e926f0e41aa9870a20069e3498f2be9e9b60",
+      "outputSha256": "1b2343ad82a833baff3d41c9362f4791a425f777000d586be16e2b620eab9b06",
       "triangleCount": 4296
     },
     {
@@ -392,7 +393,7 @@
       "sourceUrl": "https://www.nhpnz.co.nz/public/assets/pim/Original/10050/802TAPE-Heavy-Duty-Limit-Switch-STEP-3D-CAD-Block.zip",
       "license": "Manufacturer Public 3D CAD (Rockwell Automation)",
       "sourceSha256": "a64f374dbf87ecfd85048a51191cf7c350182da010b46898e65d51ff94633c7e",
-      "outputSha256": "d72c271b5e15cd5a528f582e2f657c43c000e4795d6b8063358974e46f26963b",
+      "outputSha256": "5330da068f3d7c02ac1587ef7b3560726f129fe160c5a94615563888cec3be62",
       "triangleCount": 7464
     },
     {
@@ -405,7 +406,7 @@
       "sourceUrl": "https://www.nhpnz.co.nz/public/assets/pim/Original/10050/802TAPE-Heavy-Duty-Limit-Switch-STEP-3D-CAD-Block.zip",
       "license": "Manufacturer Public 3D CAD (Rockwell Automation)",
       "sourceSha256": "a64f374dbf87ecfd85048a51191cf7c350182da010b46898e65d51ff94633c7e",
-      "outputSha256": "cfa465f5be5b330f63450146e964286609aa64ac2449d24745170552232455a4",
+      "outputSha256": "3c64f4472e7094fa4757e494e73ca786f7a5b2303f93108d5a2a2346892c3944",
       "triangleCount": 9684
     },
     {
@@ -418,7 +419,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002470132/en-GB/3DFile/002470132_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "a1caa34968bb52440db2f7235abc42291c4c45aa2b3b190199eb5aa06d61867a",
-      "outputSha256": "afd8bb48ea2e447edae2b3c99dbe35ffcbd3cbb8fa07d415e4b006d3bbaa31fa",
+      "outputSha256": "78f7635a68153e901b68f3dd74baab2ef5b4492af322feda9b11e01f49aebb32",
       "triangleCount": 5254
     },
     {
@@ -431,7 +432,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002470132/en-GB/3DFile/002470132_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "a1caa34968bb52440db2f7235abc42291c4c45aa2b3b190199eb5aa06d61867a",
-      "outputSha256": "9c675b4a380cc9e940bf38f27e35da64090f31015b091f4735c3445100b45f95",
+      "outputSha256": "9a4cdca9f8be1d4f452b1986ef369be3a33fe54878273f63a59527b438a8a867",
       "triangleCount": 21796
     },
     {
@@ -443,7 +444,7 @@
       "sourceUrl": "https://www.micro-epsilon.com/fileadmin/download/cad/mainSENSOR-MDS-xx-M12--STEP.zip",
       "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
       "sourceSha256": "05899a441800801dfda827254eb6baa328e624d7d512f4b816ac6271960c0309",
-      "outputSha256": "0a253762bd6380468f0ae311bbea1e9580d57a9c7c71808bc25056cdd39e4a2e",
+      "outputSha256": "ed4d1b7e99570e8d7d87dff7365bde934eb9823cdab3774044062caf57e1759a",
       "triangleCount": 5296
     },
     {
@@ -455,7 +456,7 @@
       "sourceUrl": "https://www.micro-epsilon.com/fileadmin/download/cad/mainSENSOR-MDS-xx-M12--STEP.zip",
       "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
       "sourceSha256": "05899a441800801dfda827254eb6baa328e624d7d512f4b816ac6271960c0309",
-      "outputSha256": "6b89e8494dec7ff214e1e525e0b6ad28a57bd1484a77d655b3a581c0b56d1fd5",
+      "outputSha256": "47b47a11d16a574628dcbfa913a640d63aea4cf9fb2597557c6e52d5e2773200",
       "triangleCount": 21922
     },
     {
@@ -467,7 +468,7 @@
       "sourceUrl": "https://www.micro-epsilon.com/fileadmin/download/cad/mainSENSOR-MDS-xx-M18--STEP.zip",
       "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
       "sourceSha256": "3b28134e01e09a6dda763491ddc026b347a318ca3d57e38ac58a91ed97095e94",
-      "outputSha256": "4aa7d2724a1d6afe0b822d41088ea8a2c836bdc2c01d132db75c3bd6b1cd2df1",
+      "outputSha256": "5bc1c2dc01466adac49a1ea397d9becc23cc01d3011ac81c3fe89f409f212572",
       "triangleCount": 4758
     },
     {
@@ -479,7 +480,7 @@
       "sourceUrl": "https://www.micro-epsilon.com/fileadmin/download/cad/mainSENSOR-MDS-xx-M18--STEP.zip",
       "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
       "sourceSha256": "3b28134e01e09a6dda763491ddc026b347a318ca3d57e38ac58a91ed97095e94",
-      "outputSha256": "a5c09546708ffaa08e20f38a9b45dff9232409dd333b2dabdf649d4965efd000",
+      "outputSha256": "9919955636ea31cf912cfea8fb2d90c86c8c9743d0d77c9178c242d7bd016799",
       "triangleCount": 8138
     },
     {
@@ -491,7 +492,7 @@
       "sourceUrl": "https://www.nhpnz.co.nz/public/assets/pim/Original/10050/Allen-Bradley-42CM-Photoelectric-Sensor-QD-STEP-3D-CAD-Block.zip",
       "license": "Manufacturer Public 3D CAD (Rockwell Automation)",
       "sourceSha256": "61144d1550bb40a880a7d2d0683bfb801d036a55f19b782f743ecd54b05496fc",
-      "outputSha256": "59487e4908fad8565fa1016dd9b7b87ad2c8319b6558497a36819a04afb71f89",
+      "outputSha256": "92c86580007f775cef123ac9e32d986d96400815fd6c8dae015f5fa40264fd13",
       "triangleCount": 1012
     },
     {
@@ -503,7 +504,7 @@
       "sourceUrl": "https://www.nhpnz.co.nz/public/assets/pim/Original/10050/Allen-Bradley-42CM-Photoelectric-Sensor-QD-STEP-3D-CAD-Block.zip",
       "license": "Manufacturer Public 3D CAD (Rockwell Automation)",
       "sourceSha256": "61144d1550bb40a880a7d2d0683bfb801d036a55f19b782f743ecd54b05496fc",
-      "outputSha256": "59487e4908fad8565fa1016dd9b7b87ad2c8319b6558497a36819a04afb71f89",
+      "outputSha256": "92c86580007f775cef123ac9e32d986d96400815fd6c8dae015f5fa40264fd13",
       "triangleCount": 1012
     },
     {
@@ -515,7 +516,7 @@
       "sourceUrl": "https://www.micro-epsilon.com/fileadmin/download/cad/optoCONTROL-2700--STEP.zip",
       "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
       "sourceSha256": "b8281716939fe0a22de77ce4694149f35fb1ad1bed354f8191a0f0309f2c535e",
-      "outputSha256": "f3cc90f39bf3bb77b194daf7e46fdaa649b4a230727111b61d8e47a9a578bbb3",
+      "outputSha256": "b676ca48155501f176a388c5735d394d7d4bc60d6a93f740a593d128d11cfc58",
       "triangleCount": 7438
     },
     {
@@ -527,7 +528,7 @@
       "sourceUrl": "https://www.micro-epsilon.com/fileadmin/download/cad/optoCONTROL-2700--STEP.zip",
       "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
       "sourceSha256": "b8281716939fe0a22de77ce4694149f35fb1ad1bed354f8191a0f0309f2c535e",
-      "outputSha256": "964a1aeda346f2769bb526073f7a462ba254abfdf1fd10f6fe25828625b6dd78",
+      "outputSha256": "434c5ca49332310a37b4f6149050bec2f80f3d16c719dff10642bdc4782537f6",
       "triangleCount": 21721
     },
     {
@@ -539,7 +540,7 @@
       "sourceUrl": "https://www.nhpnz.co.nz/public/assets/pim/Original/10050/Allen-Bradley-42EF-AC-Photoelectric-Sensor-STEP-3D-CAD-Block.zip",
       "license": "Manufacturer Public 3D CAD (Rockwell Automation)",
       "sourceSha256": "49987ba84ad1ebab3f23cf9d2b5fe70fd485c14bb99cf73630ff7dca546c73ad",
-      "outputSha256": "c564b3f08863bb2874866815dd3eec9bcdc4181870ea5bed8dcc7b7e08256240",
+      "outputSha256": "33767336642f3f5a1dc8ed7993a8da20eddae1617b47b082da4f82da5f67487e",
       "triangleCount": 1494
     },
     {
@@ -551,7 +552,7 @@
       "sourceUrl": "https://www.nhpnz.co.nz/public/assets/pim/Original/10050/Allen-Bradley-42EF-AC-Photoelectric-Sensor-STEP-3D-CAD-Block.zip",
       "license": "Manufacturer Public 3D CAD (Rockwell Automation)",
       "sourceSha256": "49987ba84ad1ebab3f23cf9d2b5fe70fd485c14bb99cf73630ff7dca546c73ad",
-      "outputSha256": "db74769b6a4b36f115c341867e3e915552c18f52bf1a3e35991fce0371afff7d",
+      "outputSha256": "6bd9f8b459fb5c381501768e330bf63947643f9175a75bde26e2a08344aa7421",
       "triangleCount": 1494
     },
     {
@@ -563,7 +564,7 @@
       "sourceUrl": "https://www.micro-epsilon.com/fileadmin/download/cad/mainSENSOR-MDS-40-MK--STEP.zip",
       "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
       "sourceSha256": "6ee38a2e4665cc6f105679af292ce22d6fe662ccd14fc9299f466270c2cad551",
-      "outputSha256": "a5f06d445873f12430949fdf67b0f0a983dcac3d2c9ac2b6e1c83409ec57bb1e",
+      "outputSha256": "377ec539342400213783f169470fe1809039ff437126a1278fa33d389df05891",
       "triangleCount": 5808
     },
     {
@@ -575,7 +576,7 @@
       "sourceUrl": "https://www.micro-epsilon.com/fileadmin/download/cad/mainSENSOR-MDS-40-MK--STEP.zip",
       "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
       "sourceSha256": "6ee38a2e4665cc6f105679af292ce22d6fe662ccd14fc9299f466270c2cad551",
-      "outputSha256": "4bc5f9a3d43df2f9df8cf54b2bf24eaa316007c7c0fb321d2a02d77c96d9d678",
+      "outputSha256": "d313d7e738ffd4364d1c27a3c530d6dd1e84890bcf3845ae5b9040ee7bf83545",
       "triangleCount": 9792
     },
     {
@@ -587,7 +588,7 @@
       "sourceUrl": "https://www.micro-epsilon.com/fileadmin/download/cad/induSENSOR-EDS--STEP.zip",
       "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
       "sourceSha256": "29036716e7e0ff59a62b3a6c8ba753806ab5fa3ee0bb99fb3ace646135dd95d5",
-      "outputSha256": "065874116ee9b112e91f573ebfab1832053b5ebede4750228e78e845e1e1e3fa",
+      "outputSha256": "15ca70e9bef9c97bfe6288e7f58d76f087298bfb4fbda3ae30264ed3532da09b",
       "triangleCount": 4988
     },
     {
@@ -599,7 +600,7 @@
       "sourceUrl": "https://www.micro-epsilon.com/fileadmin/download/cad/induSENSOR-EDS--STEP.zip",
       "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
       "sourceSha256": "29036716e7e0ff59a62b3a6c8ba753806ab5fa3ee0bb99fb3ace646135dd95d5",
-      "outputSha256": "d310e87289ae220c3ccfc763822669042e41cf7652fb708cc88fcc27eabb7c09",
+      "outputSha256": "a50e81c477a18c1f2358ea7b3e7135aea6e1d09f461e33f28a83bb985d570a59",
       "triangleCount": 9280
     },
     {
@@ -611,7 +612,7 @@
       "sourceUrl": "https://www.micro-epsilon.com/fileadmin/download/cad/thermoMETER-CT-sensor--STEP.zip",
       "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
       "sourceSha256": "437e1882be87cb4732b3c7a15c17a58fbad06567a58246bf782f01b3e217ad5e",
-      "outputSha256": "cc15f10c9916e1b9173fcbe86aa6774898a64f19c0bce87fc717cd15ba4c0e9b",
+      "outputSha256": "0b7ee2e942bd80d12d9dacb18c279bca3d8240cf7e0ef55cc4e039db4ff21df3",
       "triangleCount": 6298
     },
     {
@@ -623,7 +624,7 @@
       "sourceUrl": "https://www.micro-epsilon.com/fileadmin/download/cad/thermoMETER-CT-sensor--STEP.zip",
       "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
       "sourceSha256": "437e1882be87cb4732b3c7a15c17a58fbad06567a58246bf782f01b3e217ad5e",
-      "outputSha256": "c0b449768fb0a07af32f800e32c353df1f77d1b4bc528fd4685fff2e5c530f10",
+      "outputSha256": "e46133619fac7b316c65282cfb42034b73e77182305855ef5bd7975ff67e2172",
       "triangleCount": 11838
     },
     {
@@ -635,7 +636,7 @@
       "sourceUrl": "https://www.nhpnz.co.nz/public/assets/pim/Original/10050/Allen-Bradley-836P-D-with-1-4-NPT-Female-Pressure-Switch-STEP-3D-CAD-Block.zip",
       "license": "Manufacturer Public 3D CAD (Rockwell Automation)",
       "sourceSha256": "1d17f576e6ffa53e7e59a3e2f377e1bd35e2b835824efee6739e9582330a094f",
-      "outputSha256": "c82cc2ecf5f4fc48916fde1efd845412fa4a96c67aac564aa2fc6e582a741110",
+      "outputSha256": "ac44bee82cf2658cff7df1bff69950b022f6c726b2f737bc26d27ca7e2e6a60e",
       "triangleCount": 4992
     },
     {
@@ -647,7 +648,7 @@
       "sourceUrl": "https://www.nhpnz.co.nz/public/assets/pim/Original/10050/Allen-Bradley-836P-D-with-1-4-NPT-Female-Pressure-Switch-STEP-3D-CAD-Block.zip",
       "license": "Manufacturer Public 3D CAD (Rockwell Automation)",
       "sourceSha256": "1d17f576e6ffa53e7e59a3e2f377e1bd35e2b835824efee6739e9582330a094f",
-      "outputSha256": "479d6190fa6891bb26ab7038b85ead7687876ca99c4ad8aecfb670cb61cd3bbf",
+      "outputSha256": "f968ac2ddc8b8aee128584f03722d487535e310480cb48eccac2c30706a9a94c",
       "triangleCount": 19712
     },
     {
@@ -659,7 +660,7 @@
       "sourceUrl": "https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/abe9eaf5243196137c68b25dda740b30dae6a423/Electronics%20Parts/Rotatory%20encoders/rotatory-encoder.step",
       "license": "CC-BY-3.0",
       "sourceSha256": "423dafabc70a9c014aff5695e3a956161113189c31e928e5747417c9c8e97747",
-      "outputSha256": "b84a8f9cfeb4273b988fb5f0926fab769e54af8211ae7caad753aa47793470ba",
+      "outputSha256": "39f5dca34929d7dea5ffb7220c5ffffdd97182eb81f22849c9c95e2595a4d54c",
       "triangleCount": 1864
     },
     {
@@ -671,7 +672,7 @@
       "sourceUrl": "https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/abe9eaf5243196137c68b25dda740b30dae6a423/Electronics%20Parts/Rotatory%20encoders/rotatory-encoder.step",
       "license": "CC-BY-3.0",
       "sourceSha256": "423dafabc70a9c014aff5695e3a956161113189c31e928e5747417c9c8e97747",
-      "outputSha256": "76fa76f975122d7a5e0e7e08a5afa5c92155112e3bd5dab6593924961c648fc7",
+      "outputSha256": "e2ae103f4608dd4aec7b91f6f79e6fc922bda117d2c852d0dac43b09a67af083",
       "triangleCount": 1864
     },
     {
@@ -683,7 +684,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/meter-hand-multimeter-adf942f0/download",
       "license": "CC0-1.0",
       "sourceSha256": "1e0ebbafcd57e09f836797926c51bb7b817fd30c685612913d40aa0f53733e13",
-      "outputSha256": "0f2b35ea73b521f1a3ed2c647299be1b92c47a0d850e0ff78d97b831dde0d1cf",
+      "outputSha256": "16e2576a872bfe910eec6b9aa83324a3fe10be444bd1dc35d2263f897a46a93f",
       "triangleCount": 5924
     },
     {
@@ -695,7 +696,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/meter-hand-multimeter-adf942f0/download",
       "license": "CC0-1.0",
       "sourceSha256": "1e0ebbafcd57e09f836797926c51bb7b817fd30c685612913d40aa0f53733e13",
-      "outputSha256": "708503cd2a406a30400f0052658b74d0eca711d50470582e047da773a06ac30d",
+      "outputSha256": "3107979e1ee01aabf175d46425212847311d14f55d296de0d8b76262e4cdf4f8",
       "triangleCount": 5924
     },
     {
@@ -707,7 +708,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/clamp-meter-54655161/download",
       "license": "CC0-1.0",
       "sourceSha256": "2f2238a743e9a3440c85c7e4170caf48d0503c1875cae0ace55f395102925a15",
-      "outputSha256": "4536aaac8af44ac0140a3fc603208b272ed58fe7cd5485f59a97e6620afcf241",
+      "outputSha256": "e74d81c1e9e5e25f114c473070cdfca2d21ea1068ea2f8b73ef7c301d6161095",
       "triangleCount": 6574
     },
     {
@@ -719,7 +720,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/clamp-meter-54655161/download",
       "license": "CC0-1.0",
       "sourceSha256": "2f2238a743e9a3440c85c7e4170caf48d0503c1875cae0ace55f395102925a15",
-      "outputSha256": "fd126f6fcebd6e04b044cfd2638d7f62d18dae201c85b23a997d69bd7f259ee4",
+      "outputSha256": "3dff03e39d163e437c5aeed54838fe0e6bcf960c94f641a1b761fabcbb3f58b6",
       "triangleCount": 6574
     },
     {
@@ -731,7 +732,7 @@
       "sourceUrl": "https://www.kuebler.com/pdf?6.54X.012.XX0.STEP",
       "license": "Manufacturer Public 3D CAD (Fritz Kübler GmbH)",
       "sourceSha256": "3c6ddea06e3f4304c1ab07cc91a5ee42cf85d9a060ceb0f5ac90f6154805b41e",
-      "outputSha256": "49defd76197e28a91017f8171b6f9e338f6cd849d323f07b4aa244eaf62507c5",
+      "outputSha256": "2283e4c927e63a8699b19c751c537f8f3473cbe82d1bb8bd1933f29910945ac5",
       "triangleCount": 6590
     },
     {
@@ -743,7 +744,7 @@
       "sourceUrl": "https://www.kuebler.com/pdf?6.54X.012.XX0.STEP",
       "license": "Manufacturer Public 3D CAD (Fritz Kübler GmbH)",
       "sourceSha256": "3c6ddea06e3f4304c1ab07cc91a5ee42cf85d9a060ceb0f5ac90f6154805b41e",
-      "outputSha256": "d3c33195fac39fb49044690a8bd4d452c428d058bac06e122218feed42fa40b4",
+      "outputSha256": "6b575bfa224dde004cd9266e5425a18afe02c8b863ea4d4830a701b4671168bb",
       "triangleCount": 14546
     },
     {
@@ -755,7 +756,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/004657216/en-GB/3DFile/004657216_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "10886f997b282025da0cd7b3effaa2d8e015f16004dab7535c6c5b908734f166",
-      "outputSha256": "2bd4ff3f7d17e0937076a6ffc3799b36a61ce16477dbeaae8a2c141f4d11fe42",
+      "outputSha256": "f1326980c403c9104deee4abec1f1d27f766d7149711e03abf05caabd7adb04d",
       "triangleCount": 4859
     },
     {
@@ -767,7 +768,7 @@
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/004657216/en-GB/3DFile/004657216_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "10886f997b282025da0cd7b3effaa2d8e015f16004dab7535c6c5b908734f166",
-      "outputSha256": "3450f6ef3737599262fee9ac1eb6de5537a6b3283c35854486a96690fe91f156",
+      "outputSha256": "30f87abf6bcb21d228cb1e50fc60d0a49ba297fe05a18143d01c8f49d4aaf8d3",
       "triangleCount": 20303
     },
     {
@@ -778,7 +779,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/driver-hand-screwdriver-61ecc731/download",
       "license": "CC0-1.0",
       "sourceSha256": "ce270d986fa812059bbe192b7d0b6329d4c518f349ed9d31712ac3fd7411f3f9",
-      "outputSha256": "3f3d3b03215f281a0e114c034238016185635cbd55dfcda89a929e5a163aeded",
+      "outputSha256": "f6eadf7da474e84d07caa4b58754a940819bb3a6058be025c9088f256cc42ee6",
       "triangleCount": 1596
     },
     {
@@ -790,7 +791,7 @@
       "sourceUrl": "https://bb-engineering.ru/documentation/siemens/6ES7214-1BH50-0XB0/6ES7214-1BH50-0XB0-3d-model.stp",
       "license": "Manufacturer Public 3D CAD (Siemens AG)",
       "sourceSha256": "d1ca8662dfa840e9b40aa3b218965bd9ba703d455f38ed894740fdba91bbd634",
-      "outputSha256": "bf8af7484f6426a3b7bd3d904643fa7119e23a38883f84cc0a6e8f041a78e211",
+      "outputSha256": "f70671c64af608c65a0dd64e9844c067dfbf3e0db95573a760e4143504063d28",
       "triangleCount": 4280
     },
     {
@@ -802,7 +803,7 @@
       "sourceUrl": "https://bb-engineering.ru/documentation/siemens/6ES7214-1BH50-0XB0/6ES7214-1BH50-0XB0-3d-model.stp",
       "license": "Manufacturer Public 3D CAD (Siemens AG)",
       "sourceSha256": "d1ca8662dfa840e9b40aa3b218965bd9ba703d455f38ed894740fdba91bbd634",
-      "outputSha256": "4de83c014eb250617a5c38b285629b431a8f06ef2c1d83e4ed014b80e5671af6",
+      "outputSha256": "c5e1d34922c2124733baa055e1324bbea0d295e5f9ccf037bc131d0bb9c4a8d9",
       "triangleCount": 13792
     },
     {
@@ -814,7 +815,7 @@
       "sourceUrl": "https://dl.mitsubishielectric.com/dl/fa/cad/plcf/1000000253/fx5u-32m_a_stp.zip",
       "license": "Manufacturer Public 3D CAD (Mitsubishi Electric)",
       "sourceSha256": "79e31ef397811f9f3198cf27f0a66cefa36155e14708c9fee61a86884e95b14b",
-      "outputSha256": "b5cad1657c9dd9bd2890793fc5fe2ce1d62d04c4776b68206ccab8509eecf2a7",
+      "outputSha256": "670b2a9ac4afee638bed29eed9138508c5844d123e357148b0b6dfb3ed66762b",
       "triangleCount": 6354
     },
     {
@@ -826,7 +827,7 @@
       "sourceUrl": "https://dl.mitsubishielectric.com/dl/fa/cad/plcf/1000000253/fx5u-32m_a_stp.zip",
       "license": "Manufacturer Public 3D CAD (Mitsubishi Electric)",
       "sourceSha256": "79e31ef397811f9f3198cf27f0a66cefa36155e14708c9fee61a86884e95b14b",
-      "outputSha256": "b3775fb7a9bbebb9b7e7dc7e74b29e731269fd66ddf0bc8c32b7acdddf06b7c0",
+      "outputSha256": "3396ed96a8598f18a701f4cb19ad331ef10f0e8094e49f38e217df634c0535ee",
       "triangleCount": 17778
     },
     {
@@ -838,7 +839,7 @@
       "sourceUrl": "https://dl.mitsubishielectric.com/dl/fa/cad/got/0000000009/gt2107w_a_stp.zip",
       "license": "Manufacturer Public 3D CAD (Mitsubishi Electric)",
       "sourceSha256": "d5799f16429d083e8a60b125fed539bbef7c86551bc50ee85ef064e8dd50a6db",
-      "outputSha256": "d2ae1333633c8b345f985b81be853a4baab45c387a036bd8fc506579d52a1762",
+      "outputSha256": "2ed46764b39f504f7eb7bd96d84020a5752667ef339f3af9bfc785d2dc5c6e14",
       "triangleCount": 6508
     },
     {
@@ -850,7 +851,7 @@
       "sourceUrl": "https://dl.mitsubishielectric.com/dl/fa/cad/got/0000000009/gt2107w_a_stp.zip",
       "license": "Manufacturer Public 3D CAD (Mitsubishi Electric)",
       "sourceSha256": "d5799f16429d083e8a60b125fed539bbef7c86551bc50ee85ef064e8dd50a6db",
-      "outputSha256": "61843d981b786cf7745fa1183c9fd08a23bc8534773970d34b0b0758ba531a11",
+      "outputSha256": "562558d9dc64332cc34c9422b9b3dfca49c947b06666c6a1f78a865614b28cff",
       "triangleCount": 11538
     },
     {
@@ -862,7 +863,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/helical-gearmotor-97d45939/download",
       "license": "CC0-1.0",
       "sourceSha256": "69ec1e51871c3292e1786dced152d12c8ea20111c41e1c1afa98288429cb8efd",
-      "outputSha256": "5a7ae95b8797e62510abcbe64fc25a98a16d2f71977f1c9777b08ffe0d4caf20",
+      "outputSha256": "be39470628991049fee977c6be48e8c2970d426f553a48a24bcccefef4489b15",
       "triangleCount": 7036
     },
     {
@@ -874,7 +875,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/helical-gearmotor-97d45939/download",
       "license": "CC0-1.0",
       "sourceSha256": "69ec1e51871c3292e1786dced152d12c8ea20111c41e1c1afa98288429cb8efd",
-      "outputSha256": "3e395a15ab13a416c300f690fd0a149b8c22f99eb9f26cea725b38f09d03f45f",
+      "outputSha256": "03f2ed97dae94ea90e48f55f783df4a31dc8ebbdc00890fcc2e9d3ed745032bc",
       "triangleCount": 14986
     },
     {
@@ -886,7 +887,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/planetary-gearmotor-0fd52f8b/download",
       "license": "CC0-1.0",
       "sourceSha256": "d9706e051f3052028ed66a5663dec474638be242774cd6c1495105246ac6cb6f",
-      "outputSha256": "fb72484a8b2f53b632d71216c588b4a23270d8edfbf8e0638f86c00773f9d3bb",
+      "outputSha256": "d7196b538003e08807e78c65a1969f4e8f25f31bb3de2a9021b521338bb08e23",
       "triangleCount": 7342
     },
     {
@@ -898,7 +899,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/planetary-gearmotor-0fd52f8b/download",
       "license": "CC0-1.0",
       "sourceSha256": "d9706e051f3052028ed66a5663dec474638be242774cd6c1495105246ac6cb6f",
-      "outputSha256": "d4970986a1db0cd5218a9b6b494330ce0a01df1836934e8336270da76ad50849",
+      "outputSha256": "0da4638d7111ddd4faeba9a00c80edbdbf8afca915630d40eb4583b6904ebb8d",
       "triangleCount": 17336
     },
     {
@@ -910,7 +911,7 @@
       "sourceUrl": "https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/abe9eaf5243196137c68b25dda740b30dae6a423/Electrical%20Parts/Motors/Stepper/NEMA/NEMA_23_with_connector.step",
       "license": "CC-BY-3.0",
       "sourceSha256": "45a327b6b90f6f1d53e4df08ecaa48f3f0dca8e96bdbebca2476cb8fe16611ab",
-      "outputSha256": "321ff806c07dab34c462b8953c1543c9aab76ce07ce4fb10b50615dabdb07613",
+      "outputSha256": "69c6f284fd55a0aa46eb084162d5dcc404da1ed1e251f4f38f0c2bfb5c1f0bd1",
       "triangleCount": 7282
     },
     {
@@ -922,7 +923,7 @@
       "sourceUrl": "https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/abe9eaf5243196137c68b25dda740b30dae6a423/Electrical%20Parts/Motors/Stepper/NEMA/NEMA_23_with_connector.step",
       "license": "CC-BY-3.0",
       "sourceSha256": "45a327b6b90f6f1d53e4df08ecaa48f3f0dca8e96bdbebca2476cb8fe16611ab",
-      "outputSha256": "15d39421d0b3bb6151f74b2e2e65f02bebbab4f4c4b0f1ad7fe3372560214896",
+      "outputSha256": "f6f192bbfaafa5d60f46e51a1509590dba15024657072fcd2a43cc26ff7d39cf",
       "triangleCount": 16040
     },
     {
@@ -934,7 +935,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/iso-15552-pneumatic-cylinder-32-mm-bore-x-100-mm-stroke-3fe539f9/download",
       "license": "CC0-1.0",
       "sourceSha256": "2de2616db538976676e30bb29b52be4d8a6c8d8ac0647c85d745578d3e7bbc05",
-      "outputSha256": "93020483a1bb41f7b1d1b26c68fdd751722281402ba3bcddf7c90b24de06cee5",
+      "outputSha256": "c8318721d1fc0bfaaaefa5c0e19de1ff55894fe9d7ce36c6cc26cc1ccc1a854f",
       "triangleCount": 5846
     },
     {
@@ -946,7 +947,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/iso-15552-pneumatic-cylinder-32-mm-bore-x-100-mm-stroke-3fe539f9/download",
       "license": "CC0-1.0",
       "sourceSha256": "2de2616db538976676e30bb29b52be4d8a6c8d8ac0647c85d745578d3e7bbc05",
-      "outputSha256": "999b75753d87873a32219803cae84aea8cd57a8f5b0b835b88c912eba032d0cb",
+      "outputSha256": "d111e59718281e936a7b5f7004d4597d98431a0eda04ba6663cf3520473f269a",
       "triangleCount": 19680
     },
     {
@@ -958,7 +959,7 @@
       "sourceUrl": "https://www.stcvalve.com/Drawings/Solenoid-Valves/4V210-1-4/J4V210-08-D.STEP",
       "license": "Manufacturer Public 3D CAD (STC Valve)",
       "sourceSha256": "19de0cacc99fa2879990d3ad91ccce1bf85ccf3b4c56875c05771e941bd7428e",
-      "outputSha256": "12f0aa7830bc6ccb8f95989ac050d982ec5e47c9213755390b43e189298f5d6a",
+      "outputSha256": "1040f920cfcf3f766a63416c82891815bab9b862a250231e3c926556110368e6",
       "triangleCount": 5354
     },
     {
@@ -970,7 +971,7 @@
       "sourceUrl": "https://www.stcvalve.com/Drawings/Solenoid-Valves/4V210-1-4/J4V210-08-D.STEP",
       "license": "Manufacturer Public 3D CAD (STC Valve)",
       "sourceSha256": "19de0cacc99fa2879990d3ad91ccce1bf85ccf3b4c56875c05771e941bd7428e",
-      "outputSha256": "35fe3f4a34f18bdd6c6a442d99635b9e384693204271f3278fa685b5f39736c1",
+      "outputSha256": "33508513192d9571d01c9b5385d25fcae97c093f64bfce98aea5c972f68a9072",
       "triangleCount": 14394
     },
     {
@@ -982,7 +983,7 @@
       "sourceUrl": "https://www.stcvalve.com/Drawings/Process-Valves/2P160-1-2/2P160-1-2.STEP",
       "license": "Manufacturer Public 3D CAD (STC Valve)",
       "sourceSha256": "c969f516f92b496028000fc9cc53b9e259231840fafaf95514874e897318f5bc",
-      "outputSha256": "ffb0e73ed924f9a161dff243a876eb738559722234c572295e92b836f4ad761c",
+      "outputSha256": "55b59e343c3ac116ef57cc046949215f66235dcc2773f8d9da9367bbb8429387",
       "triangleCount": 7938
     },
     {
@@ -994,7 +995,7 @@
       "sourceUrl": "https://www.stcvalve.com/Drawings/Process-Valves/2P160-1-2/2P160-1-2.STEP",
       "license": "Manufacturer Public 3D CAD (STC Valve)",
       "sourceSha256": "c969f516f92b496028000fc9cc53b9e259231840fafaf95514874e897318f5bc",
-      "outputSha256": "818ff948efe623ad3295b8c8a05e1318897f2223040028a2bda53093761bdd23",
+      "outputSha256": "b53b0186d5b1cc679e12990d8c5c5075e8dfd3716e954b96e8eadb40a49f0510",
       "triangleCount": 15852
     },
     {
@@ -1006,7 +1007,7 @@
       "sourceUrl": "https://api.sprecherschuh.com/library/autocad/auer/get/ZMR-4ZDC-ZDE_3d.stp",
       "license": "Manufacturer Public 3D CAD (Sprecher + Schuh / Auer Signaling)",
       "sourceSha256": "c602a47ab4fa9a307edf63228855ecdc019a1e18f4fe4a1baa3d9a62872558cc",
-      "outputSha256": "4a78801d1cfa9a7f9d16d5769b46a8719cc11b4f54867e2ad14c18ffeeeb2d64",
+      "outputSha256": "cdfd8b2092bb84dbb6894299b2416b138ad6a1691e0e21ef87786e36979c9d55",
       "triangleCount": 5024
     },
     {
@@ -1018,7 +1019,7 @@
       "sourceUrl": "https://api.sprecherschuh.com/library/autocad/auer/get/ZMR-4ZDC-ZDE_3d.stp",
       "license": "Manufacturer Public 3D CAD (Sprecher + Schuh / Auer Signaling)",
       "sourceSha256": "c602a47ab4fa9a307edf63228855ecdc019a1e18f4fe4a1baa3d9a62872558cc",
-      "outputSha256": "2848d34a2dcae7a877aa273847218eb59d573394d0f5e8cc059a729193ae942e",
+      "outputSha256": "faef16c69895ca24b9c67d74f458bdd1555d009609a570352c5122ebc047aec0",
       "triangleCount": 18818
     },
     {
@@ -1029,7 +1030,7 @@
       "sourceUrl": "https://raw.githubusercontent.com/FreeCAD/FreeCAD-library/abe9eaf5243196137c68b25dda740b30dae6a423/Electronics%20Parts/Displays/Display%207%20segmentos/Archivos/Display%207%20segmentos.step",
       "license": "CC-BY-3.0",
       "sourceSha256": "4613974608759633c218efa3165986fe9cefe86c613b3ca769684b6af051895d",
-      "outputSha256": "45ff77797f77adeea10a42b71d9db49115c63af2a86f85c4e8d7584edf9c854c",
+      "outputSha256": "81e9c984be9a6e57f794cc65c1a0acdc9e50f07dcc81c39ff0385765d2cdc159",
       "triangleCount": 524
     },
     {
@@ -1040,7 +1041,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/vertical-traffic-light-43d1737b/download",
       "license": "CC0-1.0",
       "sourceSha256": "9eb2196f67ab918d0de75071cdd28ee26734cd3c14d1e12df0037d59debc6ebd",
-      "outputSha256": "d19201acc74c2433e9a92d0718061af9daf60e314236315f135ae53a9850560d",
+      "outputSha256": "ee8a32d0ddedf26b28831aed4c7f9304fab9119a8c90a68dc35d22cbc133a6a0",
       "triangleCount": 2056
     },
     {
@@ -1051,7 +1052,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/four-way-road-intersection-cb4fe8f9/download",
       "license": "CC0-1.0",
       "sourceSha256": "f7539a8c9863a19ab0b50e4b8dd390fda7d77f2485b63316c83977adfd60d06e",
-      "outputSha256": "a9816576afa1043b6abcca5e7ca3987e6704a2893a3575603b70c185262a940f",
+      "outputSha256": "3adaabc4ca6f1a7aaed0d2d25e734ba7491a7f90777b4d955bd6194985ea70df",
       "triangleCount": 5740
     },
     {
@@ -1062,7 +1063,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/generic-electric-hatchback-6f7e33fa/download",
       "license": "CC0-1.0",
       "sourceSha256": "0b280bd0d7e401537b386d666a646598fa0baa348440e095dce0c5c30cb169a4",
-      "outputSha256": "d1e4a901277a9f17e1ef1edc5377f4a9f19b9657828ac5de1df781bcdbc19a65",
+      "outputSha256": "e39fc22c2d2f124db67e041eedaac7fdea9729d10ce420d9686f514a568c20de",
       "triangleCount": 11003
     },
     {
@@ -1073,7 +1074,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/generic-city-taxi-with-taxi-roof-sign-394afe2b/download",
       "license": "CC0-1.0",
       "sourceSha256": "8ea6c8e99096bf17b57ca80e2b0340b6d7faba8f6d5c70ad28444d509ae88293",
-      "outputSha256": "db6e833cc3dc939581ac63b2207757466884d127722ac6253a37ba112e3b5aa1",
+      "outputSha256": "e02a8516c92f8267ec582b24e22ecff97a560109e349e293caae727dee2bc2bf",
       "triangleCount": 11719
     },
     {
@@ -1084,7 +1085,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/silo-with-legs-a52efa8a/download",
       "license": "CC0-1.0",
       "sourceSha256": "eff9d112ee6ba3b14317346a0a91aea5676f2c6cbdd77cd51f40fa66f524d322",
-      "outputSha256": "b1e12c58f80b41544e3a3ae12016b6d4db25c19df082769c4b56bdddf319cd21",
+      "outputSha256": "06cc2a969515984ce3a86ad0c53dab768428fa1c43c41033ca818b1e829d25d8",
       "triangleCount": 6328
     },
     {
@@ -1095,7 +1096,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/buffer-tank-2000-l-insulated-generic-314cb1f6/download",
       "license": "CC0-1.0",
       "sourceSha256": "518ad49958019b5c762d3534f8c40dc551c385dc275237ea601ba7873c1764b0",
-      "outputSha256": "79fae533ff02593202c1b63b4009b9055ba5237c231a8d4bb6fd13e416a74aca",
+      "outputSha256": "3f7971cb2c0532f1dcd704505cd8a53f3f3dfdbcd2daedd2cccbc998f6f70b3a",
       "triangleCount": 1696
     },
     {
@@ -1106,7 +1107,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/end-suction-chilled-water-pump-on-inertia-base-generic-a285fe62/download",
       "license": "CC0-1.0",
       "sourceSha256": "1596b06fd5b1590b4d933aae8d413a2dba47bc804c4ca96a34f62e7633f999b4",
-      "outputSha256": "e329b2ece1453ea690e160b0c57b70c31141b1784f7c8d7a0308667106b341ff",
+      "outputSha256": "392445731082f8927dacb7077ae06470c6a5c2ee97a1fe19b0561ddbf183c4e4",
       "triangleCount": 904
     },
     {
@@ -1117,7 +1118,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/flat-belt-conveyor-1500-mm-belt-500-mm-end-drive-2f36b525/download",
       "license": "CC0-1.0",
       "sourceSha256": "c308c7eb4210a1625b6354e552cd23c91f1c28c1e53764578c434b559d566182",
-      "outputSha256": "29c73c250a46d7f49e6e0fdcbcbca7e94d2c4c80c21172d040ff6fe1971079ac",
+      "outputSha256": "ac2ce6c8d90ff2708a8b7989e29344d11811314a931553181e935ddf33613f28",
       "triangleCount": 3800
     },
     {
@@ -1128,7 +1129,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/carry-tote-storage-bin-66182ec7/download",
       "license": "CC0-1.0",
       "sourceSha256": "f5ecc1070a934140dd183acfa162a808d71381a17610366e6f2b08db82c52bea",
-      "outputSha256": "c0ae3c42a4b167d72ddf21234cfb7934717e5541268353363133967ffb9f9367",
+      "outputSha256": "6b7e742dad6907b6806bd4b60a200fc544e3c5eacd7c55aea55021f81234d947",
       "triangleCount": 7616
     },
     {
@@ -1139,7 +1140,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/6-axis-robot-small-7-kg-700-mm-reach-working-pose-edded341/download",
       "license": "CC0-1.0",
       "sourceSha256": "4ebf562225c27f4d95f7a326cb4974149dd07092f5184c19fd702e0e5fd66ebf",
-      "outputSha256": "aedc486e040039bfd2614819687c25153d1270e2546b77558538867a04b42319",
+      "outputSha256": "d5f91b838b92a34be707f25501a159d910ddb33bc45d3c4c75c30da5524b66c9",
       "triangleCount": 1424
     },
     {
@@ -1150,7 +1151,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/stainless-mixing-tank-with-top-agitator-500-l-ee13bdb0/download",
       "license": "CC0-1.0",
       "sourceSha256": "2e2e92f39a665354df19876321145347aea673517d8c4fdd438ad90436d2bac9",
-      "outputSha256": "aa37701c6768541f88eba032b296bbb57e36e241ea871161bb6f61d9ccaefd01",
+      "outputSha256": "73178b0e9ab6bc4746fcea581a921db0f32a49e9f725e8e08552bff994c572f5",
       "triangleCount": 16504
     },
     {
@@ -1161,7 +1162,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/stirred-jacketed-reactor-tank-with-agitator-drive-fb2751b8/download",
       "license": "CC0-1.0",
       "sourceSha256": "bf3394ddfc1647bf5a2132461e929bfd43d173ffa66cdc8f9cf1daec0e9afa65",
-      "outputSha256": "10e2c268d15f9a4f338827adbc5712b2cdeb93576cc9d47e4295813e173c861e",
+      "outputSha256": "2b422d78fa0e50142974f84ca505faac35a61a9da596601a7b9e9a5ac869c293",
       "triangleCount": 11210
     },
     {
@@ -1172,7 +1173,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/elevator-cabin-open-doors-771cde9a/download",
       "license": "CC0-1.0",
       "sourceSha256": "95c241b4ea7f977167d171466a6aeb4a3499fd3cf87b213c5f0cf1c7011fb206",
-      "outputSha256": "c70e55486f6f03b9b69e8436871e03b135ebd7e0bda6d1bfbf41c3a8073ed5a0",
+      "outputSha256": "68448561598d9e8fe66bf5d8f87cef99bf132e77b4e9b370a95aa14f3110a838",
       "triangleCount": 924
     },
     {
@@ -1183,7 +1184,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/knee-type-vertical-milling-machine-d06e22f9/download",
       "license": "CC0-1.0",
       "sourceSha256": "b2de8260b3243a17c66843f6592a3dab1ce2c7e59a1164cca0992329de525ef3",
-      "outputSha256": "cebbdd67d3e667ec26cc640ec2881fbd63be87ac6c5fae117bc225d9335126c8",
+      "outputSha256": "b977e8ccfb4cdc4712aa6e2c57436f96b9381a1cfbf1ad44cf71a4e4f03ac11d",
       "triangleCount": 3956
     },
     {
@@ -1194,7 +1195,7 @@
       "sourceUrl": "https://raw.githubusercontent.com/Open-Industry-Project/Open-Industry-Project/69f40e81fa2327f6e209cb395a0c84cacce7e199/public/models/Gantry.glb",
       "license": "MIT",
       "sourceSha256": "2190483dc69fddc346c4b53045613ff6c0b3651fa7ee628c82b3708cc6f933e1",
-      "outputSha256": "6d2ce7558dce21a5f0cd40f5c28b097cdc8c2f834c31561eb4c69c367a224752",
+      "outputSha256": "38c1181b97b1c8bc0154f62fd585cbf3e741b4e94071452f3fefd385c09720b4",
       "triangleCount": 12028
     },
     {
@@ -1205,7 +1206,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/par-64-can-on-hook-clamp-75e29e28/download",
       "license": "CC0-1.0",
       "sourceSha256": "9d81daed820cd44178b3b961631bff1b1916cda47b36b02537644dba985788fe",
-      "outputSha256": "5cd759c5d0739919a1800737965a2be00b95a08aad176c4d7b2029f1095d67ad",
+      "outputSha256": "6635adaae0e04bd42b806caf56b936a37fc99c55f3edc8db0f223c5ec680baa0",
       "triangleCount": 2404
     },
     {
@@ -1216,7 +1217,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/moving-head-wash-with-led-cells-fb34dee4/download",
       "license": "CC0-1.0",
       "sourceSha256": "320689545c0879b6b9b39d205de6091afb6a42a42e046e2a1535b7719b1c1b79",
-      "outputSha256": "0a8f719b1c7652bde373e3c206d2a05172147108d0ff4fd014039d6d78c2124d",
+      "outputSha256": "99c21b6ae75a2e15d5575e9f185fd7934f12e8013cbc22eda3a63f600737633b",
       "triangleCount": 6792
     },
     {
@@ -1227,7 +1228,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/roll-platform-platform-cart-8c87f71c/download",
       "license": "CC0-1.0",
       "sourceSha256": "b799d82d8f570a1be677292be9a875db22b1c0abc807ed337925ecaa056ae542",
-      "outputSha256": "cb93702c4c4778e7807cc45198eb42010b7061063f3aee1b3cd4f6aa6d6f82cb",
+      "outputSha256": "4ccb69c6b61aba2c065d288b730fc62ba7f5c55614d3d9081659a3e4e59291dd",
       "triangleCount": 9652
     },
     {
@@ -1238,7 +1239,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/cardboard-box-open-c4bba03d/download",
       "license": "CC0-1.0",
       "sourceSha256": "960da412564774c75e7b32f9af0100895e1edb877fc1e70dd34ee2422a2196d4",
-      "outputSha256": "85315324d54ca4cbb6818a1aa67a7b3ce9351775e98204fa01344fc5005ef862",
+      "outputSha256": "a4798a69020630799dff56fbc46560b63e8a87420ca813b0b0dabf1b7ec09478",
       "triangleCount": 60
     },
     {
@@ -1249,7 +1250,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/iso-15552-tie-rod-pneumatic-cylinder-63-mm-bore-x-160-mm-str-de99225a/download",
       "license": "CC0-1.0",
       "sourceSha256": "5e90effebf72ed4ba0cef7fcfaff9924384e85d5ce26fff5d5a9ab1bc4fd40b9",
-      "outputSha256": "2ae83d6a4acc2abbad1670a3e2dd73311e3697979c17077b374daad0862e196c",
+      "outputSha256": "816374d4309b881458d979782c8fddc3d58fc8c833242b03f9c46bb68ce52a09",
       "triangleCount": 11344
     },
     {
@@ -1260,7 +1261,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/walk-through-metal-detector-security-arch-df418638/download",
       "license": "CC0-1.0",
       "sourceSha256": "89a53aeb105ee613fb5ea696757833593573302779b9781704581ba96a6dedd9",
-      "outputSha256": "3774c14a47bcf94e2722cacd3f3abccc2f3074bb3a534d8f6bed3f9693c886e9",
+      "outputSha256": "b2f89b278b8542c0ee3ba37b09a01fe2a0ed664807b268f0312636b131759e7a",
       "triangleCount": 276
     },
     {
@@ -1271,7 +1272,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/pellet-hopper-23a01c7f/download",
       "license": "CC0-1.0",
       "sourceSha256": "9bb015116c53c21f432bf99ef98d82d6beeac57f494592296e8fd590dc6e99cb",
-      "outputSha256": "5fbb3643a15fb08a8501591fe0c1360a1fa9528bb84859af9183180df0c398df",
+      "outputSha256": "eee722752a072ebd71293faf290f136a8b66eb8820e302945eb7c158619c04aa",
       "triangleCount": 7640
     },
     {
@@ -1282,7 +1283,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/robot-controller-cabinet-with-teach-pendant-6e2eeaff/download",
       "license": "CC0-1.0",
       "sourceSha256": "38fd2198b360c7162d80f47d404058e74373d1f50472c642a3455448f354c330",
-      "outputSha256": "016d40736db34144bec63147a6cf7d9a6f144dbc62ee805870f2791cc3671376",
+      "outputSha256": "4e62686c922e3578073436e1656fcd8d24592e023cee4d05c0b52f85412bbf43",
       "triangleCount": 520
     },
     {
@@ -1293,7 +1294,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/frame-scaffold-tower-two-lifts-16dce245/download",
       "license": "CC0-1.0",
       "sourceSha256": "8d8659b30d394bb871cf16813d4ed16bc18f1cb9224cce6895d3a73a2c1d8feb",
-      "outputSha256": "57dbb0e70c95cd6300b86ef1dd963f72dd658b1e8470db2e8289c1f337ae107e",
+      "outputSha256": "a785f14020013d4fa011d4304cb14ddf8ff6943902f9336a35c699de14f3ccfb",
       "triangleCount": 7308
     }
   ]

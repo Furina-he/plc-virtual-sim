@@ -24,12 +24,18 @@ import {
 import { getDevicePediaById, type DeviceExplosionPartMeta } from '@plc-sim/training-packs'
 import {
   countDocumentTriangles,
+  deriveContractExpectationsForAsset,
   TRIANGLE_BUDGETS,
   validateGlbDocument,
   type AssetManifest,
   type AssetProvenanceRecord,
   type AssetValidationMode,
 } from './validate-assets'
+import {
+  applyMaterialPresetsToDocument,
+  MATERIAL_PIPELINE_VERSION,
+  purgeTransmissionDocumentExtension,
+} from './material-presets'
 
 interface SourceIndexItem {
   readonly key: string
@@ -2857,6 +2863,109 @@ async function simplifyToBudget(
   return tris
 }
 
+/**
+ * Repairs open left/right side-wall gaps & stepped top-cover air gap on the ETIBOX EDB-411
+ * distribution block (`source-pwr.glb`, `DESIGN.md` §6.1 / P7c) so grazing cabinet orbits
+ * never expose hollow shell walls or floating front nameplate gaps.
+ */
+function sealSourcePwrHousing(doc: Document, recipe: AssetRecipe, bounds: BBox3): void {
+  if (recipe.outputStem !== 'source-pwr') return
+  const scene = doc.getRoot().listScenes()[0]
+  if (!scene) return
+  const buffer = doc.getRoot().listBuffers()[0] ?? doc.createBuffer()
+
+  const addBoxMesh = (
+    name: string,
+    min: [number, number, number],
+    max: [number, number, number],
+    mat: ReturnType<Document['createMaterial']>,
+  ): void => {
+    const [x0, y0, z0] = min
+    const [x1, y1, z1] = max
+    const positions = new Float32Array([
+      // -X (left wall)
+      x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0,
+      // +X (right wall)
+      x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1,
+      // -Y (bottom)
+      x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1,
+      // +Y (top)
+      x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0,
+      // -Z (rear)
+      x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0,
+      // +Z (front)
+      x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1,
+    ])
+    const normals = new Float32Array([
+      -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0,
+       1, 0, 0,  1, 0, 0,  1, 0, 0,  1, 0, 0,
+       0,-1, 0,  0,-1, 0,  0,-1, 0,  0,-1, 0,
+       0, 1, 0,  0, 1, 0,  0, 1, 0,  0, 1, 0,
+       0, 0,-1,  0, 0,-1,  0, 0,-1,  0, 0,-1,
+       0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1,
+    ])
+    const indices = new Uint16Array([
+      0, 1, 2, 0, 2, 3,
+      4, 5, 6, 4, 6, 7,
+      8, 9, 10, 8, 10, 11,
+      12, 13, 14, 12, 14, 15,
+      16, 17, 18, 16, 18, 19,
+      20, 21, 22, 20, 22, 23,
+    ])
+    const prim = doc
+      .createPrimitive()
+      .setMode(4)
+      .setMaterial(mat)
+      .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(positions).setBuffer(buffer))
+      .setAttribute('NORMAL', doc.createAccessor().setType('VEC3').setArray(normals).setBuffer(buffer))
+      .setIndices(doc.createAccessor().setType('SCALAR').setArray(indices).setBuffer(buffer))
+    const mesh = doc.createMesh(name).addPrimitive(prim)
+    scene.addChild(doc.createNode(name).setMesh(mesh))
+  }
+
+  // Matched ETI EDB-411 cobalt-blue PA66 enclosure polymer (double-sided for clean oblique grazing angles)
+  const sealMat = doc
+    .createMaterial('source_pwr_seal_blue')
+    .setBaseColorFactor([0.12, 0.24, 0.62, 1])
+    .setMetallicFactor(0.0)
+    .setRoughnessFactor(0.70)
+    .setDoubleSided(true)
+
+  const w = bounds.max[0] - bounds.min[0]
+  const h = bounds.max[1] - bounds.min[1]
+  const d = bounds.max[2] - bounds.min[2]
+  const wallT = Math.max(0.0022, w * 0.032)
+  const insetY = h * 0.025
+  const zRear = bounds.min[2] + d * 0.04
+  const zFront = bounds.max[2] - 0.0012
+
+  // 1. Sealed left (-X) enclosure wall cap
+  addBoxMesh(
+    'PWR_SEAL_LEFT_WALL',
+    [bounds.min[0] + 0.0004, bounds.min[1] + insetY, zRear],
+    [bounds.min[0] + 0.0004 + wallT, bounds.max[1] - insetY, zFront],
+    sealMat,
+  )
+  // 2. Sealed right (+X) enclosure wall cap
+  addBoxMesh(
+    'PWR_SEAL_RIGHT_WALL',
+    [bounds.max[0] - 0.0004 - wallT, bounds.min[1] + insetY, zRear],
+    [bounds.max[0] - 0.0004, bounds.max[1] - insetY, zFront],
+    sealMat,
+  )
+  // 3. Flush solid front cover chassis bridge behind the nameplate mounting band (eliminates stepped gap)
+  const midY = (bounds.min[1] + bounds.max[1]) / 2 + h * 0.14
+  const plateHalfH = Math.min(h * 0.185, 0.021)
+  const plateHalfW = Math.min(w * 0.435, 0.044)
+  const midX = (bounds.min[0] + bounds.max[0]) / 2
+  addBoxMesh(
+    'PWR_SEAL_FACEPLATE_BOSS',
+    [midX - plateHalfW, midY - plateHalfH, bounds.min[2] + d * 0.42],
+    [midX + plateHalfW, midY + plateHalfH, bounds.max[2] - 0.0004],
+    sealMat,
+  )
+}
+
 async function buildSingleOutput(params: {
   readonly io: NodeIO
   readonly rawGlbPath: string
@@ -2876,6 +2985,9 @@ async function buildSingleOutput(params: {
 
   // Calibrate industrial linear-space PBR materials & transparent dust/lens covers
   enhanceIndustrialPbrMaterials(doc, recipe, bounds)
+  sealSourcePwrHousing(doc, recipe, bounds)
+  applyMaterialPresetsToDocument(doc, recipe.outputStem)
+  purgeTransmissionDocumentExtension(doc)
 
   // Organize real CAD multi-part hierarchy & attach PIVOT / MOUNT / EMIT anchors
   attachExplosionAndPivotHierarchy(doc, recipe, mode, bounds)
@@ -2899,6 +3011,9 @@ async function buildSingleOutput(params: {
 
   // Attach authoritative MOUNT__DIN35, EMIT__*, and TERM__* anchors after mesh optimization
   attachMountAndEmitterAnchors(doc, recipe, bounds)
+  // Re-ensure any emitter/helper material created during anchor attachment is preset-classified
+  applyMaterialPresetsToDocument(doc, recipe.outputStem)
+  purgeTransmissionDocumentExtension(doc)
   const scene = doc.getRoot().listScenes()[0]!
   const terminalIds = resolveAuthoritativeTerminalIds(recipe)
   placeTerminalAnchors(doc, scene, bounds, terminalIds, recipe)
@@ -2955,6 +3070,7 @@ async function main(): Promise<void> {
   const rawDirArgIdx = args.indexOf('--raw-dir')
   const sourcesIndexArgIdx = args.indexOf('--sources-index')
   const onlyArgIdx = args.indexOf('--only')
+  const recalibratePresets = args.includes('--recalibrate-presets')
 
   const scriptDir = resolve(fileURLToPath(import.meta.url), '..')
   const repoRoot = resolve(scriptDir, '../..')
@@ -3001,6 +3117,61 @@ async function main(): Promise<void> {
   const existingManifest = existsSync(manifestPath)
     ? (JSON.parse(readFileSync(manifestPath, 'utf-8')) as AssetManifest)
     : null
+
+  if (recalibratePresets) {
+    if (!existingManifest) {
+      throw new Error(`--recalibrate-presets requires existing ${manifestPath}`)
+    }
+    const updatedAssets: AssetProvenanceRecord[] = []
+    let totalMats = 0
+    let totalStrippedTrans = 0
+    for (const rec of existingManifest.assets) {
+      const absOut = resolve(repoRoot, rec.outputPath)
+      const stem = rec.outputPath
+        .split('/')
+        .pop()!
+        .replace(/\.pedia\.glb$/i, '')
+        .replace(/\.scene\.glb$/i, '')
+        .replace(/\.glb$/i, '')
+      if (onlySet && !onlySet.has(stem)) {
+        updatedAssets.push(rec)
+        continue
+      }
+      const doc = await io.read(absOut)
+      const res = applyMaterialPresetsToDocument(doc, stem)
+      purgeTransmissionDocumentExtension(doc)
+      totalMats += res.total
+      totalStrippedTrans += res.strippedTransmission
+      await io.write(absOut, doc)
+
+      const verifyDoc = await io.read(absOut)
+      const derived = deriveContractExpectationsForAsset(absOut, rec.mode)
+      const report = validateGlbDocument(verifyDoc, absOut, {
+        ...derived,
+        mode: rec.mode,
+        validateMaterialPresets: true,
+      })
+      if (!report.ok) {
+        throw new Error(
+          `Preset validation failed for ${rec.outputPath}:\n${report.issues.map((i) => `  - ${i.code}: ${i.message}`).join('\n')}`,
+        )
+      }
+      const outSha = createHash('sha256').update(readFileSync(absOut)).digest('hex')
+      updatedAssets.push({ ...rec, outputSha256: outSha, triangleCount: report.triangleCount })
+    }
+    const nextManifest: AssetManifest = {
+      ...existingManifest,
+      materialPipelineVersion: MATERIAL_PIPELINE_VERSION,
+      generatedAt: new Date().toISOString(),
+      assets: updatedAssets,
+    }
+    writeFileSync(manifestPath, `${JSON.stringify(nextManifest, null, 2)}\n`, 'utf-8')
+    console.log(
+      `[RECALIBRATE OK] version=${MATERIAL_PIPELINE_VERSION} assets=${updatedAssets.length} materials=${totalMats} strippedTransmission=${totalStrippedTrans}`,
+    )
+    return
+  }
+
   const provenanceByOutput = new Map<string, AssetProvenanceRecord>(
     onlySet && existingManifest
       ? existingManifest.assets.map((rec) => [rec.outputPath.replace(/\\/g, '/'), rec])
@@ -3095,6 +3266,7 @@ async function main(): Promise<void> {
 
   const manifest: AssetManifest = {
     schemaVersion: 1,
+    materialPipelineVersion: MATERIAL_PIPELINE_VERSION,
     generatedAt: new Date().toISOString(),
     ...(envSrc && existsSync(envDest)
       ? {
