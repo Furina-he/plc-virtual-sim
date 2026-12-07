@@ -12,7 +12,6 @@ compression: maximum
 npmRebuild: false
 nodeGypRebuild: false
 buildDependenciesFromSource: false
-includeSubNodeModules: false
 
 files:
   - out/**/*
@@ -37,6 +36,7 @@ extraResources:
 win:
   icon: electron/app-icon.ico
   executableName: plc-virtual-sim
+  artifactName: plc-virtual-sim-${version}-win-x64-portable.${ext}
   signAndEditExecutable: true
   requestedExecutionLevel: asInvoker
   target:
@@ -60,6 +60,3 @@ nsis:
   installerHeaderIcon: electron/app-icon.ico
   deleteAppDataOnUninstall: false
   artifactName: plc-virtual-sim-${version}-win-x64-setup.${ext}
-
-zip:
-  artifactName: plc-virtual-sim-${version}-win-x64-portable.${ext}
