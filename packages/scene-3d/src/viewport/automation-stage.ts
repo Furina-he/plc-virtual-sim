@@ -252,6 +252,9 @@ export class AutomationStageController {
   private stageGeneration = 0
   private stageAbort: AbortController | null = null
   private latestSnapshot: ViewportAutomationSnapshot | null = null
+  private pendingGlbCount = 0
+  private assetsReadyTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly onStageAssetsReady?: (sceneId: string) => void
 
   // Loaded ready-made GLB assets owned by the active scene stage
   private loadedAssets: LoadedGlbAsset[] = []
@@ -285,7 +288,8 @@ export class AutomationStageController {
     green: THREE.MeshStandardMaterial[]
   } = { red: [], amber: [], green: [] }
 
-  constructor() {
+  constructor(options: { readonly onStageAssetsReady?: (sceneId: string) => void } = {}) {
+    this.onStageAssetsReady = options.onStageAssetsReady
     this.root = new THREE.Group()
     this.root.name = 'AutomationProcessStageGroup'
     this.root.position.set(ISLAND_WORLD_X, ISLAND_WORLD_Y, ISLAND_WORLD_Z)
@@ -304,6 +308,11 @@ export class AutomationStageController {
     this.stageGeneration += 1
     this.stageAbort?.abort()
     this.stageAbort = null
+    this.pendingGlbCount = 0
+    if (this.assetsReadyTimer !== null) {
+      clearTimeout(this.assetsReadyTimer)
+      this.assetsReadyTimer = null
+    }
 
     for (const g of this.beltWorkpieceGroups) this.clearGroupClones(g)
     for (const g of this.beltSpilledGroups) this.clearGroupClones(g)
@@ -526,6 +535,7 @@ export class AutomationStageController {
     generation: number,
     signal: AbortSignal,
   ): Promise<LoadedGlbAsset | null> {
+    this.pendingGlbCount += 1
     try {
       const asset = await loadGlbAssetWithAnchors(url, { signal })
       if (generation !== this.stageGeneration || signal.aborted) {
@@ -544,6 +554,20 @@ export class AutomationStageController {
       return asset
     } catch {
       return null
+    } finally {
+      if (generation === this.stageGeneration && !signal.aborted) {
+        this.pendingGlbCount = Math.max(0, this.pendingGlbCount - 1)
+        if (this.pendingGlbCount === 0 && this.activeSceneId) {
+          const readySceneId = this.activeSceneId
+          if (this.assetsReadyTimer !== null) clearTimeout(this.assetsReadyTimer)
+          this.assetsReadyTimer = setTimeout(() => {
+            this.assetsReadyTimer = null
+            if (generation === this.stageGeneration && this.activeSceneId === readySceneId) {
+              this.onStageAssetsReady?.(readySceneId)
+            }
+          }, 0)
+        }
+      }
     }
   }
 
@@ -2087,11 +2111,24 @@ export class AutomationStageController {
     const out: ProjectedAutomationTagAnchor[] = []
     const world = new THREE.Vector3()
     const proj = new THREE.Vector3()
+    const camPos = new THREE.Vector3()
+    const camDir = new THREE.Vector3()
+    const toPoint = new THREE.Vector3()
+    camera.getWorldPosition(camPos)
+    camera.getWorldDirection(camDir)
 
     const pushLocal = (key: string, local: THREE.Vector3): void => {
       world.copy(local).applyMatrix4(this.root.matrixWorld)
+      // Strict camera-forward & frustum culling so off-screen/rear tags are hidden
+      toPoint.subVectors(world, camPos)
+      const inFront = toPoint.dot(camDir) > 0.05
       proj.copy(world).project(camera)
-      const visible = proj.z >= -1 && proj.z <= 1 && Math.abs(proj.x) <= 1.02 && Math.abs(proj.y) <= 1.02
+      const visible =
+        inFront &&
+        proj.z >= -1 &&
+        proj.z <= 1 &&
+        Math.abs(proj.x) <= 0.98 &&
+        Math.abs(proj.y) <= 0.98
       out.push({
         key,
         screenX: (proj.x * 0.5 + 0.5) * viewportWidth,

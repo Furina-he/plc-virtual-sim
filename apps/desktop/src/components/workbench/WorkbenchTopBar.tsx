@@ -68,6 +68,7 @@ export interface WorkbenchTopBarProps {
   readonly hasAutomation?: boolean
   readonly builtinPlcRunning?: boolean
   readonly show3dIoTags: boolean
+  readonly show3dControlHint?: boolean
   readonly recordingStatus: RecordingStatus
   readonly recordingPreset: RecordingPreset
   readonly micEnabled: boolean
@@ -88,6 +89,7 @@ export interface WorkbenchTopBarProps {
   readonly onToggleQf1: (breakerId: string, nextClosed: boolean) => void
   readonly onToggleBuiltinRun: (nextRunning: boolean) => void
   readonly onToggle3dIoTags: () => void
+  readonly onToggle3dControlHint?: () => void
   readonly onOpenIoModal: () => void
   readonly onOpenHmiModal: () => void
   readonly onStartRecording: () => void
@@ -445,6 +447,19 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                     className="text-xs"
                   >
                     显示 3D 设备 I/O 悬浮标签
+                  </DropdownMenuCheckboxItem>
+                </>
+              )}
+
+              {props.onToggle3dControlHint && (
+                <>
+                  {!isSoftIoAutomationMode && <DropdownMenuSeparator />}
+                  <DropdownMenuCheckboxItem
+                    checked={props.show3dControlHint ?? true}
+                    onCheckedChange={() => props.onToggle3dControlHint?.()}
+                    className="text-xs"
+                  >
+                    显示 3D 操控微提示
                   </DropdownMenuCheckboxItem>
                 </>
               )}

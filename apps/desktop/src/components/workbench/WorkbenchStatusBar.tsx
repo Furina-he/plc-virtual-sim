@@ -90,7 +90,7 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
   return (
     <footer
       data-testid="workbench-status-bar"
-      className="flex h-[26px] shrink-0 items-center justify-between gap-3 border-t border-border bg-sidebar px-3 text-xs text-muted-foreground"
+      className="relative z-20 flex h-[26px] shrink-0 items-center justify-between gap-3 border-t border-border bg-sidebar px-3 text-xs text-muted-foreground"
     >
       {/* Left: Truthful Operational Telemetry (Zero Code Jargon) */}
       <div className="flex min-w-0 items-center gap-2.5 overflow-hidden">

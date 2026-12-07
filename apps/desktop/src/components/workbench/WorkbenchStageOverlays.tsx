@@ -99,10 +99,13 @@ export interface WorkbenchStageOverlaysProps {
   readonly activeCameraPreset: CameraPresetId
   readonly showCurrentFlow: boolean
   readonly show3dIoTags: boolean
+  readonly show3dControlHint?: boolean
   readonly layoutArrangeMode?: boolean
   readonly audioMuted?: boolean
   readonly isDraggingWire?: boolean
   readonly quickTargetAutoOpen?: boolean
+  readonly needsStrictWirePrep?: boolean
+  readonly onOneClickWirePrep?: () => void
   readonly miniStepBadge: string
   readonly miniStepTitle: string
   readonly hoverTerm: TerminalHoverInfo | null
@@ -300,7 +303,7 @@ function Stage3dIoTagsOverlay(props: {
       aria-label="3D 设备 I/O 悬浮标签"
     >
       {tags.map((tag) => {
-        const clampedX = clamp(Math.round(tag.screenX), 76, props.maxX - 88)
+        const clampedX = clamp(Math.round(tag.screenX), 96, props.maxX - 96)
         const clampedY = clamp(Math.round(tag.screenY), 48, props.maxY - 68)
         return (
           <Tooltip key={tag.key}>
@@ -337,8 +340,8 @@ function Stage3dIoTagsOverlay(props: {
                     tag.active ? 'bg-[var(--signal-ok)]' : 'bg-muted-foreground/50',
                   )}
                 />
-                <span className="font-bold">{tag.address}</span>
-                <span className="max-w-[78px] truncate font-sans font-normal">{tag.label}</span>
+                <span className="shrink-0 font-bold">{tag.address}</span>
+                <span className="whitespace-nowrap font-sans font-normal">{tag.label}</span>
                 {tag.analogText && <span className="font-semibold">{tag.analogText}</span>}
                 {tag.forced && (
                   <Badge variant="outline" className="h-4 px-1 text-xs">
@@ -601,7 +604,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
       {/* Top Single-Row Overlay Row: Left Mini Step Capsule + Right Single-Row 3D Control Strip */}
       <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-10 flex items-center justify-between gap-2">
         {/* Top-Left: Mini "Current Step" Capsule when Left Guide Dock is collapsed */}
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {!props.leftDockOpen && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -611,7 +614,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
                   size="xs"
                   onClick={props.onOpenLeftDock}
                   data-testid="stage-mini-step-capsule"
-                  className="pointer-events-auto h-7 max-w-[270px] gap-1.5 rounded-md border border-border bg-card/95 px-2 text-xs shadow-sm hover:bg-card"
+                  className="pointer-events-auto h-7 max-w-[min(440px,calc(100%-8px))] gap-1.5 rounded-md border border-border bg-card/95 px-2.5 text-xs shadow-sm hover:bg-card"
                 >
                   <PanelLeft className="size-3.5 shrink-0 text-primary" />
                   <span className="shrink-0 font-semibold text-primary">
@@ -659,12 +662,14 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
                   >
                     俯视
                   </ToggleGroupItem>
-                  <ToggleGroupItem
-                    value="overview"
-                    className="h-6 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-                  >
-                    全景
-                  </ToggleGroupItem>
+                  {!props.isSoftIoAutomationMode && (
+                    <ToggleGroupItem
+                      value="overview"
+                      className="h-6 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                    >
+                      双工位
+                    </ToggleGroupItem>
+                  )}
                 </>
               ) : (
                 <>
@@ -919,40 +924,57 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
         </div>
       )}
 
-      {/* 3D Terminal Hover Tooltip (clamped safely within viewport) */}
-      {props.hoverTerm && (
-        <div
-          className={cn(
-            'pointer-events-none absolute z-20 flex flex-col gap-0.5 rounded-md border px-2.5 py-1.5 text-xs shadow-md',
-            props.hoverTerm.hasUnfastenedWire
-              ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]'
-              : 'border-border bg-popover/95 text-popover-foreground',
-          )}
-          style={{
-            left: `${clamp(Math.round(props.hoverTerm.screenX + 14), 10, maxX - 180)}px`,
-            top: `${clamp(Math.round(props.hoverTerm.screenY - 12), 46, maxY - 84)}px`,
-          }}
-          role="tooltip"
-        >
-          <div className="mono flex items-center gap-2 text-xs">
-            <strong>
-              {props.hoverTerm.designator} · {props.hoverTerm.terminalId}
-            </strong>
-            <span className="text-muted-foreground">已接 {props.hoverTerm.wireCount}/2</span>
+      {/* 3D Terminal Hover Tooltip (positioned above terminal to clear front faceplate silkscreen) */}
+      {props.hoverTerm && (() => {
+        const isHoveringStart = Boolean(
+          props.wireStartTerm &&
+            props.hoverTerm.componentId === props.wireStartTerm.componentId &&
+            props.hoverTerm.terminalId === props.wireStartTerm.terminalId,
+        )
+        const tooltipTop =
+          props.hoverTerm.screenY >= 108
+            ? props.hoverTerm.screenY - 56
+            : Math.min(maxY - 84, props.hoverTerm.screenY + 18)
+        const tooltipLeft = clamp(Math.round(props.hoverTerm.screenX - 86), 10, maxX - 216)
+        return (
+          <div
+            data-testid="terminal-hover-tooltip"
+            className={cn(
+              'pointer-events-none absolute z-20 flex flex-col gap-0.5 rounded-md border px-2.5 py-1.5 text-xs shadow-md',
+              props.hoverTerm.hasUnfastenedWire
+                ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]'
+                : 'border-border bg-popover/95 text-popover-foreground',
+            )}
+            style={{
+              left: `${tooltipLeft}px`,
+              top: `${clamp(Math.round(tooltipTop), 46, maxY - 84)}px`,
+            }}
+            role="tooltip"
+          >
+            <div className="mono flex items-center gap-2 text-xs">
+              <strong>
+                {props.hoverTerm.designator} · {props.hoverTerm.terminalId}
+              </strong>
+              <span className="text-muted-foreground">已接 {props.hoverTerm.wireCount}/2</span>
+            </div>
+            {props.hoverTerm.hasUnfastenedWire ? (
+              <span className="text-xs font-semibold">未紧固 · 按 E 键快捷拧紧</span>
+            ) : props.activeTool === 'wire' ? (
+              <span className="text-xs text-muted-foreground">
+                {isHoveringStart
+                  ? '已选起点 · 点击终点或按 Esc 取消'
+                  : props.wireStartTerm
+                    ? '点击完成接线'
+                    : '点击或按住拖动连线'}
+              </span>
+            ) : props.activeBenchMeter === 'dmm' ? (
+              <span className="text-xs text-muted-foreground">
+                左键红笔(+) · Shift+左键黑笔(COM)
+              </span>
+            ) : null}
           </div>
-          {props.hoverTerm.hasUnfastenedWire ? (
-            <span className="text-xs font-semibold">未紧固 · 按 E 键快捷拧紧</span>
-          ) : props.activeTool === 'wire' ? (
-            <span className="text-xs text-muted-foreground">
-              {props.wireStartTerm ? '点击完成接线' : '点击或按住拖动连线'}
-            </span>
-          ) : props.activeBenchMeter === 'dmm' ? (
-            <span className="text-xs text-muted-foreground">
-              左键红笔(+) · Shift+左键黑笔(COM)
-            </span>
-          ) : null}
-        </div>
-      )}
+        )
+      })()}
 
       {/* 3D I/O Tags for Automation Scenes (only mounted & subscribed when active) */}
       {props.isAutomationScene &&
@@ -1254,6 +1276,8 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             nextWireHint={props.nextWireHint}
             isDraggingWire={props.isDraggingWire}
             autoOpen={props.quickTargetAutoOpen}
+            needsStrictWirePrep={props.needsStrictWirePrep}
+            onOneClickWirePrep={props.onOneClickWirePrep}
             onToggleAutoOpen={props.onToggleQuickTargetAutoOpen}
             onToggleContinuous={props.onToggleContinuousWiring}
             onHoverTarget={props.onHoverQuickTarget}
@@ -1262,6 +1286,19 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
           />
         )}
       </AnimatePresence>
+
+      {/* Non-Intercepting Contextual 3D Control Micro-Hint (P7d / F-201) */}
+      {(props.show3dControlHint ?? true) && maxX >= 520 && (
+        <div
+          data-testid="stage-3d-control-hint"
+          aria-hidden="true"
+          className="pointer-events-none absolute right-2.5 bottom-2.5 z-[5] rounded-sm border border-border/50 bg-card/75 px-2 py-0.5 text-[11px] text-muted-foreground select-none backdrop-blur-[2px]"
+        >
+          {props.cameraMode === 'fps'
+            ? 'WASD 移动 · 右拖环视 · Esc 退回'
+            : '左拖平移 · 右拖旋转 · 滚轮缩放 · 双击聚焦'}
+        </div>
+      )}
 
       {/* Selected-Wire Inline Floating Action Bar */}
       <AnimatePresence>

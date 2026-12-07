@@ -50,7 +50,8 @@ export type ActiveWorkbenchTool = WorkbenchElectricalTool
 export type WirePhaseCode = 'L1' | 'L2' | 'L3' | 'N' | 'PE' | 'CTRL_R' | 'CTRL_K'
 export type MultimeterRange = MultimeterMode
 
-export const QUICK_TARGET_AUTO_OPEN_KEY = 'plc-sim-quick-target-auto-open-v1'
+export const QUICK_TARGET_AUTO_OPEN_KEY = 'plc-sim-quick-target-full-auto-open-v2'
+export const SHOW_3D_CONTROL_HINT_KEY = 'plc-sim-show-3d-control-hint-v1'
 
 export interface BenchMetersRuntimeState {
   readonly dmm: {
@@ -264,6 +265,7 @@ export interface WorkbenchStoreState {
   layoutArrangeMode: boolean
   audioMuted: boolean
   quickTargetAutoOpen: boolean
+  show3dControlHint: boolean
   cameraState: CameraFrameState
   terminals: readonly KeyboardFocusItem[]
   focusedAnchor: KeyboardFocusItem | null
@@ -332,6 +334,7 @@ export interface WorkbenchStoreState {
   setLayoutArrangeMode(enabled: boolean): void
   setAudioMuted(muted: boolean): void
   setQuickTargetAutoOpen(autoOpen: boolean): void
+  setShow3dControlHint(show: boolean): void
   setCameraState(state: CameraFrameState): void
   setTerminals(items: readonly KeyboardFocusItem[]): void
   setKeyboardFocus(active: KeyboardFocusItem | null, pending: KeyboardFocusItem | null): void
@@ -520,9 +523,19 @@ function normalizeDrawerTabParam(
 }
 
 function readStoredQuickTargetAutoOpen(): boolean {
-  if (typeof window === 'undefined') return true
+  if (typeof window === 'undefined') return false
   try {
     const val = window.localStorage.getItem(QUICK_TARGET_AUTO_OPEN_KEY)
+    return val === '1'
+  } catch {
+    return false
+  }
+}
+
+function readStoredShow3dControlHint(): boolean {
+  if (typeof window === 'undefined') return true
+  try {
+    const val = window.localStorage.getItem(SHOW_3D_CONTROL_HINT_KEY)
     return val === null ? true : val === '1'
   } catch {
     return true
@@ -718,6 +731,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   layoutArrangeMode: false,
   audioMuted: benchAudio.isMuted(),
   quickTargetAutoOpen: readStoredQuickTargetAutoOpen(),
+  show3dControlHint: readStoredShow3dControlHint(),
   cameraState: {
     mode: 'fps',
     focusedTargetId: null,
@@ -1244,6 +1258,16 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
       }
     }
     set({ quickTargetAutoOpen })
+  },
+  setShow3dControlHint: (show3dControlHint) => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(SHOW_3D_CONTROL_HINT_KEY, show3dControlHint ? '1' : '0')
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    set({ show3dControlHint })
   },
   setCameraState: (cameraState) => set({ cameraState }),
   setTerminals: (terminals) => set({ terminals }),

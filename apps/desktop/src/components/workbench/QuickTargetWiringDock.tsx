@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { terminalKey } from '@plc-sim/core'
 import type { KeyboardFocusItem } from '@plc-sim/scene-3d'
-import { ChevronRight, Link2, Search, Sparkles, X } from 'lucide-react'
+import { ChevronRight, Link2, ListFilter, Search, Sparkles, Wrench, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -25,6 +25,8 @@ export interface QuickTargetWiringDockProps {
   readonly nextWireHint: GuidedNextWireHint | null
   readonly isDraggingWire?: boolean
   readonly autoOpen?: boolean
+  readonly needsStrictWirePrep?: boolean
+  readonly onOneClickWirePrep?: () => void
   readonly onToggleAutoOpen?: () => void
   readonly onToggleContinuous: () => void
   readonly onHoverTarget: (terminalKeyOrNull: string | null) => void
@@ -33,20 +35,20 @@ export interface QuickTargetWiringDockProps {
 }
 
 /**
- * Right-Edge Non-Occluding Quick-Target Wiring Strip (`ADR-009` / `R9b`).
+ * Right-Edge Non-Occluding Quick-Target Wiring Strip (`ADR-009` / `P7d`).
  *
- * - Docked along the right edge of the 3D viewport (`w-[244px]`), never covering the central cabinet or lower rail.
+ * - In guided mode defaults to a compact single-row non-occluding target capsule (`autoOpen = false`),
+ *   keeping adjacent 3D devices (`QF1 / FU1`) fully unobstructed; expands to full `244px` grouped list on demand.
  * - Automatically hidden while actively dragging a wire (`isDraggingWire`).
- * - Collapsible to a compact button without canceling the active wiring start.
- * - Includes a persisted "接线时自动弹出" preference switch.
+ * - Supports inline `[一键预制]` in strict construction mode and `Escape` cancel even while filter input is focused.
  */
 export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
   const [filter, setFilter] = useState('')
-  const [collapsed, setCollapsed] = useState(!(props.autoOpen ?? true))
+  const [collapsed, setCollapsed] = useState(!(props.autoOpen ?? false))
   const startKey = terminalKey(props.startTerminal.componentId, props.startTerminal.terminalId)
 
   useEffect(() => {
-    setCollapsed(!(props.autoOpen ?? true))
+    setCollapsed(!(props.autoOpen ?? false))
   }, [startKey, props.autoOpen])
 
   const recommendedTargetKey = useMemo(() => {
@@ -106,19 +108,71 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
         animate={{ opacity: 1, x: 0 }}
         exit={{ opacity: 0, x: 10 }}
         transition={{ duration: 0.14, ease: 'easeOut' }}
-        className="pointer-events-auto absolute top-12 right-2.5 z-20 flex items-center gap-1 rounded-md border border-border bg-popover/95 px-2 py-1 shadow-md"
+        className="pointer-events-auto absolute top-12 right-2.5 z-20 flex max-w-[calc(100%-24px)] items-center gap-1 rounded-md border border-border bg-popover/95 px-2 py-1 shadow-md"
         data-testid="quick-target-dock-collapsed"
+        role="region"
+        aria-label="快捷选终点胶囊"
       >
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          className="mono h-6 gap-1.5 px-1.5 text-xs text-primary"
-          onClick={() => setCollapsed(false)}
-        >
-          <Link2 className="size-3.5" />
-          <span>{props.startTerminal.label} → 选终点</span>
-        </Button>
+        <Badge variant="secondary" className="mono h-6 shrink-0 gap-1 rounded-sm px-1.5 text-xs text-primary">
+          <Link2 className="size-3 shrink-0" />
+          <span>{props.startTerminal.label}</span>
+        </Badge>
+
+        {props.needsStrictWirePrep && props.onOneClickWirePrep && (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            data-testid="quick-target-inline-prep"
+            className="h-6 shrink-0 gap-1 border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-2 text-xs text-[var(--signal-warn-text)] hover:bg-[var(--signal-warn-bg)]/80"
+            onClick={props.onOneClickWirePrep}
+          >
+            <Wrench className="size-3" />
+            <span>一键预制</span>
+          </Button>
+        )}
+
+        {recommendedItem ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                data-testid="quick-target-recommended-btn"
+                className="mono h-6 shrink-0 gap-1 px-2 text-xs"
+                onMouseEnter={() => props.onHoverTarget(recommendedItem.id)}
+                onMouseLeave={() => props.onHoverTarget(null)}
+                onClick={() =>
+                  recommendedItem.terminalId &&
+                  props.onSelectTarget(recommendedItem.componentId, recommendedItem.terminalId)
+                }
+              >
+                <Sparkles className="size-3" />
+                <span>→ {recommendedItem.label}</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">引导建议终点 · 单击直接落线</TooltipContent>
+          </Tooltip>
+        ) : null}
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              data-testid="quick-target-expand-btn"
+              className="h-6 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => setCollapsed(false)}
+            >
+              <ListFilter className="size-3.5" />
+              <span>{recommendedItem ? '全部' : '选终点'}</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">展开完整端子分组列表</TooltipContent>
+        </Tooltip>
+
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -147,6 +201,13 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
       role="region"
       aria-label="快速选终点接线侧条"
       data-testid="quick-target-dock"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          props.onCancel()
+        }
+      }}
     >
       {/* Header Row */}
       <div className="flex items-center justify-between gap-1 border-b border-border bg-sidebar px-2 py-1.5">
@@ -188,6 +249,20 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
 
       {/* Filter & Preferences */}
       <div className="flex flex-col gap-1.5 border-b border-border px-2 py-1.5">
+        {props.needsStrictWirePrep && props.onOneClickWirePrep && (
+          <div className="flex items-center justify-between gap-1.5 rounded-sm border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-2 py-1 text-xs text-[var(--signal-warn-text)]">
+            <span>规范档未备线</span>
+            <Button
+              type="button"
+              size="xs"
+              variant="default"
+              className="h-5.5 px-2 text-xs"
+              onClick={props.onOneClickWirePrep}
+            >
+              一键预制
+            </Button>
+          </div>
+        )}
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -195,6 +270,14 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
             placeholder="过滤器件/端子 (KM1 / A1)"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                e.stopPropagation()
+                e.currentTarget.blur()
+                props.onCancel()
+              }
+            }}
             className="h-7 bg-background pr-2 pl-7 text-xs"
           />
         </div>
@@ -210,10 +293,10 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
           {props.onToggleAutoOpen && (
             <label className="flex cursor-pointer items-center gap-1.5 select-none">
               <Checkbox
-                checked={props.autoOpen ?? true}
+                checked={props.autoOpen ?? false}
                 onCheckedChange={() => props.onToggleAutoOpen?.()}
               />
-              <span>自动弹出</span>
+              <span>自动展开列表</span>
             </label>
           )}
         </div>

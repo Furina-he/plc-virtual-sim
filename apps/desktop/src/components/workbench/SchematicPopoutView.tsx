@@ -141,6 +141,7 @@ export function SchematicPopoutView() {
           wires={synced.wires}
           simSnap={synced.simSnap}
           showCurrentFlow={synced.showCurrentFlow}
+          defaultFitMode="contain"
           activeInteractionMode={synced.activeInteractionMode}
           highlightedComponentId={synced.highlightedComponentId}
           selectedWireId={synced.selectedWireId ?? null}

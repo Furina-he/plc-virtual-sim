@@ -21,6 +21,8 @@ export type SemanticViewportCursor =
   | 'zoom-in'
   | 'crosshair'
 
+/** Unified drag vs click mutual-exclusion threshold (px) across ALL 3D drag gestures (P7d / AC-7). */
+export const UNIFIED_DRAG_THRESHOLD_PX = 8
 /** Minimum adjacent terminal screen spacing (px) required before allowing direct terminal picks. */
 export const MIN_TERMINAL_PICK_SPACING_PX = 14
 /** Cursor proximity radius (px) for surfacing nearby terminal badges. */
@@ -31,6 +33,93 @@ export const NEARBY_TERMINAL_MIN_SPACING_PX = 28
 export const MAX_NEARBY_TERMINAL_BADGES = 4
 /** Screen-space perpendicular tolerance (px) for 2D polyline wire picking (cutter / clamp / select). */
 export const WIRE_SCREEN_PICK_TOLERANCE_PX = 8
+
+export type ViewportDragKind =
+  | 'none'
+  | 'orbit'
+  | 'pan'
+  | 'fps-look'
+  | 'device-drag'
+  | 'meter-drag'
+  | 'probe-drag'
+  | 'wire-bend'
+  | 'wire-replug'
+  | 'wire-drag'
+  | 'knob-drag'
+  | 'dense-focus-guard'
+
+/**
+ * Returns true iff pointer displacement strictly exceeds the unified drag threshold (default 8px).
+ * Displacement <= 8px produces zero drag motion and counts as a click; once exceeded (> 8px),
+ * the gesture is locked as a drag and must never trigger click picking on release.
+ */
+export function hasExceededDragThreshold(
+  dxPx: number,
+  dyPx: number,
+  thresholdPx: number = UNIFIED_DRAG_THRESHOLD_PX,
+): boolean {
+  return Math.hypot(dxPx, dyPx) > thresholdPx
+}
+
+/**
+ * Determines whether full-terminal hover projection / nearby badge calculation should run.
+ * Paused during camera orbit/pan, device dragging, wire bending, meter/knob drags, and dense-focus guard;
+ * remains active while idle or during wire/probe snap drags.
+ */
+export function shouldProjectHoverTerminals(dragMode: ViewportDragKind): boolean {
+  return (
+    dragMode === 'none' ||
+    dragMode === 'wire-drag' ||
+    dragMode === 'wire-replug' ||
+    dragMode === 'probe-drag'
+  )
+}
+
+export type WireToolLeftPointerDownOutcome =
+  | {
+      readonly kind: 'wire-drag'
+      readonly componentId: string
+      readonly terminalId: string
+      readonly key: string
+    }
+  | { readonly kind: 'zoom-focus-guard'; readonly componentId: string }
+  | { readonly kind: 'pan' }
+
+/**
+ * Guards left-button pointerdown under the `wire` tool (P7d / AC-7):
+ * When the pointer lands on a device or terminal whose screen terminal spacing is still `< 14px`,
+ * refuses to silently fall back to camera `pan` (preventing accidentally dragging the cabinet away)
+ * and instead reserves the gesture to focus-zoom that device on release.
+ */
+export function resolveWireToolLeftPointerDown(params: {
+  readonly terminalHit: {
+    readonly componentId: string
+    readonly terminalId: string
+    readonly key: string
+  } | null
+  readonly terminalDeviceMinSpacingPx: number
+  readonly componentHitId: string | null
+  readonly componentMinTerminalSpacingPx: number
+}): WireToolLeftPointerDownOutcome {
+  if (params.terminalHit) {
+    if (params.terminalDeviceMinSpacingPx < MIN_TERMINAL_PICK_SPACING_PX) {
+      return { kind: 'zoom-focus-guard', componentId: params.terminalHit.componentId }
+    }
+    return {
+      kind: 'wire-drag',
+      componentId: params.terminalHit.componentId,
+      terminalId: params.terminalHit.terminalId,
+      key: params.terminalHit.key,
+    }
+  }
+  if (
+    params.componentHitId &&
+    params.componentMinTerminalSpacingPx < MIN_TERMINAL_PICK_SPACING_PX
+  ) {
+    return { kind: 'zoom-focus-guard', componentId: params.componentHitId }
+  }
+  return { kind: 'pan' }
+}
 
 export interface ProjectedTerminalPoint {
   readonly componentId: string

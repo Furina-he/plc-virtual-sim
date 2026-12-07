@@ -109,6 +109,7 @@ export interface GuidanceContextInput {
   readonly discreteState?: GuidanceDiscreteState
   readonly verificationMilestones?: VerificationMilestonesState | null
   readonly constructionMode: 'strict' | 'fast'
+  readonly wirePrepState?: 'raw' | 'stripped' | 'crimped'
   readonly electricalEntryMode?: ElectricalEntryMode
   readonly show3dIoTags?: boolean
   readonly schematicOpenedOnce?: boolean
@@ -659,11 +660,15 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
       wrongWireLabel: firstSaturatedLoopLabel,
     }
   } else if (nextWireHint) {
+    const needsPrepNotice =
+      input.constructionMode === 'strict' && input.wirePrepState !== 'crimped'
     heroAction = {
       kind: 'wire',
       badge: nextWireHint.circuitGroup === 'power' ? '主回路接线' : '控制回路接线',
       title: `${nextWireHint.fromLabel}  →  ${nextWireHint.toLabel}`,
-      detail: `${wireColorLabel(nextWireHint.color)} · ${nextWireHint.crossSectionMm2} mm²（点击 3D 或原理图两端即可连线）`,
+      detail: needsPrepNotice
+        ? `${wireColorLabel(nextWireHint.color)} · ${nextWireHint.crossSectionMm2} mm²（规范施工档需先在底栏完成剥线/压接或点「一键预制」，再连线两端）`
+        : `${wireColorLabel(nextWireHint.color)} · ${nextWireHint.crossSectionMm2} mm²（备线已就绪，点击 3D 或原理图两端即可连线）`,
       tone: 'accent',
       ctaLabel: '3D 高亮两端',
       wireHint: nextWireHint,

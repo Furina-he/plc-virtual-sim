@@ -77,6 +77,7 @@ export function DevicePediaView() {
   const theme = useWorkbenchStore((s) => s.theme)
   const selectedPediaId = useWorkbenchStore((s) => s.selectedPediaId)
   const setSelectedPediaId = useWorkbenchStore((s) => s.setSelectedPediaId)
+  const show3dControlHint = useWorkbenchStore((s) => s.show3dControlHint)
   const returnToLauncher = useWorkbenchStore((s) => s.returnToLauncher)
   const openScene = useWorkbenchStore((s) => s.openScene)
 
@@ -755,6 +756,17 @@ export function DevicePediaView() {
                 </Badge>
               )}
             </div>
+
+            {/* Non-Intercepting Contextual 3D Control Micro-Hint (P7d / F-201) */}
+            {show3dControlHint && (
+              <div
+                data-testid="pedia-3d-control-hint"
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2.5 bottom-2.5 z-10 rounded-sm border border-border/50 bg-card/75 px-2 py-0.5 text-[11px] text-muted-foreground select-none backdrop-blur-[2px]"
+              >
+                左拖旋转 · 右拖平移 · 滚轮缩放
+              </div>
+            )}
 
             {/* Corrupted Model Fallback */}
             {viewMode === 'corrupted' && (

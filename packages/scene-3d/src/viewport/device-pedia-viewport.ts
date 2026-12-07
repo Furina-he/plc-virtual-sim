@@ -1,5 +1,10 @@
 import * as THREE from 'three'
 import { clamp, type Vec3 } from '@plc-sim/core'
+import {
+  computeExponentialZoomDistance,
+  computePerspectivePanScale,
+  normalizeWheelDeltaYToPx,
+} from '../camera/dual-camera'
 import { createOfflinePmremEnvironment, type OfflinePmremHandle } from '../lighting/offline-pmrem'
 import {
   AssetCorruptedError,
@@ -1259,7 +1264,11 @@ export function mountDevicePediaViewport(
       targetAzimuth -= dx * 0.009
       targetElevation = clamp(targetElevation + dy * 0.008, -1.25, 1.25)
     } else if (draggingButton === 2) {
-      const panScale = targetDistance * 0.0014
+      const panScale = computePerspectivePanScale(
+        targetDistance,
+        camera.fov,
+        Math.max(1, container.clientHeight),
+      )
       const right = new THREE.Vector3(Math.cos(targetAzimuth), 0, -Math.sin(targetAzimuth))
       const up = new THREE.Vector3(0, 1, 0)
       targetPanOffset.addScaledVector(right, -dx * panScale)
@@ -1276,7 +1285,17 @@ export function mountDevicePediaViewport(
 
   const onWheel = (evt: WheelEvent): void => {
     evt.preventDefault()
-    targetDistance = clamp(targetDistance + Math.sign(evt.deltaY) * 0.06, MIN_DISTANCE, MAX_DISTANCE)
+    const normDeltaY = normalizeWheelDeltaYToPx(
+      evt.deltaY,
+      evt.deltaMode,
+      Math.max(1, container.clientHeight),
+    )
+    targetDistance = computeExponentialZoomDistance(
+      targetDistance,
+      normDeltaY,
+      MIN_DISTANCE,
+      MAX_DISTANCE,
+    )
     overlayDirty = true
     needsRender = true
   }
@@ -1297,6 +1316,8 @@ export function mountDevicePediaViewport(
   renderer.domElement.addEventListener('pointerdown', onPointerDown)
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerUp)
+  window.addEventListener('blur', onPointerUp)
   renderer.domElement.addEventListener('wheel', onWheel, { passive: false })
   renderer.domElement.addEventListener('dblclick', onDoubleClick)
   window.addEventListener('keydown', onKeyDown)
@@ -1448,6 +1469,8 @@ export function mountDevicePediaViewport(
       resizeObserver.disconnect()
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', onPointerUp)
+      window.removeEventListener('blur', onPointerUp)
       window.removeEventListener('keydown', onKeyDown)
       renderer.domElement.removeEventListener('contextmenu', onContextMenu)
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)

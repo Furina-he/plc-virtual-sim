@@ -53,6 +53,7 @@ export interface WorkbenchBottomBarProps {
   readonly wireLabelTube: string
   readonly wirePrepState: 'raw' | 'stripped' | 'crimped'
   readonly showWirePrepStrip: boolean
+  readonly highlightWirePrep?: boolean
   readonly constructionMode: ConstructionMode
   readonly canUndo: boolean
   readonly canRedo: boolean
@@ -331,7 +332,15 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
                 />
 
                 {props.constructionMode === 'strict' && (
-                  <div className="flex items-center gap-1" data-testid="strict-wire-prep-controls">
+                  <div
+                    className={cn(
+                      'flex items-center gap-1 rounded-sm transition-colors',
+                      props.highlightWirePrep &&
+                        props.wirePrepState !== 'crimped' &&
+                        'bg-[var(--signal-warn-bg)] px-1 py-0.5 ring-1 ring-[var(--signal-warn)]',
+                    )}
+                    data-testid="strict-wire-prep-controls"
+                  >
                     {props.onStepStripWire && (
                       <Button
                         type="button"

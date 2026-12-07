@@ -13,10 +13,10 @@ export type DmmDialMode = 'OFF' | 'VAC' | 'VDC' | 'OHM' | 'CONT'
 export const BENCH_SURFACE_Y = 0.851
 
 export const DEFAULT_BENCH_METER_POSITIONS: Readonly<Record<BenchMeterId, Vec3>> = {
-  // Placed cleanly on the unobstructed right ESD bench zone (never covered by bottom-left WorkbenchBottomBar)
-  dmm: [0.44, BENCH_SURFACE_Y, -1.62],
-  clamp: [0.60, BENCH_SURFACE_Y, -1.58],
-  tacho: [0.29, BENCH_SURFACE_Y, -1.58],
+  // Placed tightly in the unobstructed right ESD bench sightline (never covered by bottom-left WorkbenchBottomBar)
+  dmm: [0.34, BENCH_SURFACE_Y, -1.65],
+  clamp: [0.52, BENCH_SURFACE_Y, -1.60],
+  tacho: [0.22, BENCH_SURFACE_Y, -1.60],
 }
 
 export const BENCH_METER_GLB_URLS: Readonly<Record<BenchMeterId, string>> = {

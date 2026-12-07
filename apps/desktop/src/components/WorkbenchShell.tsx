@@ -45,6 +45,7 @@ import {
   DUAL_BAY_OVERVIEW_TARGET,
   MOTOR_BENCH_FOCUS_TARGET,
   mountTrainingRoomViewport,
+  resolveStageBayMode,
   type AutomationDirectControlEvent,
   type BenchMeterInteractEvent,
   type ComponentClickMeta,
@@ -64,7 +65,7 @@ import {
   type SimSpeedMultiplier,
 } from '@plc-sim/sim-worker'
 import { OFFLINE_ENV_HDR_PATH } from '@plc-sim/training-packs'
-import { ChevronLeft, ChevronRight, Network } from 'lucide-react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { usePanelRef } from 'react-resizable-panels'
 import { Button } from '@/components/ui/button'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
@@ -93,7 +94,6 @@ import {
   notifyOnRisingEdge,
   resetNotifyEdge,
 } from '@/lib/notify'
-import { cn } from '@/lib/utils'
 import { StreamingRecordingController } from '@/recorder/recording-controller'
 import {
   createPopoutSyncController,
@@ -318,6 +318,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const layoutArrangeMode = useWorkbenchStore((s) => s.layoutArrangeMode)
   const audioMuted = useWorkbenchStore((s) => s.audioMuted)
   const quickTargetAutoOpen = useWorkbenchStore((s) => s.quickTargetAutoOpen)
+  const show3dControlHint = useWorkbenchStore((s) => s.show3dControlHint)
   const cameraMode = useWorkbenchStore((s) => s.cameraState.mode)
   const terminals = useWorkbenchStore((s) => s.terminals)
   const focusedAnchor = useWorkbenchStore((s) => s.focusedAnchor)
@@ -362,6 +363,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const setLayoutArrangeMode = useWorkbenchStore((s) => s.setLayoutArrangeMode)
   const setAudioMuted = useWorkbenchStore((s) => s.setAudioMuted)
   const setQuickTargetAutoOpen = useWorkbenchStore((s) => s.setQuickTargetAutoOpen)
+  const setShow3dControlHint = useWorkbenchStore((s) => s.setShow3dControlHint)
   const setCameraState = useWorkbenchStore((s) => s.setCameraState)
   const setTerminals = useWorkbenchStore((s) => s.setTerminals)
   const setKeyboardFocus = useWorkbenchStore((s) => s.setKeyboardFocus)
@@ -382,6 +384,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const effectiveWires = hasSimTopology ? topologyWires : activeProject.wires
   const latestEffectiveWiresRef = useRef<readonly WireInstance[]>(effectiveWires)
   latestEffectiveWiresRef.current = effectiveWires
+  const framedCabinetSigRef = useRef<string | null>(null)
   const qf1Id = qf1State?.id ?? 'qf1'
   const isRecordingActive = recordingStatus === 'recording' || recordingStatus === 'paused'
   const isFinalizing = recordingStatus === 'finalizing'
@@ -677,10 +680,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         }
       },
       onTerminalPick: (evt) => {
+        const des =
+          evt.designator ??
+          useWorkbenchStore
+            .getState()
+            .activeProject.components.find((c) => c.id === evt.componentId)?.designator ??
+          evt.componentId.toUpperCase()
         handlersRef.current.onTerminalAction(
           evt.componentId,
           evt.terminalId,
-          `${evt.componentId.toUpperCase()} · ${evt.terminalId}`,
+          `${des} · ${evt.terminalId}`,
           Boolean(evt.shiftKey),
           false,
         )
@@ -735,7 +744,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     viewportRef.current = handle
     setWebglReady(handle.webglAvailable)
 
-    const initial = resolveDefaultPresetForScene(useWorkbenchStore.getState().activeProject.sceneId)
+    const bootProject = useWorkbenchStore.getState().activeProject
+    handle.setStageBayMode?.(resolveStageBayMode(bootProject.sceneId, bootProject.wiringMode))
+    const initial = resolveDefaultPresetForScene(bootProject.sceneId)
     handle.enterWorkstationFocus(initial.target)
     setActiveCameraPreset(initial.preset)
 
@@ -749,6 +760,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   useEffect(() => {
     viewportRef.current?.setTheme(theme)
   }, [theme])
+
+  useEffect(() => {
+    const bayMode = resolveStageBayMode(activeProject.sceneId, activeProject.wiringMode)
+    viewportRef.current?.setStageBayMode?.(bayMode)
+  }, [activeProject.sceneId, activeProject.wiringMode])
 
   useEffect(() => {
     viewportRef.current?.setKeyboardInteractionMode(activeTool === 'wire' ? 'wire' : 'tool')
@@ -981,8 +997,20 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   useEffect(() => {
     const vp = viewportRef.current
     if (!vp || visuals.length === 0) return
-    void vp.syncSceneLayout(visuals, latestEffectiveWiresRef.current)
-  }, [visuals])
+    const bayMode = resolveStageBayMode(activeProject.sceneId, activeProject.wiringMode)
+    const frameSig = `${projectSessionNonce}:${activeProject.projectId}:${activeProject.sceneId}:${bayMode}`
+    let cancelled = false
+    void vp.syncSceneLayout(visuals, latestEffectiveWiresRef.current).then(() => {
+      if (cancelled) return
+      if (bayMode === 'cabinet-only' && framedCabinetSigRef.current !== frameSig) {
+        framedCabinetSigRef.current = frameSig
+        vp.focusCabinetContent?.()
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [visuals, projectSessionNonce, activeProject.projectId, activeProject.sceneId, activeProject.wiringMode])
 
   useEffect(() => {
     viewportRef.current?.syncWires(effectiveWires)
@@ -1353,6 +1381,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         },
         verificationMilestones,
         constructionMode,
+        wirePrepState,
         electricalEntryMode,
         show3dIoTags,
         schematicOpenedOnce,
@@ -1371,6 +1400,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       automationGuidance,
       verificationMilestones,
       constructionMode,
+      wirePrepState,
       electricalEntryMode,
       show3dIoTags,
       schematicOpenedOnce,
@@ -1522,7 +1552,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     setActiveCameraPreset(preset)
     switch (preset) {
       case 'cabinet':
-        vp.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+        if (vp.focusCabinetContent) vp.focusCabinetContent()
+        else vp.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
         return
       case 'motor':
         vp.enterWorkstationFocus(MOTOR_BENCH_FOCUS_TARGET)
@@ -1534,9 +1565,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       case 'top':
         vp.enterWorkstationFocus(AUTOMATION_TOP_FOCUS_TARGET)
         return
-      case 'overview':
-        vp.enterWorkstationFocus(DUAL_BAY_OVERVIEW_TARGET)
+      case 'overview': {
+        const cur = useWorkbenchStore.getState().activeProject
+        if (resolveStageBayMode(cur.sceneId, cur.wiringMode) === 'island-only') {
+          if (vp.focusAutomationStage) vp.focusAutomationStage()
+          else vp.enterWorkstationFocus(AUTOMATION_ISLAND_FOCUS_TARGET)
+        } else {
+          vp.enterWorkstationFocus(DUAL_BAY_OVERVIEW_TARGET)
+        }
         return
+      }
       case 'fps':
         vp.exitWorkstationFocus()
         return
@@ -1636,23 +1674,27 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       toCompId: string,
       toTermId: string,
       bypassPrepCheck = false,
-    ) => {
+    ): Promise<boolean> => {
       const client = simClientRef.current
-      if (!client) return
-      // Real strict-mode wire prep check (R9a: eliminates purely decorative prep button!)
+      if (!client) return false
+      // Real strict-mode wire prep check (P7d: preserves selected start terminal and highlights prep controls!)
       if (constructionMode === 'strict' && wirePrepState !== 'crimped' && !bypassPrepCheck) {
-        notify('规范施工档：接线前需先剥线并压接冷压端子（或点右侧一键预制并接线）。', {
+        notify('规范施工档：接线前需先剥线并压接冷压端子（已保留所选起点，点右侧或底栏一键预制即可直接连线）。', {
           id: 'strict-wire-prep-required',
           severity: 'warning',
           action: {
             label: '一键预制并接线',
             onClick: () => {
               setWirePrepState('crimped')
-              void handleAddWireBetween(fromCompId, fromTermId, toCompId, toTermId, true)
+              void handleAddWireBetween(fromCompId, fromTermId, toCompId, toTermId, true).then(
+                (ok) => {
+                  if (ok && !continuousWiring) setWireStartTerm(null)
+                },
+              )
             },
           },
         })
-        return
+        return false
       }
       const wireId = `w_user_${Date.now().toString(36)}_${wireSeqRef.current++}`
       const wire: WireInstance = {
@@ -1671,7 +1713,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       const res = await client.addWire(wire)
       if (!res.ok) {
         handleRuleError(res.code, res.message)
-        return
+        return false
       }
       benchAudio.playSwitchClick(false)
       setWireAutoSpecLocked(false)
@@ -1684,6 +1726,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         return nextProj
       })
       if (nextProj) commitTopologySnapshot(nextProj)
+      return true
     },
     [
       wirePhase,
@@ -1945,8 +1988,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         } else {
           const start = wireStartTerm
           const keepStart = continuousWiring || shiftKey
-          if (!keepStart) setWireStartTerm(null)
-          await handleAddWireBetween(start.componentId, start.terminalId, componentId, terminalId)
+          const added = await handleAddWireBetween(
+            start.componentId,
+            start.terminalId,
+            componentId,
+            terminalId,
+          )
+          if (added && !keepStart) setWireStartTerm(null)
         }
         return
       }
@@ -2493,8 +2541,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         const [fc, ft] = fromKey.split(':')
         const [tc, tt] = toKey.split(':')
         if (fc && ft && tc && tt) {
-          setWireStartTerm(null)
-          void handleAddWireBetween(fc, ft, tc, tt)
+          void handleAddWireBetween(fc, ft, tc, tt).then((ok) => {
+            if (ok) setWireStartTerm(null)
+          })
         }
       },
       onWireRewireCommit: (evt) => {
@@ -3279,8 +3328,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         setWireCrossSectionMm2(hint.crossSectionMm2)
         setWireAutoSpecLocked(false)
         setWireHintActive(true)
-        const fromCompId = hint.fromKey.split(':')[0]
-        if (fromCompId) viewportRef.current?.focusComponentById?.(fromCompId)
+        if (viewportRef.current?.focusTerminalPair) {
+          viewportRef.current.focusTerminalPair(hint.fromKey, hint.toKey)
+        } else {
+          const fromCompId = hint.fromKey.split(':')[0]
+          if (fromCompId) viewportRef.current?.focusComponentById?.(fromCompId)
+        }
         return
       }
       case 'wire_remove':
@@ -3466,6 +3519,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         hasAutomation={hasAutomation}
         builtinPlcRunning={builtinPlcRunning}
         show3dIoTags={show3dIoTags}
+        show3dControlHint={show3dControlHint}
         recordingStatus={recordingStatus}
         recordingPreset={recordingPreset}
         micEnabled={micEnabled}
@@ -3497,6 +3551,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         onToggleQf1={(id, closed) => void simClientRef.current?.setBreakerClosed(id, closed)}
         onToggleBuiltinRun={(run) => void simClientRef.current?.setBuiltinPlcRunning(run)}
         onToggle3dIoTags={() => setShow3dIoTags((v) => !v)}
+        onToggle3dControlHint={() => setShow3dControlHint(!show3dControlHint)}
         onOpenIoModal={() => setIoModalOpen(true)}
         onOpenHmiModal={() => setHmiModalOpen(true)}
         onStartRecording={() => void handleStartRecording()}
@@ -3544,37 +3599,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                 </span>
 
                 <div className="flex items-center gap-0.5">
-                  {!isAutomationScene && (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          type="button"
-                          variant={
-                            bottomDockOpen && bottomDockTab === 'schematic' ? 'secondary' : 'ghost'
-                          }
-                          size="xs"
-                          onClick={() => {
-                            if (bottomDockOpen && bottomDockTab === 'schematic') {
-                              setBottomDockOpen(false)
-                            } else {
-                              openBottomDockTab('schematic')
-                              setSchematicOpenedOnce(true)
-                            }
-                          }}
-                          className={cn(
-                            'h-6 gap-1 px-1.5 text-xs',
-                            bottomDockOpen && bottomDockTab === 'schematic' && 'text-primary',
-                          )}
-                        >
-                          <Network className="size-3.5" />
-                          <span>原理图</span>
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent side="bottom">
-                        在底部宽幅坞展开/收起 GB/T 4728 交互原理图
-                      </TooltipContent>
-                    </Tooltip>
-                  )}
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
@@ -3649,10 +3673,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     activeCameraPreset={activeCameraPreset}
                     showCurrentFlow={showCurrentFlow}
                     show3dIoTags={show3dIoTags}
+                    show3dControlHint={show3dControlHint}
                     layoutArrangeMode={layoutArrangeMode}
                     audioMuted={audioMuted}
                     isDraggingWire={isDraggingWire}
                     quickTargetAutoOpen={quickTargetAutoOpen}
+                    needsStrictWirePrep={
+                      constructionMode === 'strict' && wirePrepState !== 'crimped'
+                    }
+                    onOneClickWirePrep={handleOneClickWirePrep}
                     miniStepBadge={guidanceEval.heroAction.badge}
                     miniStepTitle={guidanceEval.heroAction.title}
                     hoverTerm={hoverTerm}
@@ -3773,14 +3802,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     onSelectQuickTarget={(toCompId, toTermId) => {
                       const start = wireStartTerm
                       if (!start) return
-                      if (!continuousWiring) setWireStartTerm(null)
                       viewportRef.current?.setRubberBandTargetTerminal?.(null)
                       void handleAddWireBetween(
                         start.componentId,
                         start.terminalId,
                         toCompId,
                         toTermId,
-                      )
+                      ).then((added) => {
+                        if (added && !continuousWiring) setWireStartTerm(null)
+                      })
                     }}
                     onCancelWireStart={() => {
                       setWireStartTerm(null)
@@ -3807,7 +3837,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     wireFerrule={wireFerrule}
                     wireLabelTube={wireLabelTube}
                     wirePrepState={wirePrepState}
-                    showWirePrepStrip={activeTool === 'wire' && !wireStartTerm && !selectedWireObj}
+                    showWirePrepStrip={activeTool === 'wire' && !selectedWireObj}
+                    highlightWirePrep={Boolean(
+                      wireStartTerm && constructionMode === 'strict' && wirePrepState !== 'crimped',
+                    )}
                     constructionMode={constructionMode}
                     canUndo={historyCounts.undoCount > 0}
                     canRedo={historyCounts.redoCount > 0}

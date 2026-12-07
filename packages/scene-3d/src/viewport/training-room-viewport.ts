@@ -17,9 +17,18 @@ import {
   type WireInstance,
 } from '@plc-sim/core'
 import {
-  AUTOMATION_ISLAND_FOCUS_TARGET,
+  AUTOMATION_ISLAND_COLLIDER,
+  CABINET_BENCH_COLLIDER,
+  computeExponentialZoomDeltaDistance,
+  computeMinSpacingFocusDistanceM,
+  computeOrbitSensitivityRadPerPx,
+  computePerspectivePanScale,
   DEFAULT_CABINET_FOCUS_TARGET,
+  DEFAULT_WORKSTATION_COLLIDERS,
   DualCameraController,
+  FPS_EYE_HEIGHT_M,
+  MIN_ORBIT_DISTANCE_M,
+  normalizeWheelDeltaYToPx,
   TERMINAL_PICK_RADIUS_PX,
   type CameraFrameState,
   type WorkstationFocusTarget,
@@ -32,17 +41,21 @@ import {
 } from '../interaction/keyboard-focus'
 import {
   computeMinDeviceTerminalSpacingPx,
+  hasExceededDragThreshold,
   isLocalHitInDeviceKnobZone,
   MIN_TERMINAL_PICK_SPACING_PX,
   pickBenchMeterHitFromCandidates,
   pickClosestWireByScreenPolyline,
   resolvePrimaryClickIntent,
   resolveSemanticViewportCursor,
+  resolveWireToolLeftPointerDown,
   selectNearbyTerminalBadges,
+  shouldProjectHoverTerminals,
   WIRE_SCREEN_PICK_TOLERANCE_PX,
   type NearbyTerminalBadge,
   type ProjectedTerminalPoint,
   type ProjectedWirePolyline,
+  type ViewportDragKind,
   type ViewportToolKind,
 } from '../interaction/picking-rules'
 import { createOfflinePmremEnvironment, type OfflinePmremHandle } from '../lighting/offline-pmrem'
@@ -87,6 +100,33 @@ import {
 } from './bench-instruments'
 
 export type ViewportTheme = 'light' | 'dark'
+export type StageBayMode = 'cabinet-only' | 'island-only' | 'dual-bay'
+
+/**
+ * Resolves single-bench vs dual-bay physical stage visibility (P7d / F-201):
+ * - Electrical labs (`E-01..E-08`), `FREE-CABINET`, `VFD-BENCH`, and `A-09`/`A-10` -> `cabinet-only`
+ * - Other 18 PLC scenes in `SOFT_IO_MAPPING` -> `island-only`
+ * - PLC scenes in `FULL_CABINET_WIRING` -> `dual-bay`
+ */
+export function resolveStageBayMode(
+  sceneId: string | null | undefined,
+  wiringMode?: string | null,
+): StageBayMode {
+  if (!sceneId) return 'cabinet-only'
+  if (
+    sceneId.startsWith('E-') ||
+    sceneId === 'FREE-CABINET' ||
+    sceneId === 'VFD-BENCH' ||
+    sceneId === 'A-09' ||
+    sceneId === 'A-10'
+  ) {
+    return 'cabinet-only'
+  }
+  if (sceneId.startsWith('A-')) {
+    return wiringMode === 'FULL_CABINET_WIRING' ? 'dual-bay' : 'island-only'
+  }
+  return 'cabinet-only'
+}
 
 /**
  * Computes a deterministic geometric/visual signature for a cabinet wire list.
@@ -484,6 +524,7 @@ export interface TerminalPickEvent {
   readonly componentId: string
   readonly terminalId: string
   readonly key: string
+  readonly designator?: string
   readonly shiftKey?: boolean
   readonly altKey?: boolean
 }
@@ -603,7 +644,10 @@ export interface TrainingRoomViewportHandle {
   cancelPendingOrExitFocus?(): boolean
   focusAnchorById(id: string): void
   focusComponentById?(componentId: string): void
+  focusTerminalPair?(fromKey: string, toKey: string): void
+  focusCabinetContent?(): void
   focusBenchMeter?(meterId: BenchMeterId): void
+  setStageBayMode?(mode: StageBayMode): void
   syncSceneLayout(
     components: readonly WorkbenchMountedVisual[],
     wires: readonly WireInstance[],
@@ -983,7 +1027,16 @@ export function mountTrainingRoomViewport(
     | 'bench-meter-drag'
     | 'clamp-drag'
     | 'dmm-dial-drag'
+    | 'dense-focus-guard'
   let dragMode: ActiveDragMode = 'none'
+  let dragActivated = false
+  let denseGuardComponentId: string | null = null
+  let pendingOrbitDeltaAz = 0
+  let pendingOrbitDeltaEl = 0
+  let orbitVelSamples: { readonly t: number; readonly dAz: number; readonly dEl: number }[] = []
+  let currentStageBayMode: StageBayMode = 'dual-bay'
+  let pendingAutoFrameStageSceneId: string | null = null
+  let userInteractedWithStageCamera = false
   let activeTool: ViewportToolKind = 'select'
   let meterProbeActive = false
   let layoutArrangeMode = false
@@ -1091,16 +1144,19 @@ export function mountTrainingRoomViewport(
           componentId: target.componentId,
           terminalId: target.terminalId,
           key: target.key,
+          designator: target.designator,
         })
         return
       }
       const focused = focusRing.getActiveItem()
       if (focused?.terminalId) {
         evt.preventDefault()
+        const desig = focused.label.split(':')[0]?.trim() || undefined
         options.onContextualTighten?.({
           componentId: focused.componentId,
           terminalId: focused.terminalId,
           key: focused.id,
+          designator: desig,
         })
         return
       }
@@ -1152,7 +1208,10 @@ export function mountTrainingRoomViewport(
       exitWorkstationFocus,
       focusAnchorById,
       focusComponentById: () => {},
+      focusTerminalPair: () => {},
+      focusCabinetContent: () => {},
       focusBenchMeter: () => {},
+      setStageBayMode: () => {},
       syncSceneLayout: async () => {},
       syncWires: () => {},
       forceRebuildWires: () => {},
@@ -1666,9 +1725,93 @@ export function mountTrainingRoomViewport(
   islandShadow.position.set(2.35, 0.002, -1.55)
   islandGroup.add(islandShadow)
 
-  const automationStage = new AutomationStageController()
+  let focusAutomationStageRef: () => void = () => {}
+  const automationStage = new AutomationStageController({
+    onStageAssetsReady: (readySceneId) => {
+      if (pendingAutoFrameStageSceneId === readySceneId && !userInteractedWithStageCamera) {
+        pendingAutoFrameStageSceneId = null
+        focusAutomationStageRef()
+      }
+    },
+  })
   islandGroup.add(automationStage.root)
   scene.add(islandGroup)
+
+  const applyStageBayMode = (mode: StageBayMode): void => {
+    const modeChanged = currentStageBayMode !== mode
+    currentStageBayMode = mode
+    if (mode === 'cabinet-only') {
+      workstationGroup.visible = true
+      islandGroup.visible = false
+      bridgeTrayGroup.visible = false
+      cabinetTaskLight.visible = true
+      frontZoneStrip.scale.set(1.9 / 4.65, 1, 1)
+      frontZoneStrip.position.set(0, 0.0015, -1.24)
+      rearWall.position.set(0, 2.55, -2.42)
+      rearWainscot.position.set(0, 0.54, -2.41)
+      floorPlane.position.set(0, -0.002, 0.2)
+      floorGridLight.position.set(0, 0.0005, 0)
+      floorGridDark.position.set(0, 0.0005, 0)
+      keyLight.target.position.set(0, 1.15, -1.85)
+      keyLight.position.set(1.5, 4.2, 2.4)
+      keyLight.shadow.camera.left = -1.6
+      keyLight.shadow.camera.right = 1.6
+      keyLight.shadow.camera.top = 1.8
+      keyLight.shadow.camera.bottom = -1.4
+      keyLight.shadow.camera.updateProjectionMatrix()
+      cameraCtrl.setColliders([CABINET_BENCH_COLLIDER])
+      if (modeChanged) {
+        cameraCtrl.setSavedFpsPose({ position: [0, FPS_EYE_HEIGHT_M, 1.35], yaw: 0, pitch: -0.06 })
+      }
+    } else if (mode === 'island-only') {
+      workstationGroup.visible = false
+      islandGroup.visible = true
+      bridgeTrayGroup.visible = false
+      cabinetTaskLight.visible = false
+      frontZoneStrip.scale.set(2.35 / 4.65, 1, 1)
+      frontZoneStrip.position.set(2.35, 0.0015, -0.78)
+      // Push rear workshop wall behind the 360° island orbit envelope so back-side orbit never clips wall
+      rearWall.position.set(2.35, 2.55, -4.4)
+      rearWainscot.position.set(2.35, 0.54, -4.38)
+      floorPlane.position.set(2.35, -0.002, -1.55)
+      floorGridLight.position.set(2.35, 0.0005, -1.55)
+      floorGridDark.position.set(2.35, 0.0005, -1.55)
+      keyLight.target.position.set(2.35, 1.05, -1.55)
+      keyLight.position.set(3.8, 4.4, 1.8)
+      keyLight.shadow.camera.left = -1.8
+      keyLight.shadow.camera.right = 1.8
+      keyLight.shadow.camera.top = 1.8
+      keyLight.shadow.camera.bottom = -1.5
+      keyLight.shadow.camera.updateProjectionMatrix()
+      cameraCtrl.setColliders([AUTOMATION_ISLAND_COLLIDER])
+      if (modeChanged) {
+        cameraCtrl.setSavedFpsPose({ position: [2.35, FPS_EYE_HEIGHT_M, 1.25], yaw: 0, pitch: -0.08 })
+      }
+    } else {
+      workstationGroup.visible = true
+      islandGroup.visible = true
+      bridgeTrayGroup.visible = true
+      cabinetTaskLight.visible = true
+      frontZoneStrip.scale.set(1, 1, 1)
+      frontZoneStrip.position.set(1.22, 0.0015, -0.78)
+      rearWall.position.set(1.0, 2.55, -2.42)
+      rearWainscot.position.set(1.0, 0.54, -2.41)
+      floorPlane.position.set(1.0, -0.002, 0.2)
+      floorGridLight.position.set(1.0, 0.0005, 0)
+      floorGridDark.position.set(1.0, 0.0005, 0)
+      keyLight.target.position.set(1.1, 1.0, -1.7)
+      keyLight.position.set(2.4, 4.4, 2.8)
+      keyLight.shadow.camera.left = -2.8
+      keyLight.shadow.camera.right = 3.2
+      keyLight.shadow.camera.top = 2.6
+      keyLight.shadow.camera.bottom = -1.8
+      keyLight.shadow.camera.updateProjectionMatrix()
+      cameraCtrl.setColliders(DEFAULT_WORKSTATION_COLLIDERS)
+      if (modeChanged) {
+        cameraCtrl.setSavedFpsPose({ position: [1.1, FPS_EYE_HEIGHT_M, 1.45], yaw: 0, pitch: -0.06 })
+      }
+    }
+  }
 
   // =========================================================================
   // 4. Mounted Devices, Wires, Interactive Markers & Guided Visual Helpers
@@ -2921,28 +3064,231 @@ export function mountTrainingRoomViewport(
 
   const benchPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BENCH_SURFACE_Y)
 
+  const computeTightFramingDistance = (
+    box: THREE.Box3,
+    azimuthRad: number,
+    elevationRad: number,
+    fillTarget = 0.72,
+    depthWeight = 0.52,
+  ): number => {
+    const center = box.getCenter(new THREE.Vector3())
+    const cosE = Math.cos(elevationRad)
+    // Unit vector from lookAt center toward camera
+    const toCam = new THREE.Vector3(
+      Math.sin(azimuthRad) * cosE,
+      Math.sin(elevationRad),
+      Math.cos(azimuthRad) * cosE,
+    ).normalize()
+    const forward = toCam.clone().negate()
+    const worldUp = new THREE.Vector3(0, 1, 0)
+    const right = new THREE.Vector3().crossVectors(forward, worldUp)
+    if (right.lengthSq() < 1e-6) right.set(1, 0, 0)
+    else right.normalize()
+    const up = new THREE.Vector3().crossVectors(right, forward).normalize()
+
+    let halfW = 0
+    let halfH = 0
+    let halfD = 0
+    const corners: readonly [number, number, number][] = [
+      [box.min.x, box.min.y, box.min.z],
+      [box.min.x, box.min.y, box.max.z],
+      [box.min.x, box.max.y, box.min.z],
+      [box.min.x, box.max.y, box.max.z],
+      [box.max.x, box.min.y, box.min.z],
+      [box.max.x, box.min.y, box.max.z],
+      [box.max.x, box.max.y, box.min.z],
+      [box.max.x, box.max.y, box.max.z],
+    ]
+    const rel = new THREE.Vector3()
+    for (const c of corners) {
+      rel.set(c[0] - center.x, c[1] - center.y, c[2] - center.z)
+      halfW = Math.max(halfW, Math.abs(rel.dot(right)))
+      halfH = Math.max(halfH, Math.abs(rel.dot(up)))
+      halfD = Math.max(halfD, Math.abs(rel.dot(forward)))
+    }
+    const fovRad = THREE.MathUtils.degToRad(threeCamera.fov)
+    const aspect = Math.max(0.8, threeCamera.aspect)
+    const tanV = Math.max(1e-4, Math.tan(fovRad / 2))
+    const tanH = tanV * aspect
+    const distV = halfH / (tanV * fillTarget) + halfD * depthWeight
+    const distH = halfW / (tanH * fillTarget) + halfD * depthWeight
+    return Math.max(distV, distH)
+  }
+
+  const computeDeviceTerminalGeometry = (
+    componentId: string,
+  ): {
+    readonly minWorldSpacingM: number
+    readonly centroid: THREE.Vector3 | null
+  } => {
+    const pts: THREE.Vector3[] = []
+    for (const [key, pos] of terminalWorldPos.entries()) {
+      if (key.startsWith(`${componentId}:`)) {
+        pts.push(pos)
+      }
+    }
+    if (pts.length === 0) {
+      return { minWorldSpacingM: Infinity, centroid: null }
+    }
+    const centroid = new THREE.Vector3()
+    for (const p of pts) centroid.add(p)
+    centroid.divideScalar(pts.length)
+    let minSpacing = Infinity
+    for (let i = 0; i < pts.length; i++) {
+      for (let j = i + 1; j < pts.length; j++) {
+        const d = pts[i]!.distanceTo(pts[j]!)
+        if (d > 1e-4 && d < minSpacing) minSpacing = d
+      }
+    }
+    return { minWorldSpacingM: minSpacing, centroid }
+  }
+
+  const focusCabinetContent = (): void => {
+    workstationGroup.updateWorldMatrix(true, true)
+    const unionBox = new THREE.Box3()
+    const tmpBox = new THREE.Box3()
+    for (const rt of mountedDevices.values()) {
+      rt.container.updateWorldMatrix(true, true)
+      tmpBox.setFromObject(rt.container)
+      if (!tmpBox.isEmpty()) unionBox.union(tmpBox)
+    }
+    if (latestBenchMetersInput) {
+      const meterRoots = benchInstruments.getInteractiveRoots()
+      for (const r of meterRoots) {
+        if (!r.visible) continue
+        r.updateWorldMatrix(true, true)
+        tmpBox.setFromObject(r)
+        if (!tmpBox.isEmpty()) unionBox.union(tmpBox)
+      }
+    }
+    if (unionBox.isEmpty()) {
+      enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+      return
+    }
+    // Slight padding so device nameplates & bottom bench instruments breathe comfortably
+    unionBox.expandByVector(new THREE.Vector3(0.025, 0.02, 0.015))
+    const center = unionBox.getCenter(new THREE.Vector3())
+    const azimuth = 0.02
+    const elevation = 0.06
+    const dist = Math.max(
+      0.64,
+      Math.min(1.18, computeTightFramingDistance(unionBox, azimuth, elevation, 0.80, 0.24)),
+    )
+    const cosE = Math.cos(elevation)
+    // Shift lookAt slightly down (-0.045m) so mounted devices & bench DMM sit cleanly above the floating bottom tool bar
+    const lookY = center.y - 0.045
+    enterWorkstationFocus({
+      id: 'cabinet-content-fit',
+      label: '配电柜核心构图',
+      orbitKind: 'cabinet',
+      cameraPosition: [
+        center.x + Math.sin(azimuth) * cosE * dist,
+        lookY + Math.sin(elevation) * dist,
+        center.z + Math.cos(azimuth) * cosE * dist,
+      ],
+      lookAt: [center.x, lookY, center.z],
+    })
+  }
+
   const focusComponentById = (componentId: string): void => {
     const rt = mountedDevices.get(componentId)
     if (!rt) return
     const wp = new THREE.Vector3()
     rt.container.getWorldPosition(wp)
     const isMotor = rt.spec.engineKind === 'MOTOR_3P'
+    const stats = computeDeviceTerminalGeometry(componentId)
+    const viewportH = Math.max(1, container.clientHeight)
+    // For horizontal motor terminal box, foreshorten effective spacing slightly for elevated viewing angle
+    const effectiveSpacingM = isMotor ? stats.minWorldSpacingM * 0.72 : stats.minWorldSpacingM
+    const focusDist = computeMinSpacingFocusDistanceM({
+      minWorldSpacingM: effectiveSpacingM,
+      fovDeg: threeCamera.fov,
+      viewportHeightPx: viewportH,
+      targetSpacingPx: 26,
+      termDepthOffsetM: 0,
+      minDistanceM: MIN_ORBIT_DISTANCE_M,
+      maxCloseUpDistanceM: isMotor ? 0.56 : 0.48,
+    })
+    const lookPoint: Vec3 = stats.centroid
+      ? [stats.centroid.x, stats.centroid.y, stats.centroid.z]
+      : [wp.x, wp.y + (isMotor ? 0.08 : 0), wp.z]
+    const azimuth = isMotor ? 0.14 : 0
+    const elevation = isMotor ? 0.62 : 0.04
+    const orbitKind = isMotor ? 'motor-bench' : 'cabinet'
     if (cameraCtrl.getState().mode === 'focus') {
-      cameraCtrl.setFocusPoi([wp.x, wp.y + (isMotor ? 0.08 : 0), wp.z], {
-        distance: isMotor ? 0.62 : 0.48,
+      cameraCtrl.setFocusPoi(lookPoint, {
+        distance: focusDist,
+        azimuth,
+        elevation,
+        orbitKind,
         reducedMotion,
       })
       syncCameraTelemetry(performance.now(), true)
       return
     }
+    const cosE = Math.cos(elevation)
     enterWorkstationFocus({
       id: `device-${componentId}`,
       label: `${rt.spec.designator} 近景`,
-      cameraPosition: isMotor
-        ? [wp.x + 0.16, wp.y + 0.28, wp.z + 0.56]
-        : [wp.x, wp.y + 0.02, wp.z + 0.52],
-      lookAt: [wp.x, wp.y + (isMotor ? 0.08 : 0), wp.z],
+      orbitKind,
+      cameraPosition: [
+        lookPoint[0] + Math.sin(azimuth) * cosE * focusDist,
+        lookPoint[1] + Math.sin(elevation) * focusDist,
+        lookPoint[2] + Math.cos(azimuth) * cosE * focusDist,
+      ],
+      lookAt: lookPoint,
     })
+  }
+
+  const focusTerminalPair = (fromKey: string, toKey: string): void => {
+    const fromPos = terminalWorldPos.get(fromKey)
+    const toPos = terminalWorldPos.get(toKey)
+    const fromCompId = fromKey.includes(':') ? fromKey.slice(0, fromKey.indexOf(':')) : ''
+    const toCompId = toKey.includes(':') ? toKey.slice(0, toKey.indexOf(':')) : ''
+    if (!fromPos && !toPos) return
+    if (!fromPos || !toPos) {
+      if (fromCompId) focusComponentById(fromCompId)
+      else if (toCompId) focusComponentById(toCompId)
+      return
+    }
+    const fromStats = fromCompId ? computeDeviceTerminalGeometry(fromCompId) : { minWorldSpacingM: Infinity, centroid: null }
+    const toStats = toCompId ? computeDeviceTerminalGeometry(toCompId) : { minWorldSpacingM: Infinity, centroid: null }
+    const minSpacingM = Math.min(fromStats.minWorldSpacingM, toStats.minWorldSpacingM)
+    const viewportH = Math.max(1, container.clientHeight)
+    const distForSpacing = computeMinSpacingFocusDistanceM({
+      minWorldSpacingM: minSpacingM,
+      fovDeg: threeCamera.fov,
+      viewportHeightPx: viewportH,
+      targetSpacingPx: 25,
+      termDepthOffsetM: 0,
+      minDistanceM: MIN_ORBIT_DISTANCE_M,
+      maxCloseUpDistanceM: 0.62,
+    })
+    const fovRad = THREE.MathUtils.degToRad(threeCamera.fov)
+    const visH = 2 * distForSpacing * Math.tan(fovRad / 2)
+    const visW = visH * Math.max(0.8, threeCamera.aspect)
+    const spanX = Math.abs(fromPos.x - toPos.x)
+    const spanY = Math.abs(fromPos.y - toPos.y)
+    if (spanX <= visW * 0.78 && spanY <= visH * 0.72) {
+      const mid: Vec3 = [
+        (fromPos.x + toPos.x) * 0.5,
+        (fromPos.y + toPos.y) * 0.5,
+        (fromPos.z + toPos.z) * 0.5,
+      ]
+      cameraCtrl.setFocusPoi(mid, {
+        distance: distForSpacing,
+        azimuth: 0,
+        elevation: 0.05,
+        orbitKind: 'cabinet',
+        reducedMotion,
+      })
+      syncCameraTelemetry(performance.now(), true)
+      return
+    }
+    // Pair spans further than one close-up frame: focus start device at guaranteed >= 22px terminal spacing
+    if (fromCompId) {
+      focusComponentById(fromCompId)
+    }
   }
 
   const focusBenchMeter = (meterId: BenchMeterId): void => {
@@ -2950,6 +3296,9 @@ export function mountTrainingRoomViewport(
     if (cameraCtrl.getState().mode === 'focus') {
       cameraCtrl.setFocusPoi([wp.x, wp.y, wp.z], {
         distance: 0.44,
+        azimuth: 0.08,
+        elevation: 0.48,
+        orbitKind: 'motor-bench',
         reducedMotion,
       })
       syncCameraTelemetry(performance.now(), true)
@@ -2958,6 +3307,7 @@ export function mountTrainingRoomViewport(
     enterWorkstationFocus({
       id: `bench-meter-${meterId}`,
       label: meterId === 'dmm' ? '台式万用表近景' : meterId === 'clamp' ? '钳形电流表近景' : '光电转速表近景',
+      orbitKind: 'motor-bench',
       cameraPosition: [wp.x + 0.04, wp.y + 0.24, wp.z + 0.40],
       lookAt: [wp.x, wp.y, wp.z],
     })
@@ -2966,13 +3316,28 @@ export function mountTrainingRoomViewport(
   const projectAllTerminals = (rect: DOMRect): ProjectedTerminalPoint[] => {
     const out: ProjectedTerminalPoint[] = []
     const proj = new THREE.Vector3()
+    const camPos = threeCamera.position
+    const camDir = new THREE.Vector3()
+    const toTerm = new THREE.Vector3()
+    const devForward = new THREE.Vector3()
+    threeCamera.getWorldDirection(camDir)
     for (const [key, worldPos] of terminalWorldPos.entries()) {
+      toTerm.subVectors(worldPos, camPos)
+      if (toTerm.dot(camDir) <= 0.02) continue
       proj.copy(worldPos).project(threeCamera)
-      if (proj.z < -1 || proj.z > 1) continue
-      const sx = (proj.x * 0.5 + 0.5) * rect.width
-      const sy = (-proj.y * 0.5 + 0.5) * rect.height
+      // Off-screen frustum culling
+      if (proj.z < -1 || proj.z > 1 || Math.abs(proj.x) > 1.02 || Math.abs(proj.y) > 1.02) continue
       const meta = terminalMetaMap.get(key)
       if (!meta) continue
+      // Backface culling for cabinet DIN devices (whose terminals face local +Z)
+      const rt = mountedDevices.get(meta.componentId)
+      if (rt && rt.spec.engineKind !== 'MOTOR_3P') {
+        devForward.set(0, 0, 1).applyQuaternion(rt.container.quaternion).normalize()
+        const termToCam = toTerm.clone().negate().normalize()
+        if (devForward.dot(termToCam) < 0.05) continue
+      }
+      const sx = (proj.x * 0.5 + 0.5) * rect.width
+      const sy = (-proj.y * 0.5 + 0.5) * rect.height
       const counts = countTerminalWires(key)
       out.push({
         componentId: meta.componentId,
@@ -2981,7 +3346,7 @@ export function mountTrainingRoomViewport(
         designator: meta.designator,
         screenX: sx,
         screenY: sy,
-        cameraDistM: threeCamera.position.distanceTo(worldPos),
+        cameraDistM: camPos.distanceTo(worldPos),
         wireCount: counts.wireCount,
         hasUnfastenedWire: counts.hasUnfastenedWire,
       })
@@ -3413,15 +3778,123 @@ export function mountTrainingRoomViewport(
     }
   }
 
+  const toViewportDragKind = (mode: ActiveDragMode): ViewportDragKind => {
+    switch (mode) {
+      case 'none':
+        return 'none'
+      case 'right':
+        return cameraCtrl.getState().mode === 'fps' ? 'fps-look' : 'orbit'
+      case 'pan':
+        return 'pan'
+      case 'wire-drag':
+        return 'wire-drag'
+      case 'wire-rewire':
+        return 'wire-replug'
+      case 'wire-bend':
+        return 'wire-bend'
+      case 'device-drag':
+        return 'device-drag'
+      case 'knob-drag':
+      case 'dmm-dial-drag':
+        return 'knob-drag'
+      case 'probe-drag':
+        return 'probe-drag'
+      case 'bench-meter-drag':
+      case 'clamp-drag':
+        return 'meter-drag'
+      case 'dense-focus-guard':
+        return 'dense-focus-guard'
+    }
+  }
+
+  const cancelActiveDragAndInertia = (): void => {
+    cameraCtrl.stopInertia()
+    pendingOrbitDeltaAz = 0
+    pendingOrbitDeltaEl = 0
+    orbitVelSamples = []
+    keysHeld.clear()
+    releaseAllHeldControls()
+
+    const prevMode = dragMode
+    dragMode = 'none'
+    dragActivated = false
+    pointerDownButton = -1
+    pointerMovedPx = 0
+    denseGuardComponentId = null
+
+    if (prevMode === 'wire-drag') {
+      activeWireDragStartKey = null
+      if (wireDragNotified) {
+        wireDragNotified = false
+        options.onWireDragStateChange?.(false)
+      }
+      disposeRubberBand()
+    }
+    if (prevMode === 'wire-rewire') {
+      activeRewireInfo = null
+      disposeRubberBand()
+    }
+    if (prevMode === 'wire-bend') {
+      const hadBend = activeBendWireId !== null && activeBendCurrent !== null
+      activeBendWireId = null
+      activeBendCurrent = null
+      activeBendObstacles = []
+      if (hadBend) {
+        rebuildWireMeshes(currentWires)
+      }
+    }
+    if (prevMode === 'device-drag' && activeDeviceDrag) {
+      const rt = mountedDevices.get(activeDeviceDrag.componentId)
+      if (rt) {
+        rt.container.position.set(
+          activeDeviceDrag.startPos[0],
+          activeDeviceDrag.startPos[1],
+          activeDeviceDrag.startPos[2],
+        )
+      }
+      activeDeviceDrag = null
+    }
+    if (prevMode === 'knob-drag') {
+      activeKnobDragCompId = null
+    }
+    if (prevMode === 'probe-drag' && activeProbeDragColor) {
+      benchInstruments.setProbeDragWorldPos(activeProbeDragColor, null)
+      activeProbeDragColor = null
+    }
+    if (prevMode === 'dmm-dial-drag') {
+      activeDmmDialDrag = null
+      benchInstruments.setDmmDialAngleOverride(null)
+    }
+    if (prevMode === 'clamp-drag') {
+      activeClampHoveredWireId = null
+      benchInstruments.setClampDragWorldPos(null, 0)
+      syncBenchInstrumentsResolved(0)
+    }
+    if (prevMode === 'bench-meter-drag' && activeBenchMeterDrag) {
+      activeBenchMeterDrag = null
+      syncBenchInstrumentsResolved(0)
+    }
+    renderer.domElement.style.cursor = 'default'
+  }
+
   const onContextMenu = (evt: MouseEvent): void => evt.preventDefault()
 
   const onPointerDown = (evt: PointerEvent): void => {
+    // Any new pointerdown immediately terminates ongoing orbital inertia
+    cameraCtrl.stopInertia()
+    pendingOrbitDeltaAz = 0
+    pendingOrbitDeltaEl = 0
+    orbitVelSamples = []
+    userInteractedWithStageCamera = true
+
     pointerDownButton = evt.button
     pointerDownX = evt.clientX
     pointerDownY = evt.clientY
     lastPointerX = evt.clientX
     lastPointerY = evt.clientY
     pointerMovedPx = 0
+    dragActivated = false
+    denseGuardComponentId = null
 
     const rect = renderer.domElement.getBoundingClientRect()
     ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
@@ -3432,7 +3905,6 @@ export function mountTrainingRoomViewport(
     if (evt.button === 1 && cameraCtrl.getState().mode === 'focus') {
       evt.preventDefault()
       dragMode = 'pan'
-      renderer.domElement.style.cursor = 'grabbing'
       return
     }
 
@@ -3462,7 +3934,6 @@ export function mountTrainingRoomViewport(
               : terminalKey(sel.wire.fromComponentId, sel.wire.fromTerminalId)
           activeRewireInfo = { wireId: sel.wire.id, end: hKind, anchorKey }
           dragMode = 'wire-rewire'
-          renderer.domElement.style.cursor = 'grabbing'
           return
         }
         if (sel && hKind === 'mid') {
@@ -3476,7 +3947,6 @@ export function mountTrainingRoomViewport(
           }
           activeBendCurrent = [...activeBendOrigin]
           dragMode = 'wire-bend'
-          renderer.domElement.style.cursor = 'grabbing'
           return
         }
       }
@@ -3498,7 +3968,6 @@ export function mountTrainingRoomViewport(
       if (meterHit.meterId === 'dmm' && (meterHit.part === 'probe:red' || meterHit.part === 'probe:black')) {
         activeProbeDragColor = meterHit.part === 'probe:red' ? 'red' : 'black'
         dragMode = 'probe-drag'
-        renderer.domElement.style.cursor = 'grabbing'
         return
       }
       if (meterHit.meterId === 'clamp') {
@@ -3522,7 +3991,7 @@ export function mountTrainingRoomViewport(
       return
     }
 
-    // 3. Alt+drag on a terminal with connected wire -> quick endpoint rewire; or wire tool drag-to-wire
+    // 3. Alt+drag on a terminal with connected wire -> quick endpoint rewire; or wire tool drag-to-wire / dense focus guard
     const nearTerm = pickClosestTerminalWithinRadius(
       evt.clientX,
       evt.clientY,
@@ -3549,21 +4018,40 @@ export function mountTrainingRoomViewport(
       }
     }
 
-    if (nearTerm && activeTool === 'wire' && !layoutArrangeMode) {
+    const compHit = raycastMountedComponentHit()
+    const compId = compHit?.componentId ?? null
+
+    if (activeTool === 'wire' && !layoutArrangeMode) {
       const projected = projectAllTerminals(rect)
-      const spacing = computeMinDeviceTerminalSpacingPx(nearTerm.componentId, projected)
-      if (spacing >= MIN_TERMINAL_PICK_SPACING_PX) {
-        activeWireDragStartKey = nearTerm.key
+      const termSpacing = nearTerm
+        ? computeMinDeviceTerminalSpacingPx(nearTerm.componentId, projected)
+        : Infinity
+      const compSpacing = compId
+        ? computeMinDeviceTerminalSpacingPx(compId, projected)
+        : Infinity
+      const wireOutcome = resolveWireToolLeftPointerDown({
+        terminalHit: nearTerm,
+        terminalDeviceMinSpacingPx: termSpacing,
+        componentHitId: compId,
+        componentMinTerminalSpacingPx: compSpacing,
+      })
+      if (wireOutcome.kind === 'wire-drag') {
+        activeWireDragStartKey = wireOutcome.key
         wireDragNotified = false
         dragMode = 'wire-drag'
+        return
+      }
+      if (wireOutcome.kind === 'zoom-focus-guard') {
+        // Far-view wire tool guard: NEVER fall through to pan and drag the cabinet away
+        denseGuardComponentId = wireOutcome.componentId
+        dragMode = 'dense-focus-guard'
+        renderer.domElement.style.cursor = 'zoom-in'
         return
       }
     }
 
     // 4. Mounted device interactions: Layout Rearrange drag, Automation Cabinet Control (A-09/A-10),
     //    Pushbutton hold-to-jog, Knob vertical drag (restricted strictly to knob/dial zone)
-    const compHit = raycastMountedComponentHit()
-    const compId = compHit?.componentId ?? null
     if (compId && compHit) {
       const rt = mountedDevices.get(compId)
       if (rt && (layoutArrangeMode || evt.altKey)) {
@@ -3583,7 +4071,6 @@ export function mountTrainingRoomViewport(
           valid: true,
         }
         dragMode = 'device-drag'
-        renderer.domElement.style.cursor = 'grabbing'
         return
       }
       if (rt && !meterProbeActive && rt.spec.automationControlId) {
@@ -3622,7 +4109,7 @@ export function mountTrainingRoomViewport(
       return
     }
 
-    // 6. Empty canvas left-drag -> Truck pan (never hijack clicks if moved <= 5px)
+    // 6. Empty canvas left-drag -> Truck pan (strictly requires > 8px threshold)
     if (!nearTerm) {
       dragMode = 'pan'
     }
@@ -3636,18 +4123,20 @@ export function mountTrainingRoomViewport(
 
     if (cameraCtrl.getState().mode === 'fps') {
       if (
-        raycaster.intersectObject(focusHitTarget, false).length > 0 ||
-        raycaster.intersectObjects(devicesGroup.children, true).length > 0 ||
-        raycastBenchMeter() !== null
+        workstationGroup.visible &&
+        (raycaster.intersectObject(focusHitTarget, false).length > 0 ||
+          raycaster.intersectObjects(devicesGroup.children, true).length > 0 ||
+          raycastBenchMeter() !== null)
       ) {
-        enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+        focusCabinetContent()
         return
       }
       if (
-        raycaster.intersectObject(islandHitTarget, false).length > 0 ||
-        raycaster.intersectObjects(automationStage.root.children, true).length > 0
+        islandGroup.visible &&
+        (raycaster.intersectObject(islandHitTarget, false).length > 0 ||
+          raycaster.intersectObjects(automationStage.root.children, true).length > 0)
       ) {
-        enterWorkstationFocus(AUTOMATION_ISLAND_FOCUS_TARGET)
+        focusAutomationStageRef()
       }
       return
     }
@@ -3752,6 +4241,7 @@ export function mountTrainingRoomViewport(
           componentId: intent.componentId,
           terminalId: intent.terminalId,
           key: intent.key,
+          designator: terminalMetaMap.get(intent.key)?.designator,
           shiftKey: evt.shiftKey,
           altKey: evt.altKey,
         })
@@ -3781,115 +4271,144 @@ export function mountTrainingRoomViewport(
     lastPointerY = evt.clientY
 
     if (pointerDownButton !== -1) {
-      pointerMovedPx = Math.hypot(evt.clientX - pointerDownX, evt.clientY - pointerDownY)
+      const totalDx = evt.clientX - pointerDownX
+      const totalDy = evt.clientY - pointerDownY
+      pointerMovedPx = Math.hypot(totalDx, totalDy)
+      if (!dragActivated && dragMode !== 'none' && hasExceededDragThreshold(totalDx, totalDy)) {
+        dragActivated = true
+        if (dragMode === 'wire-drag' && !wireDragNotified) {
+          wireDragNotified = true
+          options.onWireDragStateChange?.(true)
+        }
+      }
     }
 
     const rect = renderer.domElement.getBoundingClientRect()
 
-    // 1. Right-drag Orbit / FPS Look
-    if (dragMode === 'right' && pointerMovedPx > 4) {
-      const mode = cameraCtrl.getState().mode
-      if (mode === 'fps') {
-        cameraCtrl.lookFps(-dx * 0.004, -dy * 0.004)
-      } else {
-        cameraCtrl.orbitFocus(-dx * 0.0055, dy * 0.0055, 0)
+    // While a drag gesture is pending (<= 8px) or active (> 8px), short-circuit BEFORE idle hover projection
+    if (dragMode !== 'none') {
+      if (!dragActivated) {
+        return
       }
-      renderer.domElement.style.cursor = 'grabbing'
-      syncCameraTelemetry()
-      return
-    }
 
-    // 2. Left-blank / Middle-drag Truck Pan
-    if (dragMode === 'pan' && (pointerDownButton === 1 || pointerMovedPx > 5)) {
-      const panScale = Math.max(0.00055, cameraCtrl.getOrbitDistance() * 0.00145)
-      cameraCtrl.panFocus(-dx * panScale, dy * panScale)
-      renderer.domElement.style.cursor = 'grabbing'
-      syncCameraTelemetry()
-      return
-    }
-
-    // 3. Knob vertical drag (KT / FR / VFD)
-    if (dragMode === 'knob-drag' && activeKnobDragCompId && pointerMovedPx > 6) {
-      renderer.domElement.style.cursor = 'ns-resize'
-      if (Math.abs(dy) > 0) {
-        options.onDeviceKnobDelta?.(activeKnobDragCompId, -dy / 140, evt.shiftKey)
+      // 0. Dense terminal wire-tool focus guard (NEVER pans cabinet)
+      if (dragMode === 'dense-focus-guard') {
+        renderer.domElement.style.cursor = 'zoom-in'
+        return
       }
-      return
-    }
 
-    // 4. Mounted device 3D drag rearrangement (zero React re-renders during drag)
-    if (dragMode === 'device-drag' && activeDeviceDrag && pointerMovedPx > 5) {
-      const rt = mountedDevices.get(activeDeviceDrag.componentId)
-      if (!rt) return
-      ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
-      ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
-      raycaster.setFromCamera(ndc, threeCamera)
-      if (activeDeviceDrag.isBenchDevice) {
-        if (raycaster.ray.intersectPlane(benchPlane, planeHit)) {
-          const cx = Math.max(-0.56, Math.min(0.56, Math.round(planeHit.x / 0.01) * 0.01))
-          const cz = Math.max(-1.90, Math.min(-1.60, Math.round(planeHit.z / 0.01) * 0.01))
-          activeDeviceDrag.currentPos = [cx, BENCH_SURFACE_Y, cz]
-          activeDeviceDrag.currentRailId = 'bench-esd'
-          activeDeviceDrag.valid = true
-          rt.container.position.set(cx, BENCH_SURFACE_Y, cz)
-        }
-      } else if (raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
-        const rail =
-          Math.abs(planeHit.y - DEFAULT_CABINET_DIN35_RAILS[0]!.y) <=
-          Math.abs(planeHit.y - DEFAULT_CABINET_DIN35_RAILS[1]!.y)
-            ? DEFAULT_CABINET_DIN35_RAILS[0]!
-            : DEFAULT_CABINET_DIN35_RAILS[1]!
-        const otherSpans = getExistingDinSpans().filter(
-          (s) => s.componentId !== activeDeviceDrag!.componentId,
-        )
-        const res = tryPlaceOnDin35Rail({
-          candidateX: planeHit.x,
-          widthM: activeDeviceDrag.widthM,
-          rail,
-          existingSpans: otherSpans,
-        })
-        if (res.ok) {
-          activeDeviceDrag.currentPos = res.value.snappedPosition
-          activeDeviceDrag.currentRailId = rail.id
-          activeDeviceDrag.valid = true
-          rt.container.position.set(
-            res.value.snappedPosition[0],
-            res.value.snappedPosition[1],
-            res.value.snappedPosition[2],
-          )
+      // 1. Right-drag Orbit (accumulated & applied in RAF with distance-adaptive sensitivity) / FPS Look
+      if (dragMode === 'right') {
+        const mode = cameraCtrl.getState().mode
+        if (mode === 'fps') {
+          cameraCtrl.lookFps(-dx * 0.004, -dy * 0.004)
+          syncCameraTelemetry()
         } else {
-          const snappedX = snapXToDin35Grid(Math.max(-0.58, Math.min(0.58, planeHit.x)))
-          activeDeviceDrag.currentPos = [snappedX, rail.y, rail.z]
-          activeDeviceDrag.currentRailId = rail.id
-          activeDeviceDrag.valid = false
-          rt.container.position.set(snappedX, rail.y, rail.z)
+          const sens = computeOrbitSensitivityRadPerPx(cameraCtrl.getOrbitDistance())
+          const dAz = -dx * sens
+          const dEl = dy * sens
+          pendingOrbitDeltaAz += dAz
+          pendingOrbitDeltaEl += dEl
+          const now = performance.now()
+          orbitVelSamples.push({ t: now, dAz, dEl })
+          while (orbitVelSamples.length > 0 && now - orbitVelSamples[0]!.t > 100) {
+            orbitVelSamples.shift()
+          }
         }
+        renderer.domElement.style.cursor = 'grabbing'
+        return
       }
-      renderer.domElement.style.cursor = activeDeviceDrag.valid ? 'grabbing' : 'not-allowed'
-      return
-    }
 
-    // 5. Wire midpoint bendOffset drag (fast single-wire mesh update, zero full-cabinet rebuild)
-    if (dragMode === 'wire-bend' && activeBendWireId && pointerMovedPx > 3) {
-      ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
-      ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
-      raycaster.setFromCamera(ndc, threeCamera)
-      if (raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
-        const offX = Math.max(-0.24, Math.min(0.24, activeBendOrigin[0] + (planeHit.x - activeBendStartWorld.x)))
-        const offY = Math.max(-0.24, Math.min(0.24, activeBendOrigin[1] + (planeHit.y - activeBendStartWorld.y)))
-        activeBendCurrent = [offX, offY, activeBendOrigin[2]]
-        updateSingleWireBendPreview(activeBendWireId)
+      // 2. Left-blank / Middle-drag 1:1 Perspective Pixel-Locked Truck Pan
+      if (dragMode === 'pan') {
+        const panScale = computePerspectivePanScale(
+          cameraCtrl.getOrbitDistance(),
+          threeCamera.fov,
+          rect.height,
+        )
+        cameraCtrl.panFocus(-dx * panScale, dy * panScale)
+        renderer.domElement.style.cursor = 'grabbing'
+        syncCameraTelemetry()
+        return
       }
-      return
-    }
 
-    // 6. Drag-to-Wire or Wire Endpoint Rewire
-    if ((dragMode === 'wire-drag' && activeWireDragStartKey) || (dragMode === 'wire-rewire' && activeRewireInfo)) {
-      if (dragMode === 'wire-drag' && pointerMovedPx > 6 && !wireDragNotified) {
-        wireDragNotified = true
-        options.onWireDragStateChange?.(true)
+      // 3. Knob vertical drag (KT / FR / VFD)
+      if (dragMode === 'knob-drag' && activeKnobDragCompId) {
+        renderer.domElement.style.cursor = 'ns-resize'
+        if (Math.abs(dy) > 0) {
+          options.onDeviceKnobDelta?.(activeKnobDragCompId, -dy / 140, evt.shiftKey)
+        }
+        return
       }
-      if (pointerMovedPx > 6) {
+
+      // 4. Mounted device 3D drag rearrangement (zero React re-renders during drag)
+      if (dragMode === 'device-drag' && activeDeviceDrag) {
+        const rt = mountedDevices.get(activeDeviceDrag.componentId)
+        if (!rt) return
+        ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
+        ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+        raycaster.setFromCamera(ndc, threeCamera)
+        if (activeDeviceDrag.isBenchDevice) {
+          if (raycaster.ray.intersectPlane(benchPlane, planeHit)) {
+            const cx = Math.max(-0.56, Math.min(0.56, Math.round(planeHit.x / 0.01) * 0.01))
+            const cz = Math.max(-1.90, Math.min(-1.60, Math.round(planeHit.z / 0.01) * 0.01))
+            activeDeviceDrag.currentPos = [cx, BENCH_SURFACE_Y, cz]
+            activeDeviceDrag.currentRailId = 'bench-esd'
+            activeDeviceDrag.valid = true
+            rt.container.position.set(cx, BENCH_SURFACE_Y, cz)
+          }
+        } else if (raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
+          const rail =
+            Math.abs(planeHit.y - DEFAULT_CABINET_DIN35_RAILS[0]!.y) <=
+            Math.abs(planeHit.y - DEFAULT_CABINET_DIN35_RAILS[1]!.y)
+              ? DEFAULT_CABINET_DIN35_RAILS[0]!
+              : DEFAULT_CABINET_DIN35_RAILS[1]!
+          const otherSpans = getExistingDinSpans().filter(
+            (s) => s.componentId !== activeDeviceDrag!.componentId,
+          )
+          const res = tryPlaceOnDin35Rail({
+            candidateX: planeHit.x,
+            widthM: activeDeviceDrag.widthM,
+            rail,
+            existingSpans: otherSpans,
+          })
+          if (res.ok) {
+            activeDeviceDrag.currentPos = res.value.snappedPosition
+            activeDeviceDrag.currentRailId = rail.id
+            activeDeviceDrag.valid = true
+            rt.container.position.set(
+              res.value.snappedPosition[0],
+              res.value.snappedPosition[1],
+              res.value.snappedPosition[2],
+            )
+          } else {
+            const snappedX = snapXToDin35Grid(Math.max(-0.58, Math.min(0.58, planeHit.x)))
+            activeDeviceDrag.currentPos = [snappedX, rail.y, rail.z]
+            activeDeviceDrag.currentRailId = rail.id
+            activeDeviceDrag.valid = false
+            rt.container.position.set(snappedX, rail.y, rail.z)
+          }
+        }
+        renderer.domElement.style.cursor = activeDeviceDrag.valid ? 'grabbing' : 'not-allowed'
+        return
+      }
+
+      // 5. Wire midpoint bendOffset drag (fast single-wire mesh update, zero full-cabinet rebuild)
+      if (dragMode === 'wire-bend' && activeBendWireId) {
+        ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
+        ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+        raycaster.setFromCamera(ndc, threeCamera)
+        if (raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
+          const offX = Math.max(-0.24, Math.min(0.24, activeBendOrigin[0] + (planeHit.x - activeBendStartWorld.x)))
+          const offY = Math.max(-0.24, Math.min(0.24, activeBendOrigin[1] + (planeHit.y - activeBendStartWorld.y)))
+          activeBendCurrent = [offX, offY, activeBendOrigin[2]]
+          updateSingleWireBendPreview(activeBendWireId)
+        }
+        return
+      }
+
+      // 6. Drag-to-Wire or Wire Endpoint Rewire (allowed snap preview per `shouldProjectHoverTerminals`)
+      if ((dragMode === 'wire-drag' && activeWireDragStartKey) || (dragMode === 'wire-rewire' && activeRewireInfo)) {
         const anchorKey = dragMode === 'wire-drag' ? activeWireDragStartKey : activeRewireInfo!.anchorKey
         const hitTerm = pickClosestTerminalWithinRadius(evt.clientX, evt.clientY, TERMINAL_PICK_RADIUS_PX + 8)
         if (hitTerm) {
@@ -3907,99 +4426,105 @@ export function mountTrainingRoomViewport(
           }
         }
         renderer.domElement.style.cursor = 'crosshair'
+        return
       }
-      return
-    }
 
-    // 7. 3D Bench DMM Probe Drag onto terminal
-    if (dragMode === 'probe-drag' && activeProbeDragColor && pointerMovedPx > 4) {
-      const hitTerm = pickClosestTerminalWithinRadius(evt.clientX, evt.clientY, TERMINAL_PICK_RADIUS_PX + 9)
-      if (hitTerm) {
-        const pos = terminalWorldPos.get(hitTerm.key)
-        if (pos) {
-          benchInstruments.setProbeDragWorldPos(
-            activeProbeDragColor,
-            pos.clone().add(new THREE.Vector3(0, 0, 0.005)),
-          )
+      // 7. 3D Bench DMM Probe Drag onto terminal
+      if (dragMode === 'probe-drag' && activeProbeDragColor) {
+        const hitTerm = pickClosestTerminalWithinRadius(evt.clientX, evt.clientY, TERMINAL_PICK_RADIUS_PX + 9)
+        if (hitTerm) {
+          const pos = terminalWorldPos.get(hitTerm.key)
+          if (pos) {
+            benchInstruments.setProbeDragWorldPos(
+              activeProbeDragColor,
+              pos.clone().add(new THREE.Vector3(0, 0, 0.005)),
+            )
+          }
+        } else {
+          ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
+          ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+          raycaster.setFromCamera(ndc, threeCamera)
+          if (raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
+            benchInstruments.setProbeDragWorldPos(
+              activeProbeDragColor,
+              planeHit.clone().add(new THREE.Vector3(0, 0, 0.05)),
+            )
+          }
         }
-      } else {
-        ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
-        ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
-        raycaster.setFromCamera(ndc, threeCamera)
-        if (raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
-          benchInstruments.setProbeDragWorldPos(
-            activeProbeDragColor,
-            planeHit.clone().add(new THREE.Vector3(0, 0, 0.05)),
-          )
-        }
+        renderer.domElement.style.cursor = 'grabbing'
+        return
       }
-      renderer.domElement.style.cursor = 'grabbing'
-      return
-    }
 
-    // 8. 3D Clamp Meter live drag onto wire (carries physical body smoothly + opens PIVOT__JAW near wire)
-    if (dragMode === 'clamp-drag' && pointerMovedPx > 5) {
-      const px = evt.clientX - rect.left
-      const py = evt.clientY - rect.top
-      const hitWire = pickClosestWireByScreenPolyline(
-        px,
-        py,
-        projectAllWirePolylines(rect),
-        WIRE_SCREEN_PICK_TOLERANCE_PX + 6,
-      )
-      activeClampHoveredWireId = hitWire?.wireId ?? null
-      let dragTargetPos: THREE.Vector3 | null = null
-      if (hitWire) {
-        const wireMid = resolveWireMidpointWorldPos(hitWire.wireId)
-        if (wireMid) {
-          dragTargetPos = new THREE.Vector3(wireMid[0], wireMid[1], wireMid[2])
-        }
-      }
-      if (!dragTargetPos) {
-        ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
-        ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
-        raycaster.setFromCamera(ndc, threeCamera)
-        if (raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
-          dragTargetPos = planeHit.clone().add(new THREE.Vector3(0, 0, 0.04))
-        }
-      }
-      benchInstruments.setClampDragWorldPos(dragTargetPos, hitWire ? 0.95 : 0.48)
-      renderer.domElement.style.cursor = hitWire ? 'crosshair' : 'grabbing'
-      return
-    }
-
-    // 8b. 3D DMM rotary dial smooth drag-to-select across OFF/VAC/VDC/OHM/CONT
-    if (dragMode === 'dmm-dial-drag' && activeDmmDialDrag && pointerMovedPx > 5) {
-      const dragDeltaPx = evt.clientX - activeDmmDialDrag.startX
-      const rawAngle = Math.max(-1.25, Math.min(1.25, activeDmmDialDrag.startAngle - dragDeltaPx * 0.016))
-      benchInstruments.setDmmDialAngleOverride(rawAngle)
-      const nextMode = dmmDialModeFromAngle(rawAngle)
-      if (nextMode !== activeDmmDialDrag.lastMode) {
-        activeDmmDialDrag.lastMode = nextMode
-        options.onBenchMeterInteract?.({
-          meterId: 'dmm',
-          part: 'dial',
-          targetMode: nextMode,
-        })
-      }
-      renderer.domElement.style.cursor = 'ew-resize'
-      return
-    }
-
-    // 9. Benchtop meter body reposition on ESD bench (with non-overlap collision clamping)
-    if (dragMode === 'bench-meter-drag' && activeBenchMeterDrag && pointerMovedPx > 5) {
-      ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
-      ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
-      raycaster.setFromCamera(ndc, threeCamera)
-      if (raycaster.ray.intersectPlane(benchPlane, planeHit)) {
-        activeBenchMeterDrag.currentPos = resolveBenchMeterCollisionPosition(
-          activeBenchMeterDrag.meterId,
-          [planeHit.x, planeHit.z],
-          collectBenchObstacles(activeBenchMeterDrag.meterId),
+      // 8. 3D Clamp Meter live drag onto wire
+      if (dragMode === 'clamp-drag') {
+        const px = evt.clientX - rect.left
+        const py = evt.clientY - rect.top
+        const hitWire = pickClosestWireByScreenPolyline(
+          px,
+          py,
+          projectAllWirePolylines(rect),
+          WIRE_SCREEN_PICK_TOLERANCE_PX + 6,
         )
-        syncBenchInstrumentsResolved()
+        activeClampHoveredWireId = hitWire?.wireId ?? null
+        let dragTargetPos: THREE.Vector3 | null = null
+        if (hitWire) {
+          const wireMid = resolveWireMidpointWorldPos(hitWire.wireId)
+          if (wireMid) {
+            dragTargetPos = new THREE.Vector3(wireMid[0], wireMid[1], wireMid[2])
+          }
+        }
+        if (!dragTargetPos) {
+          ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
+          ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+          raycaster.setFromCamera(ndc, threeCamera)
+          if (raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
+            dragTargetPos = planeHit.clone().add(new THREE.Vector3(0, 0, 0.04))
+          }
+        }
+        benchInstruments.setClampDragWorldPos(dragTargetPos, hitWire ? 0.95 : 0.48)
+        renderer.domElement.style.cursor = hitWire ? 'crosshair' : 'grabbing'
+        return
       }
-      renderer.domElement.style.cursor = 'grabbing'
+
+      // 8b. 3D DMM rotary dial smooth drag-to-select across OFF/VAC/VDC/OHM/CONT
+      if (dragMode === 'dmm-dial-drag' && activeDmmDialDrag) {
+        const dragDeltaPx = evt.clientX - activeDmmDialDrag.startX
+        const rawAngle = Math.max(-1.25, Math.min(1.25, activeDmmDialDrag.startAngle - dragDeltaPx * 0.016))
+        benchInstruments.setDmmDialAngleOverride(rawAngle)
+        const nextMode = dmmDialModeFromAngle(rawAngle)
+        if (nextMode !== activeDmmDialDrag.lastMode) {
+          activeDmmDialDrag.lastMode = nextMode
+          options.onBenchMeterInteract?.({
+            meterId: 'dmm',
+            part: 'dial',
+            targetMode: nextMode,
+          })
+        }
+        renderer.domElement.style.cursor = 'ew-resize'
+        return
+      }
+
+      // 9. Benchtop meter body reposition on ESD bench (with non-overlap collision clamping)
+      if (dragMode === 'bench-meter-drag' && activeBenchMeterDrag) {
+        ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
+        ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+        raycaster.setFromCamera(ndc, threeCamera)
+        if (raycaster.ray.intersectPlane(benchPlane, planeHit)) {
+          activeBenchMeterDrag.currentPos = resolveBenchMeterCollisionPosition(
+            activeBenchMeterDrag.meterId,
+            [planeHit.x, planeHit.z],
+            collectBenchObstacles(activeBenchMeterDrag.meterId),
+          )
+          syncBenchInstrumentsResolved()
+        }
+        renderer.domElement.style.cursor = 'grabbing'
+        return
+      }
+
+      return
+    }
+
+    if (!shouldProjectHoverTerminals(toViewportDragKind(dragMode))) {
       return
     }
 
@@ -4159,22 +4684,61 @@ export function mountTrainingRoomViewport(
 
   const onPointerUp = (evt: PointerEvent): void => {
     const prevDragMode = dragMode
-    const wasPrimaryClick = pointerDownButton === 0 && pointerMovedPx <= 6
-    const wasShortRightClick = pointerDownButton === 2 && pointerMovedPx <= 5
+    const hadDragged = dragActivated
+    const guardCompId = denseGuardComponentId
+    const wasPrimaryClick = pointerDownButton === 0 && !hadDragged
+    const wasShortRightClick = pointerDownButton === 2 && !hadDragged
     dragMode = 'none'
+    dragActivated = false
+    denseGuardComponentId = null
     pointerDownButton = -1
 
     // Release jog pushbutton / automation direct hold
     releaseAllHeldControls()
 
+    // Release right-drag orbit with time-constant inertia (disabled when < 0.6m or reducedMotion)
+    if (prevDragMode === 'right' && hadDragged && cameraCtrl.getState().mode === 'focus') {
+      if (pendingOrbitDeltaAz !== 0 || pendingOrbitDeltaEl !== 0) {
+        cameraCtrl.orbitFocus(pendingOrbitDeltaAz, pendingOrbitDeltaEl, 0)
+        pendingOrbitDeltaAz = 0
+        pendingOrbitDeltaEl = 0
+        syncCameraTelemetry()
+      }
+      const now = performance.now()
+      const recent = orbitVelSamples.filter((s) => now - s.t <= 100)
+      orbitVelSamples = []
+      if (recent.length > 0 && now - recent[recent.length - 1]!.t <= 60) {
+        let sumAz = 0
+        let sumEl = 0
+        for (const s of recent) {
+          sumAz += s.dAz
+          sumEl += s.dEl
+        }
+        const spanSec = Math.max(0.016, (now - recent[0]!.t) / 1000)
+        cameraCtrl.releaseOrbitInertia(sumAz / spanSec, sumEl / spanSec, { reducedMotion })
+      }
+      return
+    }
+    orbitVelSamples = []
+    pendingOrbitDeltaAz = 0
+    pendingOrbitDeltaEl = 0
+
+    // Dense wire-tool focus guard: focus that device cleanly in one step (never panned cabinet)
+    if (prevDragMode === 'dense-focus-guard') {
+      if (guardCompId) {
+        focusComponentById(guardCompId)
+      }
+      return
+    }
+
     // Finish drag-to-wire (enforces < 14px dense-terminal spacing protection on drop target)
     if (prevDragMode === 'wire-drag') {
       const startKey = activeWireDragStartKey
-      const hadDragged = wireDragNotified
+      const wasNotified = wireDragNotified
       activeWireDragStartKey = null
       wireDragNotified = false
       if (hadDragged) {
-        options.onWireDragStateChange?.(false)
+        if (wasNotified) options.onWireDragStateChange?.(false)
         disposeRubberBand()
         const hitTerm = pickClosestTerminalWithinRadius(evt.clientX, evt.clientY, TERMINAL_PICK_RADIUS_PX + 8)
         if (startKey && hitTerm && hitTerm.key !== startKey) {
@@ -4195,22 +4759,24 @@ export function mountTrainingRoomViewport(
       const info = activeRewireInfo
       activeRewireInfo = null
       disposeRubberBand()
-      const hitTerm = pickClosestTerminalWithinRadius(evt.clientX, evt.clientY, TERMINAL_PICK_RADIUS_PX + 8)
-      if (hitTerm && hitTerm.key !== info.anchorKey) {
-        const rect = renderer.domElement.getBoundingClientRect()
-        const spacing = computeMinDeviceTerminalSpacingPx(hitTerm.componentId, projectAllTerminals(rect))
-        if (spacing < MIN_TERMINAL_PICK_SPACING_PX) {
-          focusComponentById(hitTerm.componentId)
-          return
+      if (hadDragged) {
+        const hitTerm = pickClosestTerminalWithinRadius(evt.clientX, evt.clientY, TERMINAL_PICK_RADIUS_PX + 8)
+        if (hitTerm && hitTerm.key !== info.anchorKey) {
+          const rect = renderer.domElement.getBoundingClientRect()
+          const spacing = computeMinDeviceTerminalSpacingPx(hitTerm.componentId, projectAllTerminals(rect))
+          if (spacing < MIN_TERMINAL_PICK_SPACING_PX) {
+            focusComponentById(hitTerm.componentId)
+            return
+          }
+          options.onWireRewireCommit?.({
+            wireId: info.wireId,
+            end: info.end,
+            targetComponentId: hitTerm.componentId,
+            targetTerminalId: hitTerm.terminalId,
+          })
         }
-        options.onWireRewireCommit?.({
-          wireId: info.wireId,
-          end: info.end,
-          targetComponentId: hitTerm.componentId,
-          targetTerminalId: hitTerm.terminalId,
-        })
+        return
       }
-      return
     }
 
     // Finish wire midpoint bend drag
@@ -4220,10 +4786,10 @@ export function mountTrainingRoomViewport(
       activeBendWireId = null
       activeBendCurrent = null
       activeBendObstacles = []
-      if (pointerMovedPx > 3 && bend) {
+      if (hadDragged && bend) {
         options.onWireBendCommit?.(wId, bend)
+        return
       }
-      return
     }
 
     // Finish mounted device 3D drag rearrangement
@@ -4232,26 +4798,25 @@ export function mountTrainingRoomViewport(
       activeDeviceDrag = null
       const rt = mountedDevices.get(drag.componentId)
       if (rt) {
-        if (pointerMovedPx > 5 && drag.valid) {
+        if (hadDragged && drag.valid) {
           refreshTerminalIndexAndFocusRing()
           options.onComponentMoveCommit?.({
             componentId: drag.componentId,
             position: drag.currentPos,
             railId: drag.currentRailId,
           })
-        } else {
-          // Snap back cleanly on invalid overlap or cancelled click
-          rt.container.position.set(drag.startPos[0], drag.startPos[1], drag.startPos[2])
+          return
         }
+        // Snap back cleanly on invalid overlap or cancelled click
+        rt.container.position.set(drag.startPos[0], drag.startPos[1], drag.startPos[2])
       }
-      return
+      if (hadDragged) return
     }
 
     // Finish knob vertical drag
     if (prevDragMode === 'knob-drag') {
-      const wasDragged = pointerMovedPx > 6
       activeKnobDragCompId = null
-      if (wasDragged) return
+      if (hadDragged) return
     }
 
     // Finish 3D bench DMM probe drag
@@ -4259,7 +4824,7 @@ export function mountTrainingRoomViewport(
       const color = activeProbeDragColor
       activeProbeDragColor = null
       benchInstruments.setProbeDragWorldPos(color, null)
-      if (pointerMovedPx > 4) {
+      if (hadDragged) {
         const hitTerm = pickClosestTerminalWithinRadius(evt.clientX, evt.clientY, TERMINAL_PICK_RADIUS_PX + 9)
         options.onBenchProbeDrop?.({ color, terminalKey: hitTerm?.key ?? null })
         return
@@ -4270,7 +4835,7 @@ export function mountTrainingRoomViewport(
     if (prevDragMode === 'dmm-dial-drag') {
       activeDmmDialDrag = null
       benchInstruments.setDmmDialAngleOverride(null)
-      if (pointerMovedPx > 5) {
+      if (hadDragged) {
         return
       }
     }
@@ -4281,7 +4846,7 @@ export function mountTrainingRoomViewport(
       activeClampHoveredWireId = null
       benchInstruments.setClampDragWorldPos(null, 0)
       syncBenchInstrumentsResolved(0)
-      if (pointerMovedPx > 5) {
+      if (hadDragged) {
         options.onClampWireDrop?.(hoveredWire)
         return
       }
@@ -4291,7 +4856,7 @@ export function mountTrainingRoomViewport(
     if (prevDragMode === 'bench-meter-drag' && activeBenchMeterDrag) {
       const drag = activeBenchMeterDrag
       activeBenchMeterDrag = null
-      if (pointerMovedPx > 5) {
+      if (hadDragged) {
         options.onBenchMeterMoveCommit?.(drag.meterId, drag.currentPos)
         return
       }
@@ -4341,7 +4906,7 @@ export function mountTrainingRoomViewport(
     }
 
     // Double-click benchtop 3D meter -> smooth POI focus on that meter
-    const meterHit = raycastBenchMeter()
+    const meterHit = workstationGroup.visible ? raycastBenchMeter() : null
     if (meterHit) {
       focusBenchMeter(meterHit.meterId)
       options.onDoubleClickFocus?.(meterHit.meterId === 'dmm' ? '台式万用表' : meterHit.meterId === 'clamp' ? '钳形电流表' : '光电转速表')
@@ -4349,7 +4914,7 @@ export function mountTrainingRoomViewport(
     }
 
     // Double-click 3D mounted device -> smooth POI focus (and auto-cancel accidental wire start)
-    const compId = raycastMountedComponent()
+    const compId = workstationGroup.visible ? raycastMountedComponent() : null
     if (compId) {
       const rt = mountedDevices.get(compId)
       focusComponentById(compId)
@@ -4358,10 +4923,11 @@ export function mountTrainingRoomViewport(
     }
 
     // Double-click 3D automation mechanism -> smooth POI focus on that mechanism (R9d)
-    const autoHit = raycastAutomationTarget()
+    const autoHit = islandGroup.visible ? raycastAutomationTarget() : null
     if (autoHit) {
       cameraCtrl.setFocusPoi([autoHit.hitPoint.x, autoHit.hitPoint.y, autoHit.hitPoint.z], {
         distance: 0.72,
+        orbitKind: 'island',
         reducedMotion,
       })
       syncCameraTelemetry(performance.now(), true)
@@ -4372,29 +4938,41 @@ export function mountTrainingRoomViewport(
   const onWheel = (evt: WheelEvent): void => {
     if (cameraCtrl.getState().mode !== 'focus') return
     evt.preventDefault()
+    userInteractedWithStageCamera = true
     const rect = renderer.domElement.getBoundingClientRect()
     ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
     ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
     raycaster.setFromCamera(ndc, threeCamera)
 
+    const rayTargets: THREE.Object3D[] = []
+    if (workstationGroup.visible) {
+      rayTargets.push(devicesGroup, benchInstruments.root, backplane, benchTop)
+    }
+    if (islandGroup.visible) {
+      rayTargets.push(automationStage.root, islandDeck)
+    }
     let cursorPoint: Vec3 | undefined
-    const hits = raycaster.intersectObjects(
-      [devicesGroup, benchInstruments.root, automationStage.root, backplane, benchTop, islandDeck],
-      true,
-    )
+    const hits = rayTargets.length > 0 ? raycaster.intersectObjects(rayTargets, true) : []
     if (hits.length > 0) {
       const p = hits[0]!.point
       cursorPoint = [p.x, p.y, p.z]
-    } else if (raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
+    } else if (workstationGroup.visible && raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
       cursorPoint = [planeHit.x, planeHit.y, planeHit.z]
     }
-    cameraCtrl.dollyFocusToPoint(Math.sign(evt.deltaY) * 0.095, cursorPoint)
+    const normDeltaY = normalizeWheelDeltaYToPx(evt.deltaY, evt.deltaMode, rect.height)
+    const bounds = cameraCtrl.getOrbitBounds()
+    const deltaDist = computeExponentialZoomDeltaDistance(
+      cameraCtrl.getOrbitDistance(),
+      normDeltaY,
+      bounds.minDistance,
+      bounds.maxDistance,
+    )
+    cameraCtrl.dollyFocusToPoint(deltaDist, cursorPoint)
     syncCameraTelemetry()
   }
 
   const onWindowBlur = (): void => {
-    keysHeld.clear()
-    releaseAllHeldControls()
+    cancelActiveDragAndInertia()
   }
 
   renderer.domElement.addEventListener('contextmenu', onContextMenu)
@@ -4402,7 +4980,7 @@ export function mountTrainingRoomViewport(
   renderer.domElement.addEventListener('dblclick', onDoubleClick)
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
-  window.addEventListener('pointercancel', onPointerUp)
+  window.addEventListener('pointercancel', cancelActiveDragAndInertia)
   window.addEventListener('blur', onWindowBlur)
   renderer.domElement.addEventListener('wheel', onWheel, { passive: false })
 
@@ -4430,6 +5008,11 @@ export function mountTrainingRoomViewport(
       (keysHeld.has('KeyA') || keysHeld.has('ArrowLeft') ? 1 : 0)
 
     const prev = cameraCtrl.getState()
+    if (pendingOrbitDeltaAz !== 0 || pendingOrbitDeltaEl !== 0) {
+      cameraCtrl.orbitFocus(pendingOrbitDeltaAz, pendingOrbitDeltaEl, 0)
+      pendingOrbitDeltaAz = 0
+      pendingOrbitDeltaEl = 0
+    }
     if (prev.mode === 'fps' && (forward !== 0 || right !== 0)) {
       cameraCtrl.moveFps({ forward, right }, dtMs / 1000)
     }
@@ -4498,19 +5081,19 @@ export function mountTrainingRoomViewport(
 
     renderer.render(scene, threeCamera)
 
-    // Project 3D I/O tag anchors for Factory I/O-style overlays at ~16Hz with safe viewport clamping & anti-overlap
+    // Project 3D I/O tag anchors for Factory I/O-style overlays at ~16Hz with safe viewport clamping & wide anti-overlap
     if (options.onAutomationTagsUpdate && nowMs - lastTagEmitMs >= 64) {
       lastTagEmitMs = nowMs
       const w = Math.max(1, container.clientWidth)
       const h = Math.max(1, container.clientHeight)
       const rawTags = automationStage.projectTagAnchors(threeCamera, w, h)
-      const padX = Math.min(72, w * 0.14)
+      const padX = Math.min(96, w * 0.16)
       const placed = rawTags.map((t) => ({
         ...t,
         screenX: Math.max(padX, Math.min(w - padX, t.screenX)),
-        screenY: Math.max(36, Math.min(h - 84, t.screenY)),
+        screenY: Math.max(38, Math.min(h - 88, t.screenY)),
       }))
-      for (let pass = 0; pass < 2; pass++) {
+      for (let pass = 0; pass < 3; pass++) {
         for (let i = 0; i < placed.length; i++) {
           const a = placed[i]!
           if (!a.visible) continue
@@ -4519,11 +5102,11 @@ export function mountTrainingRoomViewport(
             if (!b.visible) continue
             const dx = Math.abs(a.screenX - b.screenX)
             const dy = a.screenY - b.screenY
-            if (dx < 96 && Math.abs(dy) < 24) {
-              const push = (24 - Math.abs(dy)) * 0.52
+            if (dx < 168 && Math.abs(dy) < 28) {
+              const push = (28 - Math.abs(dy)) * 0.54
               const sign = dy >= 0 ? 1 : -1
-              a.screenY = Math.max(36, Math.min(h - 84, a.screenY + sign * push))
-              b.screenY = Math.max(36, Math.min(h - 84, b.screenY - sign * push))
+              a.screenY = Math.max(38, Math.min(h - 88, a.screenY + sign * push))
+              b.screenY = Math.max(38, Math.min(h - 88, b.screenY - sign * push))
             }
           }
         }
@@ -4533,6 +5116,57 @@ export function mountTrainingRoomViewport(
 
     rafId = requestAnimationFrame(animate)
   }
+
+  const focusAutomationStage = (): void => {
+    automationStage.root.updateWorldMatrix(true, true)
+    const box = new THREE.Box3().setFromObject(automationStage.root)
+    if (box.isEmpty()) {
+      const fallbackAz = 0.14
+      const fallbackEl = 0.36
+      const fallbackDist = 1.24
+      const cosE = Math.cos(fallbackEl)
+      const look: Vec3 = [2.35, 1.12, -1.55]
+      enterWorkstationFocus({
+        id: 'automation-stage-fit',
+        label: '工艺岛台视角',
+        orbitKind: 'island',
+        cameraPosition: [
+          look[0] + Math.sin(fallbackAz) * cosE * fallbackDist,
+          look[1] + Math.sin(fallbackEl) * fallbackDist,
+          look[2] + Math.cos(fallbackAz) * cosE * fallbackDist,
+        ],
+        lookAt: look,
+      })
+      return
+    }
+    // Keep framing tightly above tabletop deck (Y >= 0.855) and crop out table legs naturally
+    box.min.y = Math.max(box.min.y, 0.855)
+    box.expandByVector(new THREE.Vector3(0.025, 0.02, 0.025))
+    const center = box.getCenter(new THREE.Vector3())
+    const size = box.getSize(new THREE.Vector3())
+    const azimuth = 0.10
+    const elevation = 0.50
+    const dist = Math.max(
+      0.76,
+      Math.min(1.68, computeTightFramingDistance(box, azimuth, elevation, 0.77, 0.24)),
+    )
+    const cosE = Math.cos(elevation)
+    // Aim slightly upward into the mechanism center so table legs fall cleanly below the bottom frame edge
+    const lookY = center.y + size.y * 0.08
+    enterWorkstationFocus({
+      id: 'automation-stage-fit',
+      label: '工艺岛台视角',
+      orbitKind: 'island',
+      cameraPosition: [
+        center.x + Math.sin(azimuth) * cosE * dist,
+        lookY + Math.sin(elevation) * dist,
+        center.z + Math.cos(azimuth) * cosE * dist,
+      ],
+      lookAt: [center.x, lookY, center.z],
+    })
+  }
+  focusAutomationStageRef = focusAutomationStage
+  let lastAutomationSceneId: string | null = null
 
   syncCameraTelemetry()
   rafId = requestAnimationFrame(animate)
@@ -4545,7 +5179,10 @@ export function mountTrainingRoomViewport(
     exitWorkstationFocus,
     focusAnchorById,
     focusComponentById,
+    focusTerminalPair,
+    focusCabinetContent,
     focusBenchMeter,
+    setStageBayMode: applyStageBayMode,
     syncSceneLayout,
     syncWires: (wires) => {
       currentWires = wires
@@ -4558,6 +5195,13 @@ export function mountTrainingRoomViewport(
     },
     applySimulationSnapshot,
     applyAutomationSnapshot: (snap) => {
+      const nextSceneId =
+        snap && snap.sceneId !== 'A-09' && snap.sceneId !== 'A-10' ? snap.sceneId : null
+      if (nextSceneId !== lastAutomationSceneId) {
+        lastAutomationSceneId = nextSceneId
+        pendingAutoFrameStageSceneId = nextSceneId
+        userInteractedWithStageCamera = false
+      }
       automationStage.applySnapshot(snap)
     },
     setProbeMarkers: (state) => {
@@ -4640,28 +5284,7 @@ export function mountTrainingRoomViewport(
       const invalid = targetKey === wirePreviewCfg.startKey || counts.wireCount >= 2
       updateRubberBandToPoint(pos.clone().add(new THREE.Vector3(0, 0, 0.008)), invalid)
     },
-    focusAutomationStage: () => {
-      automationStage.root.updateWorldMatrix(true, true)
-      const box = new THREE.Box3().setFromObject(automationStage.root)
-      if (box.isEmpty()) {
-        enterWorkstationFocus(AUTOMATION_ISLAND_FOCUS_TARGET)
-        return
-      }
-      const center = box.getCenter(new THREE.Vector3())
-      const size = box.getSize(new THREE.Vector3())
-      const radius = Math.max(0.55, Math.hypot(size.x, size.y, size.z) * 0.5)
-      const fovRad = THREE.MathUtils.degToRad(threeCamera.fov)
-      const aspect = Math.max(0.9, threeCamera.aspect)
-      const distV = (radius / Math.sin(fovRad / 2)) * 1.12
-      const distH = (radius / Math.sin(Math.atan(Math.tan(fovRad / 2) * aspect))) * 1.05
-      const dist = Math.max(1.45, Math.min(2.65, Math.max(distV, distH)))
-      enterWorkstationFocus({
-        id: 'automation-stage-fit',
-        label: '工艺岛台视角',
-        cameraPosition: [center.x + dist * 0.14, center.y + dist * 0.44, center.z + dist * 0.88],
-        lookAt: [center.x, center.y - 0.04, center.z],
-      })
-    },
+    focusAutomationStage,
     setHighlightedComponent: (componentId) => {
       highlightedComponentId = componentId
       applyComponentHighlight()
@@ -4712,7 +5335,7 @@ export function mountTrainingRoomViewport(
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', onPointerUp)
-      window.removeEventListener('pointercancel', onPointerUp)
+      window.removeEventListener('pointercancel', cancelActiveDragAndInertia)
       window.removeEventListener('blur', onWindowBlur)
       renderer.domElement.removeEventListener('contextmenu', onContextMenu)
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)

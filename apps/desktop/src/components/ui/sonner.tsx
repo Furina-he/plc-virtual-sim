@@ -9,7 +9,8 @@ const Toaster = ({ theme = 'light', position = 'bottom-right', ...props }: Toast
       position={position}
       closeButton
       richColors
-      offset={{ bottom: 40, right: 14 }}
+      offset={{ bottom: 64, right: 14 }}
+      mobileOffset={{ bottom: 64, right: 14 }}
       className="toaster group"
       icons={{
         info: <InfoIcon className="size-4" />,
@@ -19,6 +20,9 @@ const Toaster = ({ theme = 'light', position = 'bottom-right', ...props }: Toast
       }}
       style={
         {
+          bottom: '64px',
+          right: '14px',
+          zIndex: 40,
           '--normal-bg': 'var(--popover)',
           '--normal-text': 'var(--popover-foreground)',
           '--normal-border': 'var(--border)',

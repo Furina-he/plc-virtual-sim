@@ -46,6 +46,7 @@ export interface InteractiveSchematicViewProps {
   readonly showCurrentFlow: boolean
   readonly interactive?: boolean
   readonly compact?: boolean
+  readonly defaultFitMode?: SchematicFitMode
   readonly activeInteractionMode?: 'wire' | 'probe' | 'fault' | 'inspect' | 'cutter'
   readonly highlightedComponentId?: string | null
   readonly selectedWireId?: string | null
@@ -336,7 +337,7 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
   )
 
   const [zoom, setZoom] = useState(1)
-  const [fitMode, setFitMode] = useState<SchematicFitMode>('auto')
+  const [fitMode, setFitMode] = useState<SchematicFitMode>(props.defaultFitMode ?? 'auto')
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
     width: 1024,
