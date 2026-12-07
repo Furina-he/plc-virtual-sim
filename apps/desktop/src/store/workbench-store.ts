@@ -26,6 +26,10 @@ import {
 import { AUTOMATION_SCENES, ELECTRICAL_LABS } from '@plc-sim/training-packs'
 import { benchAudio } from '../lib/bench-audio'
 import { notify } from '../lib/notify'
+import {
+  isBenchmarkAutomationSceneId,
+  reconcileAutomationSceneComponents,
+} from '../labs/lab-layouts'
 import { DEFAULT_PEDIA_DEVICE_ID } from '../pedia/pedia-helpers'
 
 export type AppSurface = 'launcher' | 'workbench' | 'pedia' | 'schematic-popout'
@@ -816,9 +820,16 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
         options?.entryMode ??
         (isExam ? 'troubleshoot' : project.wires.length > 0 ? 'demo' : 'guided')
       const isTroubleshoot = isExam || nextEntryMode === 'troubleshoot'
+      const reconciledProject =
+        isBenchmarkAutomationSceneId(project.sceneId) && project.components.length > 0
+          ? (() => {
+              const r = reconcileAutomationSceneComponents(project.sceneId, project.components)
+              return r.changed ? { ...project, components: r.components } : project
+            })()
+          : project
       return {
         surface: 'workbench',
-        activeProject: project,
+        activeProject: reconciledProject,
         projectSessionNonce: s.projectSessionNonce + 1,
         activeFilePath: filePath,
         dirty: false,

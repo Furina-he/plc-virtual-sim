@@ -32,7 +32,9 @@ import {
 } from '../interaction/keyboard-focus'
 import {
   computeMinDeviceTerminalSpacingPx,
+  isLocalHitInDeviceKnobZone,
   MIN_TERMINAL_PICK_SPACING_PX,
+  pickBenchMeterHitFromCandidates,
   pickClosestWireByScreenPolyline,
   resolvePrimaryClickIntent,
   resolveSemanticViewportCursor,
@@ -867,6 +869,7 @@ interface MountedDeviceRuntime {
   readonly spec: WorkbenchMountedVisual
   readonly container: THREE.Group
   readonly asset: LoadedGlbAsset
+  readonly localSize: THREE.Vector3
   readonly labelSprite: THREE.Sprite | null
   readonly faceplateMesh: THREE.Mesh | null
   readonly powerMeterDisplay: PowerMeter3pDisplayHandle | null
@@ -2675,6 +2678,7 @@ export function mountTrainingRoomViewport(
             spec,
             container: devContainer,
             asset,
+            localSize: size.clone(),
             labelSprite,
             faceplateMesh,
             powerMeterDisplay,
@@ -3217,19 +3221,23 @@ export function mountTrainingRoomViewport(
     const roots = benchInstruments.getInteractiveRoots()
     if (roots.length === 0) return null
     const hits = raycaster.intersectObjects(roots, true)
+    const candidates: { readonly meterId: string; readonly part: string; readonly distance: number }[] = []
     for (const hit of hits) {
       let cur: THREE.Object3D | null = hit.object
       while (cur) {
         if (typeof cur.userData?.meterId === 'string') {
-          return {
-            meterId: cur.userData.meterId as BenchMeterId,
+          candidates.push({
+            meterId: cur.userData.meterId as string,
             part: typeof cur.userData.meterPart === 'string' ? cur.userData.meterPart : 'body',
-          }
+            distance: hit.distance,
+          })
+          break
         }
         cur = cur.parent
       }
     }
-    return null
+    const picked = pickBenchMeterHitFromCandidates(candidates)
+    return picked ? { meterId: picked.meterId as BenchMeterId, part: picked.part } : null
   }
 
   const raycastMotorBridge = (): string | null => {
@@ -3306,32 +3314,27 @@ export function mountTrainingRoomViewport(
     hitPoint: THREE.Vector3,
     hitObject: THREE.Object3D,
   ): boolean => {
-    // 1. Direct named pivot match (PIVOT__DIAL / PIVOT__KNOB)
-    const dialPivot =
-      rt.asset.anchors.pivots.get('PIVOT__DIAL') ?? rt.asset.anchors.pivots.get('PIVOT__KNOB')
-    if (dialPivot) {
+    // 1. Direct named pivot match (PIVOT__DIAL / PIVOT__KNOB / PIVOT__KEYPAD)
+    const knobPivots: THREE.Object3D[] = []
+    for (const key of ['PIVOT__DIAL', 'PIVOT__KNOB', 'PIVOT__KEYPAD'] as const) {
+      const p = rt.asset.anchors.pivots.get(key)
+      if (p) knobPivots.push(p)
+    }
+    if (knobPivots.length > 0) {
       let cur: THREE.Object3D | null = hitObject
       while (cur && cur !== rt.container) {
-        if (cur === dialPivot) return true
+        if (knobPivots.includes(cur)) return true
         cur = cur.parent
       }
     }
-    // 2. Front-face dial/keypad bounding sub-zone (excludes chassis sides, heatsink, and base)
+    // 2. Local-space front-face dial/keypad bounding sub-zone (excludes outer chassis, base & heatsink)
     rt.container.updateWorldMatrix(true, false)
     const localPt = rt.container.worldToLocal(hitPoint.clone())
-    const localBox = new THREE.Box3().setFromObject(rt.asset.root)
-    if (localBox.isEmpty()) return false
-    const size = localBox.getSize(new THREE.Vector3())
-    const center = localBox.getCenter(new THREE.Vector3())
-    const nx = (localPt.x - center.x) / Math.max(0.01, size.x * 0.5)
-    const ny = (localPt.y - center.y) / Math.max(0.01, size.y * 0.5)
-    const nz = (localPt.z - localBox.min.z) / Math.max(0.01, size.z)
-    if (rt.spec.engineKind === 'VFD') {
-      // VFD keypad/rotary zone sits on upper-front center face only (not outer chassis/heatsink)
-      return nz >= 0.72 && Math.abs(nx) <= 0.56 && ny >= -0.05 && ny <= 0.72
-    }
-    // Timer / Thermal relay front dial zone
-    return nz >= 0.68 && Math.abs(nx) <= 0.65 && Math.abs(ny) <= 0.68
+    return isLocalHitInDeviceKnobZone(
+      rt.spec.engineKind,
+      [localPt.x, localPt.y, localPt.z],
+      [rt.localSize.x, rt.localSize.y, rt.localSize.z],
+    )
   }
 
   const raycastMountedComponentHit = (): {
@@ -3649,8 +3652,8 @@ export function mountTrainingRoomViewport(
       return
     }
 
-    // Focus mode: DIN / bench placement confirmation takes priority when active
-    if (dinPreviewSpec && lastValidDinPlacement) {
+    // Focus mode: DIN rail click-to-place confirmation (never hijack bench-meter preview or cancelled drag)
+    if (dinPreviewSpec && dinPreviewSpec.mountSurface !== 'bench' && lastValidDinPlacement) {
       options.onDinRailPlace?.(lastValidDinPlacement)
       return
     }
@@ -3682,8 +3685,33 @@ export function mountTrainingRoomViewport(
       projectAllWirePolylines(rect),
       WIRE_SCREEN_PICK_TOLERANCE_PX,
     )
-    const wireHitId = wirePolylineHit?.wireId ?? null
-    const compHitId = raycastMountedComponent()
+    const compHit = raycastMountedComponentHit()
+    const compHitId = compHit?.componentId ?? null
+    let wireHitId = wirePolylineHit?.wireId ?? null
+    // In `select` mode, ignore a 2D-projected wire that runs physically BEHIND the hit device housing
+    // (e.g., backplane wires behind QF1 must not swallow clicks on QF1's breaker face).
+    if (wireHitId && compHit && activeTool === 'select') {
+      const wireRt = wireRuntimes.find((r) => r.wire.id === wireHitId)
+      if (wireRt && wireRt.polyline.length >= 2) {
+        const segIdx = Math.min(wirePolylineHit!.segmentIndex, wireRt.polyline.length - 2)
+        const pa = wireRt.polyline[segIdx]!
+        const pb = wireRt.polyline[segIdx + 1]!
+        const segMid = new THREE.Vector3(
+          (pa[0] + pb[0]) * 0.5,
+          (pa[1] + pb[1]) * 0.5,
+          (pa[2] + pb[2]) * 0.5,
+        )
+        const wireDist = Math.min(
+          threeCamera.position.distanceTo(segMid),
+          threeCamera.position.distanceTo(new THREE.Vector3(pa[0], pa[1], pa[2])),
+          threeCamera.position.distanceTo(new THREE.Vector3(pb[0], pb[1], pb[2])),
+        )
+        const compDist = threeCamera.position.distanceTo(compHit.hitPoint)
+        if (compDist < wireDist - 0.004) {
+          wireHitId = null
+        }
+      }
+    }
     const compSpacing = compHitId
       ? computeMinDeviceTerminalSpacingPx(compHitId, projectedTerms)
       : Infinity
@@ -4569,6 +4597,7 @@ export function mountTrainingRoomViewport(
         dinGhostBox.visible = false
         disposeDinGhostGlb()
         lastValidDinPlacement = null
+        renderer.domElement.style.cursor = 'default'
       } else {
         loadDinGhostGlb(spec)
       }
@@ -4580,9 +4609,11 @@ export function mountTrainingRoomViewport(
       if (!dinPreviewSpec) return null
       updateDinPlacementPreviewAtClientPos(clientX, clientY)
       const placement = lastValidDinPlacement
+      dinPreviewSpec = null
       dinGhostBox.visible = false
       disposeDinGhostGlb()
       lastValidDinPlacement = null
+      renderer.domElement.style.cursor = 'default'
       return placement
     },
     setHighlightedWire: (wireId) => {

@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { GuidedNextWireHint } from '@/guidance/guidance-engine'
 import { cn } from '@/lib/utils'
+import { resolveSchematicTemplateWireBindings } from './schematic-wire-binding'
 import {
   getElectricalSchematicDocument,
   hasAuthoredSchematic,
@@ -433,38 +434,10 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
 
   const wrongWireIdSet = useMemo(() => new Set(props.wrongWireIds ?? []), [props.wrongWireIds])
 
-  const { resolvedTemplateWireMap, claimedWireIdSet } = useMemo(() => {
-    const byRefId = new Map<string, WireInstance>()
-    const claimed = new Set<string>()
-    // Pass 1: exact template-edge matches first
-    for (const rw of doc.wires) {
-      const exact = wiredEdgeMap.get(edgeKey(rw.fromKey, rw.toKey))
-      if (exact) {
-        byRefId.set(rw.refWireId, exact)
-        claimed.add(exact.id)
-      }
-    }
-    // Pass 2: legal equipotential equivalent wires
-    for (const rw of doc.wires) {
-      if (byRefId.has(rw.refWireId)) continue
-      if (!topologyEval.areTerminalsConnected(rw.fromKey, rw.toKey)) continue
-      const compWires = topologyEval.getValidWiresInComponent(rw.fromKey)
-      if (compWires.length === 0) continue
-      const touchesEndpoint = (w: WireInstance): boolean => {
-        const fk = terminalKey(w.fromComponentId, w.fromTerminalId)
-        const tk = terminalKey(w.toComponentId, w.toTerminalId)
-        return fk === rw.fromKey || tk === rw.fromKey || fk === rw.toKey || tk === rw.toKey
-      }
-      const chosen =
-        compWires.find((w) => !claimed.has(w.id) && touchesEndpoint(w)) ??
-        compWires.find((w) => !claimed.has(w.id)) ??
-        compWires.find((w) => touchesEndpoint(w)) ??
-        compWires[0]!
-      byRefId.set(rw.refWireId, chosen)
-      claimed.add(chosen.id)
-    }
-    return { resolvedTemplateWireMap: byRefId, claimedWireIdSet: claimed }
-  }, [doc.wires, wiredEdgeMap, topologyEval])
+  const { resolvedTemplateWireMap, claimedWireIdSet } = useMemo(
+    () => resolveSchematicTemplateWireBindings(doc.wires, props.wires, topologyEval),
+    [doc.wires, props.wires, topologyEval],
+  )
 
   const extraUserWires = useMemo(() => {
     if (compact || props.antiSpoilerLocked) return []

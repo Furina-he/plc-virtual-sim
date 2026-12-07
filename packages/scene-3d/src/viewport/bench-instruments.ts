@@ -765,7 +765,33 @@ export class BenchInstrumentsController {
         tagInteractiveSubtree(centeredPivot, 'dmm', 'dial')
       }
 
-      // Dial scale decal & invisible hit disc around rotary knob
+      // Tag the visible round rotary dial disc mesh in meter-dmm.glb as `dial` (not `body`)
+      // because PIVOT__DIAL only wraps the pointer ridge while the dial disc sits as a sibling mesh.
+      asset.root.updateMatrixWorld(true)
+      const invRootMat = new THREE.Matrix4().copy(asset.root.matrixWorld).invert()
+      const meshBox = new THREE.Box3()
+      const meshCenter = new THREE.Vector3()
+      const meshSize = new THREE.Vector3()
+      asset.root.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh) || obj.userData.meterPart === 'dial') return
+        meshBox.setFromObject(obj)
+        if (meshBox.isEmpty()) return
+        meshBox.applyMatrix4(invRootMat)
+        meshBox.getCenter(meshCenter)
+        meshBox.getSize(meshSize)
+        if (
+          Math.abs(meshCenter.x) < 0.005 &&
+          Math.abs(meshCenter.y - -0.0063) < 0.005 &&
+          meshSize.x <= 0.062 &&
+          meshSize.y <= 0.062 &&
+          meshBox.max.z > 0.024
+        ) {
+          obj.userData.meterId = 'dmm'
+          obj.userData.meterPart = 'dial'
+        }
+      })
+
+      // Dial scale decal & proud invisible hit cylinder covering the entire visible rotary knob face
       const scaleDecal = createDialScaleDecal(this.maxAnisotropy)
       if (scaleDecal) {
         scaleDecal.position.set(0, -0.0063, 0.0256)
@@ -774,6 +800,16 @@ export class BenchInstrumentsController {
         asset.root.add(scaleDecal)
         this.dmmDialScaleDecal = scaleDecal
       }
+      const dialHitCyl = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.0295, 0.0295, 0.014, 24),
+        new THREE.MeshBasicMaterial({ visible: false }),
+      )
+      dialHitCyl.rotation.x = Math.PI / 2
+      dialHitCyl.position.set(0, -0.0063, 0.0315)
+      dialHitCyl.userData.meterId = 'dmm'
+      dialHitCyl.userData.meterPart = 'dial'
+      asset.root.add(dialHitCyl)
+      this.dmmJackDecals.push(dialHitCyl)
 
       // Live DSEG7 LCD screen mounted squarely on the DMM glass window
       const screen = createLiveScreenSurface(384, 240, 0.055, 0.035, this.maxAnisotropy)

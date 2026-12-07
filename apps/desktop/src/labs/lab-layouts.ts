@@ -718,6 +718,77 @@ export function buildProjectFromAutomationScene(sceneId: BenchmarkAutomationScen
   }
 }
 
+/**
+ * Reconciles legacy/draft automation `.plcproj` component lists against the canonical scene hardware:
+ *   1. Backfills missing `automationControlId` / `automationPortId` metadata onto matching mounted IDs.
+ *   2. Restores required 3D direct-click operator control devices (e.g. `SB0` E-stop on `A-09 / A-10`)
+ *      when loading older drafts saved before those controls were added to the cabinet layout.
+ */
+export function reconcileAutomationSceneComponents(
+  sceneId: BenchmarkAutomationSceneId,
+  existing: readonly MountedComponent[],
+): { readonly components: MountedComponent[]; readonly changed: boolean } {
+  const canonical = buildProjectFromAutomationScene(sceneId).components
+  if (existing.length === 0) {
+    return { components: [...canonical], changed: canonical.length > 0 }
+  }
+
+  const canonicalById = new Map<string, MountedComponent>()
+  for (const c of canonical) {
+    canonicalById.set(c.id, c)
+  }
+
+  let changed = false
+  const next: MountedComponent[] = existing.map((comp) => {
+    const canon = canonicalById.get(comp.id)
+    if (!canon?.parameters) return comp
+    const curParams = comp.parameters ?? {}
+    const canonCtrl = canon.parameters.automationControlId
+    const canonPort = canon.parameters.automationPortId
+    const needsCtrl =
+      typeof canonCtrl === 'string' && typeof curParams.automationControlId !== 'string'
+    const needsPort =
+      typeof canonPort === 'string' && typeof curParams.automationPortId !== 'string'
+    if (!needsCtrl && !needsPort) return comp
+    changed = true
+    return {
+      ...comp,
+      parameters: {
+        ...curParams,
+        ...(needsCtrl ? { automationControlId: canonCtrl } : {}),
+        ...(needsPort ? { automationPortId: canonPort } : {}),
+      },
+    }
+  })
+
+  // Ensure every canonical 3D direct-click control device (e.g. A-09/A-10 SB0) is present
+  for (const canon of canonical) {
+    const reqCtrl = canon.parameters?.automationControlId
+    if (typeof reqCtrl !== 'string') continue
+    const alreadyPresent = next.some(
+      (c) => c.id === canon.id || c.parameters?.automationControlId === reqCtrl,
+    )
+    if (alreadyPresent) continue
+    changed = true
+    const upperRail = DEFAULT_CABINET_DIN35_RAILS[0]!
+    const occupiedX = next
+      .filter((c) => Math.abs(c.position[1] - upperRail.y) < 0.08)
+      .map((c) => c.position[0])
+    let posX = canon.position[0]
+    if (occupiedX.some((ox) => Math.abs(ox - posX) < 0.075)) {
+      const candidates = [0.24, 0.34, 0.44, -0.44, 0.14, -0.34, 0.52]
+      const free = candidates.find((cx) => occupiedX.every((ox) => Math.abs(ox - cx) >= 0.075))
+      if (free !== undefined) posX = free
+    }
+    next.push({
+      ...canon,
+      position: [posX, canon.position[1], canon.position[2]],
+    })
+  }
+
+  return { components: next, changed }
+}
+
 export { isBenchmarkAutomationSceneId }
 
 export function buildMountedComponentForCatalogPlacement(params: {

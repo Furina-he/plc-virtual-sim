@@ -587,6 +587,21 @@ export class AutomationStageController {
     }
   }
 
+  private tagAutomationSubtree(
+    root: THREE.Object3D,
+    tags: {
+      readonly portId?: string
+      readonly controlId?: string
+      readonly partId?: string
+    },
+  ): void {
+    root.traverse((o) => {
+      if (tags.portId) o.userData.automationPortId = tags.portId
+      if (tags.controlId) o.userData.automationControlId = tags.controlId
+      if (tags.partId) o.userData.automationPartId = tags.partId
+    })
+  }
+
   private buildFieldControlStation(sceneId: string, gen: number, signal: AbortSignal): void {
     const specs = (AUTOMATION_SCENE_FIELD_CONTROLS[sceneId] ?? []).filter((c) => !c.mountedCabinet)
     if (specs.length === 0) return
@@ -724,6 +739,7 @@ export class AutomationStageController {
           if (!housing) return
           this.loadedAssets.push(housing)
           housing.root.position.set(0, stageBaseY + 0.24, stageCenterZ - 0.08)
+          this.tagAutomationSubtree(housing.root, { portId: 'seg_a', partId: 'seven_seg_display' })
           this.root.add(housing.root)
         },
       )
@@ -743,6 +759,8 @@ export class AutomationStageController {
       this.addLed('yv_press', 0, stageBaseY + 0.34, stageCenterZ + 0.12, 0.012, true, 'yv_press_down')
       this.addLed('hl_pass', 0.24, stageBaseY + 0.24, stageCenterZ + 0.12, 0.012, true, 'lamp_run')
       this.addLed('hl_reject', 0.3, stageBaseY + 0.24, stageCenterZ + 0.12, 0.012, true, 'yv_sort_eject')
+      this.addLed('sq_base_entry', -0.32, stageBaseY + 0.16, stageCenterZ + 0.12, 0.011, true, 'sq_base_entry')
+      this.addLed('sq_exit_done', 0.22, stageBaseY + 0.28, stageCenterZ + 0.12, 0.011, true, 'sq_exit_done')
 
       void Promise.all([
         this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.conveyorBelt, gen, abort.signal),
@@ -756,17 +774,20 @@ export class AutomationStageController {
         if (b1) {
           this.loadedAssets.push(b1)
           b1.root.position.set(-0.14, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(b1.root, { portId: 'sq_base_entry', partId: 'belt_entry' })
           this.root.add(b1.root)
         }
         if (b2) {
           this.loadedAssets.push(b2)
           b2.root.position.set(0.14, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(b2.root, { portId: 'sq_press_pos', partId: 'belt_press' })
           this.root.add(b2.root)
         }
         if (press) {
           this.loadedAssets.push(press)
           press.root.position.set(0, stageBaseY + 0.3, stageCenterZ)
           press.root.rotation.z = -Math.PI / 2
+          this.tagAutomationSubtree(press.root, { portId: 'sq_press_down', partId: 'press_cylinder' })
           this.root.add(press.root)
           this.animatedNodes.set('press_head', press.root)
         }
@@ -774,6 +795,7 @@ export class AutomationStageController {
           this.loadedAssets.push(scanner)
           scanner.root.scale.setScalar(1.06)
           scanner.root.position.set(0.22, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(scanner.root, { portId: 'sq_exit_done', partId: 'optical_scanner' })
           this.root.add(scanner.root)
         }
         if (this.latestSnapshot?.sceneId === 'A-02') this.applyRuntimeValues(this.latestSnapshot)
@@ -829,12 +851,14 @@ export class AutomationStageController {
         if (sigEw) {
           this.loadedAssets.push(sigEw)
           sigEw.root.position.set(-0.22, stageBaseY + 0.004, stageCenterZ - 0.16)
+          this.tagAutomationSubtree(sigEw.root, { portId: 'ew_red', partId: 'signal_ew' })
           this.root.add(sigEw.root)
         }
         if (sigNs) {
           this.loadedAssets.push(sigNs)
           sigNs.root.position.set(0.22, stageBaseY + 0.004, stageCenterZ - 0.16)
           sigNs.root.rotation.y = Math.PI
+          this.tagAutomationSubtree(sigNs.root, { portId: 'ns_red', partId: 'signal_ns' })
           this.root.add(sigNs.root)
         }
         const pairs: readonly [string, LoadedGlbAsset | null, number][] = [
@@ -866,18 +890,22 @@ export class AutomationStageController {
         if (reservoir) {
           this.loadedAssets.push(reservoir)
           reservoir.root.position.set(-0.28, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(reservoir.root, { portId: 'sensor_s4_pool_low', partId: 'water_reservoir' })
           this.root.add(reservoir.root)
         }
         if (tower) {
           this.loadedAssets.push(tower)
           tower.root.position.set(0.26, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(tower.root, { portId: 'sensor_s1_tower_high', partId: 'water_tower' })
           this.root.add(tower.root)
         }
         if (pump) {
           this.loadedAssets.push(pump)
           pump.root.position.set(-0.01, stageBaseY, stageCenterZ + 0.06)
-          pump.root.traverse((o) => {
-            o.userData.automationControlId = 'btn_auto_start'
+          this.tagAutomationSubtree(pump.root, {
+            controlId: 'btn_auto_start',
+            portId: 'pump_motor',
+            partId: 'water_pump',
           })
           this.root.add(pump.root)
         }
@@ -999,6 +1027,10 @@ export class AutomationStageController {
           if (beltAsset) {
             this.loadedAssets.push(beltAsset)
             beltAsset.root.position.set(pos.x, pos.y, stageCenterZ)
+            this.tagAutomationSubtree(beltAsset.root, {
+              portId: `sensor_m${i + 1}_load`,
+              partId: `conveyor_m${i + 1}`,
+            })
             this.root.add(beltAsset.root)
           }
         }
@@ -1020,6 +1052,7 @@ export class AutomationStageController {
         if (arm) {
           this.loadedAssets.push(arm)
           arm.root.position.set(0, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(arm.root, { portId: 'yv_clamp', partId: 'robot_arm' })
           this.root.add(arm.root)
           this.animatedNodes.set('robot_arm', arm.root)
         }
@@ -1027,12 +1060,14 @@ export class AutomationStageController {
           this.loadedAssets.push(leftBelt)
           leftBelt.root.scale.setScalar(0.78)
           leftBelt.root.position.set(-0.34, stageBaseY, stageCenterZ + 0.04)
+          this.tagAutomationSubtree(leftBelt.root, { portId: 'sq_part_left', partId: 'left_platform' })
           this.root.add(leftBelt.root)
         }
         if (rightBelt) {
           this.loadedAssets.push(rightBelt)
           rightBelt.root.scale.setScalar(0.78)
           rightBelt.root.position.set(0.34, stageBaseY, stageCenterZ + 0.04)
+          this.tagAutomationSubtree(rightBelt.root, { portId: 'sq_part_right', partId: 'right_platform' })
           this.root.add(rightBelt.root)
         }
         if (crate) {
@@ -1072,6 +1107,7 @@ export class AutomationStageController {
         if (!tank) return
         this.loadedAssets.push(tank)
         tank.root.position.set(0, stageBaseY, stageCenterZ)
+        this.tagAutomationSubtree(tank.root, { portId: 'sq_lvl_high', partId: 'mixing_tank' })
         this.root.add(tank.root)
         if (this.latestSnapshot?.sceneId === 'A-08') this.applyRuntimeValues(this.latestSnapshot)
       })
@@ -1105,17 +1141,20 @@ export class AutomationStageController {
           if (!sp) return
           this.loadedAssets.push(sp)
           sp.root.position.set(sx[i]!, stageBaseY + 0.42, stageCenterZ)
+          this.tagAutomationSubtree(sp.root, { portId: `spot_${i + 1}`, partId: `spotlight_${i + 1}` })
           this.root.add(sp.root)
         })
         if (mh1) {
           this.loadedAssets.push(mh1)
           mh1.root.position.set(-0.24, stageBaseY + 0.02, stageCenterZ + 0.08)
+          this.tagAutomationSubtree(mh1.root, { portId: 'spot_5', partId: 'moving_head_1' })
           this.root.add(mh1.root)
           this.animatedNodes.set('moving_head_1', mh1.root)
         }
         if (mh2) {
           this.loadedAssets.push(mh2)
           mh2.root.position.set(0.24, stageBaseY + 0.02, stageCenterZ + 0.08)
+          this.tagAutomationSubtree(mh2.root, { portId: 'spot_6', partId: 'moving_head_2' })
           this.root.add(mh2.root)
           this.animatedNodes.set('moving_head_2', mh2.root)
         }
@@ -1128,6 +1167,7 @@ export class AutomationStageController {
       // Musical fountain: basin + pump GLB + 4 ring dynamic water jet columns
       const jetRadii = [0.026, 0.065, 0.115, 0.165]
       const jetHeights = [0.34, 0.27, 0.21, 0.16]
+      const jetPortIds = ['yv_jet_center', 'yv_jet_inner', 'yv_jet_mid', 'yv_jet_outer'] as const
       for (let i = 0; i < 4; i++) {
         const mesh = this.registerProceduralMesh(
           new THREE.Mesh(
@@ -1142,7 +1182,7 @@ export class AutomationStageController {
           ),
         )
         mesh.position.set(i === 0 ? 0 : (i % 2 === 0 ? 1 : -1) * jetRadii[i]!, stageBaseY + 0.15, stageCenterZ)
-        mesh.userData.automationPortId = `yv_ring_${i + 1}`
+        mesh.userData.automationPortId = jetPortIds[i]
         this.fountainJetMeshes.push(mesh)
       }
 
@@ -1155,14 +1195,16 @@ export class AutomationStageController {
           this.loadedAssets.push(basin)
           basin.root.scale.set(1.4, 0.5, 1.2)
           basin.root.position.set(0, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(basin.root, { portId: 'sq_pool_low', partId: 'fountain_basin' })
           this.root.add(basin.root)
         }
         if (pump) {
           this.loadedAssets.push(pump)
           pump.root.position.set(-0.34, stageBaseY, stageCenterZ + 0.08)
-          pump.root.traverse((o) => {
-            o.userData.automationControlId = 'btn_start'
-            o.userData.automationPortId = 'km_pump'
+          this.tagAutomationSubtree(pump.root, {
+            controlId: 'btn_start',
+            portId: 'km_pump_main',
+            partId: 'fountain_pump',
           })
           this.root.add(pump.root)
         }
@@ -1196,30 +1238,34 @@ export class AutomationStageController {
         if (b1) {
           this.loadedAssets.push(b1)
           b1.root.position.set(-0.14, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(b1.root, { portId: 'km_main_belt', partId: 'mail_belt_1' })
           this.root.add(b1.root)
         }
         if (b2) {
           this.loadedAssets.push(b2)
           b2.root.position.set(0.14, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(b2.root, { portId: 'sq_belt_end', partId: 'mail_belt_2' })
           this.root.add(b2.root)
         }
         if (scan) {
           this.loadedAssets.push(scan)
           scan.root.scale.setScalar(1.06)
           scan.root.position.set(-0.28, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(scan.root, { portId: 'sq_scan_gate', partId: 'mail_scanner' })
           this.root.add(scan.root)
         }
-        const pushers: readonly [LoadedGlbAsset | null, number, string][] = [
-          [p1, -0.12, 'pusher_1'],
-          [p2, 0.1, 'pusher_2'],
-          [p3, 0.32, 'pusher_3'],
+        const pushers: readonly [LoadedGlbAsset | null, number, string, string][] = [
+          [p1, -0.12, 'pusher_1', 'yv_push_1'],
+          [p2, 0.1, 'pusher_2', 'yv_push_2'],
+          [p3, 0.32, 'pusher_3', 'yv_push_3'],
         ]
-        for (const [asset, x, key] of pushers) {
+        for (const [asset, x, key, portId] of pushers) {
           if (!asset) continue
           this.addRiserBlock(x, 0.14, stageCenterZ - 0.14, 0.04, 0.06)
           this.loadedAssets.push(asset)
           asset.root.position.set(x, stageBaseY + 0.142, stageCenterZ - 0.12)
           asset.root.rotation.y = Math.PI / 2
+          this.tagAutomationSubtree(asset.root, { portId, partId: key })
           this.root.add(asset.root)
           this.animatedNodes.set(key, asset.root)
         }
@@ -1256,6 +1302,7 @@ export class AutomationStageController {
           if (!vessel) return
           this.loadedAssets.push(vessel)
           vessel.root.position.set(0, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(vessel.root, { portId: 'sq_overpressure_sw', partId: 'reactor_vessel' })
           this.root.add(vessel.root)
           if (this.latestSnapshot?.sceneId === 'A-14') this.applyRuntimeValues(this.latestSnapshot)
         },
@@ -1299,21 +1346,25 @@ export class AutomationStageController {
         if (tank) {
           this.loadedAssets.push(tank)
           tank.root.position.set(-0.34, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(tank.root, { portId: 'sq_tank_low', partId: 'supply_tank' })
           this.root.add(tank.root)
         }
         if (p1) {
           this.loadedAssets.push(p1)
           p1.root.position.set(-0.05, stageBaseY, stageCenterZ + 0.05)
+          this.tagAutomationSubtree(p1.root, { portId: 'km_p1_vfd', partId: 'pump_1' })
           this.root.add(p1.root)
         }
         if (p2) {
           this.loadedAssets.push(p2)
           p2.root.position.set(0.11, stageBaseY, stageCenterZ + 0.05)
+          this.tagAutomationSubtree(p2.root, { portId: 'km_p2_vfd', partId: 'pump_2' })
           this.root.add(p2.root)
         }
         if (tower) {
           this.loadedAssets.push(tower)
           tower.root.position.set(0.34, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(tower.root, { portId: 'hl_const_ok', partId: 'pressure_tower' })
           this.root.add(tower.root)
         }
         if (this.latestSnapshot?.sceneId === 'A-15') this.applyRuntimeValues(this.latestSnapshot)
@@ -1335,12 +1386,14 @@ export class AutomationStageController {
         if (grinder) {
           this.loadedAssets.push(grinder)
           grinder.root.position.set(0, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(grinder.root, { portId: 'km_wheel_motor', partId: 'surface_grinder' })
           this.root.add(grinder.root)
         }
         if (wp) {
           this.loadedAssets.push(wp)
           wp.root.scale.set(1.2, 0.35, 0.8)
           wp.root.position.set(-0.14, stageBaseY + 0.15, stageCenterZ + 0.06)
+          this.tagAutomationSubtree(wp.root, { portId: 'sq_table_left', partId: 'grinder_workpiece' })
           this.root.add(wp.root)
           this.animatedNodes.set('grinder_workpiece', wp.root)
         }
@@ -1366,18 +1419,20 @@ export class AutomationStageController {
         if (gantry) {
           this.loadedAssets.push(gantry)
           gantry.root.position.set(0.05, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(gantry.root, { portId: 'sq_home', partId: 'plating_gantry' })
           this.root.add(gantry.root)
         }
-        const tanks: readonly [LoadedGlbAsset | null, number][] = [
-          [t1, -0.06],
-          [t2, 0.14],
-          [t3, 0.34],
+        const tanks: readonly [LoadedGlbAsset | null, number, string][] = [
+          [t1, -0.06, 'sq_tank_1'],
+          [t2, 0.14, 'sq_tank_2'],
+          [t3, 0.34, 'sq_tank_3'],
         ]
-        for (const [tk, x] of tanks) {
+        for (const [tk, x, portId] of tanks) {
           if (!tk) continue
           this.loadedAssets.push(tk)
           tk.root.scale.setScalar(0.42)
           tk.root.position.set(x, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(tk.root, { portId, partId: portId })
           this.root.add(tk.root)
         }
         if (basket) {
@@ -1420,11 +1475,13 @@ export class AutomationStageController {
         if (hopper) {
           this.loadedAssets.push(hopper)
           hopper.root.position.set(-0.36, stageBaseY + 0.22, stageCenterZ)
+          this.tagAutomationSubtree(hopper.root, { portId: 'yv_load_gate', partId: 'feed_hopper' })
           this.root.add(hopper.root)
         }
         if (cart) {
           this.loadedAssets.push(cart)
           cart.root.position.set(-0.36, stageBaseY + 0.058, stageCenterZ)
+          this.tagAutomationSubtree(cart.root, { portId: 'sq_pos_1', partId: 'transfer_cart' })
           this.root.add(cart.root)
           this.animatedNodes.set('transfer_cart', cart.root)
         }
@@ -1454,11 +1511,17 @@ export class AutomationStageController {
         if (shaft) {
           this.loadedAssets.push(shaft)
           shaft.root.position.set(0, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(shaft.root, { portId: 'sq_floor_1', partId: 'elevator_shaft' })
           this.root.add(shaft.root)
         }
         if (cabin) {
           this.loadedAssets.push(cabin)
           cabin.root.position.set(0, stageBaseY + 0.02, stageCenterZ + 0.02)
+          this.tagAutomationSubtree(cabin.root, {
+            controlId: 'sq_light_curtain',
+            portId: 'sq_light_curtain',
+            partId: 'elevator_cabin',
+          })
           this.root.add(cabin.root)
           this.animatedNodes.set('elevator_cabin', cabin.root)
         }
@@ -1498,22 +1561,26 @@ export class AutomationStageController {
         if (bItem) {
           this.loadedAssets.push(bItem)
           bItem.root.position.set(-0.28, stageBaseY + 0.07, stageCenterZ)
+          this.tagAutomationSubtree(bItem.root, { portId: 'km_prod_belt', partId: 'item_belt' })
           this.root.add(bItem.root)
         }
         if (bBox) {
           this.loadedAssets.push(bBox)
           bBox.root.position.set(0.14, stageBaseY, stageCenterZ)
+          this.tagAutomationSubtree(bBox.root, { portId: 'sq_box_ready', partId: 'box_belt' })
           this.root.add(bBox.root)
         }
         if (hopper) {
           this.loadedAssets.push(hopper)
           hopper.root.position.set(-0.04, stageBaseY + 0.16, stageCenterZ)
+          this.tagAutomationSubtree(hopper.root, { portId: 'sq_product_drop', partId: 'packing_hopper' })
           this.root.add(hopper.root)
         }
         if (sealer) {
           this.loadedAssets.push(sealer)
           sealer.root.position.set(0.26, stageBaseY + 0.28, stageCenterZ)
           sealer.root.rotation.z = -Math.PI / 2
+          this.tagAutomationSubtree(sealer.root, { portId: 'yv_box_stopper', partId: 'box_sealer' })
           this.root.add(sealer.root)
           this.animatedNodes.set('box_sealer', sealer.root)
         }
@@ -1621,6 +1688,10 @@ export class AutomationStageController {
       this.setLedState('yv_press', Boolean(ch.yv_press_down), '#f59e0b')
       this.setLedState('hl_pass', Boolean(ch.lamp_run), '#16a34a')
       this.setLedState('hl_reject', Boolean(ch.yv_sort_eject), '#dc2626')
+      const entrySensor = snap.sensors.find((s) => s.id === 'sq_base_entry')
+      const exitSensor = snap.sensors.find((s) => s.id === 'sq_exit_done')
+      this.setLedState('sq_base_entry', Boolean(entrySensor?.triggered), '#06b6d4')
+      this.setLedState('sq_exit_done', Boolean(exitSensor?.triggered), '#06b6d4')
       const pressHead = this.animatedNodes.get('press_head')
       const pressPos = snap.actuators?.[0]?.normalized01 ?? (ch.yv_press_down ? 1 : 0)
       if (pressHead) {

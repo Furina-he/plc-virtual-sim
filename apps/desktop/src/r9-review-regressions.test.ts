@@ -3,10 +3,12 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   CURRENT_PLCPROJ_SCHEMA_VERSION,
+  evaluateElectricalTopologyEquivalence,
   isWireEndpointTightened,
   PlcProjectSchema,
+  type WireInstance,
 } from '@plc-sim/core'
-import { CircuitSimulationEngine } from '@plc-sim/circuit-solver'
+import { buildStandardElectricalLabNetlist, CircuitSimulationEngine } from '@plc-sim/circuit-solver'
 import {
   AUTOMATION_SCENE_FIELD_CONTROLS,
   dmmDialModeFromAngle,
@@ -18,12 +20,14 @@ import {
   getBenchmarkSceneDefinition,
 } from '@plc-sim/sim-worker'
 import { computeSchematicSvgDimensions } from './components/workbench/InteractiveSchematicView'
+import { resolveSchematicTemplateWireBindings } from './components/workbench/schematic-wire-binding'
 import {
   BENCH_METER_CATALOG,
   buildMountedComponentForCatalogPlacement,
   buildProjectFromAutomationScene,
   buildProjectFromStandardLab,
   MOUNTABLE_CABINET_CATALOG,
+  reconcileAutomationSceneComponents,
 } from './labs/lab-layouts'
 import {
   recordTopologyCheckpoint,
@@ -369,5 +373,144 @@ describe('Phase R9 acceptance & regression suite', () => {
     expect(entry?.license).toBe('CC0-1.0')
     const notices = fs.readFileSync(path.join(repoRoot, 'THIRD_PARTY_NOTICES.md'), 'utf-8')
     expect(notices).toContain('assets/cabinet/tool-voltage-pen.glb')
+  })
+
+  it('R9 follow-up P1-A: E-04 equivalent wiring binds SB12:3<->SB22:3 strictly to an on-path cut wire, never off-path SB21:2<->SB22:3', () => {
+    const e04 = buildStandardElectricalLabNetlist('E-04')
+    const templateEdges = e04.wires.map((w) => ({
+      refWireId: w.id,
+      fromKey: `${w.fromComponentId}:${w.fromTerminalId}`,
+      toKey: `${w.toComponentId}:${w.toTerminalId}`,
+    }))
+
+    // Replace c4 (sb21:2<->sb12:3) & c5 (sb12:3<->sb22:3) with legal equivalent chain:
+    //   sb21:2 —(w_eq_branch)— sb22:3 —(w_e04_c6)— km1:13 —(w_eq_path)— sb12:3
+    // Note w_eq_branch (sb21:2<->sb22:3) is OFF the connecting path between sb12:3 and sb22:3!
+    const userWires: WireInstance[] = e04.wires
+      .filter((w) => w.id !== 'w_e04_c4' && w.id !== 'w_e04_c5')
+      .map((w) => ({
+        id: w.id,
+        fromComponentId: w.fromComponentId,
+        fromTerminalId: w.fromTerminalId,
+        toComponentId: w.toComponentId,
+        toTerminalId: w.toTerminalId,
+        color: w.color,
+        crossSectionMm2: w.crossSectionMm2,
+        ferrule: 'PIN',
+        screwTightened: true,
+        fromScrewTightened: true,
+        toScrewTightened: true,
+        waypoints: [],
+      }))
+    userWires.push(
+      {
+        id: 'w_eq_branch',
+        fromComponentId: 'sb21',
+        fromTerminalId: '2',
+        toComponentId: 'sb22',
+        toTerminalId: '3',
+        color: 'CTRL_RED',
+        crossSectionMm2: 1.0,
+        ferrule: 'PIN',
+        screwTightened: true,
+        fromScrewTightened: true,
+        toScrewTightened: true,
+        waypoints: [],
+      },
+      {
+        id: 'w_eq_path',
+        fromComponentId: 'sb12',
+        fromTerminalId: '3',
+        toComponentId: 'km1',
+        toTerminalId: '13',
+        color: 'CTRL_RED',
+        crossSectionMm2: 1.0,
+        ferrule: 'PIN',
+        screwTightened: true,
+        fromScrewTightened: true,
+        toScrewTightened: true,
+        waypoints: [],
+      },
+    )
+
+    const evalBefore = evaluateElectricalTopologyEquivalence(e04.wires, userWires)
+    expect(evalBefore.isEquivalent).toBe(true)
+
+    const { resolvedTemplateWireMap } = resolveSchematicTemplateWireBindings(
+      templateEdges,
+      userWires,
+      evalBefore,
+    )
+    const boundForSb12Sb22 = resolvedTemplateWireMap.get('w_e04_c5')
+    expect(boundForSb12Sb22).toBeDefined()
+    expect(boundForSb12Sb22?.id).toBe('w_eq_path')
+    expect(boundForSb12Sb22?.id).not.toBe('w_eq_branch')
+
+    // Removing the wire bound to SB12:3<->SB22:3 MUST disconnect sb12:3 from sb22:3
+    // while keeping the unrelated sb21:2<->sb22:3 branch intact!
+    const afterRemoval = userWires.filter((w) => w.id !== boundForSb12Sb22!.id)
+    const evalAfter = evaluateElectricalTopologyEquivalence(e04.wires, afterRemoval)
+    expect(evalAfter.areTerminalsConnected('sb12:3', 'sb22:3')).toBe(false)
+    expect(evalAfter.areTerminalsConnected('sb21:2', 'sb22:3')).toBe(true)
+  })
+
+  it('R9 follow-up P1-B: legacy A-09/A-10 drafts missing SB0 reconcile cleanly and A-02/A-12/A-13 3D sensors bind real scene ports', () => {
+    for (const sceneId of ['A-09', 'A-10'] as const) {
+      const fresh = buildProjectFromAutomationScene(sceneId)
+      // Simulate legacy draft saved before SB0 & automationPortId metadata existed
+      const legacyComponents = fresh.components
+        .filter((c) => c.id !== 'sb0')
+        .map((c) => ({
+          ...c,
+          parameters: { engineKind: c.parameters?.engineKind },
+        }))
+      const { components: reconciled, changed } = reconcileAutomationSceneComponents(
+        sceneId,
+        legacyComponents,
+      )
+      expect(changed).toBe(true)
+      const sb0 = reconciled.find((c) => c.id === 'sb0')
+      expect(sb0?.parameters?.automationControlId).toBe('btn_estop')
+      expect(reconciled.find((c) => c.id === 'vfd1')?.parameters?.automationPortId).toBe('vfd_fault_in')
+      expect(reconciled.find((c) => c.id === 'hl1')?.parameters?.automationPortId).toBe('lamp_run')
+
+      // Loading legacy draft via store immediately restores SB0
+      useWorkbenchStore.getState().loadProject({ ...fresh, components: legacyComponents }, null)
+      const loadedSb0 = useWorkbenchStore
+        .getState()
+        .activeProject.components.find((c) => c.id === 'sb0')
+      expect(loadedSb0?.parameters?.automationControlId).toBe('btn_estop')
+    }
+
+    // Verify A-02 scanner, A-12 fountain/pump, and A-13 scanner bind exact verified port IDs
+    const repoRoot = path.resolve(__dirname, '../../..')
+    const stageSrc = fs.readFileSync(
+      path.join(repoRoot, 'packages/scene-3d/src/viewport/automation-stage.ts'),
+      'utf-8',
+    )
+    expect(stageSrc).toContain("portId: 'sq_exit_done', partId: 'optical_scanner'")
+    expect(stageSrc).toContain("portId: 'sq_scan_gate', partId: 'mail_scanner'")
+    expect(stageSrc).toContain("portId: 'km_pump_main',")
+    expect(stageSrc).not.toContain("automationPortId = 'km_pump'")
+
+    for (const sceneId of BENCHMARK_AUTOMATION_SCENE_IDS) {
+      const def = getBenchmarkSceneDefinition(sceneId)
+      const validPorts = new Set(def?.ports.map((p) => p.portId) ?? [])
+      const validCtrls = new Set(def?.operatorControls.map((c) => c.id) ?? [])
+      for (const ctrl of AUTOMATION_SCENE_FIELD_CONTROLS[sceneId] ?? []) {
+        expect(
+          validCtrls.has(ctrl.controlId) || validPorts.has(ctrl.controlId),
+          `${sceneId} field control ${ctrl.controlId} must exist in scene definition`,
+        ).toBe(true)
+      }
+    }
+  })
+
+  it('R9 follow-up P2-C: DndContext binds onDragCancel to clear placement ghost on Escape', () => {
+    const shellSrc = fs.readFileSync(
+      path.resolve(__dirname, 'components/WorkbenchShell.tsx'),
+      'utf-8',
+    )
+    expect(shellSrc).toContain('onDragCancel={handleDndDragCancel}')
   })
 })

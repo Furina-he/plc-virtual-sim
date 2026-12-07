@@ -339,3 +339,69 @@ export function resolveSemanticViewportCursor(params: {
   if (params.overInteractiveTarget) return 'pointer'
   return 'grab'
 }
+
+export interface BenchMeterHitCandidate {
+  readonly meterId: string
+  readonly part: string
+  readonly distance: number
+}
+
+function benchMeterPartPriority(part: string): number {
+  if (part.startsWith('probe:')) return 4
+  if (part === 'dial' || part.startsWith('jack:')) return 3
+  if (part === 'jaw') return 2
+  if (part === 'screen') return 1
+  return 0
+}
+
+/**
+ * Selects the intended interactive part of a 3D benchtop instrument from raycast hits.
+ * Within a shallow surface depth window (`0.024m` of the closest hit on the same meter),
+ * explicit interactive controls (`probe:*`, `dial`, `jack:*`, `jaw`) take precedence over
+ * enclosing/co-planar `body` geometry so clicking or dragging the visible DMM rotary knob
+ * never misfires as a meter-body drag.
+ */
+export function pickBenchMeterHitFromCandidates(
+  candidates: readonly BenchMeterHitCandidate[],
+  depthWindowM = 0.024,
+): { readonly meterId: string; readonly part: string } | null {
+  if (candidates.length === 0) return null
+  const nearest = candidates[0]!
+  let best = nearest
+  let bestPrio = benchMeterPartPriority(nearest.part)
+  for (let i = 1; i < candidates.length; i++) {
+    const c = candidates[i]!
+    if (c.distance - nearest.distance > depthWindowM) break
+    if (c.meterId !== nearest.meterId) continue
+    const prio = benchMeterPartPriority(c.part)
+    if (prio > bestPrio) {
+      best = c
+      bestPrio = prio
+    }
+  }
+  return { meterId: best.meterId, part: best.part }
+}
+
+/**
+ * Checks whether a hit point expressed in a mounted DIN device's LOCAL container space
+ * (`x in [-sx/2, sx/2]`, `y in [-sy/2, sy/2]`, `z in [0, sz]`) falls inside the front-face
+ * rotary dial / PU keypad tuning zone (strictly excluding outer housing sides, base, and rear heatsink).
+ */
+export function isLocalHitInDeviceKnobZone(
+  engineKind: string,
+  localPt: readonly [number, number, number],
+  localSize: readonly [number, number, number],
+): boolean {
+  const [sx, sy, sz] = localSize
+  if (sx <= 0.001 || sy <= 0.001 || sz <= 0.001) return false
+  const nx = localPt[0] / (sx * 0.5)
+  const ny = localPt[1] / (sy * 0.5)
+  const nz = localPt[2] / sz
+  if (engineKind === 'VFD') {
+    return nz >= 0.72 && Math.abs(nx) <= 0.65 && ny >= -0.25 && ny <= 0.82
+  }
+  if (engineKind === 'TIMER_RELAY' || engineKind === 'THERMAL_RELAY') {
+    return nz >= 0.68 && Math.abs(nx) <= 0.72 && Math.abs(ny) <= 0.72
+  }
+  return false
+}

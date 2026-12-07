@@ -80,6 +80,7 @@ import {
   estimateDeviceWidthM,
   mountedComponentsToDeviceSpecs,
   mountedComponentsToViewportVisuals,
+  reconcileAutomationSceneComponents,
   resolveGlbUrlForCatalogItem,
   syncComponentBridgeAndParams,
   type MountableCatalogDevice,
@@ -253,6 +254,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const [wirePrepState, setWirePrepState] = useState<'raw' | 'stripped' | 'crimped'>('raw')
   const [pendingMountDevice, setPendingMountDevice] = useState<MountableCatalogDevice | null>(null)
   const dndPointerOriginRef = useRef<{ x: number; y: number } | null>(null)
+  const lastDndCancelTsRef = useRef<number>(0)
   const activeDndItemRef = useRef<
     | { kind: 'catalog-device'; item: MountableCatalogDevice }
     | { kind: 'bench-meter'; meterId: BenchMeterId }
@@ -868,18 +870,25 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           })
           .catch(ignoreDisposed)
       } else {
-        resetTopologyHistory(sig, currentProject)
+        const reconciled = reconcileAutomationSceneComponents(sceneId, currentProject.components)
+        const effectiveProject: PlcProject = reconciled.changed
+          ? { ...currentProject, components: reconciled.components }
+          : currentProject
+        if (reconciled.changed) {
+          updateActiveProject(() => effectiveProject, false)
+        }
+        resetTopologyHistory(sig, effectiveProject)
         void client
           .loadAutomationScene({
             sceneId,
             brand: prof.brand,
             targetProfile: prof.targetProfile,
-            wiringMode: currentProject.wiringMode,
-            ioMappings: currentProject.ioMappings,
-            cabinetWires: currentProject.wires,
-            cabinetComponents: currentProject.components,
+            wiringMode: effectiveProject.wiringMode,
+            ioMappings: effectiveProject.ioMappings,
+            cabinetWires: effectiveProject.wires,
+            cabinetComponents: effectiveProject.components,
             hmiBindings: buildEffectiveSidecarHmiBindings(
-              currentProject.hmiProject,
+              effectiveProject.hmiProject,
               sceneDef,
               prof.brand,
             ),
@@ -1539,7 +1548,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   }, [])
 
   const handleEscapeWorkbench = useCallback(() => {
-    if (stageContextMenu) {
+    if (
+      activeDndItemRef.current ||
+      pendingMountDevice ||
+      performance.now() - lastDndCancelTsRef.current < 250
+    ) {
+      dndPointerOriginRef.current = null
+      activeDndItemRef.current = null
+      setPendingMountDevice(null)
+      viewportRef.current?.setDinPlacementPreview(null)
+    } else if (stageContextMenu) {
       setStageContextMenu(null)
     } else if (wireStartTerm) {
       setWireStartTerm(null)
@@ -1565,6 +1583,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       }
     }
   }, [
+    pendingMountDevice,
     stageContextMenu,
     wireStartTerm,
     rewireMode,
@@ -2087,16 +2106,29 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     [],
   )
 
+  const knobDragAccumRef = useRef<{
+    compId: string
+    kind: 'timer' | 'fr' | 'vfd'
+    value: number
+    lastCommitted: number
+    lastTs: number
+  } | null>(null)
+
   const handleDeviceKnobDelta = useCallback(
     (componentId: string, deltaNorm: number, shiftKey = false) => {
       const snap = simClientRef.current?.getLatestSnapshot()
       if (!snap) return
+      const now = performance.now()
       const scale = shiftKey ? 3 : 1
       const timer = snap.timers[componentId]
       if (timer) {
-        const raw = timer.delaySeconds + deltaNorm * 6 * scale
+        const prev = knobDragAccumRef.current
+        const continuing = prev && prev.compId === componentId && prev.kind === 'timer' && now - prev.lastTs < 450
+        const raw = Math.max(0.5, Math.min(15, (continuing ? prev.value : timer.delaySeconds) + deltaNorm * 6 * scale))
         const next = Math.max(0.5, Math.min(15, Math.round(raw * 2) / 2))
-        if (next !== timer.delaySeconds) {
+        const baseCommitted = continuing ? prev.lastCommitted : timer.delaySeconds
+        knobDragAccumRef.current = { compId: componentId, kind: 'timer', value: raw, lastCommitted: next, lastTs: now }
+        if (next !== baseCommitted) {
           benchAudio.playDialClick()
           void simClientRef.current?.setTimerConfig(componentId, { delaySeconds: next })
         }
@@ -2104,9 +2136,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       }
       const fr = snap.thermalRelays[componentId]
       if (fr) {
-        const raw = fr.ratedCurrentAmps + deltaNorm * 8 * scale
+        const prev = knobDragAccumRef.current
+        const continuing = prev && prev.compId === componentId && prev.kind === 'fr' && now - prev.lastTs < 450
+        const raw = Math.max(1.0, Math.min(20.0, (continuing ? prev.value : fr.ratedCurrentAmps) + deltaNorm * 8 * scale))
         const next = Math.max(1.0, Math.min(20.0, Math.round(raw * 2) / 2))
-        if (next !== fr.ratedCurrentAmps) {
+        const baseCommitted = continuing ? prev.lastCommitted : fr.ratedCurrentAmps
+        knobDragAccumRef.current = { compId: componentId, kind: 'fr', value: raw, lastCommitted: next, lastTs: now }
+        if (next !== baseCommitted) {
           benchAudio.playDialClick()
           void simClientRef.current?.setThermalRelayConfig(componentId, { ratedCurrentAmps: next })
         }
@@ -2115,9 +2151,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       const vfd = snap.vfds[componentId]
       if (vfd) {
         const baseFreq = vfd.puFreqHz ?? vfd.outputFreqHz
-        const raw = baseFreq + deltaNorm * 25 * scale
+        const prev = knobDragAccumRef.current
+        const continuing = prev && prev.compId === componentId && prev.kind === 'vfd' && now - prev.lastTs < 450
+        const raw = Math.max(0, Math.min(50, (continuing ? prev.value : baseFreq) + deltaNorm * 25 * scale))
         const next = Math.max(0, Math.min(50, Math.round(raw)))
-        if (next !== Math.round(baseFreq)) {
+        const baseCommitted = continuing ? prev.lastCommitted : Math.round(baseFreq)
+        knobDragAccumRef.current = { compId: componentId, kind: 'vfd', value: raw, lastCommitted: next, lastTs: now }
+        if (next !== baseCommitted) {
           benchAudio.playDialClick()
           void simClientRef.current?.setVfdPuCommand(componentId, { freqHz: next })
         }
@@ -2283,6 +2323,14 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     },
     [updateActiveProject, commitTopologySnapshot, handleRuleError],
   )
+
+  const handleDndDragCancel = useCallback(() => {
+    lastDndCancelTsRef.current = performance.now()
+    dndPointerOriginRef.current = null
+    activeDndItemRef.current = null
+    setPendingMountDevice(null)
+    viewportRef.current?.setDinPlacementPreview(null)
+  }, [])
 
   const handleDndDragEnd = useCallback(
     (evt: DragEndEvent) => {
@@ -3404,6 +3452,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       onDragStart={handleDndDragStart}
       onDragMove={handleDndDragMove}
       onDragEnd={handleDndDragEnd}
+      onDragCancel={handleDndDragCancel}
     >
       <div className="flex h-full w-full flex-col overflow-clip bg-background text-foreground">
       <WorkbenchTopBar

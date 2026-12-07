@@ -4,6 +4,8 @@ import {
   computeWireMeshSignature,
   DEFAULT_CABINET_FOCUS_TARGET,
   DualCameraController,
+  isLocalHitInDeviceKnobZone,
+  pickBenchMeterHitFromCandidates,
   pickClosestWireByScreenPolyline,
   resolvePrimaryClickIntent,
   resolveSemanticViewportCursor,
@@ -202,5 +204,31 @@ describe('Phase R9a/R9b 3D camera, tool-aware picking, and wire mesh signatures'
     const sig3 = computeWireMeshSignature([{ ...baseWire, toScrewTightened: true }])
     expect(sig1).not.toBe(sig2)
     expect(sig1).not.toBe(sig3)
+  })
+
+  it('R9 follow-up P2-A/B: local-space VFD/KT/FR knob hit test & DMM dial priority over body', () => {
+    // VFD front PU keypad face in LOCAL coordinates (x in [-0.055,0.055], y in [-0.08,0.08], z in [0,0.10])
+    const vfdSize: [number, number, number] = [0.11, 0.16, 0.10]
+    expect(isLocalHitInDeviceKnobZone('VFD', [0, 0.02, 0.098], vfdSize)).toBe(true)
+    // Outer side housing & rear heatsink must NOT trigger knob-drag
+    expect(isLocalHitInDeviceKnobZone('VFD', [0.052, 0.02, 0.098], vfdSize)).toBe(false)
+    expect(isLocalHitInDeviceKnobZone('VFD', [0, 0.02, 0.02], vfdSize)).toBe(false)
+    // Timer & thermal relay front dial zones
+    const relaySize: [number, number, number] = [0.055, 0.08, 0.07]
+    expect(isLocalHitInDeviceKnobZone('TIMER_RELAY', [0, 0, 0.068], relaySize)).toBe(true)
+    expect(isLocalHitInDeviceKnobZone('THERMAL_RELAY', [0.01, -0.01, 0.066], relaySize)).toBe(true)
+
+    // DMM visible rotary dial takes priority over co-planar/enclosing body within depth window
+    const dialOverBody = pickBenchMeterHitFromCandidates([
+      { meterId: 'dmm', part: 'body', distance: 0.812 },
+      { meterId: 'dmm', part: 'dial', distance: 0.818 },
+    ])
+    expect(dialOverBody).toEqual({ meterId: 'dmm', part: 'dial' })
+
+    // Plain body hit away from dial/jacks/probes still picks body for benchtop drag
+    const bodyOnly = pickBenchMeterHitFromCandidates([
+      { meterId: 'dmm', part: 'body', distance: 0.812 },
+    ])
+    expect(bodyOnly).toEqual({ meterId: 'dmm', part: 'body' })
   })
 })
