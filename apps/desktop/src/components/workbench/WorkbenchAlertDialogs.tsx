@@ -8,6 +8,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
 import type { ElectricalEntryMode } from '@/store/workbench-store'
 
 export type PendingWorkbenchAlert =
@@ -31,6 +32,11 @@ export type PendingWorkbenchAlert =
       readonly destination: 'launcher' | 'pedia'
       readonly pediaDeviceId?: string
     }
+  | {
+      readonly kind: 'ladder_leave'
+      readonly destination: 'launcher' | 'pedia'
+      readonly pediaDeviceId?: string
+    }
 
 export interface WorkbenchAlertDialogsProps {
   readonly pendingAlert: PendingWorkbenchAlert | null
@@ -39,6 +45,8 @@ export interface WorkbenchAlertDialogsProps {
   readonly onPowerOffAndClearWires: () => void
   readonly onConfirmCrossSceneSwitch: (sceneId: string, mode: ElectricalEntryMode) => void
   readonly onStopRecordingAndLeave: (destination: 'launcher' | 'pedia', pediaDeviceId?: string) => void
+  readonly onSaveLadderAndLeave?: (destination: 'launcher' | 'pedia', pediaDeviceId?: string) => void
+  readonly onDiscardLadderAndLeave?: (destination: 'launcher' | 'pedia', pediaDeviceId?: string) => void
 }
 
 /**
@@ -149,6 +157,43 @@ export function WorkbenchAlertDialogs(props: WorkbenchAlertDialogsProps) {
                 }}
               >
                 {pendingAlert.destination === 'pedia' ? '停止保存并进入百科' : '停止保存并返回'}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </>
+        )}
+        {pendingAlert?.kind === 'ladder_leave' && (
+          <>
+            <AlertDialogHeader>
+              <AlertDialogTitle>梯形图存在未保存改动</AlertDialogTitle>
+              <AlertDialogDescription>
+                当前梯形图程序有尚未写入工程的修改。离开后当前场景将恢复标准示范程序，是否先保存到工程再离开？
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>取消</AlertDialogCancel>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  props.onDismiss()
+                  props.onDiscardLadderAndLeave?.(
+                    pendingAlert.destination,
+                    pendingAlert.pediaDeviceId,
+                  )
+                }}
+              >
+                放弃改动
+              </Button>
+              <AlertDialogAction
+                onClick={() => {
+                  props.onDismiss()
+                  props.onSaveLadderAndLeave?.(
+                    pendingAlert.destination,
+                    pendingAlert.pediaDeviceId,
+                  )
+                }}
+              >
+                保存到工程并离开
               </AlertDialogAction>
             </AlertDialogFooter>
           </>

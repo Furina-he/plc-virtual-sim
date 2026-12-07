@@ -6,125 +6,11 @@ import {
   VisualEmitterTrait,
 } from './behavior-traits'
 import type { AutomationSceneRuntime, BenchmarkSceneDefinition } from './benchmark-scenes'
+import { DEMO_LADDER_PROGRAMS } from './demo-ladder-programs'
 
 /* ========================================================================== */
 /* A-02: 装配流水线控制实训 (9 DI / 7 DO)                                       */
 /* ========================================================================== */
-
-const A02_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_start     : BOOL;
-  btn_stop      : BOOL;
-  btn_reset     : BOOL;
-  sq_base_entry : BOOL;
-  sq_part_a_pos : BOOL;
-  sq_part_b_pos : BOOL;
-  sq_press_pos  : BOOL;
-  sq_press_down : BOOL;
-  sq_exit_done  : BOOL;
-END_VAR
-VAR_OUTPUT
-  km_belt       : BOOL;
-  yv_base_push  : BOOL;
-  yv_drop_a     : BOOL;
-  yv_drop_b     : BOOL;
-  yv_press_down : BOOL;
-  yv_sort_eject : BOOL;
-  lamp_run      : BOOL;
-END_VAR
-VAR
-  running : BOOL;
-  step    : INT;
-  t_dwell : TON;
-END_VAR
-
-IF btn_reset THEN
-  running := FALSE;
-  step := 0;
-ELSIF btn_stop THEN
-  running := FALSE;
-ELSIF btn_start THEN
-  running := TRUE;
-END_IF;
-
-km_belt := FALSE;
-yv_base_push := FALSE;
-yv_drop_a := FALSE;
-yv_drop_b := FALSE;
-yv_press_down := FALSE;
-yv_sort_eject := FALSE;
-lamp_run := running;
-
-IF NOT running THEN
-  t_dwell(IN := FALSE, PT := T#350ms);
-ELSE
-  CASE step OF
-    0: (* Push base onto belt *)
-      yv_base_push := TRUE;
-      t_dwell(IN := TRUE, PT := T#300ms);
-      IF sq_base_entry OR t_dwell.Q THEN
-        t_dwell(IN := FALSE, PT := T#300ms);
-        step := 1;
-      END_IF;
-    1: (* Move to Station A *)
-      km_belt := TRUE;
-      IF sq_part_a_pos THEN
-        step := 2;
-      END_IF;
-    2: (* Drop Part A *)
-      yv_drop_a := TRUE;
-      t_dwell(IN := TRUE, PT := T#350ms);
-      IF t_dwell.Q THEN
-        t_dwell(IN := FALSE, PT := T#350ms);
-        step := 3;
-      END_IF;
-    3: (* Move to Station B *)
-      km_belt := TRUE;
-      IF sq_part_b_pos THEN
-        step := 4;
-      END_IF;
-    4: (* Drop Part B *)
-      yv_drop_b := TRUE;
-      t_dwell(IN := TRUE, PT := T#350ms);
-      IF t_dwell.Q THEN
-        t_dwell(IN := FALSE, PT := T#350ms);
-        step := 5;
-      END_IF;
-    5: (* Move to Press Station *)
-      km_belt := TRUE;
-      IF sq_press_pos THEN
-        step := 6;
-      END_IF;
-    6: (* Press Down *)
-      yv_press_down := TRUE;
-      IF sq_press_down THEN
-        step := 7;
-      END_IF;
-    7: (* Retract Press *)
-      t_dwell(IN := TRUE, PT := T#450ms);
-      IF t_dwell.Q THEN
-        t_dwell(IN := FALSE, PT := T#450ms);
-        step := 8;
-      END_IF;
-    8: (* Convey to Exit & Eject *)
-      km_belt := TRUE;
-      yv_sort_eject := sq_exit_done;
-      IF sq_exit_done THEN
-        step := 9;
-      END_IF;
-    9: (* Brief discharge clearance *)
-      km_belt := TRUE;
-      yv_sort_eject := TRUE;
-      t_dwell(IN := TRUE, PT := T#350ms);
-      IF t_dwell.Q THEN
-        t_dwell(IN := FALSE, PT := T#350ms);
-        step := 0;
-      END_IF;
-  END_CASE;
-END_IF;
-END_PROGRAM
-`.trim()
 
 export const A02_DEF: BenchmarkSceneDefinition = {
   id: 'A-02',
@@ -156,7 +42,7 @@ export const A02_DEF: BenchmarkSceneDefinition = {
     { id: 'btn_stop', label: '停止流水线 SB2', kind: 'momentary', defaultValue: false },
     { id: 'btn_reset', label: '工位清零复位 SB3', kind: 'momentary', defaultValue: false },
   ],
-  demoStSource: A02_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-02'],
   demoStInputMap: {
     btn_start: { kind: 'PORT', portId: 'btn_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },
@@ -348,73 +234,6 @@ export const A02_DEF: BenchmarkSceneDefinition = {
 /* A-05: 抢答器控制实训 (6 DI / 9 DO)                                           */
 /* ========================================================================== */
 
-const A05_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_host_start : BOOL;
-  btn_host_reset : BOOL;
-  btn_team_1     : BOOL;
-  btn_team_2     : BOOL;
-  btn_team_3     : BOOL;
-  btn_team_4     : BOOL;
-END_VAR
-VAR_OUTPUT
-  lamp_team_1 : BOOL;
-  lamp_team_2 : BOOL;
-  lamp_team_3 : BOOL;
-  lamp_team_4 : BOOL;
-  lamp_foul   : BOOL;
-  buzzer      : BOOL;
-  bcd_0       : BOOL;
-  bcd_1       : BOOL;
-  bcd_2       : BOOL;
-END_VAR
-VAR
-  round_open  : BOOL;
-  winner_seat : INT;
-  foul_latched : BOOL;
-  t_buzz      : TON;
-END_VAR
-
-IF btn_host_reset THEN
-  round_open := FALSE;
-  winner_seat := 0;
-  foul_latched := FALSE;
-ELSIF btn_host_start AND winner_seat = 0 AND NOT foul_latched THEN
-  round_open := TRUE;
-END_IF;
-
-(* 10ms first-latch priority interlock & premature foul detection *)
-IF winner_seat = 0 AND NOT foul_latched THEN
-  IF btn_team_1 THEN
-    winner_seat := 1;
-    IF NOT round_open THEN foul_latched := TRUE; END_IF;
-  ELSIF btn_team_2 THEN
-    winner_seat := 2;
-    IF NOT round_open THEN foul_latched := TRUE; END_IF;
-  ELSIF btn_team_3 THEN
-    winner_seat := 3;
-    IF NOT round_open THEN foul_latched := TRUE; END_IF;
-  ELSIF btn_team_4 THEN
-    winner_seat := 4;
-    IF NOT round_open THEN foul_latched := TRUE; END_IF;
-  END_IF;
-END_IF;
-
-t_buzz(IN := (winner_seat > 0), PT := T#500ms);
-lamp_team_1 := (winner_seat = 1) AND NOT foul_latched;
-lamp_team_2 := (winner_seat = 2) AND NOT foul_latched;
-lamp_team_3 := (winner_seat = 3) AND NOT foul_latched;
-lamp_team_4 := (winner_seat = 4) AND NOT foul_latched;
-lamp_foul := foul_latched;
-buzzer := (winner_seat > 0) AND NOT t_buzz.Q;
-
-bcd_0 := (winner_seat = 1) OR (winner_seat = 3);
-bcd_1 := (winner_seat = 2) OR (winner_seat = 3);
-bcd_2 := (winner_seat = 4);
-END_PROGRAM
-`.trim()
-
 export const A05_DEF: BenchmarkSceneDefinition = {
   id: 'A-05',
   title: '抢答器控制实训',
@@ -448,7 +267,7 @@ export const A05_DEF: BenchmarkSceneDefinition = {
     { id: 'btn_team_3', label: '3# 选手拍钮', kind: 'momentary', defaultValue: false },
     { id: 'btn_team_4', label: '4# 选手拍钮', kind: 'momentary', defaultValue: false },
   ],
-  demoStSource: A05_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-05'],
   demoStInputMap: {
     btn_host_start: { kind: 'PORT', portId: 'btn_host_start' },
     btn_host_reset: { kind: 'PORT', portId: 'btn_host_reset' },
@@ -642,98 +461,6 @@ export const A05_DEF: BenchmarkSceneDefinition = {
 /* A-07: 机械手控制实训 (8 DI / 5 DO)                                           */
 /* ========================================================================== */
 
-const A07_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_start     : BOOL;
-  btn_stop      : BOOL;
-  sq_up         : BOOL;
-  sq_down       : BOOL;
-  sq_left       : BOOL;
-  sq_right      : BOOL;
-  sq_part_left  : BOOL;
-  sq_part_right : BOOL;
-END_VAR
-VAR_OUTPUT
-  yv_down  : BOOL;
-  yv_up    : BOOL;
-  yv_right : BOOL;
-  yv_left  : BOOL;
-  yv_clamp : BOOL;
-END_VAR
-VAR
-  running : BOOL;
-  step    : INT;
-  t_grip  : TON;
-END_VAR
-
-IF btn_stop THEN
-  running := FALSE;
-ELSIF btn_start THEN
-  running := TRUE;
-END_IF;
-
-yv_down := FALSE;
-yv_up := FALSE;
-yv_right := FALSE;
-yv_left := FALSE;
-
-IF NOT running THEN
-  yv_clamp := FALSE;
-  t_grip(IN := FALSE, PT := T#250ms);
-ELSE
-  CASE step OF
-    0: (* Wait at origin (up + left) with workpiece on left table *)
-      yv_clamp := FALSE;
-      IF NOT sq_up THEN
-        yv_up := TRUE;
-      ELSIF NOT sq_left THEN
-        yv_left := TRUE;
-      ELSIF sq_part_left THEN
-        step := 1;
-      END_IF;
-    1: (* Lower arm at left *)
-      yv_down := NOT sq_down;
-      IF sq_down THEN step := 2; END_IF;
-    2: (* Clamp workpiece *)
-      yv_clamp := TRUE;
-      t_grip(IN := TRUE, PT := T#250ms);
-      IF t_grip.Q THEN
-        t_grip(IN := FALSE, PT := T#250ms);
-        step := 3;
-      END_IF;
-    3: (* Lift workpiece *)
-      yv_clamp := TRUE;
-      yv_up := NOT sq_up;
-      IF sq_up THEN step := 4; END_IF;
-    4: (* Traverse right *)
-      yv_clamp := TRUE;
-      yv_right := NOT sq_right;
-      IF sq_right THEN step := 5; END_IF;
-    5: (* Lower at right table *)
-      yv_clamp := TRUE;
-      yv_down := NOT sq_down;
-      IF sq_down THEN step := 6; END_IF;
-    6: (* Release clamp *)
-      yv_clamp := FALSE;
-      t_grip(IN := TRUE, PT := T#250ms);
-      IF t_grip.Q THEN
-        t_grip(IN := FALSE, PT := T#250ms);
-        step := 7;
-      END_IF;
-    7: (* Lift back up *)
-      yv_clamp := FALSE;
-      yv_up := NOT sq_up;
-      IF sq_up THEN step := 8; END_IF;
-    8: (* Return left to origin *)
-      yv_clamp := FALSE;
-      yv_left := NOT sq_left;
-      IF sq_left THEN step := 0; END_IF;
-  END_CASE;
-END_IF;
-END_PROGRAM
-`.trim()
-
 export const A07_DEF: BenchmarkSceneDefinition = {
   id: 'A-07',
   title: '机械手控制实训',
@@ -760,7 +487,7 @@ export const A07_DEF: BenchmarkSceneDefinition = {
     { id: 'btn_start', label: '启动自动搬运 SB1', kind: 'toggle', defaultValue: true },
     { id: 'btn_stop', label: '停止机械手 SB2', kind: 'momentary', defaultValue: false },
   ],
-  demoStSource: A07_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-07'],
   demoStInputMap: {
     btn_start: { kind: 'PORT', portId: 'btn_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },
@@ -935,82 +662,6 @@ export const A07_DEF: BenchmarkSceneDefinition = {
 /* A-11: 舞台灯光控制实训 (4 DI / 8 DO)                                         */
 /* ========================================================================== */
 
-const A11_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_start       : BOOL;
-  btn_stop        : BOOL;
-  sel_mode_chase  : BOOL;
-  sel_mode_strobe : BOOL;
-END_VAR
-VAR_OUTPUT
-  spot_1 : BOOL;
-  spot_2 : BOOL;
-  spot_3 : BOOL;
-  spot_4 : BOOL;
-  spot_5 : BOOL;
-  spot_6 : BOOL;
-  spot_7 : BOOL;
-  spot_8 : BOOL;
-END_VAR
-VAR
-  running : BOOL;
-  beat    : INT;
-  t_beat  : TON;
-  tick_q  : BOOL;
-END_VAR
-
-IF btn_stop THEN
-  running := FALSE;
-  beat := 0;
-ELSIF btn_start THEN
-  running := TRUE;
-END_IF;
-
-t_beat(IN := running AND NOT tick_q, PT := T#220ms);
-tick_q := t_beat.Q;
-IF tick_q THEN
-  beat := beat + 1;
-  IF beat > 7 THEN
-    beat := 0;
-  END_IF;
-END_IF;
-
-spot_1 := FALSE; spot_2 := FALSE; spot_3 := FALSE; spot_4 := FALSE;
-spot_5 := FALSE; spot_6 := FALSE; spot_7 := FALSE; spot_8 := FALSE;
-
-IF running THEN
-  IF sel_mode_strobe THEN
-    IF (beat = 0) OR (beat = 2) OR (beat = 4) OR (beat = 6) THEN
-      spot_1 := TRUE; spot_3 := TRUE; spot_5 := TRUE; spot_7 := TRUE;
-    ELSE
-      spot_2 := TRUE; spot_4 := TRUE; spot_6 := TRUE; spot_8 := TRUE;
-    END_IF;
-  ELSIF sel_mode_chase THEN
-    (* Symmetric chase inward/outward *)
-    CASE beat OF
-      0, 4: spot_1 := TRUE; spot_8 := TRUE;
-      1, 5: spot_2 := TRUE; spot_7 := TRUE;
-      2, 6: spot_3 := TRUE; spot_6 := TRUE;
-      3, 7: spot_4 := TRUE; spot_5 := TRUE;
-    END_CASE;
-  ELSE
-    (* Sequential 8-spot shift register flow *)
-    CASE beat OF
-      0: spot_1 := TRUE; spot_2 := TRUE;
-      1: spot_2 := TRUE; spot_3 := TRUE;
-      2: spot_3 := TRUE; spot_4 := TRUE;
-      3: spot_4 := TRUE; spot_5 := TRUE;
-      4: spot_5 := TRUE; spot_6 := TRUE;
-      5: spot_6 := TRUE; spot_7 := TRUE;
-      6: spot_7 := TRUE; spot_8 := TRUE;
-      7: spot_8 := TRUE; spot_1 := TRUE;
-    END_CASE;
-  END_IF;
-END_IF;
-END_PROGRAM
-`.trim()
-
 export const A11_DEF: BenchmarkSceneDefinition = {
   id: 'A-11',
   title: '舞台灯光控制实训',
@@ -1038,7 +689,7 @@ export const A11_DEF: BenchmarkSceneDefinition = {
     { id: 'sel_mode_chase', label: '对称追逐模式 SA1', kind: 'toggle', defaultValue: false },
     { id: 'sel_mode_strobe', label: '交替频闪模式 SA2', kind: 'toggle', defaultValue: false },
   ],
-  demoStSource: A11_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-11'],
   demoStInputMap: {
     btn_start: { kind: 'PORT', portId: 'btn_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },
@@ -1172,54 +823,6 @@ export const A11_DEF: BenchmarkSceneDefinition = {
 /* A-13: 邮件分拣控制实训 (9 DI / 5 DO)                                         */
 /* ========================================================================== */
 
-const A13_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_start    : BOOL;
-  btn_stop     : BOOL;
-  code_bit_0   : BOOL;
-  code_bit_1   : BOOL;
-  sq_scan_gate : BOOL;
-  sq_chute_1   : BOOL;
-  sq_chute_2   : BOOL;
-  sq_chute_3   : BOOL;
-  sq_belt_end  : BOOL;
-END_VAR
-VAR_OUTPUT
-  km_main_belt : BOOL;
-  yv_push_1    : BOOL;
-  yv_push_2    : BOOL;
-  yv_push_3    : BOOL;
-  lamp_sorting : BOOL;
-END_VAR
-VAR
-  running      : BOOL;
-  active_code  : INT;
-  prev_scan    : BOOL;
-END_VAR
-
-IF btn_stop THEN
-  running := FALSE;
-  active_code := 0;
-ELSIF btn_start THEN
-  running := TRUE;
-END_IF;
-
-IF sq_scan_gate AND NOT prev_scan THEN
-  active_code := 0;
-  IF code_bit_0 THEN active_code := active_code + 1; END_IF;
-  IF code_bit_1 THEN active_code := active_code + 2; END_IF;
-END_IF;
-prev_scan := sq_scan_gate;
-
-km_main_belt := running;
-lamp_sorting := running;
-yv_push_1 := running AND sq_chute_1 AND (active_code = 1);
-yv_push_2 := running AND sq_chute_2 AND (active_code = 2);
-yv_push_3 := running AND sq_chute_3 AND (active_code = 3);
-END_PROGRAM
-`.trim()
-
 export const A13_DEF: BenchmarkSceneDefinition = {
   id: 'A-13',
   title: '邮件分拣控制实训',
@@ -1247,7 +850,7 @@ export const A13_DEF: BenchmarkSceneDefinition = {
     { id: 'btn_start', label: '启动分拣线 SB1', kind: 'toggle', defaultValue: true },
     { id: 'btn_stop', label: '停止分拣线 SB2', kind: 'momentary', defaultValue: false },
   ],
-  demoStSource: A13_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-13'],
   demoStInputMap: {
     btn_start: { kind: 'PORT', portId: 'btn_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },
@@ -1430,84 +1033,6 @@ export const A13_DEF: BenchmarkSceneDefinition = {
 /* A-17: 电镀槽生产线控制实训 (9 DI / 5 DO)                                     */
 /* ========================================================================== */
 
-const A17_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_start : BOOL;
-  btn_stop  : BOOL;
-  sq_up     : BOOL;
-  sq_down   : BOOL;
-  sq_home   : BOOL;
-  sq_tank_1 : BOOL;
-  sq_tank_2 : BOOL;
-  sq_tank_3 : BOOL;
-  btn_estop : BOOL;
-END_VAR
-VAR_OUTPUT
-  km_right     : BOOL;
-  km_left      : BOOL;
-  km_down      : BOOL;
-  km_up        : BOOL;
-  lamp_plating : BOOL;
-END_VAR
-VAR
-  running : BOOL;
-  step    : INT;
-  t_dip   : TON;
-END_VAR
-
-IF btn_estop OR btn_stop THEN
-  running := FALSE;
-ELSIF btn_start THEN
-  running := TRUE;
-END_IF;
-
-km_right := FALSE;
-km_left := FALSE;
-km_down := FALSE;
-km_up := FALSE;
-lamp_plating := running;
-
-IF NOT running THEN
-  t_dip(IN := FALSE, PT := T#400ms);
-ELSE
-  CASE step OF
-    0: (* Ensure hook is raised at home, then move right to Tank 1 *)
-      IF NOT sq_up THEN km_up := TRUE;
-      ELSE km_right := NOT sq_tank_1; IF sq_tank_1 THEN step := 1; END_IF;
-      END_IF;
-    1: (* Tank 1 Degrease Down *)
-      km_down := NOT sq_down; IF sq_down THEN step := 2; END_IF;
-    2: (* Tank 1 Dwell *)
-      t_dip(IN := TRUE, PT := T#400ms);
-      IF t_dip.Q THEN t_dip(IN := FALSE, PT := T#400ms); step := 3; END_IF;
-    3: (* Tank 1 Lift *)
-      km_up := NOT sq_up; IF sq_up THEN step := 4; END_IF;
-    4: (* Move right to Tank 2 *)
-      km_right := NOT sq_tank_2; IF sq_tank_2 THEN step := 5; END_IF;
-    5: (* Tank 2 Rinse Down *)
-      km_down := NOT sq_down; IF sq_down THEN step := 6; END_IF;
-    6: (* Tank 2 Dwell *)
-      t_dip(IN := TRUE, PT := T#400ms);
-      IF t_dip.Q THEN t_dip(IN := FALSE, PT := T#400ms); step := 7; END_IF;
-    7: (* Tank 2 Lift *)
-      km_up := NOT sq_up; IF sq_up THEN step := 8; END_IF;
-    8: (* Move right to Tank 3 *)
-      km_right := NOT sq_tank_3; IF sq_tank_3 THEN step := 9; END_IF;
-    9: (* Tank 3 Electroplate Down *)
-      km_down := NOT sq_down; IF sq_down THEN step := 10; END_IF;
-    10: (* Tank 3 Plating Dwell *)
-      t_dip(IN := TRUE, PT := T#500ms);
-      IF t_dip.Q THEN t_dip(IN := FALSE, PT := T#500ms); step := 11; END_IF;
-    11: (* Tank 3 Lift & Drain *)
-      km_up := NOT sq_up; IF sq_up THEN step := 12; END_IF;
-    12: (* Return Left to Home *)
-      km_left := NOT sq_home; IF sq_home THEN step := 0; END_IF;
-  END_CASE;
-END_IF;
-END_PROGRAM
-`.trim()
-
 export const A17_DEF: BenchmarkSceneDefinition = {
   id: 'A-17',
   title: '电镀槽生产线控制实训',
@@ -1536,7 +1061,7 @@ export const A17_DEF: BenchmarkSceneDefinition = {
     { id: 'btn_stop', label: '停止行车 SB2', kind: 'momentary', defaultValue: false },
     { id: 'btn_estop', label: '行车急停 SB0', kind: 'toggle', defaultValue: false },
   ],
-  demoStSource: A17_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-17'],
   demoStInputMap: {
     btn_start: { kind: 'PORT', portId: 'btn_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },
@@ -1688,92 +1213,6 @@ export const A17_DEF: BenchmarkSceneDefinition = {
 /* A-18: 自动送料小车控制实训 (10 DI / 7 DO)                                    */
 /* ========================================================================== */
 
-const A18_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_start : BOOL;
-  btn_stop  : BOOL;
-  sb_call_1 : BOOL;
-  sb_call_2 : BOOL;
-  sb_call_3 : BOOL;
-  sb_call_4 : BOOL;
-  sq_pos_1  : BOOL;
-  sq_pos_2  : BOOL;
-  sq_pos_3  : BOOL;
-  sq_pos_4  : BOOL;
-END_VAR
-VAR_OUTPUT
-  km_right       : BOOL;
-  km_left        : BOOL;
-  yv_load_gate   : BOOL;
-  yv_unload_gate : BOOL;
-  lamp_moving    : BOOL;
-  lamp_arrived   : BOOL;
-  lamp_alarm     : BOOL;
-END_VAR
-VAR
-  running     : BOOL;
-  cur_station : INT;
-  tgt_station : INT;
-  unloading   : BOOL;
-  t_gate      : TON;
-END_VAR
-
-IF btn_stop THEN
-  running := FALSE;
-  unloading := FALSE;
-ELSIF btn_start THEN
-  running := TRUE;
-END_IF;
-
-IF sq_pos_1 THEN cur_station := 1;
-ELSIF sq_pos_2 THEN cur_station := 2;
-ELSIF sq_pos_3 THEN cur_station := 3;
-ELSIF sq_pos_4 THEN cur_station := 4;
-END_IF;
-
-IF NOT unloading THEN
-  IF sb_call_1 THEN tgt_station := 1;
-  ELSIF sb_call_2 THEN tgt_station := 2;
-  ELSIF sb_call_3 THEN tgt_station := 3;
-  ELSIF sb_call_4 THEN tgt_station := 4;
-  END_IF;
-END_IF;
-
-km_right := FALSE;
-km_left := FALSE;
-yv_load_gate := FALSE;
-yv_unload_gate := FALSE;
-lamp_alarm := FALSE;
-
-IF running AND tgt_station > 0 THEN
-  IF cur_station < tgt_station AND NOT unloading THEN
-    km_right := TRUE;
-  ELSIF cur_station > tgt_station AND NOT unloading THEN
-    km_left := TRUE;
-  ELSIF cur_station = tgt_station THEN
-    unloading := TRUE;
-    IF cur_station = 1 THEN
-      yv_load_gate := TRUE;
-    ELSE
-      yv_unload_gate := TRUE;
-    END_IF;
-    t_gate(IN := TRUE, PT := T#450ms);
-    IF t_gate.Q THEN
-      t_gate(IN := FALSE, PT := T#450ms);
-      unloading := FALSE;
-      tgt_station := 0;
-    END_IF;
-  END_IF;
-ELSE
-  t_gate(IN := FALSE, PT := T#450ms);
-END_IF;
-
-lamp_moving := km_right OR km_left;
-lamp_arrived := unloading;
-END_PROGRAM
-`.trim()
-
 export const A18_DEF: BenchmarkSceneDefinition = {
   id: 'A-18',
   title: '自动送料小车控制实训',
@@ -1809,7 +1248,7 @@ export const A18_DEF: BenchmarkSceneDefinition = {
     { id: 'sb_call_3', label: '呼叫 3# 卸料工位', kind: 'momentary', defaultValue: false },
     { id: 'sb_call_4', label: '呼叫 4# 卸料工位', kind: 'momentary', defaultValue: false },
   ],
-  demoStSource: A18_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-18'],
   demoStInputMap: {
     btn_start: { kind: 'PORT', portId: 'btn_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },
@@ -1983,77 +1422,6 @@ export const A18_DEF: BenchmarkSceneDefinition = {
 /* A-20: 自动装箱生产线控制实训 (6 DI / 5 DO)                                   */
 /* ========================================================================== */
 
-const A20_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_start       : BOOL;
-  btn_stop        : BOOL;
-  sq_box_ready    : BOOL;
-  sq_product_drop : BOOL;
-  sq_box_exit     : BOOL;
-  btn_reset       : BOOL;
-END_VAR
-VAR_OUTPUT
-  km_box_belt    : BOOL;
-  km_prod_belt   : BOOL;
-  yv_box_stopper : BOOL;
-  lamp_box_full  : BOOL;
-  lamp_run       : BOOL;
-END_VAR
-VAR
-  running   : BOOL;
-  step      : INT;
-  item_cnt  : INT;
-  prev_drop : BOOL;
-END_VAR
-
-IF btn_reset THEN
-  running := FALSE;
-  step := 0;
-  item_cnt := 0;
-ELSIF btn_stop THEN
-  running := FALSE;
-ELSIF btn_start THEN
-  running := TRUE;
-END_IF;
-
-km_box_belt := FALSE;
-km_prod_belt := FALSE;
-yv_box_stopper := FALSE;
-lamp_box_full := FALSE;
-lamp_run := running;
-
-IF running THEN
-  CASE step OF
-    0: (* Convey empty carton into filling zone *)
-      km_box_belt := TRUE;
-      yv_box_stopper := TRUE;
-      IF sq_box_ready THEN
-        item_cnt := 0;
-        step := 1;
-      END_IF;
-    1: (* Stop carton belt, hold stopper, run upper product belt until 6 items *)
-      yv_box_stopper := TRUE;
-      km_prod_belt := TRUE;
-      IF sq_product_drop AND NOT prev_drop THEN
-        item_cnt := item_cnt + 1;
-      END_IF;
-      IF item_cnt >= 6 THEN
-        step := 2;
-      END_IF;
-    2: (* Release stopper & convey full box to exit *)
-      lamp_box_full := TRUE;
-      km_box_belt := TRUE;
-      IF sq_box_exit THEN
-        step := 0;
-        item_cnt := 0;
-      END_IF;
-  END_CASE;
-END_IF;
-prev_drop := sq_product_drop;
-END_PROGRAM
-`.trim()
-
 export const A20_DEF: BenchmarkSceneDefinition = {
   id: 'A-20',
   title: '自动装箱生产线控制实训',
@@ -2079,7 +1447,7 @@ export const A20_DEF: BenchmarkSceneDefinition = {
     { id: 'btn_stop', label: '停止装箱线 SB2', kind: 'momentary', defaultValue: false },
     { id: 'btn_reset', label: '清零复位 SB3', kind: 'momentary', defaultValue: false },
   ],
-  demoStSource: A20_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-20'],
   demoStInputMap: {
     btn_start: { kind: 'PORT', portId: 'btn_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },

@@ -107,6 +107,7 @@
 
   /* Domain Namespace 4: Honest Operational Signals */
   --signal-ok: oklch(0.54 0.16 149);
+  --signal-run: var(--signal-ok);
   --signal-ok-bg: oklch(0.96 0.03 149);
   --signal-ok-text: oklch(0.36 0.10 149);
   --signal-ok-border: oklch(0.82 0.09 149);
@@ -174,6 +175,7 @@
   --meter-lcd-muted: oklch(0.80 0.06 185);
 
   --signal-ok: oklch(0.723 0.219 149.579);
+  --signal-run: var(--signal-ok);
   --signal-ok-bg: oklch(0.24 0.05 149);
   --signal-ok-text: oklch(0.86 0.10 149);
   --signal-ok-border: oklch(0.42 0.10 149);

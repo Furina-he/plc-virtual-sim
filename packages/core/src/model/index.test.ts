@@ -105,10 +105,40 @@ describe('.plcproj schema & migration chain', () => {
       },
     })
 
-    expect(project.schemaVersion).toBe(1)
+    expect(project.schemaVersion).toBe(CURRENT_PLCPROJ_SCHEMA_VERSION)
     expect(project.wiringMode).toBe('FULL_CABINET_WIRING')
     expect(project.faults[0]?.kind).toBe('PARAM_MISCONFIG')
     expect(project.encryptedFaults?.cipher).toBe('AES-256-GCM')
+  })
+
+  it('migrates legacy v1 .plcproj losslessly to v2 and preserves optional plcPrograms', () => {
+    const migrated = migratePlcProject({
+      schemaVersion: 1,
+      projectId: 'proj-v1-legacy',
+      name: 'A-04 水塔水位控制实训',
+      sceneId: 'A-04',
+      wiringMode: 'SOFT_IO_MAPPING',
+      driver: 'BUILTIN_IEC',
+      components: [],
+      wires: [],
+      ioMappings: [{ portId: 'btn_auto_start', plcAddress: 'I0.0' }],
+    })
+    expect(migrated.schemaVersion).toBe(2)
+    expect(migrated.ioMappings).toEqual([{ portId: 'btn_auto_start', plcAddress: 'I0.0' }])
+    expect(migrated.plcPrograms).toBeUndefined()
+
+    const withPrograms = migratePlcProject({
+      ...migrated,
+      plcPrograms: {
+        'A-04': {
+          mode: 'autonomous',
+          source: 'PROGRAM Main\nLADDER\n  (* 测试 *) |btn_auto_start| (lamp_running);\nEND_LADDER\nEND_PROGRAM',
+          updatedAtIso: '2026-12-08T00:00:00.000Z',
+        },
+      },
+    })
+    expect(withPrograms.plcPrograms?.['A-04']?.mode).toBe('autonomous')
+    expect(withPrograms.plcPrograms?.['A-04']?.source).toContain('LADDER')
   })
 
   it('rejects missing or unsupported future schemaVersion', () => {

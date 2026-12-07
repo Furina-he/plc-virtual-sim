@@ -179,10 +179,15 @@ export class LadderParser extends StmtParser {
     return source === undefined || source.slice(t.pos.offset, t.pos.offset + t.value.length).toUpperCase() === t.value
   }
 
-  /** `P` in `|P Button|`: a modifier, when a place follows it (`|P|` alone examines a variable called P) */
+  /** `P` in `|P Button|` or `|P ?|`: a modifier, when a place or blank follows it (`|P|` alone examines a variable called P) */
   private modifier(letters: readonly string[]): boolean {
     const t = this.peek()
-    return t.kind === 'ident' && letters.includes(t.value.toUpperCase()) && this.peek(1).kind === 'ident'
+    const next = this.peek(1)
+    return (
+      t.kind === 'ident' &&
+      letters.includes(t.value.toUpperCase()) &&
+      (next.kind === 'ident' || (next.kind === 'op' && next.value === '?'))
+    )
   }
 
   /** A place on the rung, with its text as written; `?` is one not named yet. */

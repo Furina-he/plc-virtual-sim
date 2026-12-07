@@ -1,7 +1,12 @@
 import { useMemo } from 'react'
-import type { PlcProject, WireInstance } from '@plc-sim/core'
-import type { AutomationRuntimeStatus } from '@plc-sim/sim-worker'
-import { ChevronDown, Cpu, ExternalLink, Network } from 'lucide-react'
+import type { PlcProgramMode, PlcProject, WireInstance } from '@plc-sim/core'
+import {
+  isBenchmarkAutomationSceneId,
+  type AutomationRuntimeStatus,
+  type LadderCompileResult,
+  type LadderSelfCheckResult,
+} from '@plc-sim/sim-worker'
+import { ChevronDown, Code2, Cpu, ExternalLink, Network } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -13,6 +18,7 @@ import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 import type { BottomDockTab } from '@/store/workbench-store'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 import { InteractiveSchematicView } from './InteractiveSchematicView'
+import { LadderEditorView } from './ladder/LadderEditorView'
 
 export interface WorkbenchBottomDockProps {
   readonly activeTab: BottomDockTab
@@ -34,6 +40,9 @@ export interface WorkbenchBottomDockProps {
   readonly antiSpoilerLocked: boolean
   readonly wrongWireIds: readonly string[]
   readonly popoutOpen: boolean
+  readonly ladderPopoutOpen?: boolean
+  readonly plcProgramMode?: PlcProgramMode
+  readonly externalPlcActive?: boolean
   // Callbacks
   readonly onChangeTab: (tab: BottomDockTab) => void
   readonly onClose: () => void
@@ -55,6 +64,21 @@ export interface WorkbenchBottomDockProps {
     forced: boolean,
     currentVal: boolean,
   ) => void
+  // Ladder callbacks
+  readonly onChangePlcProgramMode?: (mode: PlcProgramMode) => void
+  readonly onLadderDirtyChange?: (dirty: boolean) => void
+  readonly onLadderDraftChange?: (source: string, mode: PlcProgramMode) => void
+  readonly onSaveLadderProgram?: (mode: PlcProgramMode, source: string) => void
+  readonly onCompileLadderSource?: (source: string) => Promise<LadderCompileResult>
+  readonly onDownloadLadderProgram?: (
+    source: string,
+  ) => Promise<{ readonly ok: boolean; readonly error?: string }>
+  readonly onStopBuiltinPlc?: () => void
+  readonly onResetAutomationScene?: () => void
+  readonly onRestoreDemoProgram?: () => void
+  readonly onRunLadderSelfCheck?: (source: string) => Promise<LadderSelfCheckResult>
+  readonly onSwitchToBuiltinPlc?: () => void
+  readonly onOpenPopoutLadder?: () => void
 }
 
 /**
@@ -75,10 +99,12 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
   const automation =
     props.automation !== undefined ? props.automation : (simSnap?.automation ?? null)
 
-  const effectiveTab: BottomDockTab = isSoftIoAutomationMode
-    ? 'plc_io'
-    : props.activeTab === 'plc_io' && !props.isAutomationScene
-      ? 'schematic'
+  const effectiveTab: BottomDockTab = !props.isAutomationScene
+    ? 'schematic'
+    : isSoftIoAutomationMode
+      ? props.activeTab === 'ladder'
+        ? 'ladder'
+        : 'plc_io'
       : props.activeTab
 
   const ioMappingByPort = useMemo(
@@ -116,6 +142,16 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
               <TabsTrigger value="schematic" className="flex-none gap-1.5 px-2.5 text-xs">
                 <Network className="size-3.5" />
                 <span>GB/T 4728 交互原理图</span>
+              </TabsTrigger>
+            )}
+            {props.isAutomationScene && (
+              <TabsTrigger
+                value="ladder"
+                className="flex-none gap-1.5 px-2.5 text-xs"
+                data-testid="bottom-dock-tab-ladder"
+              >
+                <Code2 className="size-3.5" />
+                <span>梯形图</span>
               </TabsTrigger>
             )}
             {props.isAutomationScene && (
@@ -209,6 +245,61 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
             onOpenPopout={props.onOpenPopoutSchematic}
           />
         )}
+
+        {/* Built-in Visual Ladder Diagram Editor (`feature-plc-editor.md`) */}
+        {effectiveTab === 'ladder' &&
+          props.isAutomationScene &&
+          isBenchmarkAutomationSceneId(activeProject.sceneId) &&
+          automation && (
+            <LadderEditorView
+              sceneId={activeProject.sceneId}
+              mode={props.plcProgramMode ?? 'demo'}
+              brand={automation.brand}
+              targetProfile={automation.targetProfile}
+              ports={automation.ports}
+              ioMappings={automation.ioMappings}
+              savedProgramSource={activeProject.plcPrograms?.[activeProject.sceneId]?.source ?? null}
+              externalPlcActive={Boolean(props.externalPlcActive)}
+              builtinPlcRunning={automation.builtinPlcRunning}
+              popoutOpen={props.ladderPopoutOpen}
+              onChangeMode={(m) => props.onChangePlcProgramMode?.(m)}
+              onDirtyChange={props.onLadderDirtyChange}
+              onDraftSourceChange={props.onLadderDraftChange}
+              onSaveProgramToProject={(m, src) => props.onSaveLadderProgram?.(m, src)}
+              onCompileSource={(src) =>
+                props.onCompileLadderSource
+                  ? props.onCompileLadderSource(src)
+                  : Promise.resolve({
+                      ok: false,
+                      diagnostics: [],
+                      doubleCoilOperands: [],
+                      rungCount: 0,
+                      hasUnreadableText: false,
+                    })
+              }
+              onDownloadAndRun={(src) =>
+                props.onDownloadLadderProgram
+                  ? props.onDownloadLadderProgram(src)
+                  : Promise.resolve({ ok: false, error: 'sim_worker_unavailable' })
+              }
+              onStopBuiltinPlc={() => props.onStopBuiltinPlc?.()}
+              onResetScene={() => props.onResetAutomationScene?.()}
+              onRestoreDemoProgram={() => props.onRestoreDemoProgram?.()}
+              onRunSelfCheck={(src) =>
+                props.onRunLadderSelfCheck
+                  ? props.onRunLadderSelfCheck(src)
+                  : Promise.resolve({
+                      status: 'compile_error',
+                      passed: false,
+                      completedCycles: 0,
+                      simTimeSeconds: 0,
+                      summary: '自检通道未就绪',
+                    })
+              }
+              onSwitchToBuiltinPlc={() => props.onSwitchToBuiltinPlc?.()}
+              onOpenPopout={props.onOpenPopoutLadder}
+            />
+          )}
 
         {/* PLC Live I/O Monitor Strip */}
         {effectiveTab === 'plc_io' && automation && (

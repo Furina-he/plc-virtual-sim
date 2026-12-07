@@ -285,6 +285,19 @@ export type SimRpcPayload =
   | { readonly method: 'setBuiltinPlcRunning'; readonly running: boolean }
   | { readonly method: 'resetAutomationScene' }
   | { readonly method: 'loadCustomStSource'; readonly source: string }
+  | { readonly method: 'compileLadderSource'; readonly source: string }
+  | {
+      readonly method: 'downloadLadderProgram'
+      readonly source: string
+      readonly autoRun?: boolean
+    }
+  | { readonly method: 'restoreAutomationDemoProgram'; readonly autoRun?: boolean }
+  | {
+      readonly method: 'runLadderSelfCheck'
+      readonly sceneId: BenchmarkAutomationSceneId
+      readonly source: string
+      readonly brand?: PlcBrand
+    }
   | {
       readonly method: 'setAutomationOperatorControl'
       readonly controlId: string

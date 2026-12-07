@@ -1173,4 +1173,6 @@ export { UPI_AI_COUNT, UPI_AO_COUNT, UPI_DI_BYTES, UPI_DO_BYTES }
 export * from './automation/behavior-traits'
 export * from './automation/benchmark-scenes'
 export * from './automation/automation-runner'
+export * from './automation/demo-ladder-programs'
+export * from './automation/ladder-self-check'
 export * from './plc-bridge-session'

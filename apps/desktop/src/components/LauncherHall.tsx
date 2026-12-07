@@ -6,6 +6,8 @@ import {
   DEVICE_PEDIA_FAMILIES,
   ELECTRICAL_LABS,
   INSTALLED_PEDIA_ASSET_IDS,
+  PLC_EDITOR_UNAVAILABLE_REASON,
+  isPlcEditorOpenScene,
   type AutomationSceneCategory,
   type AutomationSceneDescriptor,
   type DevicePediaEntry,
@@ -1299,11 +1301,12 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                 </div>
               </ScrollArea>
 
-              <SheetFooter className="border-t border-border bg-sidebar px-5 py-3.5">
+              <SheetFooter className="flex-col gap-2 border-t border-border bg-sidebar px-5 py-3.5">
                 <Button
                   type="button"
                   size="default"
                   className="w-full gap-1.5 text-xs font-semibold"
+                  data-testid="plc-sheet-enter-primary"
                   onClick={() => {
                     const sc = previewTarget.scene
                     setPreviewTarget(null)
@@ -1311,8 +1314,106 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                   }}
                 >
                   <Play className="size-3.5" />
-                  <span>进入 {previewTarget.scene.id} 自动化联调工作台</span>
+                  <span>进入实训</span>
                 </Button>
+                <div className="grid w-full grid-cols-3 gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="text-xs"
+                    data-testid="plc-sheet-mode-demo"
+                    onClick={() => {
+                      const sc = previewTarget.scene
+                      setPreviewTarget(null)
+                      openScene(sc.id, sc.title, sc.defaultWiringMode, 'demo', {
+                        plcMode: 'demo',
+                        openLadderCoding: true,
+                      })
+                    }}
+                  >
+                    标准示范
+                  </Button>
+                  {isPlcEditorOpenScene(previewTarget.scene.id) ? (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="text-xs"
+                        data-testid="plc-sheet-mode-guided"
+                        onClick={() => {
+                          const sc = previewTarget.scene
+                          setPreviewTarget(null)
+                          openScene(sc.id, sc.title, sc.defaultWiringMode, 'guided', {
+                            plcMode: 'guided',
+                            openLadderCoding: true,
+                          })
+                        }}
+                      >
+                        引导编程
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="text-xs"
+                        data-testid="plc-sheet-mode-autonomous"
+                        onClick={() => {
+                          const sc = previewTarget.scene
+                          setPreviewTarget(null)
+                          openScene(sc.id, sc.title, sc.defaultWiringMode, 'autonomous', {
+                            plcMode: 'autonomous',
+                            openLadderCoding: true,
+                          })
+                        }}
+                      >
+                        自主编程
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className="inline-flex w-full" tabIndex={0}>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled
+                              className="pointer-events-none w-full text-xs"
+                              data-testid="plc-sheet-mode-guided"
+                            >
+                              引导编程
+                            </Button>
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent side="top" className="max-w-64 text-xs">
+                          {PLC_EDITOR_UNAVAILABLE_REASON}
+                        </TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className="inline-flex w-full" tabIndex={0}>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled
+                              className="pointer-events-none w-full text-xs"
+                              data-testid="plc-sheet-mode-autonomous"
+                            >
+                              自主编程
+                            </Button>
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent side="top" className="max-w-64 text-xs">
+                          {PLC_EDITOR_UNAVAILABLE_REASON}
+                        </TooltipContent>
+                      </Tooltip>
+                    </>
+                  )}
+                </div>
               </SheetFooter>
             </>
           )}

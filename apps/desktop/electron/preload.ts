@@ -167,6 +167,15 @@ export interface DesktopBridgeApi {
     onAction(listener: (action: unknown) => void): () => void
     onClosed(listener: () => void): () => void
   }
+  ladder: {
+    openPopout(sceneId: string, theme: 'light' | 'dark'): Promise<{ ok: boolean }>
+    closePopout(): Promise<{ ok: boolean }>
+    syncState(state: unknown): Promise<{ ok: boolean }>
+    sendAction(action: unknown): Promise<{ ok: boolean }>
+    onState(listener: (state: unknown) => void): () => void
+    onAction(listener: (action: unknown) => void): () => void
+    onClosed(listener: () => void): () => void
+  }
 }
 
 const bridge: DesktopBridgeApi = {
@@ -227,6 +236,27 @@ const bridge: DesktopBridgeApi = {
       const handler = () => listener()
       ipcRenderer.on('schematic:closed', handler)
       return () => ipcRenderer.removeListener('schematic:closed', handler)
+    },
+  },
+  ladder: {
+    openPopout: (sceneId, theme) => ipcRenderer.invoke('ladder:openPopout', { sceneId, theme }),
+    closePopout: () => ipcRenderer.invoke('ladder:closePopout'),
+    syncState: (state) => ipcRenderer.invoke('ladder:syncState', state),
+    sendAction: (action) => ipcRenderer.invoke('ladder:sendAction', action),
+    onState: (listener) => {
+      const handler = (_evt: Electron.IpcRendererEvent, payload: unknown) => listener(payload)
+      ipcRenderer.on('ladder:state', handler)
+      return () => ipcRenderer.removeListener('ladder:state', handler)
+    },
+    onAction: (listener) => {
+      const handler = (_evt: Electron.IpcRendererEvent, payload: unknown) => listener(payload)
+      ipcRenderer.on('ladder:action', handler)
+      return () => ipcRenderer.removeListener('ladder:action', handler)
+    },
+    onClosed: (listener) => {
+      const handler = () => listener()
+      ipcRenderer.on('ladder:closed', handler)
+      return () => ipcRenderer.removeListener('ladder:closed', handler)
     },
   },
 }

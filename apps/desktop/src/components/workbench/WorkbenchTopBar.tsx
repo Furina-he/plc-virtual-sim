@@ -388,6 +388,9 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                   </>
                 ) : (
                   <>
+                    <DropdownMenuRadioItem value="plc_coding" className="text-xs">
+                      编程专注（上 3D + 下梯形图）
+                    </DropdownMenuRadioItem>
                     <DropdownMenuRadioItem value="meter_fault" className="text-xs">
                       联调工作台（3D 岛台 + 右联调）
                     </DropdownMenuRadioItem>
@@ -415,7 +418,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                 onCheckedChange={(v) => props.onToggleBottomDock(Boolean(v))}
                 className="text-xs"
               >
-                底部宽幅坞（{isSoftIoAutomationMode ? '实时 I/O 条' : 'GB/T 4728 交互原理图'}）
+                底部宽幅坞（{isSoftIoAutomationMode ? '梯形图 / 实时 I/O 条' : 'GB/T 4728 交互原理图'}）
               </DropdownMenuCheckboxItem>
               <DropdownMenuCheckboxItem
                 checked={props.rightDockOpen}

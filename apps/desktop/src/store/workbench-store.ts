@@ -6,6 +6,7 @@ import {
   type ConstructionMode,
   type DmmBlackJack,
   type DmmRedJack,
+  type PlcProgramMode,
   type PlcProject,
   type Vec3,
   type WireColor,
@@ -32,7 +33,7 @@ import {
 } from '../labs/lab-layouts'
 import { DEFAULT_PEDIA_DEVICE_ID } from '../pedia/pedia-helpers'
 
-export type AppSurface = 'launcher' | 'workbench' | 'pedia' | 'schematic-popout'
+export type AppSurface = 'launcher' | 'workbench' | 'pedia' | 'schematic-popout' | 'ladder-popout'
 export type RecordingStatus = 'idle' | 'recording' | 'paused' | 'finalizing'
 export type RecordingPreset = '1080p30' | '720p24'
 export type WorkbenchDrawerTab =
@@ -43,8 +44,8 @@ export type WorkbenchDrawerTab =
   | 'plc'
   | 'monitor'
 export type LeftDockTab = 'guide' | 'schematic'
-export type BottomDockTab = 'schematic' | 'plc_io'
-export type WorkbenchLayoutPreset = 'wiring' | 'schematic' | 'meter_fault' | 'focus_3d'
+export type BottomDockTab = 'schematic' | 'plc_io' | 'ladder'
+export type WorkbenchLayoutPreset = 'wiring' | 'schematic' | 'meter_fault' | 'focus_3d' | 'plc_coding'
 export type ElectricalEntryMode = 'guided' | 'autonomous' | 'demo' | 'troubleshoot'
 export type ActiveWorkbenchTool = WorkbenchElectricalTool
 export type WirePhaseCode = 'L1' | 'L2' | 'L3' | 'N' | 'PE' | 'CTRL_R' | 'CTRL_K'
@@ -241,6 +242,8 @@ export interface WorkbenchStoreState {
   activeFilePath: string | null
   dirty: boolean
   electricalEntryMode: ElectricalEntryMode
+  plcProgramMode: PlcProgramMode
+  ladderDirty: boolean
   layoutPreset: WorkbenchLayoutPreset
   leftDockOpen: boolean
   leftDockTab: LeftDockTab
@@ -292,8 +295,11 @@ export interface WorkbenchStoreState {
     name?: string,
     wiringMode?: WiringMode,
     entryMode?: ElectricalEntryMode,
+    options?: { readonly plcMode?: PlcProgramMode; readonly openLadderCoding?: boolean },
   ): void
   setElectricalEntryMode(mode: ElectricalEntryMode): void
+  setPlcProgramMode(mode: PlcProgramMode): void
+  setLadderDirty(dirty: boolean): void
   loadProject(
     project: PlcProject,
     filePath: string | null,
@@ -553,6 +559,7 @@ export function resolveInitialBootParams(search: string): {
   readonly drawerTab: WorkbenchDrawerTab
   readonly layoutPreset: WorkbenchLayoutPreset
   readonly electricalEntryMode: ElectricalEntryMode
+  readonly plcProgramMode: PlcProgramMode
   readonly selectedPediaId: string
   readonly resolvedScene: ResolvedBootScene
   readonly initialBenchMeter: BenchMeterId | null
@@ -566,7 +573,9 @@ export function resolveInitialBootParams(search: string): {
         ? 'pedia'
         : rawView === 'schematic-popout'
           ? 'schematic-popout'
-          : 'launcher'
+          : rawView === 'ladder-popout'
+            ? 'ladder-popout'
+            : 'launcher'
 
   let theme: ViewportTheme = 'light'
   const queryTheme = params.get('theme')
@@ -588,12 +597,17 @@ export function resolveInitialBootParams(search: string): {
       ? rawEntry
       : 'guided'
 
+  const rawPlcMode = params.get('plcMode')
+  const plcProgramMode: PlcProgramMode =
+    rawPlcMode === 'guided' || rawPlcMode === 'autonomous' ? rawPlcMode : 'demo'
+
   const rawPreset = params.get('preset')
   let layoutPreset: WorkbenchLayoutPreset =
     rawPreset === 'wiring' ||
     rawPreset === 'schematic' ||
     rawPreset === 'meter_fault' ||
-    rawPreset === 'focus_3d'
+    rawPreset === 'focus_3d' ||
+    rawPreset === 'plc_coding'
       ? rawPreset
       : electricalEntryMode === 'troubleshoot'
         ? 'meter_fault'
@@ -601,19 +615,34 @@ export function resolveInitialBootParams(search: string): {
 
   let leftDockOpen = layoutPreset === 'wiring' || layoutPreset === 'schematic'
   const leftDockTab: LeftDockTab = 'guide'
-  // Bottom wide dock defaults to collapsed on boot unless explicitly opened via schematic preset/query
-  let bottomDockOpen = layoutPreset === 'schematic' || params.get('bottom') === 'open'
-  let bottomDockTab: BottomDockTab = resolvedScene.isAutomation ? 'plc_io' : 'schematic'
-  let drawerOpen = layoutPreset === 'meter_fault' || (resolvedScene.isAutomation && params.get('drawer') !== 'closed')
+  // Bottom wide dock defaults to collapsed on boot unless explicitly opened via schematic/plc_coding preset/query
+  let bottomDockOpen =
+    layoutPreset === 'schematic' ||
+    layoutPreset === 'plc_coding' ||
+    params.get('bottom') === 'open'
+  let bottomDockTab: BottomDockTab =
+    layoutPreset === 'plc_coding' && resolvedScene.isAutomation
+      ? 'ladder'
+      : resolvedScene.isAutomation
+        ? 'plc_io'
+        : 'schematic'
+  let drawerOpen =
+    layoutPreset === 'meter_fault' ||
+    (resolvedScene.isAutomation && layoutPreset !== 'plc_coding' && params.get('drawer') !== 'closed')
   let initialBenchMeter: BenchMeterId | null =
     !resolvedScene.isAutomation && (layoutPreset === 'meter_fault' || electricalEntryMode === 'troubleshoot')
       ? 'dmm'
       : null
 
   const queryBottom = params.get('bottom')
-  if (queryBottom === 'schematic' || queryBottom === 'plc_io') {
+  if (queryBottom === 'schematic' || queryBottom === 'plc_io' || queryBottom === 'ladder') {
     bottomDockOpen = true
     bottomDockTab = queryBottom
+    if (queryBottom === 'ladder' && resolvedScene.isAutomation && !rawPreset) {
+      layoutPreset = 'plc_coding'
+      leftDockOpen = false
+      drawerOpen = false
+    }
   } else if (queryBottom === 'meter') {
     // Legacy ?bottom=meter maps cleanly to Scheme B 3D bench DMM + corner card
     bottomDockOpen = false
@@ -638,7 +667,7 @@ export function resolveInitialBootParams(search: string): {
     queryDrawer,
     electricalEntryMode === 'troubleshoot' ? 'fault' : resolvedScene.defaultDrawerTab,
   )
-  if (resolvedScene.isAutomation && !rawPreset) {
+  if (resolvedScene.isAutomation && !rawPreset && queryBottom !== 'ladder') {
     leftDockOpen = false
     drawerOpen = queryDrawer === 'closed' ? false : true
     layoutPreset = drawerOpen ? 'meter_fault' : 'focus_3d'
@@ -657,6 +686,7 @@ export function resolveInitialBootParams(search: string): {
     drawerTab,
     layoutPreset,
     electricalEntryMode,
+    plcProgramMode,
     selectedPediaId,
     resolvedScene,
     initialBenchMeter,
@@ -700,6 +730,8 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   activeFilePath: null,
   dirty: false,
   electricalEntryMode: boot.electricalEntryMode,
+  plcProgramMode: boot.plcProgramMode,
+  ladderDirty: false,
   layoutPreset: boot.layoutPreset,
   leftDockOpen: boot.leftDockOpen,
   leftDockTab: boot.leftDockTab,
@@ -775,7 +807,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
 
   setSelectedPediaId: (selectedPediaId) => set({ selectedPediaId }),
 
-  openScene: (sceneId, name, wiringMode, entryMode = 'guided') =>
+  openScene: (sceneId, name, wiringMode, entryMode = 'guided', options) =>
     set((s) => {
       if (sceneId === 'PEDIA-PREVIEW') {
         return { surface: 'pedia', notice: null }
@@ -783,11 +815,15 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
       const resolved = resolveSceneDescriptor(sceneId)
       const effectiveMode = wiringMode ?? resolved.wiringMode
       const isAuto = resolved.isAutomation
-      const nextPreset: WorkbenchLayoutPreset = isAuto
-        ? 'focus_3d'
-        : entryMode === 'troubleshoot'
-          ? 'meter_fault'
-          : 'wiring'
+      const openCoding = Boolean(isAuto && options?.openLadderCoding)
+      const nextPlcMode: PlcProgramMode = options?.plcMode ?? 'demo'
+      const nextPreset: WorkbenchLayoutPreset = openCoding
+        ? 'plc_coding'
+        : isAuto
+          ? 'focus_3d'
+          : entryMode === 'troubleshoot'
+            ? 'meter_fault'
+            : 'wiring'
       const nextDrawerTab: WorkbenchDrawerTab = isAuto
         ? 'plc'
         : entryMode === 'troubleshoot'
@@ -801,12 +837,14 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
         activeFilePath: null,
         dirty: false,
         electricalEntryMode: entryMode,
+        plcProgramMode: nextPlcMode,
+        ladderDirty: false,
         layoutPreset: nextPreset,
         leftDockOpen: !isAuto && entryMode !== 'troubleshoot',
         leftDockTab: 'guide',
-        bottomDockOpen: false,
-        bottomDockTab: isAuto ? 'plc_io' : 'schematic',
-        drawerOpen: isAuto || entryMode === 'troubleshoot',
+        bottomDockOpen: openCoding,
+        bottomDockTab: openCoding ? 'ladder' : isAuto ? 'plc_io' : 'schematic',
+        drawerOpen: openCoding ? false : isAuto || entryMode === 'troubleshoot',
         drawerTab: nextDrawerTab,
         activeBenchMeter: !isAuto && entryMode === 'troubleshoot' ? 'dmm' : null,
         benchMeters: createDefaultBenchMetersState(isAuto),
@@ -821,6 +859,8 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
     }),
 
   setElectricalEntryMode: (electricalEntryMode) => set({ electricalEntryMode }),
+  setPlcProgramMode: (plcProgramMode) => set({ plcProgramMode }),
+  setLadderDirty: (ladderDirty) => set({ ladderDirty }),
 
   loadProject: (project, filePath, options) =>
     set((s) => {
@@ -837,6 +877,8 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
               return r.changed ? { ...project, components: r.components } : project
             })()
           : project
+      const savedProgram = reconciledProject.plcPrograms?.[reconciledProject.sceneId]
+      const hasSavedLadder = Boolean(resolved.isAutomation && savedProgram)
       return {
         surface: 'workbench',
         activeProject: reconciledProject,
@@ -844,16 +886,20 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
         activeFilePath: filePath,
         dirty: false,
         electricalEntryMode: nextEntryMode,
+        plcProgramMode: savedProgram?.mode ?? 'demo',
+        ladderDirty: false,
         layoutPreset: isTroubleshoot
           ? 'meter_fault'
-          : resolved.isAutomation
-            ? 'focus_3d'
-            : 'wiring',
+          : hasSavedLadder
+            ? 'plc_coding'
+            : resolved.isAutomation
+              ? 'focus_3d'
+              : 'wiring',
         leftDockOpen: !resolved.isAutomation && !isTroubleshoot,
         leftDockTab: 'guide',
-        bottomDockOpen: false,
-        bottomDockTab: resolved.isAutomation ? 'plc_io' : 'schematic',
-        drawerOpen: isTroubleshoot || resolved.isAutomation,
+        bottomDockOpen: hasSavedLadder,
+        bottomDockTab: hasSavedLadder ? 'ladder' : resolved.isAutomation ? 'plc_io' : 'schematic',
+        drawerOpen: hasSavedLadder ? false : isTroubleshoot || resolved.isAutomation,
         drawerTab: isTroubleshoot ? 'fault' : resolved.defaultDrawerTab,
         activeBenchMeter: !resolved.isAutomation && isTroubleshoot ? 'dmm' : null,
         meterRange: hydrateDmmRangeFromProject(project),
@@ -1086,6 +1132,14 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
             layoutPreset: 'focus_3d',
             leftDockOpen: false,
             bottomDockOpen: false,
+            drawerOpen: false,
+          }
+        case 'plc_coding':
+          return {
+            layoutPreset: 'plc_coding',
+            leftDockOpen: false,
+            bottomDockOpen: true,
+            bottomDockTab: isAuto ? 'ladder' : 'schematic',
             drawerOpen: false,
           }
       }

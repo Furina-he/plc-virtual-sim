@@ -7,7 +7,7 @@ import {
   type Options,
 } from 'react-hotkeys-hook'
 
-export type HotkeyScope = 'global' | 'workbench-3d' | 'schematic' | 'modal'
+export type HotkeyScope = 'global' | 'workbench-3d' | 'schematic' | 'ladder' | 'modal'
 
 export const INITIAL_HOTKEY_SCOPES: readonly HotkeyScope[] = ['global', 'workbench-3d']
 
@@ -32,6 +32,16 @@ export const WORKBENCH_HOTKEY_MAP = {
   cameraRoam: { keys: '4', display: '4', label: '实训室漫游' },
   exitFocusOrCancel: { keys: 'escape', display: 'Esc', label: '取消起点 / 退出聚焦' },
   pediaResetView: { keys: 'r', display: 'R', label: '复位视角' },
+  ladderContactOpen: { keys: 'f2', display: 'F2', label: '常开触点' },
+  ladderContactClosed: { keys: 'f3', display: 'F3', label: '常闭触点' },
+  ladderContactRising: { keys: 'shift+f2', display: 'Shift+F2', label: '上升沿触点' },
+  ladderContactFalling: { keys: 'shift+f3', display: 'Shift+F3', label: '下降沿触点' },
+  ladderCoilNormal: { keys: 'f6', display: 'F6', label: '普通线圈' },
+  ladderCoilSet: { keys: 'shift+f6', display: 'Shift+F6', label: '置位线圈' },
+  ladderCoilReset: { keys: 'alt+f6', display: 'Alt+F6', label: '复位线圈' },
+  ladderBranch: { keys: 'f7', display: 'F7', label: '并联分支' },
+  ladderAddRung: { keys: 'f8', display: 'F8', label: '添加网络' },
+  ladderDelete: { keys: 'delete, backspace', display: 'Del', label: '删除元素' },
 } as const
 
 export { HotkeysProvider, useHotkeys, useHotkeysContext }
@@ -115,10 +125,33 @@ export function useScopedHotkey(
 }
 
 let activeModalIsolationCount = 0
+let activeLadderScopeCount = 0
 let pendingModalScopeRestoreTimer: ReturnType<typeof setTimeout> | null = null
 
 /**
- * Activates the `modal` hotkey scope and disables `workbench-3d` & `schematic`
+ * Activates the `ladder` hotkey scope while `LadderEditorView` is focused/active,
+ * keeping `F2/F3/F6/Delete/Ctrl+Z/Ctrl+Y` isolated from the 3D workbench scope.
+ */
+export function useLadderHotkeyScope(active: boolean): void {
+  const { enableScope, disableScope } = useHotkeysContext()
+
+  useEffect(() => {
+    if (!active) return
+    activeLadderScopeCount += 1
+    if (activeModalIsolationCount === 0) {
+      enableScope('ladder')
+    }
+    return () => {
+      activeLadderScopeCount = Math.max(0, activeLadderScopeCount - 1)
+      if (activeLadderScopeCount === 0) {
+        disableScope('ladder')
+      }
+    }
+  }, [active, enableScope, disableScope])
+}
+
+/**
+ * Activates the `modal` hotkey scope and disables `workbench-3d`, `schematic`, & `ladder`
  * while any modal Dialog / AlertDialog / CommandPalette is open.
  *
  * Ref-counted across nested/sibling modals and macrotask-deferred on release so
@@ -137,6 +170,7 @@ export function useModalHotkeyIsolation(modalOpen: boolean): void {
     activeModalIsolationCount += 1
     disableScope('workbench-3d')
     disableScope('schematic')
+    disableScope('ladder')
     enableScope('modal')
     return () => {
       activeModalIsolationCount = Math.max(0, activeModalIsolationCount - 1)
@@ -147,6 +181,9 @@ export function useModalHotkeyIsolation(modalOpen: boolean): void {
             disableScope('modal')
             enableScope('workbench-3d')
             enableScope('schematic')
+            if (activeLadderScopeCount > 0) {
+              enableScope('ladder')
+            }
           }
         }, 0)
       }

@@ -6,7 +6,17 @@ import { z } from 'zod'
  * and password-derived AES-256-GCM encrypted exam fault envelopes.
  */
 
-export const CURRENT_PLCPROJ_SCHEMA_VERSION = 1 as const
+export const CURRENT_PLCPROJ_SCHEMA_VERSION = 2 as const
+
+export const PlcProgramModeSchema = z.enum(['demo', 'guided', 'autonomous'])
+export type PlcProgramMode = z.infer<typeof PlcProgramModeSchema>
+
+export const PlcSceneProgramSchema = z.object({
+  mode: PlcProgramModeSchema,
+  source: z.string(),
+  updatedAtIso: z.string(),
+})
+export type PlcSceneProgram = z.infer<typeof PlcSceneProgramSchema>
 
 export const WiringModeSchema = z.enum(['SOFT_IO_MAPPING', 'FULL_CABINET_WIRING'])
 export type WiringMode = z.infer<typeof WiringModeSchema>
@@ -256,24 +266,29 @@ export const PlcProjectSchema = z.object({
   hmiProject: HmiProjectDataSchema.optional(),
   plcConfig: PlcConnectionConfigSchema.optional(),
   benchMeters: z.record(z.string(), BenchMeterLayoutSchema).optional(),
+  plcPrograms: z.record(z.string(), PlcSceneProgramSchema).optional(),
 })
 export type PlcProject = z.infer<typeof PlcProjectSchema>
 
 /**
  * Pure forward-migration entry point for `.plcproj` files.
- * Future schema versions (v2, v3, ...) append pure migration transforms here.
+ * Migrates v1 -> v2 (optional `plcPrograms` map for built-in LD editor) losslessly.
  */
 export function migratePlcProject(raw: unknown): PlcProject {
   if (typeof raw !== 'object' || raw === null) {
     throw new Error('plcproj_invalid_root_object')
   }
-  const candidate = raw as Record<string, unknown>
+  const candidate = { ...(raw as Record<string, unknown>) }
   const version = candidate.schemaVersion
-  if (typeof version !== 'number' || !Number.isInteger(version)) {
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
     throw new Error('plcproj_missing_integer_schema_version')
   }
   if (version > CURRENT_PLCPROJ_SCHEMA_VERSION) {
     throw new Error(`plcproj_unsupported_future_schema_version:${version}`)
+  }
+  // v1 -> v2: `plcPrograms` is optional, so upgrading schemaVersion is lossless
+  if (version === 1) {
+    candidate.schemaVersion = 2
   }
   return PlcProjectSchema.parse(candidate)
 }

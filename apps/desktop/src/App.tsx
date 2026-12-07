@@ -6,6 +6,7 @@ import { HotkeysProvider, INITIAL_HOTKEY_SCOPES } from '@/lib/hotkeys'
 import { dismissAllNotifications, notify } from '@/lib/notify'
 import { DevicePediaView } from './components/DevicePediaView'
 import { LauncherHall } from './components/LauncherHall'
+import { LadderPopoutView } from './components/workbench/ladder/LadderPopoutView'
 import { SchematicPopoutView } from './components/workbench/SchematicPopoutView'
 import { WorkbenchShell } from './components/WorkbenchShell'
 import { serializeBenchMetersToProject, useWorkbenchStore } from './store/workbench-store'
@@ -105,6 +106,8 @@ export function App() {
           <Toaster theme={theme} position="bottom-right" />
           {surface === 'schematic-popout' ? (
             <SchematicPopoutView />
+          ) : surface === 'ladder-popout' ? (
+            <LadderPopoutView />
           ) : surface === 'launcher' ? (
             <LauncherHall runtimeMode={runtimeMode} onOpenProjectFile={handleOpenProjectFile} />
           ) : surface === 'pedia' ? (

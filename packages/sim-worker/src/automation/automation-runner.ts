@@ -488,6 +488,30 @@ export class AutomationSceneCoordinator {
     }
   }
 
+  /**
+   * Downloads a custom LD/ST program into the built-in SoftPlc, resets the scene & PLC
+   * state back to initial conditions (all timers, counters, step numbers & coils zeroed),
+   * and optionally starts RUN mode (`feature-plc-editor.md` §7).
+   */
+  downloadProgramAndReset(
+    source: string,
+    autoRun = true,
+  ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+    const loaded = this.loadCustomStSource(source)
+    if (!loaded.ok) return loaded
+    this.resetSceneAndBuiltinPlc()
+    this.setBuiltinPlcRunning(autoRun)
+    return { ok: true }
+  }
+
+  /** Restores the active scene's factory standard LD demo program and resets state. */
+  restoreDemoProgram(autoRun = true): void {
+    if (!this.def) return
+    this.builtinPlcSource = this.def.demoStSource
+    this.resetSceneAndBuiltinPlc()
+    this.setBuiltinPlcRunning(autoRun)
+  }
+
   setOperatorControl(controlId: string, value: number | boolean): void {
     this.runtime?.setOperatorControl(controlId, value)
   }

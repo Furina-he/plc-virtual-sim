@@ -76,6 +76,7 @@ app.commandLine.appendSwitch('disable-background-timer-throttling')
 
 let mainWindow: BrowserWindow | null = null
 let schematicWindow: BrowserWindow | null = null
+let ladderWindow: BrowserWindow | null = null
 let currentWindowTheme: 'light' | 'dark' = 'light'
 const activeRecorders = new Map<string, RecorderSessionHandle>()
 const blockedNetworkLogs = new BlockedNetworkLogBuffer(100)
@@ -440,6 +441,109 @@ function registerIpcHandlers(): void {
     return { ok: false }
   })
 
+  // Independent Pop-out Ladder Diagram Programming Window IPC (`feature-plc-editor.md` §5)
+  ipcMain.handle(
+    'ladder:openPopout',
+    (_evt, payload: { sceneId: string; theme?: 'light' | 'dark' }) => {
+      const theme = payload.theme ?? currentWindowTheme
+      currentWindowTheme = theme
+      const nextTitle = `${payload.sceneId} · 内置梯形图编程窗`
+      const overlay =
+        theme === 'dark'
+          ? { color: '#18181b', symbolColor: '#fafafa', height: 40 }
+          : { color: '#fafafa', symbolColor: '#09090b', height: 40 }
+      if (ladderWindow && !ladderWindow.isDestroyed()) {
+        ladderWindow.setTitle(nextTitle)
+        if (typeof ladderWindow.setTitleBarOverlay === 'function') {
+          ladderWindow.setTitleBarOverlay(overlay)
+        }
+        ladderWindow.setBackgroundColor(theme === 'dark' ? '#09090b' : '#ffffff')
+        ladderWindow.focus()
+        return { ok: true }
+      }
+      const preloadPath = resolve(__dirname, '../preload/preload.cjs')
+      const icon = resolveAppIcon()
+      const win = new BrowserWindow({
+        width: 1080,
+        height: 700,
+        minWidth: 780,
+        minHeight: 520,
+        show: true,
+        autoHideMenuBar: true,
+        titleBarStyle: 'hidden',
+        titleBarOverlay: overlay,
+        ...(icon ? { icon } : {}),
+        backgroundColor: theme === 'dark' ? '#09090b' : '#ffffff',
+        title: nextTitle,
+        webPreferences: {
+          preload: preloadPath,
+          contextIsolation: true,
+          sandbox: true,
+          nodeIntegration: false,
+          webSecurity: true,
+        },
+      })
+      win.setMenuBarVisibility(false)
+      const q = `?view=ladder-popout&scene=${encodeURIComponent(payload.sceneId)}`
+      if (process.env.ELECTRON_RENDERER_URL) {
+        void win.loadURL(`${process.env.ELECTRON_RENDERER_URL}${q}`)
+      } else {
+        void win.loadURL(`${APP_ORIGIN}/index.html${q}`)
+      }
+      win.on('closed', () => {
+        ladderWindow = null
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('ladder:closed')
+        }
+      })
+      ladderWindow = win
+      return { ok: true }
+    },
+  )
+
+  ipcMain.handle('ladder:closePopout', () => {
+    if (ladderWindow && !ladderWindow.isDestroyed()) {
+      ladderWindow.close()
+    }
+    ladderWindow = null
+    return { ok: true }
+  })
+
+  ipcMain.handle('ladder:syncState', (_evt, state: unknown) => {
+    if (ladderWindow && !ladderWindow.isDestroyed()) {
+      if (state && typeof state === 'object') {
+        const s = state as { sceneId?: unknown; theme?: unknown }
+        if (typeof s.sceneId === 'string' && s.sceneId) {
+          const desiredTitle = `${s.sceneId} · 内置梯形图编程窗`
+          if (ladderWindow.getTitle() !== desiredTitle) {
+            ladderWindow.setTitle(desiredTitle)
+          }
+        }
+        if (s.theme === 'dark' || s.theme === 'light') {
+          const overlay =
+            s.theme === 'dark'
+              ? { color: '#18181b', symbolColor: '#fafafa', height: 40 }
+              : { color: '#fafafa', symbolColor: '#09090b', height: 40 }
+          if (typeof ladderWindow.setTitleBarOverlay === 'function') {
+            ladderWindow.setTitleBarOverlay(overlay)
+          }
+          ladderWindow.setBackgroundColor(s.theme === 'dark' ? '#09090b' : '#ffffff')
+        }
+      }
+      ladderWindow.webContents.send('ladder:state', state)
+      return { ok: true }
+    }
+    return { ok: false }
+  })
+
+  ipcMain.handle('ladder:sendAction', (_evt, action: unknown) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('ladder:action', action)
+      return { ok: true }
+    }
+    return { ok: false }
+  })
+
   // ★(1) Streaming local WebM recorder IPC
   ipcMain.handle('recorder:start', (_evt, header: RecorderChunkHeader) => {
     const cacheDir = header.cacheDir ?? resolve(app.getPath('temp'), 'plc-virtual-sim-recordings')
@@ -695,6 +799,10 @@ app.whenReady().then(async () => {
       schematicWindow.close()
     }
     schematicWindow = null
+    if (ladderWindow && !ladderWindow.isDestroyed()) {
+      ladderWindow.close()
+    }
+    ladderWindow = null
     mainWindow = null
   })
 

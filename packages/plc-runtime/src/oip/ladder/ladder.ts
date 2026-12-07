@@ -838,10 +838,10 @@ class Lowerer {
     if (!info.outputs[0]?.bool) {
       throw new StError(`${info.type}'s result is not a BOOL, so it cannot start a rung: run it behind EN and write its result somewhere (OUT => x)`, out.pos, out.name.length)
     }
-    if (!h.rail) {
+    if (!h.rail && !COMPARISON_FUNCTIONS.has(info.type)) {
       throw new StError(`${info.type}(..., OUT) starts a rung: nothing feeds it, so it stands at the left rail, first on the rung or first on a path of a branch that is`, el.pos, el.head.text.length)
     }
-    el.resolved = { type: info.type, input: null, output: 'OUT' }
+    el.resolved = { type: info.type, input: h.rail ? null : 'EN', output: 'OUT' }
     const name = this.temp('LD_R')
     el.result = name
     this.put(`${name} := `)

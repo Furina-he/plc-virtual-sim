@@ -32,6 +32,7 @@ import {
   A16_DEF,
   A19_DEF,
 } from './scenes-process-interlock'
+import { DEMO_LADDER_PROGRAMS } from './demo-ladder-programs'
 
 export type BenchmarkAutomationSceneId =
   | 'A-01'
@@ -212,69 +213,6 @@ export interface BenchmarkSceneDefinition {
 /* A-01: 数码显示控制实训 (3 DI / 8 DO)                                         */
 /* ========================================================================== */
 
-const A01_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_start : BOOL;
-  btn_stop  : BOOL;
-  btn_reset : BOOL;
-END_VAR
-VAR_OUTPUT
-  seg_a  : BOOL;
-  seg_b  : BOOL;
-  seg_c  : BOOL;
-  seg_d  : BOOL;
-  seg_e  : BOOL;
-  seg_f  : BOOL;
-  seg_g  : BOOL;
-  seg_dp : BOOL;
-END_VAR
-VAR
-  running : BOOL;
-  digit   : INT;
-  t_step  : TON;
-  pulse   : BOOL;
-END_VAR
-
-IF btn_reset THEN
-  running := FALSE;
-  digit := 0;
-ELSIF btn_stop THEN
-  running := FALSE;
-ELSIF btn_start THEN
-  running := TRUE;
-END_IF;
-
-t_step(IN := running AND NOT pulse, PT := T#300ms);
-pulse := t_step.Q;
-IF pulse THEN
-  digit := digit + 1;
-  IF digit > 9 THEN
-    digit := 0;
-  END_IF;
-END_IF;
-
-seg_a := FALSE; seg_b := FALSE; seg_c := FALSE; seg_d := FALSE;
-seg_e := FALSE; seg_f := FALSE; seg_g := FALSE;
-seg_dp := running;
-
-IF running THEN
-  CASE digit OF
-    0: seg_a := TRUE; seg_b := TRUE; seg_c := TRUE; seg_d := TRUE; seg_e := TRUE; seg_f := TRUE;
-    1: seg_b := TRUE; seg_c := TRUE;
-    2: seg_a := TRUE; seg_b := TRUE; seg_d := TRUE; seg_e := TRUE; seg_g := TRUE;
-    3: seg_a := TRUE; seg_b := TRUE; seg_c := TRUE; seg_d := TRUE; seg_g := TRUE;
-    4: seg_b := TRUE; seg_c := TRUE; seg_f := TRUE; seg_g := TRUE;
-    5: seg_a := TRUE; seg_c := TRUE; seg_d := TRUE; seg_f := TRUE; seg_g := TRUE;
-    6: seg_a := TRUE; seg_c := TRUE; seg_d := TRUE; seg_e := TRUE; seg_f := TRUE; seg_g := TRUE;
-    7: seg_a := TRUE; seg_b := TRUE; seg_c := TRUE;
-    8: seg_a := TRUE; seg_b := TRUE; seg_c := TRUE; seg_d := TRUE; seg_e := TRUE; seg_f := TRUE; seg_g := TRUE;
-    9: seg_a := TRUE; seg_b := TRUE; seg_c := TRUE; seg_d := TRUE; seg_f := TRUE; seg_g := TRUE;
-  END_CASE;
-END_IF;
-END_PROGRAM
-`.trim()
-
 const A01_DEF: BenchmarkSceneDefinition = {
   id: 'A-01',
   title: '数码显示控制实训',
@@ -300,7 +238,7 @@ const A01_DEF: BenchmarkSceneDefinition = {
     { id: 'btn_stop', label: '停止计数 SB2', kind: 'momentary', defaultValue: false },
     { id: 'btn_reset', label: '清零复位 SB3', kind: 'momentary', defaultValue: false },
   ],
-  demoStSource: A01_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-01'],
   demoStInputMap: {
     btn_start: { kind: 'PORT', portId: 'btn_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },
@@ -430,86 +368,6 @@ const A01_DEF: BenchmarkSceneDefinition = {
 /* A-03: 十字路口交通灯控制实训 (4 DI / 8 DO)                                    */
 /* ========================================================================== */
 
-const A03_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_start         : BOOL;
-  btn_stop          : BOOL;
-  btn_night_flash   : BOOL;
-  btn_emergency_red : BOOL;
-END_VAR
-VAR_OUTPUT
-  ew_red       : BOOL;
-  ew_yellow    : BOOL;
-  ew_green     : BOOL;
-  ns_red       : BOOL;
-  ns_yellow    : BOOL;
-  ns_green     : BOOL;
-  ew_ped_green : BOOL;
-  ns_ped_green : BOOL;
-END_VAR
-VAR
-  running   : BOOL;
-  phase     : INT;
-  t_phase   : TON;
-  t_flash   : TON;
-  flash_bit : BOOL;
-  phase_pt  : TIME;
-END_VAR
-
-IF btn_stop THEN
-  running := FALSE;
-ELSIF btn_start THEN
-  running := TRUE;
-END_IF;
-
-t_flash(IN := NOT t_flash.Q, PT := T#300ms);
-IF t_flash.Q THEN
-  flash_bit := NOT flash_bit;
-END_IF;
-
-ew_red := FALSE; ew_yellow := FALSE; ew_green := FALSE;
-ns_red := FALSE; ns_yellow := FALSE; ns_green := FALSE;
-ew_ped_green := FALSE; ns_ped_green := FALSE;
-
-IF btn_emergency_red THEN
-  ew_red := TRUE;
-  ns_red := TRUE;
-ELSIF btn_night_flash THEN
-  ew_yellow := flash_bit;
-  ns_yellow := flash_bit;
-ELSIF running THEN
-  CASE phase OF
-    0: phase_pt := T#1200ms; (* EW Green, NS Red *)
-    1: phase_pt := T#400ms;  (* EW Yellow, NS Red *)
-    2: phase_pt := T#200ms;  (* All Red Clearance *)
-    3: phase_pt := T#1200ms; (* NS Green, EW Red *)
-    4: phase_pt := T#400ms;  (* NS Yellow, EW Red *)
-    5: phase_pt := T#200ms;  (* All Red Clearance *)
-  ELSE
-    phase_pt := T#400ms;
-  END_CASE;
-
-  t_phase(IN := NOT t_phase.Q, PT := phase_pt);
-  IF t_phase.Q THEN
-    phase := phase + 1;
-    IF phase > 5 THEN
-      phase := 0;
-    END_IF;
-  END_IF;
-
-  CASE phase OF
-    0: ew_green := TRUE; ew_ped_green := TRUE; ns_red := TRUE;
-    1: ew_yellow := TRUE; ns_red := TRUE;
-    2: ew_red := TRUE; ns_red := TRUE;
-    3: ns_green := TRUE; ns_ped_green := TRUE; ew_red := TRUE;
-    4: ns_yellow := TRUE; ew_red := TRUE;
-    5: ew_red := TRUE; ns_red := TRUE;
-  END_CASE;
-END_IF;
-END_PROGRAM
-`.trim()
-
 const A03_DEF: BenchmarkSceneDefinition = {
   id: 'A-03',
   title: '十字路口交通灯控制实训',
@@ -537,7 +395,7 @@ const A03_DEF: BenchmarkSceneDefinition = {
     { id: 'btn_night_flash', label: '夜间黄闪模式', kind: 'toggle', defaultValue: false },
     { id: 'btn_emergency_red', label: '全红应急清空', kind: 'toggle', defaultValue: false },
   ],
-  demoStSource: A03_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-03'],
   demoStInputMap: {
     btn_start: { kind: 'PORT', portId: 'btn_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },
@@ -717,59 +575,6 @@ const A03_DEF: BenchmarkSceneDefinition = {
 /* A-04: 水塔水位控制实训 (6 DI, 1 AI / 4 DO)                                   */
 /* ========================================================================== */
 
-const A04_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_auto_start       : BOOL;
-  btn_stop             : BOOL;
-  sensor_s1_tower_high : BOOL;
-  sensor_s2_tower_low  : BOOL;
-  sensor_s3_pool_high  : BOOL;
-  sensor_s4_pool_low   : BOOL;
-  ai_tower_level       : INT;
-END_VAR
-VAR_OUTPUT
-  pump_motor       : BOOL;
-  inlet_pool_valve : BOOL;
-  lamp_running     : BOOL;
-  lamp_alarm       : BOOL;
-END_VAR
-VAR
-  auto_mode : BOOL;
-END_VAR
-
-IF btn_stop THEN
-  auto_mode := FALSE;
-ELSIF btn_auto_start THEN
-  auto_mode := TRUE;
-END_IF;
-
-lamp_running := auto_mode;
-lamp_alarm := auto_mode AND NOT sensor_s4_pool_low;
-
-IF NOT auto_mode THEN
-  pump_motor := FALSE;
-  inlet_pool_valve := FALSE;
-ELSE
-  (* Pool refill hysteresis: open below S3, keep filling until S3 reached *)
-  IF NOT sensor_s3_pool_high THEN
-    inlet_pool_valve := TRUE;
-  ELSE
-    inlet_pool_valve := FALSE;
-  END_IF;
-
-  (* Pump interlock: NEVER run when pool below S4 (dry-run protection) *)
-  IF NOT sensor_s4_pool_low THEN
-    pump_motor := FALSE;
-  ELSIF sensor_s1_tower_high THEN
-    pump_motor := FALSE;
-  ELSIF NOT sensor_s2_tower_low THEN
-    pump_motor := TRUE;
-  END_IF;
-END_IF;
-END_PROGRAM
-`.trim()
-
 const A04_DEF: BenchmarkSceneDefinition = {
   id: 'A-04',
   title: '水塔水位控制实训',
@@ -796,7 +601,7 @@ const A04_DEF: BenchmarkSceneDefinition = {
     { id: 'drain_valve_pct', label: '用水排水负载 (%)', kind: 'slider', min: 0, max: 100, step: 5, defaultValue: 35 },
     { id: 'force_pool_dry', label: '模拟蓄水池缺水 (<S4)', kind: 'toggle', defaultValue: false },
   ],
-  demoStSource: A04_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-04'],
   demoStInputMap: {
     btn_auto_start: { kind: 'PORT', portId: 'btn_auto_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },
@@ -981,68 +786,6 @@ const A04_DEF: BenchmarkSceneDefinition = {
 /* A-06: 四节传送带控制实训 (8 DI / 6 DO)                                       */
 /* ========================================================================== */
 
-const A06_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_start      : BOOL;
-  btn_stop       : BOOL;
-  sensor_m1_load : BOOL;
-  sensor_m2_load : BOOL;
-  sensor_m3_load : BOOL;
-  sensor_m4_load : BOOL;
-  fault_m2_jam   : BOOL;
-  fault_m3_jam   : BOOL;
-END_VAR
-VAR_OUTPUT
-  motor_m1   : BOOL;
-  motor_m2   : BOOL;
-  motor_m3   : BOOL;
-  motor_m4   : BOOL;
-  feeder_run : BOOL;
-  alarm_horn : BOOL;
-END_VAR
-VAR
-  start_req  : BOOL;
-  t_m3_on    : TON;
-  t_m2_on    : TON;
-  t_m1_on    : TON;
-  t_feed_on  : TON;
-  t_m1_off   : TOF;
-  t_m2_off   : TOF;
-  t_m3_off   : TOF;
-  t_m4_off   : TOF;
-  any_fault  : BOOL;
-END_VAR
-
-IF btn_stop THEN
-  start_req := FALSE;
-ELSIF btn_start THEN
-  start_req := TRUE;
-END_IF;
-
-any_fault := fault_m2_jam OR fault_m3_jam;
-alarm_horn := any_fault;
-
-(* Reverse-flow startup: M4 -> M3 -> M2 -> M1 -> Feeder *)
-t_m3_on(IN := start_req AND NOT any_fault, PT := T#200ms);
-t_m2_on(IN := t_m3_on.Q AND NOT fault_m2_jam, PT := T#200ms);
-t_m1_on(IN := t_m2_on.Q, PT := T#200ms);
-t_feed_on(IN := t_m1_on.Q, PT := T#200ms);
-
-(* Forward-flow delayed shutdown: Feeder -> M1 -> M2 -> M3 -> M4 *)
-t_m1_off(IN := t_m1_on.Q AND NOT any_fault, PT := T#300ms);
-t_m2_off(IN := t_m2_on.Q AND NOT fault_m2_jam, PT := T#600ms);
-t_m3_off(IN := t_m3_on.Q AND NOT fault_m3_jam, PT := T#900ms);
-t_m4_off(IN := start_req, PT := T#1200ms);
-
-feeder_run := t_feed_on.Q AND NOT any_fault;
-motor_m1   := t_m1_off.Q AND NOT any_fault;
-motor_m2   := t_m2_off.Q AND NOT fault_m2_jam;
-motor_m3   := t_m3_off.Q AND NOT fault_m3_jam;
-motor_m4   := t_m4_off.Q;
-END_PROGRAM
-`.trim()
-
 const A06_DEF: BenchmarkSceneDefinition = {
   id: 'A-06',
   title: '四节传送带控制实训',
@@ -1072,7 +815,7 @@ const A06_DEF: BenchmarkSceneDefinition = {
     { id: 'fault_m2_jam', label: '模拟 M2 堵料故障', kind: 'toggle', defaultValue: false },
     { id: 'fault_m3_jam', label: '模拟 M3 堵料故障', kind: 'toggle', defaultValue: false },
   ],
-  demoStSource: A06_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-06'],
   demoStInputMap: {
     btn_start: { kind: 'PORT', portId: 'btn_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },
@@ -1246,85 +989,6 @@ const A06_DEF: BenchmarkSceneDefinition = {
 /* A-09: 基于触摸屏的变频器控制电机正反转实训 (2 DI + HMI / 3 DO, 1 AO)         */
 /* ========================================================================== */
 
-const A09_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_estop         : BOOL;
-  vfd_fault_in      : BOOL;
-  hmi_cmd_fwd       : INT;
-  hmi_cmd_rev       : INT;
-  hmi_cmd_stop      : INT;
-  hmi_target_freq10 : INT;
-END_VAR
-VAR_OUTPUT
-  vfd_stf        : BOOL;
-  vfd_str        : BOOL;
-  lamp_run       : BOOL;
-  ao_freq_ref    : INT;
-  hmi_fb_dir     : INT;
-  hmi_fb_alarm   : INT;
-END_VAR
-VAR
-  latched_dir : INT;
-  clamped_f10 : INT;
-  t_demo      : TON;
-  demo_stage  : INT;
-END_VAR
-
-IF btn_estop OR vfd_fault_in THEN
-  latched_dir := 0;
-  hmi_fb_alarm := 1;
-ELSE
-  hmi_fb_alarm := 0;
-  IF hmi_cmd_stop <> 0 THEN
-    latched_dir := 0;
-  ELSIF hmi_cmd_fwd <> 0 AND hmi_cmd_rev = 0 THEN
-    latched_dir := 1;
-  ELSIF hmi_cmd_rev <> 0 AND hmi_cmd_fwd = 0 THEN
-    latched_dir := -1;
-  END_IF;
-
-  (* Built-in auto demo reversal cycle when no explicit stop pressed *)
-  IF hmi_cmd_stop = 0 AND hmi_cmd_fwd = 0 AND hmi_cmd_rev = 0 THEN
-    t_demo(IN := NOT t_demo.Q, PT := T#1200ms);
-    IF t_demo.Q THEN
-      demo_stage := demo_stage + 1;
-      IF demo_stage > 3 THEN
-        demo_stage := 0;
-      END_IF;
-    END_IF;
-    IF demo_stage = 0 THEN
-      latched_dir := 1;
-    ELSIF demo_stage = 1 THEN
-      latched_dir := 0;
-    ELSIF demo_stage = 2 THEN
-      latched_dir := -1;
-    ELSE
-      latched_dir := 0;
-    END_IF;
-  END_IF;
-END_IF;
-
-clamped_f10 := hmi_target_freq10;
-IF clamped_f10 <= 0 THEN
-  clamped_f10 := 350; (* Default 35.0 Hz for demo *)
-ELSIF clamped_f10 > 500 THEN
-  clamped_f10 := 500;
-END_IF;
-
-vfd_stf := latched_dir = 1;
-vfd_str := latched_dir = -1;
-lamp_run := vfd_stf OR vfd_str;
-hmi_fb_dir := latched_dir;
-
-IF lamp_run THEN
-  ao_freq_ref := DINT_TO_INT((INT_TO_DINT(clamped_f10) * DINT#27648) / DINT#500);
-ELSE
-  ao_freq_ref := 0;
-END_IF;
-END_PROGRAM
-`.trim()
-
 const A09_DEF: BenchmarkSceneDefinition = {
   id: 'A-09',
   title: '基于触摸屏的变频器控制电机正反转实训',
@@ -1353,7 +1017,7 @@ const A09_DEF: BenchmarkSceneDefinition = {
     { id: 'btn_estop', label: '急停拍下 SB0', kind: 'toggle', defaultValue: false },
     { id: 'vfd_fault_in', label: '模拟变频器故障', kind: 'toggle', defaultValue: false },
   ],
-  demoStSource: A09_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-09'],
   demoStInputMap: {
     btn_estop: { kind: 'PORT', portId: 'btn_estop' },
     vfd_fault_in: { kind: 'PORT', portId: 'vfd_fault_in' },
@@ -1523,62 +1187,6 @@ const A09_DEF: BenchmarkSceneDefinition = {
 /* A-10: 基于触摸屏的变频器多段速控制实训 (2 DI + HMI / 5 DO)                   */
 /* ========================================================================== */
 
-const A10_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_estop     : BOOL;
-  vfd_fault_in  : BOOL;
-  hmi_step_sel  : INT;
-  hmi_auto_demo : INT;
-END_VAR
-VAR_OUTPUT
-  vfd_stf          : BOOL;
-  vfd_rh           : BOOL;
-  vfd_rm           : BOOL;
-  vfd_rl           : BOOL;
-  lamp_run         : BOOL;
-  hmi_active_step  : INT;
-END_VAR
-VAR
-  eff_step : INT;
-  demo_idx : INT;
-  t_step   : TON;
-END_VAR
-
-IF btn_estop OR vfd_fault_in THEN
-  eff_step := 0;
-ELSIF hmi_step_sel > 0 AND hmi_step_sel <= 7 THEN
-  eff_step := hmi_step_sel;
-ELSIF hmi_auto_demo <> 0 THEN
-  t_step(IN := NOT t_step.Q, PT := T#700ms);
-  IF t_step.Q THEN
-    demo_idx := demo_idx + 1;
-    IF demo_idx > 4 THEN
-      demo_idx := 0;
-    END_IF;
-  END_IF;
-  CASE demo_idx OF
-    0: eff_step := 1;
-    1: eff_step := 3;
-    2: eff_step := 5;
-    3: eff_step := 7;
-    4: eff_step := 0;
-  END_CASE;
-ELSE
-  eff_step := 0;
-END_IF;
-
-hmi_active_step := eff_step;
-vfd_stf := eff_step > 0;
-lamp_run := vfd_stf;
-
-(* 3-bit binary encoding on RH / RM / RL for 1..7 multi-speed levels *)
-vfd_rl := (eff_step = 1) OR (eff_step = 3) OR (eff_step = 5) OR (eff_step = 7);
-vfd_rm := (eff_step = 2) OR (eff_step = 3) OR (eff_step = 6) OR (eff_step = 7);
-vfd_rh := (eff_step = 4) OR (eff_step = 5) OR (eff_step = 6) OR (eff_step = 7);
-END_PROGRAM
-`.trim()
-
 const MULTI_SPEED_HZ: readonly number[] = [0, 10, 18, 25, 32, 38, 44, 50]
 
 const A10_DEF: BenchmarkSceneDefinition = {
@@ -1607,7 +1215,7 @@ const A10_DEF: BenchmarkSceneDefinition = {
     { id: 'btn_estop', label: '急停拍下 SB0', kind: 'toggle', defaultValue: false },
     { id: 'vfd_fault_in', label: '模拟变频器故障', kind: 'toggle', defaultValue: false },
   ],
-  demoStSource: A10_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-10'],
   demoStInputMap: {
     btn_estop: { kind: 'PORT', portId: 'btn_estop' },
     vfd_fault_in: { kind: 'PORT', portId: 'vfd_fault_in' },

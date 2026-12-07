@@ -25,6 +25,7 @@ import {
   type PlcBrand,
   type PlcConnectionConfig,
   type PlcDriverKind,
+  type PlcProgramMode,
   type PlcProject,
   type PlcTargetProfile,
   type Vec3,
@@ -102,6 +103,12 @@ import {
   type SchematicPopoutAction,
   type SchematicPopoutSyncState,
 } from '@/schematics/popout-bridge'
+import {
+  publishLadderState,
+  subscribeLadderActions,
+  type LadderPopoutAction,
+  type LadderPopoutSyncState,
+} from './workbench/ladder/ladder-popout-bridge'
 import {
   areMultimeterReadingsEqual,
   pushSnapshotToViewport,
@@ -221,7 +228,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const [ioModalOpen, setIoModalOpen] = useState(false)
   const [hmiModalOpen, setHmiModalOpen] = useState(false)
   const [popoutOpen, setPopoutOpen] = useState(false)
+  const [ladderPopoutOpen, setLadderPopoutOpen] = useState(false)
   const [pendingAlert, setPendingAlert] = useState<PendingWorkbenchAlert | null>(null)
+  const latestLadderDraftRef = useRef<{
+    sceneId: string
+    mode: PlcProgramMode
+    source: string
+  } | null>(null)
 
   const [schematicOpenedOnce, setSchematicOpenedOnce] = useState(false)
   const [meterMeasuredOnce, setMeterMeasuredOnce] = useState(false)
@@ -344,6 +357,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const setDrawerOpen = useWorkbenchStore((s) => s.setDrawerOpen)
   const openDrawerTab = useWorkbenchStore((s) => s.openDrawerTab)
   const setElectricalEntryMode = useWorkbenchStore((s) => s.setElectricalEntryMode)
+  const plcProgramMode = useWorkbenchStore((s) => s.plcProgramMode)
+  const ladderDirty = useWorkbenchStore((s) => s.ladderDirty)
+  const setPlcProgramMode = useWorkbenchStore((s) => s.setPlcProgramMode)
+  const setLadderDirty = useWorkbenchStore((s) => s.setLadderDirty)
   const setActiveTool = useWorkbenchStore((s) => s.setActiveTool)
   const setWirePhase = useWorkbenchStore((s) => s.setWirePhase)
   const setWireCrossSectionMm2 = useWorkbenchStore((s) => s.setWireCrossSectionMm2)
@@ -485,7 +502,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         if (!bottom.isCollapsed()) bottom.collapse()
       } else {
         if (bottom.isCollapsed()) bottom.expand()
-        bottom.resize('42%')
+        bottom.resize(bottomDockTab === 'ladder' ? '60%' : '42%')
       }
     }
     if (right) {
@@ -499,6 +516,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   }, [
     leftDockOpen,
     bottomDockOpen,
+    bottomDockTab,
     drawerOpen,
     leftPanelRef,
     bottomPanelRef,
@@ -852,6 +870,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       viewportRef.current?.enterWorkstationFocus(presetInfo.target)
       setActiveCameraPreset(presetInfo.preset)
 
+      const autoStartDemoOnLoad =
+        useWorkbenchStore.getState().plcProgramMode === 'demo' &&
+        useWorkbenchStore.getState().bottomDockTab === 'ladder'
+      const savedProgramForScene = currentProject.plcPrograms?.[sceneId]
+
       if (currentProject.components.length === 0) {
         const built = buildProjectFromAutomationScene(sceneId)
         const effMappings =
@@ -878,7 +901,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             cabinetWires: built.wires,
             cabinetComponents: built.components,
             hmiBindings: buildEffectiveSidecarHmiBindings(effHmi, sceneDef, prof.brand),
-            autoStartBuiltinDemo: false,
+            autoStartBuiltinDemo: autoStartDemoOnLoad,
+          })
+          .then(() => {
+            if (savedProgramForScene && savedProgramForScene.mode !== 'demo') {
+              return client.downloadLadderProgram(savedProgramForScene.source, false)
+            }
+            return undefined
           })
           .catch(ignoreDisposed)
       } else {
@@ -904,7 +933,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               sceneDef,
               prof.brand,
             ),
-            autoStartBuiltinDemo: false,
+            autoStartBuiltinDemo: autoStartDemoOnLoad,
+          })
+          .then(() => {
+            if (savedProgramForScene && savedProgramForScene.mode !== 'demo') {
+              return client.downloadLadderProgram(savedProgramForScene.source, false)
+            }
+            return undefined
           })
           .catch(ignoreDisposed)
       }
@@ -3442,8 +3477,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       setPendingAlert({ kind: 'recording_leave', destination: 'launcher' })
       return
     }
+    if (isAutomationScene && ladderDirty) {
+      setPendingAlert({ kind: 'ladder_leave', destination: 'launcher' })
+      return
+    }
+    if (isAutomationScene) {
+      void simClientRef.current?.restoreAutomationDemoProgram(false)
+    }
     returnToLauncher()
-  }, [isRecordingActive, isFinalizing, returnToLauncher])
+  }, [isRecordingActive, isFinalizing, isAutomationScene, ladderDirty, returnToLauncher])
 
   const handleSafeOpenPedia = useCallback(
     (deviceId?: string) => {
@@ -3451,10 +3493,162 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         setPendingAlert({ kind: 'recording_leave', destination: 'pedia', pediaDeviceId: deviceId })
         return
       }
+      if (isAutomationScene && ladderDirty) {
+        setPendingAlert({ kind: 'ladder_leave', destination: 'pedia', pediaDeviceId: deviceId })
+        return
+      }
       openPedia(deviceId)
     },
-    [isRecordingActive, isFinalizing, openPedia],
+    [isRecordingActive, isFinalizing, isAutomationScene, ladderDirty, openPedia],
   )
+
+  const handleSaveLadderProgram = useCallback(
+    (mode: PlcProgramMode, source: string) => {
+      const sceneId = activeProject.sceneId
+      latestLadderDraftRef.current = { sceneId, mode, source }
+      updateActiveProject((prev) => ({
+        ...prev,
+        plcPrograms: {
+          ...(prev.plcPrograms ?? {}),
+          [sceneId]: {
+            mode,
+            source,
+            updatedAtIso: new Date().toISOString(),
+          },
+        },
+      }))
+      setLadderDirty(false)
+    },
+    [activeProject.sceneId, updateActiveProject, setLadderDirty],
+  )
+
+  const handleSaveLadderAndLeave = useCallback(
+    (destination: 'launcher' | 'pedia', pediaDeviceId?: string) => {
+      const draft = latestLadderDraftRef.current
+      if (draft && draft.sceneId === activeProject.sceneId && draft.mode !== 'demo') {
+        handleSaveLadderProgram(draft.mode, draft.source)
+      }
+      setLadderDirty(false)
+      if (destination === 'pedia') {
+        openPedia(pediaDeviceId)
+      } else {
+        void simClientRef.current?.restoreAutomationDemoProgram(false)
+        returnToLauncher()
+      }
+    },
+    [activeProject.sceneId, handleSaveLadderProgram, setLadderDirty, openPedia, returnToLauncher],
+  )
+
+  const handleDiscardLadderAndLeave = useCallback(
+    (destination: 'launcher' | 'pedia', pediaDeviceId?: string) => {
+      setLadderDirty(false)
+      if (destination === 'pedia') {
+        openPedia(pediaDeviceId)
+      } else {
+        void simClientRef.current?.restoreAutomationDemoProgram(false)
+        returnToLauncher()
+      }
+    },
+    [setLadderDirty, openPedia, returnToLauncher],
+  )
+
+  const buildLadderPopoutPayload = useCallback((): LadderPopoutSyncState | null => {
+    if (!isBenchmarkAutomationSceneId(activeProject.sceneId)) return null
+    const snap = simClientRef.current?.getLatestSnapshot() ?? null
+    const auto = snap?.automation
+    if (!auto) return null
+    const draft = latestLadderDraftRef.current
+    const src =
+      draft && draft.sceneId === activeProject.sceneId
+        ? draft.source
+        : activeProject.plcPrograms?.[activeProject.sceneId]?.source ?? auto.builtinPlcSource
+    return {
+      sceneId: activeProject.sceneId,
+      theme,
+      mode: plcProgramMode,
+      brand: auto.brand,
+      targetProfile: auto.targetProfile,
+      ports: auto.ports,
+      ioMappings: auto.ioMappings,
+      source: src,
+      externalPlcActive: (plcBridgeSummary?.driver ?? activeProject.driver) !== 'BUILTIN_IEC',
+      builtinPlcRunning: auto.builtinPlcRunning,
+      watch: auto.builtinWatch,
+    }
+  }, [activeProject, theme, plcProgramMode, plcBridgeSummary?.driver])
+
+  const handleOpenPopoutLadder = useCallback(async () => {
+    if (window.plcDesktop?.ladder) {
+      await window.plcDesktop.ladder.openPopout(activeProject.sceneId, theme)
+      setLadderPopoutOpen(true)
+      window.setTimeout(() => {
+        const payload = buildLadderPopoutPayload()
+        if (payload) publishLadderState(payload)
+      }, 250)
+      return
+    }
+    window.open(
+      `${window.location.pathname}?view=ladder-popout&scene=${encodeURIComponent(activeProject.sceneId)}`,
+      'plc-sim-ladder-popout',
+      'width=1080,height=700',
+    )
+    setLadderPopoutOpen(true)
+  }, [activeProject.sceneId, theme, buildLadderPopoutPayload])
+
+  // Bidirectional sync for independent Ladder Pop-out Window (`feature-plc-editor.md` §5)
+  useEffect(() => {
+    if (!ladderPopoutOpen) return
+    const unsubActions = subscribeLadderActions((action: LadderPopoutAction) => {
+      switch (action.type) {
+        case 'request_state': {
+          const payload = buildLadderPopoutPayload()
+          if (payload) publishLadderState(payload)
+          break
+        }
+        case 'change_mode':
+          setPlcProgramMode(action.mode)
+          break
+        case 'save_program':
+          handleSaveLadderProgram(action.mode, action.source)
+          break
+        case 'download_and_run':
+          void simClientRef.current?.downloadLadderProgram(action.source, true)
+          break
+        case 'stop_builtin':
+          void simClientRef.current?.setBuiltinPlcRunning(false)
+          break
+        case 'reset_scene':
+          void simClientRef.current?.resetAutomationScene()
+          break
+        case 'restore_demo':
+          void simClientRef.current?.restoreAutomationDemoProgram(true)
+          break
+        case 'switch_to_builtin':
+          void handleDisconnectToBuiltin()
+          break
+        default:
+          break
+      }
+    })
+    const unsubClosed = window.plcDesktop?.ladder?.onClosed(() => {
+      setLadderPopoutOpen(false)
+    })
+    const syncInterval = window.setInterval(() => {
+      const payload = buildLadderPopoutPayload()
+      if (payload) publishLadderState(payload)
+    }, 100)
+    return () => {
+      window.clearInterval(syncInterval)
+      unsubActions()
+      unsubClosed?.()
+    }
+  }, [
+    ladderPopoutOpen,
+    buildLadderPopoutPayload,
+    setPlcProgramMode,
+    handleSaveLadderProgram,
+    handleDisconnectToBuiltin,
+  ])
 
   const handleStopRecordingAndLeave = useCallback(
     async (destination: 'launcher' | 'pedia', pediaDeviceId?: string) => {
@@ -3877,9 +4071,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               <ResizablePanel
                 panelRef={bottomPanelRef}
                 id="wb-bottom-dock"
-                defaultSize={bottomDockOpen ? '42%' : 0}
+                defaultSize={bottomDockOpen ? (bottomDockTab === 'ladder' ? '60%' : '42%') : 0}
                 minSize={180}
-                maxSize="56%"
+                maxSize="64%"
                 collapsible
                 collapsedSize={0}
                 onResize={(size) => {
@@ -3917,6 +4111,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     antiSpoilerLocked={guidanceEval.antiSpoilerLocked}
                     wrongWireIds={guidanceEval.wrongWireIds}
                     popoutOpen={popoutOpen}
+                    ladderPopoutOpen={ladderPopoutOpen}
+                    plcProgramMode={plcProgramMode}
+                    externalPlcActive={
+                      (plcBridgeSummary?.driver ?? activeProject.driver) !== 'BUILTIN_IEC'
+                    }
                     onChangeTab={(tab) => {
                       setBottomDockTab(tab)
                       if (tab === 'schematic') setSchematicOpenedOnce(true)
@@ -3942,6 +4141,62 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     onOpenPopoutSchematic={() => void handleOpenPopoutSchematic()}
                     onOpenIoModal={() => setIoModalOpen(true)}
                     onToggleIoPortForce={handleToggle3dIoTagForce}
+                    onChangePlcProgramMode={(nextMode) => setPlcProgramMode(nextMode)}
+                    onLadderDirtyChange={setLadderDirty}
+                    onLadderDraftChange={(src, m) => {
+                      latestLadderDraftRef.current = {
+                        sceneId: activeProject.sceneId,
+                        mode: m,
+                        source: src,
+                      }
+                    }}
+                    onSaveLadderProgram={handleSaveLadderProgram}
+                    onCompileLadderSource={(src) =>
+                      simClientRef.current
+                        ? simClientRef.current.compileLadderSource(src)
+                        : Promise.resolve({
+                            ok: false,
+                            diagnostics: [],
+                            doubleCoilOperands: [],
+                            rungCount: 0,
+                            hasUnreadableText: false,
+                          })
+                    }
+                    onDownloadLadderProgram={(src) =>
+                      simClientRef.current
+                        ? simClientRef.current.downloadLadderProgram(src, true)
+                        : Promise.resolve({ ok: false, error: 'sim_worker_unavailable' })
+                    }
+                    onStopBuiltinPlc={() => void simClientRef.current?.setBuiltinPlcRunning(false)}
+                    onResetAutomationScene={() =>
+                      void simClientRef.current?.resetAutomationScene()
+                    }
+                    onRestoreDemoProgram={() =>
+                      void simClientRef.current?.restoreAutomationDemoProgram(true)
+                    }
+                    onRunLadderSelfCheck={(src) => {
+                      const snap = simClientRef.current?.getLatestSnapshot()
+                      const brand = snap?.automation?.brand ?? 'SIEMENS'
+                      if (
+                        !simClientRef.current ||
+                        !isBenchmarkAutomationSceneId(activeProject.sceneId)
+                      ) {
+                        return Promise.resolve({
+                          status: 'compile_error' as const,
+                          passed: false,
+                          completedCycles: 0,
+                          simTimeSeconds: 0,
+                          summary: '自检通道未就绪',
+                        })
+                      }
+                      return simClientRef.current.runLadderSelfCheck({
+                        sceneId: activeProject.sceneId,
+                        source: src,
+                        brand,
+                      })
+                    }}
+                    onSwitchToBuiltinPlc={() => void handleDisconnectToBuiltin()}
+                    onOpenPopoutLadder={() => void handleOpenPopoutLadder()}
                   />
                 )}
               </ResizablePanel>
@@ -4232,7 +4487,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         />
       )}
 
-      {/* Preventive AlertDialogs (live switch / live clear / cross-scene / recording leave) */}
+      {/* Preventive AlertDialogs (live switch / live clear / cross-scene / recording leave / ladder leave) */}
       <WorkbenchAlertDialogs
         pendingAlert={pendingAlert}
         onDismiss={() => setPendingAlert(null)}
@@ -4240,6 +4495,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         onPowerOffAndClearWires={() => void executeClearAllWires()}
         onConfirmCrossSceneSwitch={(sceneId, mode) => void executeSwitchElectrical(sceneId, mode)}
         onStopRecordingAndLeave={(dest, pediaId) => void handleStopRecordingAndLeave(dest, pediaId)}
+        onSaveLadderAndLeave={handleSaveLadderAndLeave}
+        onDiscardLadderAndLeave={handleDiscardLadderAndLeave}
       />
 
       <IoMappingModal

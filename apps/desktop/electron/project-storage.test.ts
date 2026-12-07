@@ -103,7 +103,7 @@ describe('.plcproj atomic persistence & AC-5 lossless round-trip', () => {
     tempDirs.push(dir)
 
     const starter = createStarterPlcProject('A-06', '四节传送带控制实训')
-    expect(starter.schemaVersion).toBe(1)
+    expect(starter.schemaVersion).toBe(CURRENT_PLCPROJ_SCHEMA_VERSION)
     expect(starter.wiringMode).toBe('SOFT_IO_MAPPING')
 
     const badJsonPath = join(dir, 'corrupt.plcproj')

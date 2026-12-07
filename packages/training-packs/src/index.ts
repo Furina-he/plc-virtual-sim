@@ -4,6 +4,7 @@ import { DEVICE_PEDIA_CATALOG } from './device-pedia-catalog'
 export * from './device-pedia-catalog'
 export * from './asset-registry'
 export * from './plc-templates'
+export * from './ladder-guided-templates'
 
 export interface ElectricalLabDescriptor {
   readonly id: `E-0${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}`

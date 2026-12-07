@@ -5,6 +5,7 @@ import {
   VisualEmitterTrait,
 } from './behavior-traits'
 import type { AutomationSceneRuntime, BenchmarkSceneDefinition } from './benchmark-scenes'
+import { DEMO_LADDER_PROGRAMS } from './demo-ladder-programs'
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
@@ -21,99 +22,6 @@ function rgbToHex(r: number, g: number, b: number): string {
 /* ========================================================================== */
 /* A-08: 多种液体混合 (6 DI / 5 DO)                                            */
 /* ========================================================================== */
-
-const A08_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_start   : BOOL;
-  btn_stop    : BOOL;
-  sq_lvl_low  : BOOL;
-  sq_lvl_mid  : BOOL;
-  sq_lvl_high : BOOL;
-  btn_reset   : BOOL;
-END_VAR
-VAR_OUTPUT
-  yv_liquid_a : BOOL;
-  yv_liquid_b : BOOL;
-  yv_liquid_c : BOOL;
-  km_mixer    : BOOL;
-  yv_drain    : BOOL;
-END_VAR
-VAR
-  step_id    : INT;
-  t_mix      : TON;
-  t_drain    : TON;
-  t_pause    : TON;
-  running    : BOOL;
-  inited     : BOOL;
-END_VAR
-
-IF NOT inited THEN
-  inited := TRUE;
-  running := TRUE;
-  step_id := 1;
-END_IF;
-
-IF btn_stop THEN
-  running := FALSE;
-ELSIF btn_start OR btn_reset THEN
-  running := TRUE;
-  IF step_id = 0 THEN
-    step_id := 1;
-  END_IF;
-END_IF;
-
-yv_liquid_a := FALSE;
-yv_liquid_b := FALSE;
-yv_liquid_c := FALSE;
-km_mixer := FALSE;
-yv_drain := FALSE;
-
-t_mix(IN := running AND (step_id = 4), PT := T#1800ms);
-t_drain(IN := running AND (step_id = 5) AND (NOT sq_lvl_low), PT := T#700ms);
-t_pause(IN := running AND (step_id = 6), PT := T#400ms);
-
-IF running THEN
-  IF step_id = 1 THEN
-    IF sq_lvl_low THEN
-      step_id := 2;
-    ELSE
-      yv_liquid_a := TRUE;
-    END_IF;
-  ELSIF step_id = 2 THEN
-    IF sq_lvl_mid THEN
-      step_id := 3;
-    ELSE
-      yv_liquid_b := TRUE;
-    END_IF;
-  ELSIF step_id = 3 THEN
-    IF sq_lvl_high THEN
-      step_id := 4;
-    ELSE
-      yv_liquid_c := TRUE;
-    END_IF;
-  ELSIF step_id = 4 THEN
-    IF sq_lvl_low THEN
-      km_mixer := TRUE;
-    END_IF;
-    IF t_mix.Q THEN
-      step_id := 5;
-    END_IF;
-  ELSIF step_id = 5 THEN
-    yv_drain := TRUE;
-    IF t_drain.Q THEN
-      step_id := 6;
-    END_IF;
-  ELSIF step_id = 6 THEN
-    IF t_pause.Q THEN
-      step_id := 1;
-    END_IF;
-  ELSE
-    step_id := 1;
-  END_IF;
-END_IF;
-END_PROGRAM
-`.trim()
 
 export const A08_DEF: BenchmarkSceneDefinition = {
   id: 'A-08',
@@ -140,7 +48,7 @@ export const A08_DEF: BenchmarkSceneDefinition = {
     { id: 'btn_stop', label: '停止 SB0', kind: 'toggle', defaultValue: false },
     { id: 'btn_reset', label: '复位 SB2', kind: 'momentary', defaultValue: false },
   ],
-  demoStSource: A08_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-08'],
   demoStInputMap: {
     btn_start: { kind: 'PORT', portId: 'btn_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },
@@ -345,112 +253,6 @@ export const A08_DEF: BenchmarkSceneDefinition = {
 /* A-12: 音乐喷泉 (5 DI, 1 AI / 9 DO)                                          */
 /* ========================================================================== */
 
-const A12_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_start    : BOOL;
-  btn_stop     : BOOL;
-  sel_mode_a   : BOOL;
-  sel_mode_b   : BOOL;
-  sq_pool_low  : BOOL;
-  ai_audio_env : INT;
-END_VAR
-VAR_OUTPUT
-  km_pump_main  : BOOL;
-  yv_jet_center : BOOL;
-  yv_jet_inner  : BOOL;
-  yv_jet_mid    : BOOL;
-  yv_jet_outer  : BOOL;
-  hl_rgb_r      : BOOL;
-  hl_rgb_g      : BOOL;
-  hl_rgb_b      : BOOL;
-  hl_beat_accent: BOOL;
-END_VAR
-VAR
-  running   : BOOL;
-  inited    : BOOL;
-  stage     : INT;
-  t_beat    : TON;
-END_VAR
-
-IF NOT inited THEN
-  inited := TRUE;
-  running := TRUE;
-  stage := 0;
-END_IF;
-
-IF btn_stop OR sq_pool_low THEN
-  running := FALSE;
-ELSIF btn_start THEN
-  running := TRUE;
-END_IF;
-
-km_pump_main := FALSE;
-yv_jet_center := FALSE;
-yv_jet_inner := FALSE;
-yv_jet_mid := FALSE;
-yv_jet_outer := FALSE;
-hl_rgb_r := FALSE;
-hl_rgb_g := FALSE;
-hl_rgb_b := FALSE;
-hl_beat_accent := FALSE;
-
-t_beat(IN := running AND (NOT t_beat.Q), PT := T#900ms);
-IF t_beat.Q THEN
-  stage := stage + 1;
-  IF stage > 3 THEN
-    stage := 0;
-  END_IF;
-END_IF;
-
-IF running THEN
-  km_pump_main := TRUE;
-  hl_beat_accent := ai_audio_env > 12000;
-
-  IF sel_mode_a AND (NOT sel_mode_b) THEN
-    (* Crown static blossom *)
-    yv_jet_center := TRUE;
-    yv_jet_outer := TRUE;
-    hl_rgb_b := TRUE;
-    hl_rgb_g := hl_beat_accent;
-  ELSIF sel_mode_b AND (NOT sel_mode_a) THEN
-    (* Audio-level responsive fountain *)
-    yv_jet_center := TRUE;
-    yv_jet_inner := ai_audio_env > 6500;
-    yv_jet_mid := ai_audio_env > 13000;
-    yv_jet_outer := ai_audio_env > 19000;
-    hl_rgb_r := yv_jet_outer;
-    hl_rgb_g := yv_jet_mid;
-    hl_rgb_b := TRUE;
-  ELSE
-    (* Automatic 4-beat symphony ripple *)
-    IF stage = 0 THEN
-      yv_jet_center := TRUE;
-      hl_rgb_b := TRUE;
-    ELSIF stage = 1 THEN
-      yv_jet_center := TRUE;
-      yv_jet_inner := TRUE;
-      hl_rgb_g := TRUE;
-    ELSIF stage = 2 THEN
-      yv_jet_inner := TRUE;
-      yv_jet_mid := TRUE;
-      yv_jet_outer := TRUE;
-      hl_rgb_r := TRUE;
-      hl_rgb_b := TRUE;
-    ELSE
-      yv_jet_center := TRUE;
-      yv_jet_inner := TRUE;
-      yv_jet_mid := TRUE;
-      yv_jet_outer := TRUE;
-      hl_rgb_r := TRUE;
-      hl_rgb_g := TRUE;
-      hl_rgb_b := TRUE;
-    END_IF;
-  END_IF;
-END_IF;
-END_PROGRAM
-`.trim()
-
 export const A12_DEF: BenchmarkSceneDefinition = {
   id: 'A-12',
   title: '音乐喷泉',
@@ -482,7 +284,7 @@ export const A12_DEF: BenchmarkSceneDefinition = {
     { id: 'sel_mode_b', label: '声控律动模式', kind: 'toggle', defaultValue: false },
     { id: 'low_pool_fault', label: '模拟水池缺水故障', kind: 'toggle', defaultValue: false },
   ],
-  demoStSource: A12_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-12'],
   demoStInputMap: {
     btn_start: { kind: 'PORT', portId: 'btn_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },
@@ -681,125 +483,6 @@ export const A12_DEF: BenchmarkSceneDefinition = {
 /* A-14: 反应釜控制 (4 DI, 2 AI + HMI / 5 DO, 1 AO)                            */
 /* ========================================================================== */
 
-const A14_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_start          : BOOL;
-  btn_stop           : BOOL;
-  sq_lvl_min         : BOOL;
-  sq_overpressure_sw : BOOL;
-  ai_temp            : INT;
-  ai_pressure        : INT;
-  hmi_target_temp10  : INT;
-  hmi_auto_run       : INT;
-END_VAR
-VAR_OUTPUT
-  yv_feed         : BOOL;
-  km_agitator     : BOOL;
-  yv_cooling      : BOOL;
-  yv_relief       : BOOL;
-  yv_discharge    : BOOL;
-  ao_heater_power : INT;
-END_VAR
-VAR
-  stage         : INT;
-  running       : BOOL;
-  inited        : BOOL;
-  temp10        : INT;
-  target10      : INT;
-  err10         : INT;
-  pwr_pct       : INT;
-  t_feed        : TON;
-  t_hold        : TON;
-  t_discharge   : TON;
-END_VAR
-
-IF NOT inited THEN
-  inited := TRUE;
-  running := TRUE;
-  stage := 1;
-END_IF;
-
-IF btn_stop THEN
-  running := FALSE;
-ELSIF btn_start OR (hmi_auto_run <> 0) THEN
-  running := TRUE;
-END_IF;
-
-(* Convert Siemens raw 0..27648 to 0..2000 (0.1 deg C) *)
-temp10 := DINT_TO_INT((INT_TO_DINT(ai_temp) * DINT#2000) / DINT#27648);
-target10 := hmi_target_temp10;
-IF target10 < 500 THEN
-  target10 := 850;
-ELSIF target10 > 1300 THEN
-  target10 := 1300;
-END_IF;
-
-yv_feed := FALSE;
-km_agitator := FALSE;
-yv_cooling := FALSE;
-yv_relief := FALSE;
-yv_discharge := FALSE;
-ao_heater_power := 0;
-
-t_feed(IN := running AND (stage = 1) AND sq_lvl_min, PT := T#900ms);
-t_hold(IN := running AND (stage = 2) AND (temp10 >= (target10 - 20)), PT := T#1400ms);
-t_discharge(IN := running AND (stage = 4) AND (NOT sq_lvl_min), PT := T#600ms);
-
-IF sq_overpressure_sw OR (ai_pressure > 19500) THEN
-  yv_relief := TRUE;
-  yv_cooling := TRUE;
-  ao_heater_power := 0;
-ELSIF running THEN
-  IF stage = 1 THEN
-    (* Feed raw material *)
-    yv_feed := TRUE;
-    IF t_feed.Q THEN
-      stage := 2;
-    END_IF;
-  ELSIF stage = 2 THEN
-    (* Agitate + proportional PID heating to target temperature & hold *)
-    IF sq_lvl_min THEN
-      km_agitator := TRUE;
-      err10 := target10 - temp10;
-      IF err10 > 0 THEN
-        pwr_pct := err10 * 4;
-        IF pwr_pct > 100 THEN
-          pwr_pct := 100;
-        ELSIF pwr_pct < 20 THEN
-          pwr_pct := 20;
-        END_IF;
-        ao_heater_power := DINT_TO_INT((INT_TO_DINT(pwr_pct) * DINT#27648) / DINT#100);
-      ELSE
-        ao_heater_power := 0;
-        IF err10 < -40 THEN
-          yv_cooling := TRUE;
-        END_IF;
-      END_IF;
-    END_IF;
-    IF t_hold.Q THEN
-      stage := 3;
-    END_IF;
-  ELSIF stage = 3 THEN
-    (* Cooling jacket down to safe discharge temperature <= 52.0 C *)
-    km_agitator := sq_lvl_min;
-    yv_cooling := TRUE;
-    IF temp10 <= 520 THEN
-      stage := 4;
-    END_IF;
-  ELSIF stage = 4 THEN
-    (* Discharge finished batch *)
-    yv_discharge := TRUE;
-    IF t_discharge.Q THEN
-      stage := 1;
-    END_IF;
-  ELSE
-    stage := 1;
-  END_IF;
-END_IF;
-END_PROGRAM
-`.trim()
-
 export const A14_DEF: BenchmarkSceneDefinition = {
   id: 'A-14',
   title: '反应釜控制',
@@ -834,7 +517,7 @@ export const A14_DEF: BenchmarkSceneDefinition = {
     { id: 'btn_stop', label: '急停 SB0', kind: 'toggle', defaultValue: false },
     { id: 'inject_overpressure', label: '模拟釜内超压干扰', kind: 'toggle', defaultValue: false },
   ],
-  demoStSource: A14_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-14'],
   demoStInputMap: {
     btn_start: { kind: 'PORT', portId: 'btn_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },
@@ -1033,138 +716,6 @@ export const A14_DEF: BenchmarkSceneDefinition = {
 /* A-15: 恒压供水 (5 DI, 1 AI + HMI / 6 DO, 1 AO)                              */
 /* ========================================================================== */
 
-const A15_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_start      : BOOL;
-  btn_stop       : BOOL;
-  sq_tank_low    : BOOL;
-  fr_p1_trip     : BOOL;
-  fr_p2_trip     : BOOL;
-  ai_pressure    : INT;
-  hmi_target_kpa : INT;
-END_VAR
-VAR_OUTPUT
-  km_p1_vfd   : BOOL;
-  km_p1_line  : BOOL;
-  km_p2_vfd   : BOOL;
-  km_p2_line  : BOOL;
-  hl_const_ok : BOOL;
-  hl_alarm    : BOOL;
-  ao_vfd_freq : INT;
-END_VAR
-VAR
-  running     : BOOL;
-  inited      : BOOL;
-  mode_state  : INT; (* 1=P1_VFD, 2=DEADTIME_UP, 3=P1_LINE+P2_VFD, 4=DEADTIME_DOWN *)
-  pres_kpa    : INT;
-  sp_kpa      : INT;
-  err_kpa     : INT;
-  freq10      : INT;
-  t_add       : TON;
-  t_shed      : TON;
-  t_dead_up   : TON;
-  t_dead_dn   : TON;
-END_VAR
-
-IF NOT inited THEN
-  inited := TRUE;
-  running := TRUE;
-  mode_state := 1;
-  freq10 := 320;
-END_IF;
-
-IF btn_stop OR sq_tank_low OR fr_p1_trip OR fr_p2_trip THEN
-  running := FALSE;
-  hl_alarm := sq_tank_low OR fr_p1_trip OR fr_p2_trip;
-ELSIF btn_start THEN
-  running := TRUE;
-  hl_alarm := FALSE;
-  IF mode_state = 0 THEN
-    mode_state := 1;
-  END_IF;
-ELSE
-  hl_alarm := FALSE;
-END_IF;
-
-(* Convert Siemens raw 0..27648 to 0..1000 kPa *)
-pres_kpa := DINT_TO_INT((INT_TO_DINT(ai_pressure) * DINT#1000) / DINT#27648);
-sp_kpa := hmi_target_kpa;
-IF sp_kpa < 200 THEN
-  sp_kpa := 450;
-ELSIF sp_kpa > 750 THEN
-  sp_kpa := 750;
-END_IF;
-
-km_p1_vfd := FALSE;
-km_p1_line := FALSE;
-km_p2_vfd := FALSE;
-km_p2_line := FALSE;
-hl_const_ok := FALSE;
-ao_vfd_freq := 0;
-
-t_add(IN := running AND (mode_state = 1) AND (freq10 >= 485) AND (pres_kpa < (sp_kpa - 25)), PT := T#700ms);
-t_dead_up(IN := running AND (mode_state = 2), PT := T#250ms);
-t_shed(IN := running AND (mode_state = 3) AND (freq10 <= 180) AND (pres_kpa > (sp_kpa + 15)), PT := T#700ms);
-t_dead_dn(IN := running AND (mode_state = 4), PT := T#250ms);
-
-IF running THEN
-  err_kpa := sp_kpa - pres_kpa;
-  (* Proportional + integral-like incremental adjustment *)
-  IF err_kpa > 12 THEN
-    freq10 := freq10 + 14;
-  ELSIF err_kpa > 4 THEN
-    freq10 := freq10 + 5;
-  ELSIF err_kpa < -12 THEN
-    freq10 := freq10 - 14;
-  ELSIF err_kpa < -4 THEN
-    freq10 := freq10 - 5;
-  END_IF;
-
-  IF freq10 < 150 THEN
-    freq10 := 150;
-  ELSIF freq10 > 500 THEN
-    freq10 := 500;
-  END_IF;
-
-  IF mode_state = 1 THEN
-    km_p1_vfd := TRUE;
-    ao_vfd_freq := DINT_TO_INT((INT_TO_DINT(freq10) * DINT#27648) / DINT#500);
-    IF t_add.Q THEN
-      mode_state := 2;
-    END_IF;
-  ELSIF mode_state = 2 THEN
-    (* Safe contactor dead-time before switching P1 to Line + P2 to VFD *)
-    ao_vfd_freq := 0;
-    IF t_dead_up.Q THEN
-      mode_state := 3;
-      freq10 := 320;
-    END_IF;
-  ELSIF mode_state = 3 THEN
-    km_p1_line := TRUE;
-    km_p2_vfd := TRUE;
-    ao_vfd_freq := DINT_TO_INT((INT_TO_DINT(freq10) * DINT#27648) / DINT#500);
-    IF t_shed.Q THEN
-      mode_state := 4;
-    END_IF;
-  ELSIF mode_state = 4 THEN
-    (* Safe contactor dead-time before shedding back to P1 VFD *)
-    ao_vfd_freq := 0;
-    IF t_dead_dn.Q THEN
-      mode_state := 1;
-      freq10 := 340;
-    END_IF;
-  ELSE
-    mode_state := 1;
-  END_IF;
-
-  IF (err_kpa >= -45) AND (err_kpa <= 45) THEN
-    hl_const_ok := TRUE;
-  END_IF;
-END_IF;
-END_PROGRAM
-`.trim()
-
 export const A15_DEF: BenchmarkSceneDefinition = {
   id: 'A-15',
   title: '恒压供水',
@@ -1200,7 +751,7 @@ export const A15_DEF: BenchmarkSceneDefinition = {
     { id: 'sq_tank_low', label: '模拟水池缺水', kind: 'toggle', defaultValue: false },
     { id: 'fr_p1_trip', label: '模拟 1# 泵热保护', kind: 'toggle', defaultValue: false },
   ],
-  demoStSource: A15_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-15'],
   demoStInputMap: {
     btn_start: { kind: 'PORT', portId: 'btn_start' },
     btn_stop: { kind: 'PORT', portId: 'btn_stop' },
@@ -1396,120 +947,6 @@ export const A15_DEF: BenchmarkSceneDefinition = {
 /* A-16: 平面磨床控制 (9 DI / 7 DO) — 电磁吸盘欠流硬联锁                         */
 /* ========================================================================== */
 
-const A16_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_estop        : BOOL;
-  btn_chuck_mag    : BOOL;
-  btn_chuck_demag  : BOOL;
-  ka_chuck_curr_ok : BOOL;
-  btn_wheel_start  : BOOL;
-  btn_wheel_stop   : BOOL;
-  btn_table_start  : BOOL;
-  sq_table_left    : BOOL;
-  sq_table_right   : BOOL;
-END_VAR
-VAR_OUTPUT
-  km_chuck_mag   : BOOL;
-  km_chuck_demag : BOOL;
-  km_wheel_motor : BOOL;
-  km_coolant     : BOOL;
-  yv_table_left  : BOOL;
-  yv_table_right : BOOL;
-  hl_chuck_safe  : BOOL;
-END_VAR
-VAR
-  stage       : INT;
-  pass_count  : INT;
-  t_demag     : TON;
-  t_pause     : TON;
-  inited      : BOOL;
-END_VAR
-
-IF NOT inited THEN
-  inited := TRUE;
-  stage := 1;
-  pass_count := 0;
-END_IF;
-
-km_chuck_mag := FALSE;
-km_chuck_demag := FALSE;
-km_wheel_motor := FALSE;
-km_coolant := FALSE;
-yv_table_left := FALSE;
-yv_table_right := FALSE;
-hl_chuck_safe := ka_chuck_curr_ok;
-
-t_demag(IN := (NOT btn_estop) AND (stage = 5), PT := T#400ms);
-t_pause(IN := (NOT btn_estop) AND (stage = 6), PT := T#400ms);
-
-IF btn_estop OR btn_wheel_stop THEN
-  stage := 0;
-  pass_count := 0;
-ELSIF btn_chuck_demag AND (NOT km_wheel_motor) THEN
-  stage := 5;
-ELSIF btn_chuck_mag OR btn_wheel_start OR btn_table_start THEN
-  IF stage = 0 THEN
-    stage := 1;
-    pass_count := 0;
-  END_IF;
-END_IF;
-
-IF (NOT btn_estop) AND (stage > 0) THEN
-  IF stage = 1 THEN
-    (* Step 1: Energize electromagnetic chuck first and wait for KA under-current relay *)
-    km_chuck_mag := TRUE;
-    IF ka_chuck_curr_ok THEN
-      stage := 2;
-      pass_count := 0;
-    END_IF;
-  ELSIF stage = 2 THEN
-    (* Step 2: Move table right while grinding *)
-    km_chuck_mag := TRUE;
-    IF ka_chuck_curr_ok THEN
-      km_wheel_motor := TRUE;
-      km_coolant := TRUE;
-      yv_table_right := TRUE;
-      IF sq_table_right THEN
-        stage := 3;
-      END_IF;
-    END_IF;
-  ELSIF stage = 3 THEN
-    (* Step 3: Move table left while grinding *)
-    km_chuck_mag := TRUE;
-    IF ka_chuck_curr_ok THEN
-      km_wheel_motor := TRUE;
-      km_coolant := TRUE;
-      yv_table_left := TRUE;
-      IF sq_table_left THEN
-        pass_count := pass_count + 1;
-        IF pass_count >= 2 THEN
-          stage := 4;
-        ELSE
-          stage := 2;
-        END_IF;
-      END_IF;
-    END_IF;
-  ELSIF stage = 4 THEN
-    (* Step 4: Stop wheel & table before demagnetization *)
-    km_chuck_mag := FALSE;
-    stage := 5;
-  ELSIF stage = 5 THEN
-    (* Step 5: Pulse reverse demagnetization *)
-    km_chuck_demag := TRUE;
-    IF t_demag.Q THEN
-      stage := 6;
-    END_IF;
-  ELSIF stage = 6 THEN
-    IF t_pause.Q THEN
-      stage := 1;
-      pass_count := 0;
-    END_IF;
-  END_IF;
-END_IF;
-END_PROGRAM
-`.trim()
-
 export const A16_DEF: BenchmarkSceneDefinition = {
   id: 'A-16',
   title: '平面磨床控制',
@@ -1541,7 +978,7 @@ export const A16_DEF: BenchmarkSceneDefinition = {
     { id: 'btn_chuck_demag', label: '吸盘退磁 SB2', kind: 'momentary', defaultValue: false },
     { id: 'chuck_coil_fault', label: '模拟吸盘欠流/断线故障', kind: 'toggle', defaultValue: false },
   ],
-  demoStSource: A16_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-16'],
   demoStInputMap: {
     btn_estop: { kind: 'PORT', portId: 'btn_estop' },
     btn_chuck_mag: { kind: 'PORT', portId: 'btn_chuck_mag' },
@@ -1741,173 +1178,6 @@ export const A16_DEF: BenchmarkSceneDefinition = {
 /* A-19: 三层电梯 (15 DI / 14 DO) — 开门启梯急停 + 光幕防夹联锁                  */
 /* ========================================================================== */
 
-const A19_ST_SOURCE = `
-PROGRAM Main
-VAR_INPUT
-  btn_estop         : BOOL;
-  sq_floor_1        : BOOL;
-  sq_floor_2        : BOOL;
-  sq_floor_3        : BOOL;
-  sq_door_closed    : BOOL;
-  sq_door_open      : BOOL;
-  sq_light_curtain  : BOOL;
-  btn_car_f1        : BOOL;
-  btn_car_f2        : BOOL;
-  btn_car_f3        : BOOL;
-  btn_hall_1u       : BOOL;
-  btn_hall_2u       : BOOL;
-  btn_hall_2d       : BOOL;
-  btn_hall_3d       : BOOL;
-  btn_door_open_cmd : BOOL;
-END_VAR
-VAR_OUTPUT
-  km_motor_up      : BOOL;
-  km_motor_down    : BOOL;
-  km_brake_release : BOOL;
-  km_door_open     : BOOL;
-  km_door_close    : BOOL;
-  hl_floor_1       : BOOL;
-  hl_floor_2       : BOOL;
-  hl_floor_3       : BOOL;
-  hl_dir_up        : BOOL;
-  hl_dir_down      : BOOL;
-  hl_call_1        : BOOL;
-  hl_call_2        : BOOL;
-  hl_call_3        : BOOL;
-  hl_safety_alarm  : BOOL;
-END_VAR
-VAR
-  cur_floor     : INT;
-  target_floor  : INT;
-  door_state    : INT; (* 0=CLOSED_READY, 1=OPENING, 2=DWELL, 3=CLOSING *)
-  demo_idx      : INT;
-  call1         : BOOL;
-  call2         : BOOL;
-  call3         : BOOL;
-  t_dwell       : TON;
-  inited        : BOOL;
-END_VAR
-
-IF NOT inited THEN
-  inited := TRUE;
-  cur_floor := 1;
-  target_floor := 2;
-  door_state := 0;
-  demo_idx := 0;
-  call2 := TRUE;
-END_IF;
-
-IF sq_floor_1 THEN
-  cur_floor := 1;
-ELSIF sq_floor_2 THEN
-  cur_floor := 2;
-ELSIF sq_floor_3 THEN
-  cur_floor := 3;
-END_IF;
-
-IF btn_car_f1 OR btn_hall_1u THEN
-  call1 := TRUE;
-END_IF;
-IF btn_car_f2 OR btn_hall_2u OR btn_hall_2d THEN
-  call2 := TRUE;
-END_IF;
-IF btn_car_f3 OR btn_hall_3d THEN
-  call3 := TRUE;
-END_IF;
-
-km_motor_up := FALSE;
-km_motor_down := FALSE;
-km_brake_release := FALSE;
-km_door_open := FALSE;
-km_door_close := FALSE;
-hl_dir_up := FALSE;
-hl_dir_down := FALSE;
-hl_floor_1 := cur_floor = 1;
-hl_floor_2 := cur_floor = 2;
-hl_floor_3 := cur_floor = 3;
-hl_call_1 := call1;
-hl_call_2 := call2;
-hl_call_3 := call3;
-hl_safety_alarm := btn_estop;
-
-t_dwell(IN := (NOT btn_estop) AND (door_state = 2), PT := T#600ms);
-
-IF NOT btn_estop THEN
-  IF door_state = 0 THEN
-    (* Door closed: dispatch toward target floor *)
-    IF target_floor = cur_floor THEN
-      (* Arrived! Clear call for current floor and open door *)
-      IF cur_floor = 1 THEN
-        call1 := FALSE;
-      ELSIF cur_floor = 2 THEN
-        call2 := FALSE;
-      ELSIF cur_floor = 3 THEN
-        call3 := FALSE;
-      END_IF;
-      door_state := 1;
-    ELSIF sq_door_closed THEN
-      IF target_floor > cur_floor THEN
-        km_motor_up := TRUE;
-        km_brake_release := TRUE;
-        hl_dir_up := TRUE;
-      ELSIF target_floor < cur_floor THEN
-        km_motor_down := TRUE;
-        km_brake_release := TRUE;
-        hl_dir_down := TRUE;
-      END_IF;
-    ELSE
-      (* Door somehow not closed before departure: close door first if curtain clear *)
-      door_state := 3;
-    END_IF;
-  ELSIF door_state = 1 THEN
-    (* Opening door *)
-    km_door_open := TRUE;
-    IF sq_door_open THEN
-      door_state := 2;
-    END_IF;
-  ELSIF door_state = 2 THEN
-    (* Dwelling at floor with door open *)
-    IF t_dwell.Q AND (NOT sq_light_curtain) AND (NOT btn_door_open_cmd) THEN
-      door_state := 3;
-    END_IF;
-  ELSIF door_state = 3 THEN
-    (* Closing door with immediate light-curtain anti-pinch reopen *)
-    IF sq_light_curtain OR btn_door_open_cmd THEN
-      door_state := 1;
-    ELSE
-      km_door_close := TRUE;
-      IF sq_door_closed THEN
-        door_state := 0;
-        (* Pick next call, or advance automatic 3-floor demo sequence 1 -> 2 -> 3 -> 1 *)
-        IF call1 AND (cur_floor <> 1) THEN
-          target_floor := 1;
-        ELSIF call2 AND (cur_floor <> 2) THEN
-          target_floor := 2;
-        ELSIF call3 AND (cur_floor <> 3) THEN
-          target_floor := 3;
-        ELSE
-          demo_idx := demo_idx + 1;
-          IF demo_idx > 2 THEN
-            demo_idx := 0;
-          END_IF;
-          IF demo_idx = 0 THEN
-            target_floor := 2;
-            call2 := TRUE;
-          ELSIF demo_idx = 1 THEN
-            target_floor := 3;
-            call3 := TRUE;
-          ELSE
-            target_floor := 1;
-            call1 := TRUE;
-          END_IF;
-        END_IF;
-      END_IF;
-    END_IF;
-  END_IF;
-END_IF;
-END_PROGRAM
-`.trim()
-
 export const A19_DEF: BenchmarkSceneDefinition = {
   id: 'A-19',
   title: '三层电梯',
@@ -1953,7 +1223,7 @@ export const A19_DEF: BenchmarkSceneDefinition = {
     { id: 'btn_car_f3', label: '内选 3F', kind: 'momentary', defaultValue: false },
     { id: 'sq_light_curtain', label: '遮挡防夹光幕 SQ6', kind: 'toggle', defaultValue: false },
   ],
-  demoStSource: A19_ST_SOURCE,
+  demoStSource: DEMO_LADDER_PROGRAMS['A-19'],
   demoStInputMap: {
     btn_estop: { kind: 'PORT', portId: 'btn_estop' },
     sq_floor_1: { kind: 'PORT', portId: 'sq_floor_1' },

@@ -195,8 +195,8 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
           <span>
             {props.isSoftIoAutomationMode
               ? props.bottomDockOpen
-                ? '收起 I/O 监控'
-                : '展开 I/O 监控'
+                ? '收起梯形图 / I/O'
+                : '梯形图 / I/O 监控'
               : props.bottomDockOpen
                 ? '收起原理图'
                 : '交互原理图'}

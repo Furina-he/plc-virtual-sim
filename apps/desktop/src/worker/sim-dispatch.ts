@@ -4,7 +4,11 @@ import {
   UPI_DO_BYTES,
   WebSocketPlcBridgeAdapter,
 } from '@plc-sim/core'
-import { SimKernel } from '@plc-sim/sim-worker'
+import {
+  SimKernel,
+  compileAndDiagnoseLadder,
+  runLadderSelfCheck,
+} from '@plc-sim/sim-worker'
 import type { SimRpcPayload } from './sim-protocol'
 
 const mockAdapters = new WeakMap<SimKernel, LoopbackMockPlcAdapter>()
@@ -311,6 +315,27 @@ export async function dispatchSimKernelCommand(
       const res = k.automation.loadCustomStSource(cmd.source)
       k.stepOnce()
       return { data: res, mutated: true }
+    }
+    case 'compileLadderSource': {
+      return { data: compileAndDiagnoseLadder(cmd.source), mutated: false }
+    }
+    case 'downloadLadderProgram': {
+      const res = k.automation.downloadProgramAndReset(cmd.source, cmd.autoRun ?? true)
+      k.stepOnce()
+      return { data: res, mutated: true }
+    }
+    case 'restoreAutomationDemoProgram': {
+      k.automation.restoreDemoProgram(cmd.autoRun ?? true)
+      k.stepOnce()
+      return { data: true, mutated: true }
+    }
+    case 'runLadderSelfCheck': {
+      const res = runLadderSelfCheck({
+        sceneId: cmd.sceneId,
+        source: cmd.source,
+        brand: cmd.brand,
+      })
+      return { data: res, mutated: false }
     }
     case 'setAutomationOperatorControl': {
       k.automation.setOperatorControl(cmd.controlId, cmd.value)

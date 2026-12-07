@@ -33,6 +33,8 @@ import {
   SIM_FIXED_DT_MS,
   SimKernel,
   type BenchmarkAutomationSceneId,
+  type LadderCompileResult,
+  type LadderSelfCheckResult,
   type PlcBridgeSessionSnapshot,
   type RepairTargetResult,
   type SimKernelTroubleshootingRecoveryState,
@@ -872,6 +874,35 @@ export class SimWorkerClient {
     source: string,
   ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
     return this.rpc({ method: 'loadCustomStSource', source })
+  }
+
+  compileLadderSource(source: string): Promise<LadderCompileResult> {
+    return this.rpc({ method: 'compileLadderSource', source })
+  }
+
+  downloadLadderProgram(
+    source: string,
+    autoRun = true,
+  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+    if (this.lastExternalDriver === null) {
+      this.lastAutomationRunning = autoRun
+    }
+    return this.rpc({ method: 'downloadLadderProgram', source, autoRun })
+  }
+
+  restoreAutomationDemoProgram(autoRun = true): Promise<boolean> {
+    if (this.lastExternalDriver === null) {
+      this.lastAutomationRunning = autoRun
+    }
+    return this.rpc({ method: 'restoreAutomationDemoProgram', autoRun })
+  }
+
+  runLadderSelfCheck(params: {
+    readonly sceneId: BenchmarkAutomationSceneId
+    readonly source: string
+    readonly brand?: PlcBrand
+  }): Promise<LadderSelfCheckResult> {
+    return this.rpc({ method: 'runLadderSelfCheck', ...params })
   }
 
   setAutomationOperatorControl(controlId: string, value: number | boolean): Promise<boolean> {
