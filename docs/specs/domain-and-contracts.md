@@ -29,11 +29,11 @@
 
 | 契约领域 | 权威源码 / Schema 路径 | 职责说明 |
 | :--- | :--- | :--- |
-| **场景、配电网表与工程存档 Schema** | `packages/core/src/model/index.ts` | `.plcproj`（含 `schemaVersion`）结构、元器件实例、导线网表、故障与 I/O 映射模型 |
+| **场景、配电网表与工程存档 Schema** | `packages/core/src/model/index.ts` | `.plcproj`（含 `schemaVersion`）结构、元器件实例、导线网表、故障、I/O 映射与内置梯形图程序（`plcPrograms`）模型 |
 | **UPI `1024B` 内存布局与 `SeqLock` 读写器** | `packages/core/src/upi/layout.ts` | 固定字节偏移、奇偶代次原子整帧读写与模拟量工程量换算 |
 | **TS ↔ .NET Sidecar 协议定义** | `packages/core/src/contracts/sidecar.ts` ↔ `services/plc-sidecar-dotnet/PlcSidecar.Protocol/` | 握手配置、连接三态事件、I/O 与 HMI 寄存器双向二进制帧结构 |
 | **电工引擎与标准实训端子契约** | `packages/circuit-solver/src/mna-engine.ts`（`listDeviceTerminalIds`）与 `packages/circuit-solver/src/standard-labs.ts` | 与引擎拓扑同源的端子清单及 `E-01..E-08` 权威网表；百科端子与 `.glb` 锚点据此派生 |
-| **三维模型资产校验契约** | `assets-pipeline/scripts/validate-assets.ts` | 机械化校验 `.glb` 语义锚点完整性与三角面预算 |
+| **三维模型资产校验契约** | `assets-pipeline/scripts/validate-assets.ts` | 机械化校验 `.glb` 语义锚点完整性、七类 PBR 材质预设归类与参数区间及三角面预算 |
 
 ---
 
@@ -70,7 +70,7 @@
 1. **三态连接诚实表达与断线急停：** 严格区分 `Configured`（已配置未连）、`BridgeReady`（桥接就绪但外部 CPU 处于 `STOP` 态，显示琥珀色等待提示）与 `PlcRunSynced`（`RUN` 态周期同步中）。一旦连续 `3` 个周期（`60ms`）超时或断开，立即转入 `DisconnectedFrozen` 并将全部受控 `DO/AO` 清零安全停机。
 2. **`wiringMode` 单一事实源不变量：** `SOFT_IO_MAPPING` 模式（20 项自动化场景默认）以 2D I/O 映射表为唯一事实源；`FULL_CABINET_WIRING` 模式（全配电装调）以三维柜内接入虚拟 PLC 端子的导线网表为唯一事实源，此时 2D 映射表锁定为只读派生视图，严禁双源并写。
 3. **外联实时倍速锁与会话代次（`sessionEpoch`）：** 仅 `BUILTIN_IEC` 或纯电工模式允许 `1x / 2x / 5x` 倍速；外部仿真器或真机会话激活期间强制锁定 `1.0x`。切换场景或重连时 `sessionEpoch + 1`，过期异步回包直接丢弃。
-4. **电工带电安全互锁、撤销边界与存档演进：** 主断路器 `QF` 合闸得电期间禁止拆改导线、撤销回滚导线、拖移重排导轨器件或切换电机连片（返回 `live_wiring_forbidden`）；前端 `zundo` 撤销栈仅管理编辑态拓扑（导线增删改接与理线偏移、导轨器件装拆/位置重排、电机连片、I/O 映射与 HMI 编辑），严禁篡改或清空 `SimWorker` 内核的考核答案、误拆审计或带电安全违章累计。`.plcproj` 顶层必含整数 `schemaVersion` 并经纯函数迁移链向前兼容（导线可选 `bendOffset`、台面 3D 仪表可选摆放/插孔状态均为向后兼容字段）；考核题包采用教师设题口令派生的 `PBKDF2-SHA256 + AES-256-GCM` 加密 `FaultDecorator[]`（防学生直接查看存档明文透题）。
+4. **电工带电安全互锁、撤销边界与存档演进：** 主断路器 `QF` 合闸得电期间禁止拆改导线、撤销回滚导线、拖移重排导轨器件或切换电机连片（返回 `live_wiring_forbidden`）；前端 `zundo` 撤销栈仅管理编辑态拓扑与配置（导线增删改接与理线偏移、导轨器件装拆/位置重排、电机连片、I/O 映射、HMI 编辑及独立作用域的梯形图编辑），严禁篡改或清空 `SimWorker` 内核的考核答案、误拆审计或带电安全违章累计。`.plcproj` 顶层必含整数 `schemaVersion` 并经纯函数迁移链向前兼容（导线可选 `bendOffset`、台面 3D 仪表可选摆放/插孔状态、可选 `plcPrograms` 均为向后兼容字段）；考核题包采用教师设题口令派生的 `PBKDF2-SHA256 + AES-256-GCM` 加密 `FaultDecorator[]`（防学生直接查看存档明文透题）。
 5. **原理图与独立对照窗口同源不变量：** 任意电工实训的原理图端子锚点（`data-terminal`）必须与 `packages/circuit-solver/src/standard-labs.ts` 及 `listDeviceTerminalIds` 保持精确一一对应；在嵌入式原理图面板或可拖动的 Electron 独立弹出窗口中点击两点连线、点击已有导线选中/断电拆线或同步搭接 3D 表笔，必须与 3D 视口走同一 `SimWorker` 断电校验、端子 2 线限制与 `zundo` 撤销契约。
 6. **`.glb` 三维资产来源、语义锚点与面数预算：**
    - **资产获取原则：** 优先采用现成开源 `.glb`（如 `Open-Industry-Project` MIT 资产、`CC0/CC-BY` 模型库）或原厂公开免费 `STEP` CAD 经脚本减面转换产出，禁止从零手工建模；仅动态连接导线、柔性仪表表笔悬垂线、光电转速表激光束、变化液面与电火花/粒子特效采用运行时程序化几何体。

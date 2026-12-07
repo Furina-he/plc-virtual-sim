@@ -21,6 +21,7 @@
 | **实现三维漫游、导轨装配、`★`工具库与`★`流式录屏** | `docs/specs/feature-workbench-and-tools.md` |
 | **实现三维布线、MNA 电路求解、参数仪表、排故与 8 项电工实训** | `docs/specs/feature-circuit-and-faults.md` |
 | **实现虚实 PLC 网关、自由 I/O 映射、内置 HMI 与 20 项自动化场景** | `docs/specs/feature-plc-hmi-and-scenes.md` |
+| **实现内置可视化梯形图编程环境（无外部环境编程闭环）** | `docs/specs/feature-plc-editor.md` → `docs/adr/010-plc-editor-and-ux-deepening.md` → `packages/plc-runtime/src/index.ts` |
 | **执行离线打包、真机 HIL 联调交接或回收测试反馈** | `docs/testing/hil-agent-runbook.md` → `docs/lessons/pitfalls.md` |
 | **排查机房环境限制、PLC 软硬件客观约束与历史暗坑** | `docs/lessons/pitfalls.md` |
 | **追溯开源底座选型与重大架构决策** | `docs/adr/README.md` → 相关 `Accepted` ADR（勿采纳 `Superseded` 旧方案） |
