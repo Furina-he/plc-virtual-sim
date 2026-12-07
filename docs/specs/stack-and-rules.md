@@ -47,7 +47,7 @@
    - **测试态真实工业硬件隔离：** 单元与集成测试环境下，真实 TCP `102` / `SLMP` 客户端与原生 `ActUtlType` / `S7ProSim` COM 激活器必须拒绝真实外部连接，统一走内存态 `LoopbackMockPlcAdapter`（`packages/core/src/contracts/sidecar.ts` 与 `services/plc-sidecar-dotnet/PlcSidecar.Protocol/LoopbackMockPlcAdapter.cs`）。
    - **统一 GB/T 4728 矢量原理图与弹窗同步：** 大厅原理预览、工作台交互式原理图、Electron 独立原理图对照窗与 3D 百科符号统一复用一套标准 `GB/T 4728` 符号原语与带 `data-terminal` 锚点的原理图文档定义，禁止维护多套互相失步的硬编码方框简图；独立对照窗与主工作台经由主进程安全 IPC / 广播通道实时双向同步高亮、连线与断电校验。
    - **前端撤销重做安全边界（`zundo`）：** `Ctrl+Z / Ctrl+Y` 仅回放/恢复前端编辑态拓扑（导线增删改接、导轨器件装拆、I/O 映射表与 HMI 控件编辑），必须严格服从 `SimWorker` 断电安全互锁（带电时阻断撤销拆线并提示断电），且绝不允许撤销或重置 `SimWorker` 内核持有的考核题目答案、误拆审计记录或带电违章次数。
-   - **面向学生零代码术语纪律：** 面向学生的主界面文案、排故目标选项、I/O 映射名称、状态栏与 3D 浮标严禁直接暴露代码内部 ID（如 `w_src_qf_l1`、`OPEN_CIRCUIT`、`SOFT_IO_MAPPING`、`btn_start`、`Worker`、`Kernel`、`COI`、`UPI 1024B`、`tris/ms`、`接线数据源` 等）；内部技术键仅置于 `data-*` / `aria-label` 或收纳至「关于与系统诊断」弹窗。
+   - **面向学生零代码术语纪律：** 面向学生的主界面文案、排故目标选项、I/O 映射名称、状态栏与 3D 浮标严禁直接暴露代码内部 ID（如 `w_src_qf_l1`、`OPEN_CIRCUIT`、`SOFT_IO_MAPPING`、`btn_start`、`Worker`、`Kernel`、`COI`、`UPI 1024B`、`tris/ms`、`接线数据源` 等）；内部技术键仅置于 `data-*` / `aria-label` 或后台日志，严禁暴露给面向学生的前端界面。
    - **三维模型现成获取与转换管线（禁止从零建模）：**
      1. **直接复用开源 `.glb`：** 传送带、光电传感器、箱体托盘等通用产线件优先复用 `Open-Industry-Project` (MIT) 等宽松协议仓库现成网格；环境背景道具优先选用 `CC0 / MIT / CC-BY` 公开低模库（按要求在 `THIRD_PARTY_NOTICES.md` 署名）。
      2. **原厂免费 3D CAD 自动转换：** 断路器、接触器、继电器、PLC、变频器、气缸与台面测量仪表/手持工具等标准工业件，优先从西门子 SiePortal CAx、三菱电机 CAD 库、施耐德/正泰、SMC/亚德客或嘉立创 FA 标准件库下载现成免费 `STEP/IGES/glTF` 模型，经脚本化转换与 `@gltf-transform/core` 减面压缩后补挂语义锚点，**严禁从零手搓元器件或仪表网格或用简陋 `BoxGeometry` 方块冒充工业元器件**（仅动态路径导线、柔性仪表表笔悬垂线、激光测速束、液面与电火花/粒子效果使用程序化几何体）。

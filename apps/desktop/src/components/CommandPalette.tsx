@@ -1,6 +1,5 @@
 import { AUTOMATION_SCENES, DEVICE_PEDIA_CATALOG, ELECTRICAL_LABS } from '@plc-sim/training-packs'
 import {
-  Activity,
   Box,
   Cable,
   Cpu,
@@ -55,7 +54,6 @@ export interface CommandPaletteProps {
   readonly onUndo?: () => void
   readonly onRedo?: () => void
   readonly onToggleTheme: () => void
-  readonly onOpenDiagnostics: () => void
 }
 
 export function CommandPalette(props: CommandPaletteProps) {
@@ -256,10 +254,6 @@ export function CommandPalette(props: CommandPaletteProps) {
             <CommandItem onSelect={() => run(props.onToggleTheme)}>
               <SunMoon className="size-3.5 text-muted-foreground" />
               <span>{props.theme === 'light' ? '切换深色实训主题' : '切换浅色投影主题'}</span>
-            </CommandItem>
-            <CommandItem onSelect={() => run(props.onOpenDiagnostics)}>
-              <Activity className="size-3.5 text-muted-foreground" />
-              <span>关于与系统诊断</span>
             </CommandItem>
           </CommandGroup>
 

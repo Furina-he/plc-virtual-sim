@@ -21,7 +21,6 @@ import {
   Eye,
   FolderOpen,
   Gauge,
-  Info,
   Moon,
   Play,
   Search,
@@ -62,7 +61,6 @@ import {
   PediaExplodePreview,
   PlcTopologyPreview,
 } from './SchematicPreview'
-import { SystemDiagnosticsModal } from './SystemDiagnosticsModal'
 
 type LauncherModule = 'pedia' | 'electrical' | 'plc'
 type ElectricalSubTab = 'all' | 'basic' | 'advanced'
@@ -194,10 +192,8 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
   const recentSession = useWorkbenchStore((s) => s.recentSession)
   const sceneProgressById = useWorkbenchStore((s) => s.sceneProgressById)
   const commandPaletteOpen = useWorkbenchStore((s) => s.commandPaletteOpen)
-  const diagnosticsOpen = useWorkbenchStore((s) => s.diagnosticsOpen)
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme)
   const setCommandPaletteOpen = useWorkbenchStore((s) => s.setCommandPaletteOpen)
-  const setDiagnosticsOpen = useWorkbenchStore((s) => s.setDiagnosticsOpen)
   const openScene = useWorkbenchStore((s) => s.openScene)
   const resumeRecentSession = useWorkbenchStore((s) => s.resumeRecentSession)
   const openPedia = useWorkbenchStore((s) => s.openPedia)
@@ -673,7 +669,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
             </Button>
           </nav>
 
-          {/* Bottom Fixed Display & Diagnostics Controls */}
+          {/* Bottom Fixed Theme Toggle */}
           <div className="mt-auto flex flex-col gap-1 border-t border-border pt-2.5">
             <Button
               type="button"
@@ -688,17 +684,6 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                 <Moon className="size-3.5 shrink-0" />
               )}
               <span className="truncate">{theme === 'light' ? '浅色投影主题' : '深色实训主题'}</span>
-            </Button>
-
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setDiagnosticsOpen(true)}
-              className="h-8 w-full justify-start gap-2 px-2.5 text-xs text-muted-foreground hover:text-foreground"
-            >
-              <Info className="size-3.5 shrink-0" />
-              <span className="truncate">关于与系统诊断</span>
             </Button>
           </div>
         </aside>
@@ -1424,13 +1409,6 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
         }}
         onOpenPediaDevice={(id) => openPedia(id)}
         onToggleTheme={toggleTheme}
-        onOpenDiagnostics={() => setDiagnosticsOpen(true)}
-      />
-
-      <SystemDiagnosticsModal
-        open={diagnosticsOpen}
-        onOpenChange={setDiagnosticsOpen}
-        runtimeMode={runtimeMode}
       />
     </div>
   )

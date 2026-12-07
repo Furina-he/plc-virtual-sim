@@ -1,6 +1,6 @@
 import type { ConstructionMode, PlcDriverKind } from '@plc-sim/core'
 import type { AutomationRuntimeStatus } from '@plc-sim/sim-worker'
-import { Info, PanelBottom } from 'lucide-react'
+import { PanelBottom } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { formatDurationClock } from '@/recorder/recording-controller'
@@ -24,7 +24,6 @@ export interface WorkbenchStatusBarProps {
   readonly recordingElapsedMs: number
   readonly bottomDockOpen: boolean
   readonly onToggleBottomDock: () => void
-  readonly onOpenDiagnostics: () => void
 }
 
 function resolvePlcStatusPresentation(
@@ -167,7 +166,7 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
         )}
       </div>
 
-      {/* Right: Recording Status + Bottom Dock Toggle + System Diagnostics */}
+      {/* Right: Recording Status + Bottom Dock Toggle */}
       <div className="flex shrink-0 items-center gap-2">
         {isRecordingActive && (
           <>
@@ -202,19 +201,6 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
                 ? '收起原理图'
                 : '交互原理图'}
           </span>
-        </Button>
-
-        <Separator orientation="vertical" className="h-3" />
-
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          onClick={props.onOpenDiagnostics}
-          className="h-5 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <Info className="size-3" />
-          <span>诊断</span>
         </Button>
       </div>
     </footer>

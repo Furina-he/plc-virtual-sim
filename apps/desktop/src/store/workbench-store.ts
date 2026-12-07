@@ -248,7 +248,6 @@ export interface WorkbenchStoreState {
   drawerOpen: boolean
   drawerTab: WorkbenchDrawerTab
   commandPaletteOpen: boolean
-  diagnosticsOpen: boolean
   selectedWireId: string | null
   activeTool: ActiveWorkbenchTool
   wirePhase: WirePhaseCode
@@ -283,7 +282,6 @@ export interface WorkbenchStoreState {
   setTheme(theme: ViewportTheme): void
   toggleTheme(): void
   setCommandPaletteOpen(open: boolean): void
-  setDiagnosticsOpen(open: boolean): void
   setSelectedWireId(wireId: string | null): void
   openPedia(deviceId?: string): void
   setSelectedPediaId(deviceId: string): void
@@ -697,7 +695,6 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   drawerOpen: boot.drawerOpen,
   drawerTab: boot.drawerTab,
   commandPaletteOpen: false,
-  diagnosticsOpen: false,
   selectedWireId: null,
   activeTool:
     !boot.resolvedScene.isAutomation &&
@@ -753,7 +750,6 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   toggleTheme: () => set((s) => ({ theme: s.theme === 'light' ? 'dark' : 'light' })),
 
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
-  setDiagnosticsOpen: (diagnosticsOpen) => set({ diagnosticsOpen }),
   setSelectedWireId: (selectedWireId) => set({ selectedWireId }),
 
   openPedia: (deviceId) =>

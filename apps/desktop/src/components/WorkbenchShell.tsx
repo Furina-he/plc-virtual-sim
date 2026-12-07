@@ -126,7 +126,6 @@ import {
 import { SimWorkerClient } from '@/worker/sim-client'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 import { CommandPalette } from './CommandPalette'
-import { SystemDiagnosticsModal } from './SystemDiagnosticsModal'
 import { formatBenchDmmDisplay } from './workbench/BenchInstrumentOverlayCard'
 import { HmiWorkbenchModal } from './workbench/HmiWorkbenchModal'
 import { IoMappingModal } from './workbench/IoMappingModal'
@@ -329,7 +328,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const recordingElapsedMs = useWorkbenchStore((s) => s.recordingElapsedMs)
   const recordingBytes = useWorkbenchStore((s) => s.recordingBytes)
   const commandPaletteOpen = useWorkbenchStore((s) => s.commandPaletteOpen)
-  const diagnosticsOpen = useWorkbenchStore((s) => s.diagnosticsOpen)
 
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme)
   const returnToLauncher = useWorkbenchStore((s) => s.returnToLauncher)
@@ -373,7 +371,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const toggleClickRipple = useWorkbenchStore((s) => s.toggleClickRipple)
   const setRecordingProgress = useWorkbenchStore((s) => s.setRecordingProgress)
   const setCommandPaletteOpen = useWorkbenchStore((s) => s.setCommandPaletteOpen)
-  const setDiagnosticsOpen = useWorkbenchStore((s) => s.setDiagnosticsOpen)
   const saveRecentSession = useWorkbenchStore((s) => s.saveRecentSession)
 
   // Subscribe to all editable topology fields so undo/redo button state tracks wires, I/O, HMI & mode
@@ -392,7 +389,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     ioModalOpen ||
     hmiModalOpen ||
     commandPaletteOpen ||
-    diagnosticsOpen ||
     benchZoomModalOpen ||
     Boolean(pendingAlert)
 
@@ -4194,7 +4190,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             setSchematicOpenedOnce(true)
           }
         }}
-        onOpenDiagnostics={() => setDiagnosticsOpen(true)}
       />
 
       {popoutOpen && (
@@ -4282,14 +4277,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         onUndo={() => void handleUndoRedo('undo')}
         onRedo={() => void handleUndoRedo('redo')}
         onToggleTheme={toggleTheme}
-        onOpenDiagnostics={() => setDiagnosticsOpen(true)}
-      />
-
-      <SystemDiagnosticsModal
-        open={diagnosticsOpen}
-        onOpenChange={setDiagnosticsOpen}
-        runtimeMode={window.plcDesktop ? 'offline-desktop' : 'browser-preview'}
-        webglReady={webglReady}
       />
       </div>
     </DndContext>
