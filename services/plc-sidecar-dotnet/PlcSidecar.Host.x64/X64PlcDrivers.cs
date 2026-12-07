@@ -174,12 +174,14 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         }
         catch (Exception ex)
         {
+            var errText = SidecarDetailFormatter.FormatException(ex);
+            Console.Error.WriteLine($"[x64] s7_connect_error host={host} rack={rack} slot={slot}: {errText}");
             State = PlcConnectionState.Configured;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
                 SidecarDiagnosticCodes.PlcNotReachable,
-                Detail: $"{host}:102 ({ex.GetType().Name})");
+                Detail: $"{host}:102 ({errText})");
         }
     }
 
@@ -201,18 +203,21 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             }
         }
 
-        // Standard S7-1200 G1 / NetToPLCSim bridges over 127.0.0.1:102
+        // Standard S7-1200 G1 / NetToPLCSim bridges over 127.0.0.1:102; PLCSIM Adv may use virtual NIC IP
         var host = string.IsNullOrWhiteSpace(config.Host) ? "127.0.0.1" : config.Host.Trim();
         var port = config.Port ?? 102;
-        if (port == 102 && !CanReachLocalEndpoint(host, port))
+        var isLocalLoopback = string.Equals(host, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase);
+        if (port == 102 && isLocalLoopback && !CanReachLocalEndpoint(host, port))
         {
             var isAdmin = Environment.IsPrivilegedProcess;
+            Console.Error.WriteLine($"[x64] plcsim_local_port102_unreachable host={host} isAdmin={isAdmin} variant={variant}");
             State = PlcConnectionState.Configured;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
                 SidecarDiagnosticCodes.Port102Occupied,
-                Detail: $"{host}:102 unreachable (NetToPLCSim or S7DOS port conflict)",
+                Detail: $"{host}:102 unreachable (NetToPLCSim not listening or S7DOS port conflict)",
                 RequiresAdminForPortRelease: !isAdmin);
         }
 
@@ -288,12 +293,14 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         }
         catch (Exception ex)
         {
+            var errText = SidecarDetailFormatter.FormatException(ex);
+            Console.Error.WriteLine($"[x64] mc_connect_error protocol={protocol} host={host}:{port}: {errText}");
             State = PlcConnectionState.Configured;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
                 SidecarDiagnosticCodes.PlcNotReachable,
-                Detail: $"{host}:{port} ({ex.GetType().Name})");
+                Detail: $"{protocol} {host}:{port} ({errText})");
         }
     }
 
@@ -374,12 +381,14 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         }
         catch (Exception ex)
         {
+            var errText = SidecarDetailFormatter.FormatException(ex);
+            Console.Error.WriteLine($"[x64] mx64_connect_error: {errText}");
             State = PlcConnectionState.Configured;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
                 SidecarDiagnosticCodes.ConnectionFailed,
-                Detail: $"MX v5 COM activation failed ({ex.GetType().Name})");
+                Detail: $"MX v5 COM activation failed ({errText})");
         }
     }
 
@@ -424,8 +433,11 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                var errText = SidecarDetailFormatter.FormatException(ex);
+                Console.Error.WriteLine($"[x64] cpu_poll_error driver={_activeDriver}: {errText}");
+                TransitionLiveState(PlcConnectionState.DisconnectedFrozen, SidecarDiagnosticCodes.ConnectionFailed, errText);
                 FreezeOnDisconnect();
                 return null;
             }
@@ -466,8 +478,11 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 return null;
             }
         }
-        catch
+        catch (Exception ex)
         {
+            var errText = SidecarDetailFormatter.FormatException(ex);
+            Console.Error.WriteLine($"[x64] io_cycle_error driver={_activeDriver}: {errText}");
+            TransitionLiveState(PlcConnectionState.DisconnectedFrozen, SidecarDiagnosticCodes.ConnectionFailed, errText);
             FreezeOnDisconnect();
             return null;
         }
@@ -505,8 +520,11 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
+            var errText = SidecarDetailFormatter.FormatException(ex);
+            Console.Error.WriteLine($"[x64] hmi_delta_error driver={_activeDriver}: {errText}");
+            TransitionLiveState(PlcConnectionState.DisconnectedFrozen, SidecarDiagnosticCodes.ConnectionFailed, errText);
             FreezeOnDisconnect();
             return null;
         }
@@ -657,8 +675,9 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             // S7 SZL 0x0424 status byte: 0x08 == RUN, 0x04 == STOP, 0x05 == STARTUP
             return plc.ReadStatus() == 0x08;
         }
-        catch
+        catch (Exception ex)
         {
+            Console.Error.WriteLine($"[x64] s7_read_status_failed (check PUT/GET permission): {SidecarDetailFormatter.FormatException(ex)}");
             // Never assume RUN when status cannot be positively confirmed
             return false;
         }
@@ -846,33 +865,16 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
 
     private static Assembly? TryProbePlcSimAdvancedAssembly()
     {
-        if (!OperatingSystem.IsWindows()) return null;
-
-        string[] candidateDirs =
-        [
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Siemens", "Automation", "PLCSIMADV", "bin"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "Siemens", "PLCSIMADV", "API", "6.0"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "Siemens", "PLCSIMADV", "API", "7.0"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "Siemens", "PLCSIMADV", "API", "8.0"),
-        ];
-
-        foreach (var dir in candidateDirs)
+        var path = SidecarEnvProbe.FindPlcSimAdvancedApiPath();
+        if (path is null) return null;
+        try
         {
-            var path = Path.Combine(dir, "Siemens.Simatic.Simulation.Runtime.Api.x64.dll");
-            if (File.Exists(path))
-            {
-                try
-                {
-                    return Assembly.LoadFrom(path);
-                }
-                catch
-                {
-                    return null;
-                }
-            }
+            return Assembly.LoadFrom(path);
         }
-
-        return null;
+        catch
+        {
+            return null;
+        }
     }
 
     private static bool CanReachLocalEndpoint(string host, int port)

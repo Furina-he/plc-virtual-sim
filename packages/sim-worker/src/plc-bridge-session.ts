@@ -23,6 +23,7 @@ export interface PlcBridgeSessionSnapshot {
   readonly state: PlcConnectionState
   readonly sessionEpoch: number
   readonly diagnosticCode: SidecarDiagnosticCode
+  readonly diagnosticDetail?: string
   readonly diagnosticMessage: string
   readonly requiresAdminForPortRelease: boolean
   readonly missedCycles: number
@@ -80,6 +81,7 @@ export class PlcBridgeSession {
       state: this.state,
       sessionEpoch: this.sessionEpoch,
       diagnosticCode: this.diagnosticCode,
+      ...(this.diagnosticDetail ? { diagnosticDetail: this.diagnosticDetail } : {}),
       diagnosticMessage: formatSidecarDiagnostic({
         code: this.diagnosticCode,
         detail: this.diagnosticDetail,

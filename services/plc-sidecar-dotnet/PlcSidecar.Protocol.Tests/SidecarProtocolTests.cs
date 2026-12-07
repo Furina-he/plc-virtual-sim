@@ -1,4 +1,5 @@
 using System.Net.WebSockets;
+using System.Text.Json;
 using PlcSidecar.Protocol;
 using Xunit;
 
@@ -330,6 +331,31 @@ public sealed class SidecarProtocolTests
         Assert.Empty(emptySpy.ReadCoilAddresses);
         Assert.Empty(emptySpy.WrittenRegisters);
         Assert.Empty(emptySpy.ReadRegisterAddresses);
+    }
+
+    [Fact]
+    public void SidecarEnvProbe_MockEnv_SkipsLocalPort102AndSerializesCleanJson()
+    {
+        var report = SidecarEnvProbe.Collect("x64", isMockEnv: true);
+        Assert.Equal("x64", report.Arch);
+        Assert.True(report.IsMockEnv);
+        Assert.Null(report.LocalhostPort102Listening);
+        Assert.False(string.IsNullOrWhiteSpace(report.DotnetVersion));
+
+        var json = JsonSerializer.Serialize(report, SidecarJson.Options);
+        Assert.Contains("\"arch\":\"x64\"", json);
+        Assert.Contains("\"isMockEnv\":true", json);
+    }
+
+    [Fact]
+    public void SidecarDetailFormatter_FlattensNewlinesAndCapsLength()
+    {
+        var ex = new InvalidOperationException("Line1\r\nLine2\n" + new string('A', 220));
+        var formatted = SidecarDetailFormatter.FormatException(ex);
+        Assert.StartsWith("InvalidOperationException: Line1  Line2 ", formatted);
+        Assert.DoesNotContain('\n', formatted);
+        Assert.DoesNotContain('\r', formatted);
+        Assert.EndsWith("...", formatted);
     }
 
     private sealed class SpyModbusTransport : IModbusIoTransport

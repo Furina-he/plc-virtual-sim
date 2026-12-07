@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -39,6 +39,43 @@ export function resolveSidecarExecutablePath(
     if (existsSync(candidate)) return candidate
   }
   return null
+}
+
+export async function runSidecarEnvProbe(
+  executablePath: string,
+  options: { readonly testMode?: boolean; readonly timeoutMs?: number } = {},
+): Promise<Record<string, unknown>> {
+  if (options.testMode) {
+    throw new Error('live_sidecar_forbidden_in_test_mode')
+  }
+  const timeoutMs = options.timeoutMs ?? 4000
+  return new Promise((resolvePromise, rejectPromise) => {
+    execFile(
+      executablePath,
+      ['--probe-env'],
+      { timeout: timeoutMs, windowsHide: true, maxBuffer: 64 * 1024 },
+      (err, stdout, stderr) => {
+        if (err) {
+          const detail = stderr?.trim() || err.message
+          rejectPromise(new Error(`sidecar_probe_failed:${detail}`))
+          return
+        }
+        const firstLine = stdout
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find((l) => l.startsWith('{'))
+        if (!firstLine) {
+          rejectPromise(new Error('sidecar_probe_empty_output'))
+          return
+        }
+        try {
+          resolvePromise(JSON.parse(firstLine) as Record<string, unknown>)
+        } catch {
+          rejectPromise(new Error('sidecar_probe_invalid_json'))
+        }
+      },
+    )
+  })
 }
 
 export interface SidecarSupervisorOptions {

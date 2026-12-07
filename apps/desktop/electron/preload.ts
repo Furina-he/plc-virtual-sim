@@ -88,10 +88,38 @@ export interface BlockedNetworkRequestIpcEntry {
   reason: string
 }
 
+export interface SidecarEnvProbeIpcReport {
+  arch: string
+  processArchitecture: string
+  osDescription: string
+  dotnetVersion: string
+  isElevated: boolean
+  isMockEnv: boolean
+  plcsimAdvancedApiFound: boolean
+  plcsimAdvancedApiPath?: string | null
+  mxComponentV5X64Registered: boolean
+  mxComponentV4X86Registered: boolean
+  localhostPort102Listening?: boolean | null
+  timestampIso: string
+}
+
+export interface SidecarEnvProbeIpcResult {
+  ok: boolean
+  code?: string
+  message?: string
+  report?: SidecarEnvProbeIpcReport
+}
+
 export interface DesktopBridgeApi {
   getRuntimeInfo(): Promise<{
     mode: 'mock' | 'standard'
     origin: string
+    appVersion?: string
+    electronVersion?: string
+    platform?: string
+    arch?: string
+    isPackaged?: boolean
+    sidecarBinaries?: { x64: boolean; mx86: boolean }
     sidecarState: { running: boolean; port: number | null; arch: 'x64' | 'mx86' | 'mock' }
     offlineGuardActive?: boolean
     blockedNetworkCount?: number
@@ -106,6 +134,7 @@ export interface DesktopBridgeApi {
     }>
     status(): Promise<{ running: boolean; port: number | null; arch: 'x64' | 'mx86' | 'mock' }>
     getLogs?(): Promise<{ logs: SidecarLogEntryIpc[]; droppedLines: number }>
+    probeEnv?(arch?: 'x64' | 'mx86'): Promise<SidecarEnvProbeIpcResult>
     onUnexpectedExit?(listener: (event: SidecarUnexpectedExitIpcEvent) => void): () => void
   }
   recorder: {
@@ -148,6 +177,7 @@ const bridge: DesktopBridgeApi = {
     stop: () => ipcRenderer.invoke('sidecar:stop'),
     status: () => ipcRenderer.invoke('sidecar:status'),
     getLogs: () => ipcRenderer.invoke('sidecar:logs'),
+    probeEnv: (arch) => ipcRenderer.invoke('sidecar:probeEnv', { arch }),
     onUnexpectedExit: (listener) => {
       const handler = (_evt: Electron.IpcRendererEvent, payload: SidecarUnexpectedExitIpcEvent) =>
         listener(payload)

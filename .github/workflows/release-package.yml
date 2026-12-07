@@ -1,0 +1,91 @@
+name: Release Offline Windows Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_label:
+        description: 'Optional artifact label suffix (e.g. v0.1.0-hil-r1)'
+        required: false
+        default: 'v0.1.0-hil'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package-windows-offline:
+    name: Build, Audit & Verify Offline Windows NSIS + Portable Bundle
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run docs & UI dependency guardrails
+        run: |
+          python scripts/check_docs.py --root . --check-code-refs
+          python scripts/check_ui_deps.py --root .
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run pre-package typecheck, unit tests & asset validation
+        env:
+          NODE_ENV: test
+          PLC_SIM_MODE: mock
+        run: |
+          pnpm typecheck
+          pnpm test:unit
+          pnpm validate:assets
+
+      - name: Run .NET 10 Sidecar build & mock protocol tests
+        run: |
+          dotnet build services/plc-sidecar-dotnet/PlcSidecar.sln --configuration Release
+          dotnet test services/plc-sidecar-dotnet/PlcSidecar.sln --configuration Release --no-build
+
+      - name: Build offline Windows NSIS installer, portable ZIP & run compliance audit
+        run: pnpm package:desktop
+
+      - name: Smoke-test packaged Sidecars (--probe-env --mock) and packaged Electron COI/Assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $x64Probe = & release\win-unpacked\resources\sidecar\plc-bridge-x64.exe --probe-env --mock
+          Write-Host "X64_PROBE=$x64Probe"
+          $mx86Probe = & release\win-unpacked\resources\sidecar\plc-bridge-mx86.exe --probe-env --mock
+          Write-Host "MX86_PROBE=$mx86Probe"
+          $p = Start-Process -FilePath "release\win-unpacked\plc-virtual-sim.exe" -ArgumentList "--verify-coi" -NoNewWindow -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            throw "Packaged plc-virtual-sim.exe --verify-coi failed with exit code $($p.ExitCode)"
+          }
+
+      - name: Upload Windows offline installer & portable HIL test bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: plc-virtual-sim-win-x64-${{ inputs.release_label || github.ref_name }}
+          path: |
+            release/*-setup.exe
+            release/*-portable.zip
+            release/HIL-AGENT-RUNBOOK.md
+            release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30

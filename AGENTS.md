@@ -21,6 +21,7 @@
 | **实现三维漫游、导轨装配、`★`工具库与`★`流式录屏** | `docs/specs/feature-workbench-and-tools.md` |
 | **实现三维布线、MNA 电路求解、参数仪表、排故与 8 项电工实训** | `docs/specs/feature-circuit-and-faults.md` |
 | **实现虚实 PLC 网关、自由 I/O 映射、内置 HMI 与 20 项自动化场景** | `docs/specs/feature-plc-hmi-and-scenes.md` |
+| **执行离线打包、真机 HIL 联调交接或回收测试反馈** | `docs/testing/hil-agent-runbook.md` → `docs/lessons/pitfalls.md` |
 | **排查机房环境限制、PLC 软硬件客观约束与历史暗坑** | `docs/lessons/pitfalls.md` |
 | **追溯开源底座选型与重大架构决策** | `docs/adr/README.md` → 相关 `Accepted` ADR（勿采纳 `Superseded` 旧方案） |
 
@@ -36,6 +37,7 @@ python scripts/check_docs.py --root .
 
 # 云端 CI 测试优先（编译与测试默认交由 GitHub Actions `.github/workflows/ci.yml` 执行）
 gh workflow run ci.yml && gh run watch     # 云端执行 check_docs / typecheck / vitest / validate:assets / verify:coi / dotnet test
+gh workflow run release-package.yml        # 云端构建 Windows NSIS 离线安装包 + 便携 ZIP 并执行合规审计与打包态自检
 gh run view <run-id> --log-failed          # 拉取云端失败日志定位修复
 pnpm dev:mock                              # 本机仅按需启动交互式三维预览与 P5 真机联调
 ```

@@ -17,7 +17,9 @@
     "test:unit": "vitest run",
     "validate:assets": "pnpm --filter @plc-sim/assets-pipeline validate",
     "test:sidecar": "dotnet test services/plc-sidecar-dotnet/PlcSidecar.sln",
-    "verify:coi": "pnpm --filter @plc-sim/desktop verify:coi"
+    "verify:coi": "pnpm --filter @plc-sim/desktop verify:coi",
+    "package:desktop": "node scripts/package-desktop.mjs",
+    "audit:release": "python scripts/audit-release-bundle.py --root ."
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

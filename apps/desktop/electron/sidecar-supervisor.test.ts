@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { SidecarSupervisor, type SidecarUnexpectedExitEvent } from './sidecar-supervisor'
+import {
+  runSidecarEnvProbe,
+  SidecarSupervisor,
+  type SidecarUnexpectedExitEvent,
+} from './sidecar-supervisor'
 
 describe('SidecarSupervisor isolation & lifecycle guard', () => {
   it('blocks spawning real sidecar processes when testMode is enabled', async () => {
@@ -103,5 +107,11 @@ describe('SidecarSupervisor isolation & lifecycle guard', () => {
 
     expect(supervisor.getStatus().running).toBe(false)
     expect(exits).toHaveLength(0)
+  })
+
+  it('P5: blocks runSidecarEnvProbe in testMode', async () => {
+    await expect(
+      runSidecarEnvProbe('plc-bridge-x64.exe', { testMode: true }),
+    ).rejects.toThrow('live_sidecar_forbidden_in_test_mode')
   })
 })

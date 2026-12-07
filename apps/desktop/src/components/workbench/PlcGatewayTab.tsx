@@ -14,7 +14,16 @@ import {
   type SimSpeedMultiplier,
 } from '@plc-sim/sim-worker'
 import { AUTOMATION_SCENES, buildPlcOfflineTemplatePackage } from '@plc-sim/training-packs'
-import { AlertTriangle, ChevronDown, ChevronRight, Download, Pause, Play, RotateCcw } from 'lucide-react'
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  FileDown,
+  Pause,
+  Play,
+  RotateCcw,
+} from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -110,6 +119,48 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
   const section = props.section ?? 'plc'
   const [showSource, setShowSource] = useState(false)
   const [showWatch, setShowWatch] = useState(true)
+  const [exportingDiag, setExportingDiag] = useState(false)
+
+  const handleExportHilDiagnostic = async () => {
+    if (exportingDiag) return
+    setExportingDiag(true)
+    try {
+      const desktop = window.plcDesktop
+      const [runtimeInfo, sidecarLogs, envProbe] = await Promise.all([
+        desktop?.getRuntimeInfo().catch(() => null) ?? Promise.resolve(null),
+        desktop?.sidecar.getLogs?.().catch(() => null) ?? Promise.resolve(null),
+        desktop?.sidecar.probeEnv?.('x64').catch(() => null) ?? Promise.resolve(null),
+      ])
+      const sceneId = automation?.sceneId ?? activeProject.sceneId
+      const payload = {
+        schemaVersion: 1,
+        generatedAtIso: new Date().toISOString(),
+        sceneId,
+        driver: activeProject.driver,
+        wiringMode: activeProject.wiringMode,
+        plcConfig,
+        ioMappingCount: activeProject.ioMappings.length,
+        ioMappings: activeProject.ioMappings,
+        plcBridge: simSnap?.plcBridge ?? null,
+        upiHeader: simSnap?.upiHeader ?? null,
+        runtimeInfo,
+        envProbe,
+        sidecarLogs,
+      }
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      downloadTemplateArtifact(
+        `plc-hil-diagnostic-${sceneId}-${stamp}.json`,
+        JSON.stringify(payload, null, 2),
+        'application/json;charset=utf-8',
+      )
+      notify('已导出 PLC 联调诊断日志（JSON）', {
+        id: 'export-hil-diag',
+        severity: 'info',
+      })
+    } finally {
+      setExportingDiag(false)
+    }
+  }
 
   const automation = simSnap?.automation ?? null
   const bridge = simSnap?.plcBridge
@@ -855,14 +906,35 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
               </div>
             )}
 
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={() => void props.onDisconnectToBuiltin()}
-            >
-              断开并切回内置软 PLC
-            </Button>
+            <div className="grid grid-cols-2 gap-1.5">
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => void props.onDisconnectToBuiltin()}
+              >
+                断开切回内置 PLC
+              </Button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    className="gap-1"
+                    disabled={exportingDiag}
+                    data-testid="export-hil-diagnostic-btn"
+                    onClick={() => void handleExportHilDiagnostic()}
+                  >
+                    <FileDown className="size-3" />
+                    <span>{exportingDiag ? '导出中…' : '导出联调日志'}</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top">
+                  导出当前通讯参数、点位映射、环境探测与桥接日志供真机排障
+                </TooltipContent>
+              </Tooltip>
+            </div>
           </div>
         )}
 

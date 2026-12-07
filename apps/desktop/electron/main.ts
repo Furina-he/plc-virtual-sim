@@ -1,5 +1,5 @@
 import { createReadStream, existsSync, statSync } from 'node:fs'
-import { extname, normalize, resolve } from 'node:path'
+import { extname, isAbsolute, normalize, relative, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, session } from 'electron'
 import type { PlcProject } from '@plc-sim/core'
@@ -20,6 +20,7 @@ import {
 } from './recorder-writer'
 import {
   resolveSidecarExecutablePath,
+  runSidecarEnvProbe,
   selectSidecarArchForDriver,
   SidecarSupervisor,
   type SidecarArch,
@@ -98,6 +99,16 @@ function buildSecurityHeaders(contentType: string): Headers {
   })
 }
 
+function isFileInsideRoot(rootDir: string, candidatePath: string): boolean {
+  const rel = relative(rootDir, candidatePath)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false
+  return existsSync(candidatePath) && !statSync(candidatePath).isDirectory()
+}
+
+function getSidecarSearchRoots(): string[] {
+  return [process.resourcesPath, resolve(__dirname, '../../../..'), process.cwd()]
+}
+
 function resolveStaticAssetFile(rendererRoot: string, rawPath: string): string | null {
   const cleanRel = normalize(rawPath).replace(/^[/\\]+/, '')
 
@@ -105,13 +116,14 @@ function resolveStaticAssetFile(rendererRoot: string, rawPath: string): string |
   if (cleanRel.startsWith('assets/') || cleanRel.startsWith('assets\\')) {
     const assetRel = cleanRel.slice('assets/'.length)
     const candidateRoots = [
+      resolve(process.resourcesPath, 'assets'),
       resolve(rendererRoot, 'assets'),
       resolve(rendererRoot, '../../assets'),
       resolve(rendererRoot, '../../../../assets'),
     ]
     for (const root of candidateRoots) {
       const resolved = resolve(root, assetRel)
-      if (resolved.startsWith(root) && existsSync(resolved) && !statSync(resolved).isDirectory()) {
+      if (isFileInsideRoot(root, resolved)) {
         return resolved
       }
     }
@@ -122,13 +134,14 @@ function resolveStaticAssetFile(rendererRoot: string, rawPath: string): string |
   if (cleanRel.startsWith('assets-fixtures/') || cleanRel.startsWith('assets-fixtures\\')) {
     const assetName = cleanRel.slice('assets-fixtures/'.length)
     const candidateRoots = [
+      resolve(process.resourcesPath, 'assets'),
       resolve(rendererRoot, '../../assets-fixtures'),
       resolve(rendererRoot, '../../../../assets-pipeline/fixtures'),
       resolve(rendererRoot, '../../../../assets'),
     ]
     for (const root of candidateRoots) {
       const resolved = resolve(root, assetName)
-      if (resolved.startsWith(root) && existsSync(resolved) && !statSync(resolved).isDirectory()) {
+      if (isFileInsideRoot(root, resolved)) {
         return resolved
       }
     }
@@ -136,7 +149,7 @@ function resolveStaticAssetFile(rendererRoot: string, rawPath: string): string |
   }
 
   const candidate = resolve(rendererRoot, cleanRel)
-  if (!candidate.startsWith(rendererRoot) || !existsSync(candidate) || statSync(candidate).isDirectory()) {
+  if (!isFileInsideRoot(rendererRoot, candidate)) {
     return null
   }
   return candidate
@@ -206,14 +219,26 @@ function registerDevIsolationHeaders(): void {
 }
 
 function registerIpcHandlers(): void {
-  ipcMain.handle('sim:getRuntimeInfo', () => ({
-    mode: process.env.PLC_SIM_MODE === 'mock' ? 'mock' : 'standard',
-    origin: APP_ORIGIN,
-    sidecarState: sidecarSupervisor.getStatus(),
-    offlineGuardActive: true,
-    blockedNetworkCount: blockedNetworkLogs.getCount(),
-    blockedNetworkLogs: blockedNetworkLogs.getEntries().slice(-20),
-  }))
+  ipcMain.handle('sim:getRuntimeInfo', () => {
+    const roots = getSidecarSearchRoots()
+    return {
+      mode: process.env.PLC_SIM_MODE === 'mock' ? 'mock' : 'standard',
+      origin: APP_ORIGIN,
+      appVersion: app.getVersion(),
+      electronVersion: process.versions.electron,
+      platform: process.platform,
+      arch: process.arch,
+      isPackaged: app.isPackaged,
+      sidecarBinaries: {
+        x64: Boolean(resolveSidecarExecutablePath('x64', roots)),
+        mx86: Boolean(resolveSidecarExecutablePath('mx86', roots)),
+      },
+      sidecarState: sidecarSupervisor.getStatus(),
+      offlineGuardActive: true,
+      blockedNetworkCount: blockedNetworkLogs.getCount(),
+      blockedNetworkLogs: blockedNetworkLogs.getEntries().slice(-20),
+    }
+  })
 
   ipcMain.handle(
     'sidecar:start',
@@ -232,11 +257,7 @@ function registerIpcHandlers(): void {
         }
       }
       const arch: SidecarArch = selectSidecarArchForDriver(payload.driver, payload.preferMx86)
-      const exePath = resolveSidecarExecutablePath(arch, [
-        process.resourcesPath,
-        resolve(__dirname, '../../../..'),
-        process.cwd(),
-      ])
+      const exePath = resolveSidecarExecutablePath(arch, getSidecarSearchRoots())
       if (!exePath) {
         return {
           ok: false as const,
@@ -268,6 +289,36 @@ function registerIpcHandlers(): void {
     logs: sidecarSupervisor.getRecentLogs(),
     droppedLines: sidecarSupervisor.getLogBufferStats().droppedLines,
   }))
+
+  ipcMain.handle('sidecar:probeEnv', async (_evt, payload?: { arch?: SidecarArch }) => {
+    const isMock = process.env.PLC_SIM_MODE === 'mock' || process.env.NODE_ENV === 'test'
+    if (isMock) {
+      return {
+        ok: false as const,
+        code: 'live_plc_hardware_forbidden_in_test_mode' as const,
+        message: 'Mock 隔离模式下跳过宿主机驱动探测。',
+      }
+    }
+    const arch: SidecarArch = payload?.arch === 'mx86' ? 'mx86' : 'x64'
+    const exePath = resolveSidecarExecutablePath(arch, getSidecarSearchRoots())
+    if (!exePath) {
+      return {
+        ok: false as const,
+        code: 'sidecar_binary_missing' as const,
+        message: `未找到本地 Sidecar 可执行文件（${arch}）。`,
+      }
+    }
+    try {
+      const report = await runSidecarEnvProbe(exePath, { testMode: false })
+      return { ok: true as const, report }
+    } catch (err) {
+      return {
+        ok: false as const,
+        code: 'sidecar_probe_failed' as const,
+        message: err instanceof Error ? err.message : String(err),
+      }
+    }
+  })
 
   ipcMain.handle('window:setTitleBarTheme', (_evt, theme: 'light' | 'dark') => {
     currentWindowTheme = theme
@@ -571,6 +622,7 @@ function registerIpcHandlers(): void {
 
 function resolveAppIcon(): Electron.NativeImage | undefined {
   const candidates = [
+    resolve(process.resourcesPath, 'app-icon.png'),
     resolve(__dirname, '../../electron/app-icon.png'),
     resolve(__dirname, '../electron/app-icon.png'),
   ]
@@ -816,7 +868,16 @@ app.whenReady().then(async () => {
           })()
         `)
 
-        const combined = { ...probe, ...pediaProbe }
+        const sidecarRoots = getSidecarSearchRoots()
+        const sidecarX64Found = Boolean(resolveSidecarExecutablePath('x64', sidecarRoots))
+        const sidecarMx86Found = Boolean(resolveSidecarExecutablePath('mx86', sidecarRoots))
+        const combined = {
+          ...probe,
+          ...pediaProbe,
+          isPackaged: app.isPackaged,
+          sidecarX64Found,
+          sidecarMx86Found,
+        }
         process.stdout.write(`VERIFY_COI_RESULT=${JSON.stringify(combined)}\n`)
         const ok =
           combined.origin === APP_ORIGIN &&
@@ -832,7 +893,8 @@ app.whenReady().then(async () => {
           combined.pediaStageWidth >= 640 &&
           combined.pediaScrollWidth <= combined.pediaInnerWidth &&
           combined.pediaSwitchCount >= 8 &&
-          combined.p95ClickToFirstFrameMs <= 300
+          combined.p95ClickToFirstFrameMs <= 300 &&
+          (!app.isPackaged || (sidecarX64Found && sidecarMx86Found))
         app.exit(ok ? 0 : 1)
       } catch (err) {
         process.stderr.write(`VERIFY_COI_ERROR=${String(err)}\n`)

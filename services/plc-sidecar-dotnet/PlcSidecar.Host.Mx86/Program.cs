@@ -8,8 +8,18 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using PlcSidecar.Host.Mx86;
 using PlcSidecar.Protocol;
 
-// P3 32-bit (x86) STA Sidecar host dedicated to isolating 32-bit MX Component v4 COM calls.
+// P3/P5 32-bit (x86) STA Sidecar host dedicated to isolating 32-bit MX Component v4 COM calls.
+// Supports read-only `--probe-env` JSON diagnostic mode (no COM activation).
 // Zero proprietary Mitsubishi DLLs are bundled; host COM activation occurs dynamically on the STA worker.
+
+var mockMode = HardwareIsolationGuard.IsTestOrMockEnvironment(args);
+if (args.Any(a => string.Equals(a, "--probe-env", StringComparison.OrdinalIgnoreCase)))
+{
+    var report = SidecarEnvProbe.Collect("mx86", mockMode);
+    Console.Out.WriteLine(JsonSerializer.Serialize(report, SidecarJson.Options));
+    Console.Out.Flush();
+    return 0;
+}
 
 var tokenHex = Console.In.ReadLine()?.Trim();
 if (!SessionTokenAuth.IsValidHexFormat(tokenHex))
@@ -18,7 +28,6 @@ if (!SessionTokenAuth.IsValidHexFormat(tokenHex))
     return 1;
 }
 
-var mockMode = HardwareIsolationGuard.IsTestOrMockEnvironment(args);
 using var staDispatcher = new StaSingleThreadDispatcher();
 using var driver = new MxComponentV4StaDriver(mockMode);
 await staDispatcher.InvokeAsync(() =>

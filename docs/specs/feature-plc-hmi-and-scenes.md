@@ -23,6 +23,7 @@
 3. **三菱 GX Works2 仿真联调（`MITSUBISHI_GX_SIM2`）：** 自动探测本机注册表：若为 `MX Component v5` 64位则由 `x64` Sidecar 加载 `ActUtlType64Lib`；若为院校常见的 `MX Component v4` 32位则无缝切换拉起 `plc-bridge-mx86.exe` 在专用 `[STAThread]` 线程内读写逻辑站号，彻底消除 32/64 位崩溃。
 4. **三菱真实 PLC 以太网通讯（`MITSUBISHI_MC_TCP`）：** 基于 `IoTClient` MC 3E (SLMP Binary) 或 Modbus TCP 直连实体 `FX5U / FX3U-ENET / Q / iQ-R`。
 5. **内置教学软 PLC（`BUILTIN_IEC`）：** 复用 `Open-Industry-Project` 内置梯形图（LD）/ 结构化文本（ST）引擎，全部 20 个场景出厂自带一套可一键运行与查看源码的标准示范程序。仅在 `BUILTIN_IEC` 模式下开放 `1x / 2x / 5x` 仿真加速；连接任何外部仿真器或实体 PLC 时强制锁回 `1.0x` 实时速率。
+6. **只读环境预检与联调诊断导出：** `plc-bridge-x64.exe` 与 `plc-bridge-mx86.exe` 支持 `--probe-env` 无副作用命令行模式，输出宿主机驱动注册表、`PLCSIM Advanced` API 存在性及本地端口状态 JSON（不连接外部 PLC、不激活 COM 实例）；通讯面板外联区域提供「导出联调日志」一键下载结构化 JSON（含驱动参数、I/O 映射、`diagnosticCode/Detail`、RTT 与 Sidecar 环形日志）供真机排障。
 
 ### F-402 `▲(7)` I/O 点位自由配置、真机免覆盖双模板与单一事实源
 

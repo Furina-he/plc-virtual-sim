@@ -159,12 +159,14 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
         }
         catch (Exception ex)
         {
+            var errText = SidecarDetailFormatter.FormatException(ex);
+            Console.Error.WriteLine($"[mx86] sta_connect_error: {errText}");
             State = PlcConnectionState.Configured;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
                 SidecarDiagnosticCodes.ConnectionFailed,
-                Detail: $"MX v4 STA activation error ({ex.GetType().Name})");
+                Detail: $"MX v4 STA activation error ({errText})");
         }
     }
 
@@ -221,8 +223,11 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                     TransitionLiveState(PlcConnectionState.BridgeReady, SidecarDiagnosticCodes.PlcCpuStopped);
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                var errText = SidecarDetailFormatter.FormatException(ex);
+                Console.Error.WriteLine($"[mx86] sta_cpu_poll_error: {errText}");
+                TransitionLiveState(PlcConnectionState.DisconnectedFrozen, SidecarDiagnosticCodes.ConnectionFailed, errText);
                 FreezeOnDisconnect();
                 return null;
             }
@@ -280,8 +285,11 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                var errText = SidecarDetailFormatter.FormatException(ex);
+                Console.Error.WriteLine($"[mx86] sta_io_cycle_error: {errText}");
+                TransitionLiveState(PlcConnectionState.DisconnectedFrozen, SidecarDiagnosticCodes.ConnectionFailed, errText);
                 FreezeOnDisconnect();
                 return null;
             }
@@ -353,8 +361,11 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
+            var errText = SidecarDetailFormatter.FormatException(ex);
+            Console.Error.WriteLine($"[mx86] sta_hmi_delta_error: {errText}");
+            TransitionLiveState(PlcConnectionState.DisconnectedFrozen, SidecarDiagnosticCodes.ConnectionFailed, errText);
             FreezeOnDisconnect();
             return null;
         }

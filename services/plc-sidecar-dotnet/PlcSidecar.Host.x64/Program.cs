@@ -7,12 +7,22 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using PlcSidecar.Host.x64;
 using PlcSidecar.Protocol;
 
-// P3 x64 Sidecar host:
+// P3/P5 x64 Sidecar host:
+// - Supports read-only `--probe-env` JSON diagnostic mode (no live PLC/COM activation)
 // - Binds strictly to 127.0.0.1:0 (dynamic ephemeral port)
 // - Reads 32-byte hex sessionToken from stdin; rejects mismatched WebSocket clients with HTTP 403
 // - Reassembles fragmented WebSocket messages (EndOfMessage) and handles JSON handshake + mock control
 // - Routes S7NetPlus / PLCSIM / IoTClient MC 3E & Modbus TCP / MX Component v5 x64 / LoopbackMockPlcAdapter
 // - Exits cleanly when parent Electron process closes stdin
+
+var mockMode = HardwareIsolationGuard.IsTestOrMockEnvironment(args);
+if (args.Any(a => string.Equals(a, "--probe-env", StringComparison.OrdinalIgnoreCase)))
+{
+    var report = SidecarEnvProbe.Collect("x64", mockMode);
+    Console.Out.WriteLine(JsonSerializer.Serialize(report, SidecarJson.Options));
+    Console.Out.Flush();
+    return 0;
+}
 
 var tokenHex = Console.In.ReadLine()?.Trim();
 if (!SessionTokenAuth.IsValidHexFormat(tokenHex))
@@ -21,7 +31,6 @@ if (!SessionTokenAuth.IsValidHexFormat(tokenHex))
     return 1;
 }
 
-var mockMode = HardwareIsolationGuard.IsTestOrMockEnvironment(args);
 using var driver = new X64PlcBridgeRouter(mockMode);
 driver.ConfigureSession(sessionEpoch: 1, cpuRunning: false);
 

@@ -1,0 +1,65 @@
+appId: com.plcsim.virtual-teaching
+productName: PLC-Virtual-Sim
+copyright: Copyright © 2026 plc-virtual-sim Contributors (MIT License)
+
+directories:
+  app: dist-stage/app
+  buildResources: electron
+  output: ../../release
+
+asar: true
+compression: maximum
+npmRebuild: false
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+includeSubNodeModules: false
+
+files:
+  - out/**/*
+  - package.json
+
+extraResources:
+  - from: ../../assets
+    to: assets
+    filter:
+      - '**/*'
+  - from: dist-stage/sidecar
+    to: sidecar
+    filter:
+      - '*.exe'
+  - from: electron/app-icon.png
+    to: app-icon.png
+  - from: ../../THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
+  - from: ../../docs/testing/hil-agent-runbook.md
+    to: HIL-AGENT-RUNBOOK.md
+
+win:
+  icon: electron/app-icon.ico
+  executableName: plc-virtual-sim
+  signAndEditExecutable: true
+  requestedExecutionLevel: asInvoker
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 电气控制与PLC虚拟仿真教学软件
+  installerIcon: electron/app-icon.ico
+  uninstallerIcon: electron/app-icon.ico
+  installerHeaderIcon: electron/app-icon.ico
+  deleteAppDataOnUninstall: false
+  artifactName: plc-virtual-sim-${version}-win-x64-setup.${ext}
+
+zip:
+  artifactName: plc-virtual-sim-${version}-win-x64-portable.${ext}

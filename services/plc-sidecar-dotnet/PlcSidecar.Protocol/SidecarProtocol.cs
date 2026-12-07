@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
+using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -405,5 +407,102 @@ public static class HardwareIsolationGuard
         {
             throw new InvalidOperationException(SidecarDiagnosticCodes.LivePlcHardwareForbiddenInTestMode);
         }
+    }
+}
+
+public static class SidecarDetailFormatter
+{
+    public static string Sanitize(string? raw, int maxLen = 160)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var flat = raw.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return flat.Length <= maxLen ? flat : $"{flat[..maxLen]}...";
+    }
+
+    public static string FormatException(Exception ex)
+    {
+        var msg = Sanitize(ex.Message);
+        return string.IsNullOrEmpty(msg) ? ex.GetType().Name : $"{ex.GetType().Name}: {msg}";
+    }
+}
+
+public sealed record SidecarEnvProbeReport(
+    string Arch,
+    string ProcessArchitecture,
+    string OsDescription,
+    string DotnetVersion,
+    bool IsElevated,
+    bool IsMockEnv,
+    bool PlcSimAdvancedApiFound,
+    string? PlcSimAdvancedApiPath,
+    bool MxComponentV5X64Registered,
+    bool MxComponentV4X86Registered,
+    bool? LocalhostPort102Listening,
+    string TimestampIso
+);
+
+public static class SidecarEnvProbe
+{
+    public static string? FindPlcSimAdvancedApiPath()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+
+        string[] candidateDirs =
+        [
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Siemens", "Automation", "PLCSIMADV", "bin"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "Siemens", "PLCSIMADV", "API", "6.0"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "Siemens", "PLCSIMADV", "API", "7.0"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "Siemens", "PLCSIMADV", "API", "8.0"),
+        ];
+
+        foreach (var dir in candidateDirs)
+        {
+            var path = Path.Combine(dir, "Siemens.Simatic.Simulation.Runtime.Api.x64.dll");
+            if (File.Exists(path)) return path;
+        }
+        return null;
+    }
+
+    public static SidecarEnvProbeReport Collect(string arch, bool isMockEnv)
+    {
+        var plcsimPath = FindPlcSimAdvancedApiPath();
+        var mx5 = false;
+        var mx4 = false;
+
+        if (OperatingSystem.IsWindows())
+        {
+            mx5 = (Type.GetTypeFromProgID("ActUtlType64Lib.ActUtlType64")
+                ?? Type.GetTypeFromProgID("ActUtlType64.ActUtlType64")) is not null;
+            mx4 = Type.GetTypeFromProgID("ActUtlType.ActUtlType") is not null;
+        }
+
+        bool? port102Listening = null;
+        if (!isMockEnv)
+        {
+            try
+            {
+                using var tcp = new TcpClient();
+                var connectTask = tcp.ConnectAsync("127.0.0.1", 102);
+                port102Listening = connectTask.Wait(TimeSpan.FromMilliseconds(200)) && tcp.Connected;
+            }
+            catch
+            {
+                port102Listening = false;
+            }
+        }
+
+        return new SidecarEnvProbeReport(
+            Arch: arch,
+            ProcessArchitecture: RuntimeInformation.ProcessArchitecture.ToString(),
+            OsDescription: RuntimeInformation.OSDescription,
+            DotnetVersion: RuntimeInformation.FrameworkDescription,
+            IsElevated: Environment.IsPrivilegedProcess,
+            IsMockEnv: isMockEnv,
+            PlcSimAdvancedApiFound: plcsimPath is not null,
+            PlcSimAdvancedApiPath: plcsimPath,
+            MxComponentV5X64Registered: mx5,
+            MxComponentV4X86Registered: mx4,
+            LocalhostPort102Listening: port102Listening,
+            TimestampIso: DateTimeOffset.UtcNow.ToString("O"));
     }
 }
