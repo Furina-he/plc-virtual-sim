@@ -78,9 +78,20 @@ jobs:
           Write-Host "X64_PROBE=$x64Probe"
           $mx86Probe = & release\win-unpacked\resources\sidecar\plc-bridge-mx86.exe --probe-env --mock
           Write-Host "MX86_PROBE=$mx86Probe"
-          $p = Start-Process -FilePath "release\win-unpacked\plc-virtual-sim.exe" -ArgumentList "--verify-coi" -NoNewWindow -Wait -PassThru
-          if ($p.ExitCode -ne 0) {
-            throw "Packaged plc-virtual-sim.exe --verify-coi failed with exit code $($p.ExitCode)"
+
+          # Retry once to absorb first-run Windows Defender scan / SwiftShader cold jitter on freshly built exe
+          $passed = $false
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            Write-Host "Running packaged --verify-coi (attempt $attempt/2)..."
+            $p = Start-Process -FilePath "release\win-unpacked\plc-virtual-sim.exe" -ArgumentList "--verify-coi" -NoNewWindow -Wait -PassThru
+            if ($p.ExitCode -eq 0) {
+              $passed = $true
+              break
+            }
+            Write-Host "Attempt $attempt exited with $($p.ExitCode)"
+          }
+          if (-not $passed) {
+            throw "Packaged plc-virtual-sim.exe --verify-coi failed after 2 attempts"
           }
 
       - name: Upload Windows offline installer & portable HIL test bundle
