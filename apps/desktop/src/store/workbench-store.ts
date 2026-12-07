@@ -269,6 +269,7 @@ export interface WorkbenchStoreState {
   audioMuted: boolean
   quickTargetAutoOpen: boolean
   show3dControlHint: boolean
+  machineDisableOnboarding: boolean
   cameraState: CameraFrameState
   terminals: readonly KeyboardFocusItem[]
   focusedAnchor: KeyboardFocusItem | null
@@ -341,6 +342,7 @@ export interface WorkbenchStoreState {
   setAudioMuted(muted: boolean): void
   setQuickTargetAutoOpen(autoOpen: boolean): void
   setShow3dControlHint(show: boolean): void
+  setMachineDisableOnboarding(disabled: boolean): void
   setCameraState(state: CameraFrameState): void
   setTerminals(items: readonly KeyboardFocusItem[]): void
   setKeyboardFocus(active: KeyboardFocusItem | null, pending: KeyboardFocusItem | null): void
@@ -613,7 +615,10 @@ export function resolveInitialBootParams(search: string): {
         ? 'meter_fault'
         : resolvedScene.defaultPreset
 
-  let leftDockOpen = layoutPreset === 'wiring' || layoutPreset === 'schematic'
+  let leftDockOpen =
+    layoutPreset === 'wiring' ||
+    layoutPreset === 'schematic' ||
+    (!resolvedScene.isAutomation && layoutPreset === 'meter_fault')
   const leftDockTab: LeftDockTab = 'guide'
   // Bottom wide dock defaults to collapsed on boot unless explicitly opened via schematic/plc_coding preset/query
   let bottomDockOpen =
@@ -764,6 +769,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   audioMuted: benchAudio.isMuted(),
   quickTargetAutoOpen: readStoredQuickTargetAutoOpen(),
   show3dControlHint: readStoredShow3dControlHint(),
+  machineDisableOnboarding: false,
   cameraState: {
     mode: 'fps',
     focusedTargetId: null,
@@ -840,7 +846,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
         plcProgramMode: nextPlcMode,
         ladderDirty: false,
         layoutPreset: nextPreset,
-        leftDockOpen: !isAuto && entryMode !== 'troubleshoot',
+        leftDockOpen: !isAuto,
         leftDockTab: 'guide',
         bottomDockOpen: openCoding,
         bottomDockTab: openCoding ? 'ladder' : isAuto ? 'plc_io' : 'schematic',
@@ -895,7 +901,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
             : resolved.isAutomation
               ? 'focus_3d'
               : 'wiring',
-        leftDockOpen: !resolved.isAutomation && !isTroubleshoot,
+        leftDockOpen: !resolved.isAutomation,
         leftDockTab: 'guide',
         bottomDockOpen: hasSavedLadder,
         bottomDockTab: hasSavedLadder ? 'ladder' : resolved.isAutomation ? 'plc_io' : 'schematic',
@@ -1110,7 +1116,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
         case 'meter_fault':
           return {
             layoutPreset: 'meter_fault',
-            leftDockOpen: false,
+            leftDockOpen: !isAuto,
             bottomDockOpen: false,
             bottomDockTab: isAuto ? 'plc_io' : 'schematic',
             drawerOpen: true,
@@ -1323,6 +1329,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
     }
     set({ show3dControlHint })
   },
+  setMachineDisableOnboarding: (machineDisableOnboarding) => set({ machineDisableOnboarding }),
   setCameraState: (cameraState) => set({ cameraState }),
   setTerminals: (terminals) => set({ terminals }),
   setKeyboardFocus: (focusedAnchor, pendingWireStart) => set({ focusedAnchor, pendingWireStart }),

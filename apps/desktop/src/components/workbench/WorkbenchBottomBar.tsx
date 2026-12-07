@@ -54,6 +54,7 @@ export interface WorkbenchBottomBarProps {
   readonly wirePrepState: 'raw' | 'stripped' | 'crimped'
   readonly showWirePrepStrip: boolean
   readonly highlightWirePrep?: boolean
+  readonly guidedWireToolHint?: boolean
   readonly constructionMode: ConstructionMode
   readonly canUndo: boolean
   readonly canRedo: boolean
@@ -409,15 +410,21 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
             >
               {PRIMARY_TOOLS.map((item) => {
                 const isActive = props.activeTool === item.id
+                const isGuidedWireHint = Boolean(props.guidedWireToolHint && item.id === 'wire')
                 return (
-                  <Tooltip key={item.id}>
+                  <Tooltip key={item.id} open={isGuidedWireHint ? true : undefined}>
                     <TooltipTrigger asChild>
                       <ToggleGroupItem
                         value={item.id}
+                        data-testid={`tool-dock-${item.id}`}
+                        data-guided-hint={isGuidedWireHint ? 'true' : undefined}
                         className={cn(
                           'h-7 gap-1 px-2 text-xs',
                           isActive &&
                             'bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground',
+                          isGuidedWireHint &&
+                            !isActive &&
+                            'bg-primary/15 text-primary ring-2 ring-primary/80',
                         )}
                       >
                         <ToolIcon tool={item.id} />
@@ -425,7 +432,9 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
                       </ToggleGroupItem>
                     </TooltipTrigger>
                     <TooltipContent side="top" className="flex items-center gap-1.5">
-                      <span>{item.tip}</span>
+                      <span>
+                        {isGuidedWireHint ? '接线也可按 W 切换布线工具' : item.tip}
+                      </span>
                       <Kbd>{item.hotkey}</Kbd>
                     </TooltipContent>
                   </Tooltip>

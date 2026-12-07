@@ -122,6 +122,7 @@ export interface DesktopBridgeApi {
     sidecarBinaries?: { x64: boolean; mx86: boolean }
     sidecarState: { running: boolean; port: number | null; arch: 'x64' | 'mx86' | 'mock' }
     offlineGuardActive?: boolean
+    disableOnboarding?: boolean
     blockedNetworkCount?: number
     blockedNetworkLogs?: BlockedNetworkRequestIpcEntry[]
   }>

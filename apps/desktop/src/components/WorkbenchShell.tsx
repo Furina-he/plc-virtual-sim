@@ -74,6 +74,17 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { evaluateWorkbenchGuidance } from '@/guidance/guidance-engine'
+import { shouldTriggerGuidedContextWiringPick } from '@/guidance/guided-pick-guard'
+import {
+  appendMeasurementLog,
+  setMeasurementEntryVerdict,
+  type TroubleshootingMeasurementEntry,
+} from '@/guidance/measurement-log'
+import {
+  evaluateOnboardingPolicy,
+  markOnboardingSurfaceDone,
+  setGlobalOnboardingDisabled,
+} from '@/lib/onboarding-policy'
 import {
   buildEffectiveSidecarHmiBindings,
   buildMountedComponentForCatalogPlacement,
@@ -137,6 +148,7 @@ import { formatBenchDmmDisplay } from './workbench/BenchInstrumentOverlayCard'
 import { HmiWorkbenchModal } from './workbench/HmiWorkbenchModal'
 import { IoMappingModal } from './workbench/IoMappingModal'
 import { TaskGuideCard } from './workbench/TaskGuideCard'
+import { TroubleshootingMeasurementLogCard } from './workbench/TroubleshootingMeasurementLogCard'
 import { useWorkbenchHotkeys } from './workbench/useWorkbenchHotkeys'
 import {
   WorkbenchAlertDialogs,
@@ -145,6 +157,7 @@ import {
 import { WorkbenchBottomBar, type CameraPresetId } from './workbench/WorkbenchBottomBar'
 import { WorkbenchBottomDock } from './workbench/WorkbenchBottomDock'
 import { WorkbenchInspectorTabs } from './workbench/WorkbenchInspectorTabs'
+import { WorkbenchOnboardingBanner } from './workbench/WorkbenchOnboardingBanner'
 import {
   WorkbenchStageOverlays,
   type ClickRipplePoint,
@@ -254,6 +267,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const [tuningAnchor, setTuningAnchor] = useState<{ screenX: number; screenY: number } | null>(null)
   const [stageContextMenu, setStageContextMenu] = useState<StageContextMenuState | null>(null)
   const [isDraggingWire, setIsDraggingWire] = useState(false)
+  const [guidedWireToolHint, setGuidedWireToolHint] = useState(false)
+  const guidedWireHintTimerRef = useRef<number | null>(null)
+  const [onboardingNonce, setOnboardingNonce] = useState(0)
+  const [measurementLog, setMeasurementLog] = useState<readonly TroubleshootingMeasurementEntry[]>([])
 
   // Wire creation & re-routing states
   const [wireStartTerm, setWireStartTerm] = useState<{
@@ -332,6 +349,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const audioMuted = useWorkbenchStore((s) => s.audioMuted)
   const quickTargetAutoOpen = useWorkbenchStore((s) => s.quickTargetAutoOpen)
   const show3dControlHint = useWorkbenchStore((s) => s.show3dControlHint)
+  const machineDisableOnboarding = useWorkbenchStore((s) => s.machineDisableOnboarding)
   const cameraMode = useWorkbenchStore((s) => s.cameraState.mode)
   const terminals = useWorkbenchStore((s) => s.terminals)
   const focusedAnchor = useWorkbenchStore((s) => s.focusedAnchor)
@@ -848,6 +866,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     setRewireMode(null)
     setTuningDeviceId(null)
     setMeterReading(null)
+    setMeasurementLog([])
 
     saveRecentSession({
       sceneId: currentProject.sceneId,
@@ -1480,15 +1499,62 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     viewportRef.current?.setWrongWireIds?.(guidanceEval.wrongWireIds)
   }, [guidanceEval.wrongWireIds])
 
+  const isTroubleshootingMode =
+    !isAutomationScene &&
+    (electricalEntryMode === 'troubleshoot' ||
+      Boolean(simAudit?.hasActiveAssessment || simAudit?.examLocked))
+  const isExamAssessmentMode = Boolean(
+    guidanceEval.antiSpoilerLocked || simAudit?.hasActiveAssessment || simAudit?.examLocked,
+  )
+
+  useEffect(() => {
+    if (!isTroubleshootingMode || !redProbeKey || !blackProbeKey || !meterReading) return
+    setMeasurementLog((prev) =>
+      appendMeasurementLog(prev, {
+        redKey: redProbeKey,
+        blackKey: blackProbeKey,
+        reading: meterReading,
+        components: activeProject.components,
+        wires: effectiveWires,
+      }),
+    )
+  }, [
+    isTroubleshootingMode,
+    redProbeKey,
+    blackProbeKey,
+    meterReading,
+    activeProject.components,
+    effectiveWires,
+  ])
+
+  useEffect(
+    () => () => {
+      if (guidedWireHintTimerRef.current !== null) {
+        window.clearTimeout(guidedWireHintTimerRef.current)
+      }
+    },
+    [],
+  )
+
+  const onboardingPolicy = useMemo(
+    () => evaluateOnboardingPolicy({ machineDisableOnboarding }),
+    [machineDisableOnboarding, onboardingNonce],
+  )
+  const showWorkbenchOnboarding =
+    !anyModalOpen &&
+    (isAutomationScene
+      ? onboardingPolicy.showAutomationBanner
+      : onboardingPolicy.showElectricalBanner)
+
   useEffect(() => {
     viewportRef.current?.setWirePreview?.({
       startKey:
-        activeTool === 'wire' && wireStartTerm
+        wireStartTerm
           ? terminalKey(wireStartTerm.componentId, wireStartTerm.terminalId)
           : null,
       color: WIRE_PHASE_TO_COLOR[wirePhase],
     })
-  }, [activeTool, wireStartTerm, wirePhase])
+  }, [wireStartTerm, wirePhase])
 
   useEffect(() => {
     const hint =
@@ -2008,9 +2074,31 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         return
       }
 
-      if (activeTool === 'wire' || fromSchematic) {
+      const guidedContextWiring =
+        !fromSchematic &&
+        shouldTriggerGuidedContextWiringPick({
+          isAutomationScene,
+          electricalEntryMode,
+          heroActionKind: guidanceEval.heroAction.kind,
+          activeTool,
+          holdingProbe: isMeterModeActive,
+          isDragging: isDraggingWire,
+          isAssessmentOrExam: isExamAssessmentMode,
+        })
+
+      if (activeTool === 'wire' || fromSchematic || guidedContextWiring) {
         if (fromSchematic && activeTool !== 'wire') {
           setActiveTool('wire')
+        }
+        if (guidedContextWiring) {
+          setGuidedWireToolHint(true)
+          if (guidedWireHintTimerRef.current !== null) {
+            window.clearTimeout(guidedWireHintTimerRef.current)
+          }
+          guidedWireHintTimerRef.current = window.setTimeout(() => {
+            setGuidedWireToolHint(false)
+            guidedWireHintTimerRef.current = null
+          }, 2400)
         }
         if (!wireStartTerm) {
           setWireStartTerm({ componentId, terminalId, label })
@@ -2065,6 +2153,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       blackProbeKey,
       wireStartTerm,
       continuousWiring,
+      isAutomationScene,
+      electricalEntryMode,
+      guidanceEval.heroAction.kind,
+      isDraggingWire,
+      isExamAssessmentMode,
       setActiveTool,
       setSelectedWireId,
       handleUpdateSelectedWire,
@@ -3812,6 +3905,26 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
               <div className="min-h-0 flex-1 overflow-clip">
                 <ScrollArea className="h-full">
+                  {isTroubleshootingMode && (
+                    <div className="pt-2.5">
+                      <TroubleshootingMeasurementLogCard
+                        entries={measurementLog}
+                        isExamMode={isExamAssessmentMode}
+                        onMarkVerdict={(entryId, verdict) =>
+                          setMeasurementLog((prev) =>
+                            setMeasurementEntryVerdict(prev, entryId, verdict),
+                          )
+                        }
+                        onBringToTicket={(entry) => {
+                          if (entry.suggestedTargetId) {
+                            setPickedSuspectTargetId(entry.suggestedTargetId)
+                          }
+                          openDrawerTab('fault')
+                        }}
+                        onClearLog={() => setMeasurementLog([])}
+                      />
+                    </div>
+                  )}
                   <TaskGuideCard
                     evaluation={guidanceEval}
                     electricalEntryMode={electricalEntryMode}
@@ -4020,6 +4133,20 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     }}
                   />
 
+                  <WorkbenchOnboardingBanner
+                    open={showWorkbenchOnboarding}
+                    isAutomationScene={isAutomationScene}
+                    avoidTopRight={Boolean(activeBenchMeter)}
+                    onClose={() => {
+                      markOnboardingSurfaceDone(isAutomationScene ? 'automation' : 'electrical')
+                      setOnboardingNonce((v) => v + 1)
+                    }}
+                    onDisableAll={() => {
+                      setGlobalOnboardingDisabled(true)
+                      setOnboardingNonce((v) => v + 1)
+                    }}
+                  />
+
                   <WorkbenchBottomBar
                     activeProject={activeProject}
                     isAutomationScene={isAutomationScene}
@@ -4035,6 +4162,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     highlightWirePrep={Boolean(
                       wireStartTerm && constructionMode === 'strict' && wirePrepState !== 'crimped',
                     )}
+                    guidedWireToolHint={guidedWireToolHint}
                     constructionMode={constructionMode}
                     canUndo={historyCounts.undoCount > 0}
                     canRedo={historyCounts.redoCount > 0}
@@ -4472,6 +4600,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         recordingStatus={recordingStatus}
         recordingElapsedMs={recordingElapsedMs}
         bottomDockOpen={bottomDockOpen}
+        onInspectPlcReason={() => openDrawerTab('plc')}
         onToggleBottomDock={() => {
           toggleBottomDock()
           if (!bottomDockOpen && !isSoftIoAutomationMode && bottomDockTab === 'schematic') {
@@ -4509,6 +4638,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         onUndo={() => void handleUndoRedo('undo')}
         onRedo={() => void handleUndoRedo('redo')}
         onClose={() => setIoModalOpen(false)}
+        onVerifyWith3dIoTags={() => {
+          setShow3dIoTags(true)
+          setIoModalOpen(false)
+        }}
         onChangeWiringMode={(m) => void handleChangeWiringMode(m)}
         onUpdateMappings={(entries) => void handleUpdateIoMappings(entries)}
         onApplyTemplate={(b, p, area) => void handleApplyRecommendedTemplate(b, p, area)}

@@ -19,6 +19,7 @@ import {
   Box,
   ClipboardList,
   Clock,
+  Compass,
   Cpu,
   Eye,
   FolderOpen,
@@ -32,6 +33,7 @@ import {
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
 import {
   Empty,
   EmptyContent,
@@ -54,6 +56,11 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useModalHotkeyIsolation } from '@/lib/hotkeys'
+import {
+  evaluateOnboardingPolicy,
+  markOnboardingSurfaceDone,
+  setGlobalOnboardingDisabled,
+} from '@/lib/onboarding-policy'
 import { cn } from '@/lib/utils'
 import { useWorkbenchStore, type ElectricalEntryMode } from '@/store/workbench-store'
 import { AppTitleBar } from './AppTitleBar'
@@ -174,6 +181,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
   const [plcFilter, setPlcFilter] = useState<PlcFilter>('all')
   const [pediaFilter, setPediaFilter] = useState<PediaFilter>('all')
   const [query, setQuery] = useState('')
+  const [onboardingNonce, setOnboardingNonce] = useState(0)
   const [previewTarget, setPreviewTarget] = useState<PreviewSheetTarget>(null)
   const lastPreviewTriggerRef = useRef<HTMLElement | null>(null)
   const previewFocusAnchorRef = useRef<HTMLDivElement | null>(null)
@@ -191,6 +199,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
   }
 
   const theme = useWorkbenchStore((s) => s.theme)
+  const machineDisableOnboarding = useWorkbenchStore((s) => s.machineDisableOnboarding)
   const recentSession = useWorkbenchStore((s) => s.recentSession)
   const sceneProgressById = useWorkbenchStore((s) => s.sceneProgressById)
   const commandPaletteOpen = useWorkbenchStore((s) => s.commandPaletteOpen)
@@ -202,6 +211,19 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
 
   const sheetOpen = previewTarget !== null
   useModalHotkeyIsolation(sheetOpen)
+
+  const onboardingPolicy = useMemo(
+    () => evaluateOnboardingPolicy({ machineDisableOnboarding }),
+    [machineDisableOnboarding, onboardingNonce],
+  )
+  const dismissLauncherOnboarding = () => {
+    markOnboardingSurfaceDone('launcher')
+    setOnboardingNonce((v) => v + 1)
+  }
+  const disableAllOnboarding = () => {
+    setGlobalOnboardingDisabled(true)
+    setOnboardingNonce((v) => v + 1)
+  }
 
   const trimmedQuery = query.trim()
   const queryTokens = useMemo(
@@ -694,6 +716,127 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-background">
           <ScrollArea className="min-h-0 flex-1">
             <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-4 p-4 lg:p-5">
+              {/* First-Launch Non-Intrusive 3-Step Guide Card (dismissible & respects lab-policy.json) */}
+              {onboardingPolicy.showLauncherCard && (
+                <Card
+                  data-testid="launcher-onboarding-card"
+                  className="gap-2.5 border-primary/25 bg-card py-3 shadow-none"
+                >
+                  <CardContent className="flex flex-col gap-2.5 px-4 py-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Compass className="size-4 text-primary" />
+                        <span className="text-sm font-semibold text-foreground">
+                          实训三步上手路线
+                        </span>
+                        <Badge variant="secondary" className="h-5 rounded-sm px-1.5 text-[11px] font-normal">
+                          首次启动导览
+                        </Badge>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={dismissLauncherOnboarding}
+                          data-testid="launcher-onboarding-skip"
+                          className="text-xs text-muted-foreground"
+                        >
+                          跳过导览
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={disableAllOnboarding}
+                          data-testid="launcher-onboarding-disable-all"
+                          className="text-xs text-muted-foreground"
+                        >
+                          不再提示
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+                      <div className="flex items-center justify-between gap-2 rounded-sm border border-border bg-muted/25 px-3 py-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-foreground">
+                            1. 3D 拆解认识元器件
+                          </p>
+                          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                            爆炸拆解 38 项常见低压电器与 PLC 模块
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() => {
+                            dismissLauncherOnboarding()
+                            setModuleTab('pedia')
+                            setQuery('')
+                          }}
+                          className="shrink-0 text-xs"
+                        >
+                          看百科
+                        </Button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 rounded-sm border border-border bg-muted/25 px-3 py-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-foreground">
+                            2. 基础电工装调与排故
+                          </p>
+                          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                            按步骤 3D 接线、台面万用表排故与原理图联动
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="default"
+                          onClick={() => {
+                            dismissLauncherOnboarding()
+                            launchElectrical(
+                              ELECTRICAL_LABS[0]!.id,
+                              ELECTRICAL_LABS[0]!.title,
+                              'guided',
+                            )
+                          }}
+                          className="shrink-0 text-xs"
+                        >
+                          进 E-01
+                        </Button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 rounded-sm border border-border bg-muted/25 px-3 py-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-foreground">
+                            3. PLC 梯形图与虚实联调
+                          </p>
+                          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                            内置可视化梯形图编程、I/O 映射与博途/三菱联调
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() => {
+                            dismissLauncherOnboarding()
+                            setModuleTab('plc')
+                            setQuery('')
+                          }}
+                          className="shrink-0 text-xs"
+                        >
+                          看 PLC
+                        </Button>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
               {/* Top Row: Continue Recent Training Card (aligned with sister repo `virtual`) */}
               <section
                 aria-label="继续上次实训"

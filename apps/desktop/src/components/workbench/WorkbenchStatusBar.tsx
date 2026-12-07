@@ -2,7 +2,9 @@ import type { ConstructionMode, PlcDriverKind } from '@plc-sim/core'
 import type { AutomationRuntimeStatus } from '@plc-sim/sim-worker'
 import { PanelBottom } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Separator } from '@/components/ui/separator'
+import { resolvePlcConnectionPresentation } from '@/lib/plc-status-presentation'
 import { formatDurationClock } from '@/recorder/recording-controller'
 import { cn } from '@/lib/utils'
 import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
@@ -19,56 +21,24 @@ export interface WorkbenchStatusBarProps {
   readonly driver: PlcDriverKind
   readonly plcBridgeState: string
   readonly plcRttUs?: number
+  readonly plcDiagnosticMessage?: string | null
   readonly automation?: AutomationRuntimeStatus | null
   readonly recordingStatus: RecordingStatus
   readonly recordingElapsedMs: number
   readonly bottomDockOpen: boolean
   readonly onToggleBottomDock: () => void
-}
-
-function resolvePlcStatusPresentation(
-  driver: PlcDriverKind,
-  bridgeState: string,
-  builtinRunning: boolean,
-  rttUs: number,
-): { label: string; dotClass: string } {
-  if (driver === 'BUILTIN_IEC') {
-    return builtinRunning
-      ? { label: '内置软 PLC 运行中', dotClass: 'bg-[var(--signal-ok)]' }
-      : { label: '内置软 PLC 待命', dotClass: 'bg-muted-foreground/50' }
-  }
-  switch (bridgeState) {
-    case 'PlcRunSynced':
-      return {
-        label: `外联 PLC 已同步 RUN · ${(rttUs / 1000).toFixed(1)} ms`,
-        dotClass: 'bg-[var(--signal-ok)]',
-      }
-    case 'BridgeReady':
-      return {
-        label: '桥接就绪 · 等待 PLC 切至 RUN',
-        dotClass: 'bg-[var(--signal-warn)]',
-      }
-    case 'DisconnectedFrozen':
-      return {
-        label: '外联断线急停冻结',
-        dotClass: 'bg-[var(--signal-err)]',
-      }
-    default:
-      return {
-        label: '未连接外部 PLC',
-        dotClass: 'bg-muted-foreground/50',
-      }
-  }
+  readonly onInspectPlcReason?: () => void
 }
 
 /**
  * Honest 26px Bottom Status Bar (`ADR-008` / `DESIGN.md` Section 3.2).
- * Zero engineering jargon; strictly reports truthful power, tightening, PLC 3-state, and recording state.
+ * Zero engineering jargon; strictly reports truthful power, tightening, unified PLC status, and recording state.
  */
 export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
   const needsStoreTelemetry =
     (props.isSoftIoAutomationMode && props.automation === undefined) ||
-    (props.driver !== 'BUILTIN_IEC' && props.plcRttUs === undefined)
+    (props.driver !== 'BUILTIN_IEC' &&
+      (props.plcRttUs === undefined || props.plcDiagnosticMessage === undefined))
   const storeSnap = useSimTelemetryStore((s) => (needsStoreTelemetry ? s.uiSnapshot : null))
   const automation =
     props.automation !== undefined ? props.automation : (storeSnap?.automation ?? null)
@@ -76,16 +46,21 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
     props.plcRttUs !== undefined
       ? props.plcRttUs
       : (storeSnap?.plcBridge.lastRttUs ?? storeSnap?.upiHeader.sidecarRttUs ?? 0)
+  const plcDiagnosticMessage =
+    props.plcDiagnosticMessage !== undefined
+      ? props.plcDiagnosticMessage
+      : (storeSnap?.plcBridge.diagnosticMessage ?? null)
 
   const isRecordingActive =
     props.recordingStatus === 'recording' || props.recordingStatus === 'paused'
 
-  const plcStatus = resolvePlcStatusPresentation(
-    props.driver,
-    props.plcBridgeState,
-    Boolean(automation?.builtinPlcRunning),
-    plcRttUs,
-  )
+  const plcStatus = resolvePlcConnectionPresentation({
+    driver: props.driver,
+    bridgeState: props.plcBridgeState,
+    builtinPlcRunning: Boolean(automation?.builtinPlcRunning),
+    rttUs: plcRttUs,
+    diagnosticMessage: plcDiagnosticMessage,
+  })
 
   return (
     <footer
@@ -96,10 +71,47 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
       <div className="flex min-w-0 items-center gap-2.5 overflow-hidden">
         {props.isSoftIoAutomationMode ? (
           <>
-            <span className="flex shrink-0 items-center gap-1.5 text-foreground">
+            <span
+              className="flex shrink-0 items-center gap-1.5 text-foreground"
+              data-testid="statusbar-plc-status"
+            >
               <span className={cn('size-2 shrink-0 rounded-full', plcStatus.dotClass)} />
               <span className="mono">{plcStatus.label}</span>
             </span>
+            {plcStatus.hasReasonAction && plcStatus.reasonText && (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    data-testid="statusbar-plc-reason-btn"
+                    className="h-5 px-1.5 text-[11px] text-[var(--signal-err-text)] underline underline-offset-2 hover:bg-[var(--signal-err-bg)]/50"
+                  >
+                    查看原因
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent
+                  side="top"
+                  align="start"
+                  className="flex w-72 flex-col gap-2 p-3 text-xs"
+                >
+                  <p className="font-semibold text-[var(--signal-err-text)]">外部 PLC 断线原因</p>
+                  <p className="leading-relaxed text-muted-foreground">{plcStatus.reasonText}</p>
+                  {props.onInspectPlcReason && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={props.onInspectPlcReason}
+                      className="self-end"
+                    >
+                      打开联调面板
+                    </Button>
+                  )}
+                </PopoverContent>
+              </Popover>
+            )}
             {automation && (
               <>
                 <Separator orientation="vertical" className="h-3" />

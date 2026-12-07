@@ -46,7 +46,12 @@ export function App() {
     void useWorkbenchStore.getState().hydrateAutosaveDraft()
     window.plcDesktop
       .getRuntimeInfo()
-      .then((info) => setRuntimeMode(info.mode))
+      .then((info) => {
+        setRuntimeMode(info.mode)
+        useWorkbenchStore
+          .getState()
+          .setMachineDisableOnboarding(Boolean(info.disableOnboarding))
+      })
       .catch(() => setRuntimeMode('browser-preview'))
   }, [])
 

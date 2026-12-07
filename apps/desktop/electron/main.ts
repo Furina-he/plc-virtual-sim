@@ -1,5 +1,5 @@
-import { createReadStream, existsSync, statSync } from 'node:fs'
-import { extname, isAbsolute, normalize, relative, resolve } from 'node:path'
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
+import { dirname, extname, isAbsolute, normalize, relative, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, session } from 'electron'
 import type { PlcProject } from '@plc-sim/core'
@@ -108,6 +108,40 @@ function isFileInsideRoot(rootDir: string, candidatePath: string): boolean {
 
 function getSidecarSearchRoots(): string[] {
   return [process.resourcesPath, resolve(__dirname, '../../../..'), process.cwd()]
+}
+
+function resolveMachineDisableOnboarding(): boolean {
+  const envVal = (process.env.PLC_SIM_DISABLE_ONBOARDING ?? '').trim().toLowerCase()
+  if (envVal === '1' || envVal === 'true' || envVal === 'yes' || envVal === 'on') {
+    return true
+  }
+  const candidateDirs = [
+    process.resourcesPath,
+    dirname(process.execPath),
+    app.getPath('userData'),
+    process.cwd(),
+  ]
+  for (const dir of candidateDirs) {
+    if (!dir) continue
+    const policyPath = resolve(dir, 'lab-policy.json')
+    try {
+      if (existsSync(policyPath) && !statSync(policyPath).isDirectory()) {
+        const parsed = JSON.parse(readFileSync(policyPath, 'utf-8')) as Record<string, unknown>
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          (parsed.disableOnboarding === true ||
+            parsed.disable_onboarding === true ||
+            parsed.onboarding === false)
+        ) {
+          return true
+        }
+      }
+    } catch {
+      // Ignore unreadable/malformed optional lab policy files
+    }
+  }
+  return false
 }
 
 function resolveStaticAssetFile(rendererRoot: string, rawPath: string): string | null {
@@ -236,6 +270,7 @@ function registerIpcHandlers(): void {
       },
       sidecarState: sidecarSupervisor.getStatus(),
       offlineGuardActive: true,
+      disableOnboarding: resolveMachineDisableOnboarding(),
       blockedNetworkCount: blockedNetworkLogs.getCount(),
       blockedNetworkLogs: blockedNetworkLogs.getEntries().slice(-20),
     }

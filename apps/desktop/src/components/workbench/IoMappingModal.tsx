@@ -31,6 +31,7 @@ import type { AutomationRuntimeStatus } from '@plc-sim/sim-worker'
 import { buildPlcOfflineTemplatePackage } from '@plc-sim/training-packs'
 import {
   AlertTriangle,
+  CheckCircle2,
   Cpu,
   Download,
   GripVertical,
@@ -38,6 +39,7 @@ import {
   LayoutGrid,
   Redo2,
   RotateCcw,
+  Sparkles,
   Table2,
   Undo2,
 } from 'lucide-react'
@@ -56,6 +58,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Kbd } from '@/components/ui/kbd'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
@@ -63,6 +66,7 @@ import {
   useScopedHotkey,
   WORKBENCH_HOTKEY_MAP,
 } from '@/lib/hotkeys'
+import { resolvePlcConnectionPresentation } from '@/lib/plc-status-presentation'
 import { cn } from '@/lib/utils'
 import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 
@@ -74,35 +78,82 @@ export interface IoCardPlcStatus {
   readonly detail: string
 }
 
+export type IoWizardStep = 1 | 2 | 3
+
+export interface IoWizardState {
+  readonly enabled: boolean
+  readonly step: IoWizardStep
+  readonly selectedPortId: string | null
+  readonly boundAddress: string | null
+  readonly verified: boolean
+}
+
+export function createInitialIoWizardState(enabled = false): IoWizardState {
+  return {
+    enabled,
+    step: 1,
+    selectedPortId: null,
+    boundAddress: null,
+    verified: false,
+  }
+}
+
+export function advanceIoWizardOnPortSelect(
+  prev: IoWizardState,
+  portId: string,
+): IoWizardState {
+  if (!prev.enabled) return prev
+  return {
+    ...prev,
+    step: 2,
+    selectedPortId: portId,
+    boundAddress: null,
+    verified: false,
+  }
+}
+
+export function advanceIoWizardOnAddressBind(
+  prev: IoWizardState,
+  portId: string,
+  address: string,
+): IoWizardState {
+  if (!prev.enabled) return prev
+  return {
+    ...prev,
+    step: 3,
+    selectedPortId: portId,
+    boundAddress: address,
+    verified: false,
+  }
+}
+
+export function advanceIoWizardOnForceVerify(prev: IoWizardState): IoWizardState {
+  if (!prev.enabled) return prev
+  return {
+    ...prev,
+    step: 3,
+    verified: true,
+  }
+}
+
 /**
  * Resolves the center PLC terminal card RUN/STOP/FAULT LED state consistently across
- * both built-in soft PLC (`BUILTIN_IEC`) and external PLC / loopback adapters.
+ * both built-in soft PLC (`BUILTIN_IEC`) and external PLC / loopback adapters via
+ * the unified `resolvePlcConnectionPresentation` single source of truth.
  */
 export function resolveIoCardPlcStatus(input: {
   readonly driver: PlcDriverKind
   readonly bridgeState?: string | null
   readonly builtinPlcRunning?: boolean
+  readonly rttUs?: number
+  readonly diagnosticMessage?: string | null
 }): IoCardPlcStatus {
-  if (input.driver !== 'BUILTIN_IEC') {
-    if (input.bridgeState === 'PlcRunSynced') {
-      return { state: 'run', label: 'RUN', detail: '外部 PLC 已同步运行' }
-    }
-    if (input.bridgeState === 'DisconnectedFrozen') {
-      return { state: 'fault', label: 'FAULT', detail: '外部 PLC 连接断开（已冻结）' }
-    }
-    return {
-      state: 'stop',
-      label: 'STOP',
-      detail:
-        input.bridgeState === 'BridgeReady'
-          ? '外部网关已就绪，等待 PLC 切入 RUN'
-          : '外部 PLC 未同步运行',
-    }
+  const pres = resolvePlcConnectionPresentation(input)
+  return {
+    state: pres.ledState,
+    label: pres.shortLed,
+    detail: pres.label,
   }
-
-  return input.builtinPlcRunning
-    ? { state: 'run', label: 'RUN', detail: '内置软 PLC 运行中' }
-    : { state: 'stop', label: 'STOP', detail: '内置软 PLC 已停止' }
 }
 
 export interface IoMappingModalProps {
@@ -111,11 +162,14 @@ export interface IoMappingModalProps {
   readonly automation?: AutomationRuntimeStatus | null
   readonly plcBridgeDriver?: PlcDriverKind
   readonly plcBridgeState?: string
+  readonly plcRttUs?: number
+  readonly plcDiagnosticMessage?: string | null
   readonly canUndo?: boolean
   readonly canRedo?: boolean
   readonly onUndo?: () => void
   readonly onRedo?: () => void
   readonly onClose: () => void
+  readonly onVerifyWith3dIoTags?: () => void
   readonly onChangeWiringMode: (mode: WiringMode) => void
   readonly onUpdateMappings: (entries: readonly IoMappingEntry[]) => void
   readonly onApplyTemplate: (
@@ -277,6 +331,9 @@ function VisualPortCard({
   liveDigital,
   liveAnalog,
   forced,
+  wizardSelected,
+  wizardPickActive,
+  onWizardSelect,
   onToggleForce,
   onChangeAddress,
 }: {
@@ -291,6 +348,9 @@ function VisualPortCard({
   readonly liveDigital: boolean
   readonly liveAnalog: number
   readonly forced: boolean
+  readonly wizardSelected?: boolean
+  readonly wizardPickActive?: boolean
+  readonly onWizardSelect?: () => void
   readonly onToggleForce?: () => void
   readonly onChangeAddress: (next: string) => void
 }) {
@@ -317,13 +377,21 @@ function VisualPortCard({
         setDropRef(node)
       }}
       data-visual-port={portId}
+      data-wizard-selected={wizardSelected ? 'true' : undefined}
+      onClick={(e) => {
+        if (!onWizardSelect) return
+        if ((e.target as HTMLElement | null)?.closest('input, button')) return
+        onWizardSelect()
+      }}
       className={cn(
-        'flex flex-col gap-1.5 rounded-md border bg-card p-2.5 text-xs',
+        'flex flex-col gap-1.5 rounded-md border bg-card p-2.5 text-xs transition-shadow',
         hasConflict
           ? 'io-conflict-stripe border-[var(--signal-warn-border)]'
           : !valid
             ? 'border-destructive'
             : 'border-border',
+        wizardSelected && 'border-primary bg-primary/8 ring-2 ring-primary/60',
+        wizardPickActive && !wizardSelected && 'cursor-pointer border-primary/50 hover:border-primary hover:bg-primary/5',
         isOver &&
           (dropCompatible
             ? 'border-primary ring-2 ring-primary/40'
@@ -401,12 +469,18 @@ function VisualPlcTerminalSlot({
   active,
   hasConflict,
   dropCompatible,
+  wizardSelectable,
+  wizardBoundHighlight,
+  onWizardPickAddress,
 }: {
   readonly address: string
   readonly boundPorts: readonly { readonly portId: string; readonly label: string }[]
   readonly active: boolean
   readonly hasConflict: boolean
   readonly dropCompatible: boolean
+  readonly wizardSelectable?: boolean
+  readonly wizardBoundHighlight?: boolean
+  readonly onWizardPickAddress?: (address: string) => void
 }) {
   const {
     attributes,
@@ -432,7 +506,11 @@ function VisualPlcTerminalSlot({
       }}
       {...attributes}
       {...listeners}
+      onClick={() => {
+        if (wizardSelectable && onWizardPickAddress) onWizardPickAddress(address)
+      }}
       data-plc-terminal={address}
+      data-wizard-selectable={wizardSelectable ? 'true' : undefined}
       className={cn(
         'flex cursor-grab items-center justify-between gap-2 rounded-sm border px-2 py-1.5 text-xs select-none active:cursor-grabbing',
         hasConflict
@@ -440,6 +518,8 @@ function VisualPlcTerminalSlot({
           : isBound
             ? 'border-primary/40 bg-primary/8'
             : 'border-border bg-card hover:border-primary/50',
+        wizardSelectable && 'cursor-pointer border-primary/70 ring-1 ring-primary/50 hover:bg-primary/15',
+        wizardBoundHighlight && 'border-primary bg-primary/15 ring-2 ring-primary/70',
         isOver &&
           (dropCompatible
             ? 'border-primary bg-primary/15 ring-2 ring-primary/40'
@@ -509,6 +589,9 @@ export function IoMappingModal(props: IoMappingModalProps) {
 
   const driverProfile = resolveDriverIoProfile(activeProject.driver)
   const [viewMode, setViewMode] = useState<IoViewMode>('visual')
+  const [wizardState, setWizardState] = useState<IoWizardState>(() =>
+    createInitialIoWizardState(false),
+  )
   const [brandOverride, setBrandOverride] = useState<PlcBrand | null>(null)
   const [profileOverride, setProfileOverride] = useState<PlcTargetProfile | null>(null)
   const [activeDrag, setActiveDrag] = useState<
@@ -685,7 +768,16 @@ export function IoMappingModal(props: IoMappingModalProps) {
       return
     }
     handleEditAddress(portId, check.address.canonical)
+    setWizardState((prev) => advanceIoWizardOnAddressBind(prev, portId, check.address.canonical))
   }
+
+  const wizardSelectedPort = useMemo(
+    () =>
+      wizardState.selectedPortId
+        ? ports.find((p) => p.portId === wizardState.selectedPortId) ?? null
+        : null,
+    [wizardState.selectedPortId, ports],
+  )
 
   const handleDragEnd = (evt: DragEndEvent): void => {
     setActiveDrag(null)
@@ -784,6 +876,8 @@ export function IoMappingModal(props: IoMappingModalProps) {
     driver: props.plcBridgeDriver ?? activeProject.driver,
     bridgeState: props.plcBridgeState,
     builtinPlcRunning: automation?.builtinPlcRunning,
+    rttUs: props.plcRttUs,
+    diagnosticMessage: props.plcDiagnosticMessage,
   })
   const hasCardError =
     conflicts.length > 0 || invalidPortCount > 0 || plcCardStatus.state === 'fault'
@@ -806,32 +900,48 @@ export function IoMappingModal(props: IoMappingModalProps) {
             </div>
 
             {!isReadOnlyCabinet && ports.length > 0 && (
-              <ToggleGroup
-                type="single"
-                variant="outline"
-                size="sm"
-                spacing={0}
-                value={viewMode}
-                onValueChange={(v) => {
-                  if (v === 'visual' || v === 'table') setViewMode(v)
-                }}
-                aria-label="I/O 映射视图切换"
-              >
-                <ToggleGroupItem
-                  value="visual"
-                  className="h-7 gap-1.5 whitespace-nowrap px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+              <div className="flex flex-wrap items-center gap-2.5">
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-sm border border-border bg-muted/40 px-2 py-1 text-xs select-none">
+                  <Sparkles className="size-3.5 text-primary" />
+                  <span className="font-medium text-foreground">任务向导</span>
+                  <Switch
+                    checked={wizardState.enabled}
+                    onCheckedChange={(checked) => {
+                      setWizardState(createInitialIoWizardState(checked))
+                      if (checked && viewMode !== 'visual') setViewMode('visual')
+                    }}
+                    data-testid="io-wizard-toggle"
+                    aria-label="开启 I/O 映射三步任务向导"
+                  />
+                </label>
+
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  size="sm"
+                  spacing={0}
+                  value={viewMode}
+                  onValueChange={(v) => {
+                    if (v === 'visual' || v === 'table') setViewMode(v)
+                  }}
+                  aria-label="I/O 映射视图切换"
                 >
-                  <LayoutGrid className="size-3.5" />
-                  <span>三栏拖拽视图</span>
-                </ToggleGroupItem>
-                <ToggleGroupItem
-                  value="table"
-                  className="h-7 gap-1.5 whitespace-nowrap px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-                >
-                  <Table2 className="size-3.5" />
-                  <span>紧凑表格编辑</span>
-                </ToggleGroupItem>
-              </ToggleGroup>
+                  <ToggleGroupItem
+                    value="visual"
+                    className="h-7 gap-1.5 whitespace-nowrap px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  >
+                    <LayoutGrid className="size-3.5" />
+                    <span>三栏拖拽视图</span>
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="table"
+                    className="h-7 gap-1.5 whitespace-nowrap px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  >
+                    <Table2 className="size-3.5" />
+                    <span>紧凑表格编辑</span>
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              </div>
             )}
           </div>
           <DialogDescription className="text-xs">
@@ -991,6 +1101,101 @@ export function IoMappingModal(props: IoMappingModalProps) {
         {/* Editable Area: Default Visual 3-Col DnD OR Compact Table */}
         {!isReadOnlyCabinet && ports.length > 0 && (
           <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-clip">
+            {wizardState.enabled && viewMode === 'visual' && (
+              <div
+                data-testid="io-wizard-bar"
+                data-wizard-step={wizardState.step}
+                className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-md border border-primary/35 bg-primary/8 px-3 py-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge
+                    variant={wizardState.step === 1 ? 'default' : 'outline'}
+                    className={cn(
+                      'h-5 rounded-sm px-2 text-[11px]',
+                      wizardState.step !== 1 && 'bg-card text-foreground',
+                    )}
+                  >
+                    1. 选 3D 设备
+                  </Badge>
+                  <span className="text-muted-foreground">→</span>
+                  <Badge
+                    variant={wizardState.step === 2 ? 'default' : 'outline'}
+                    className={cn(
+                      'h-5 rounded-sm px-2 text-[11px]',
+                      wizardState.step !== 2 && 'bg-card text-foreground',
+                    )}
+                  >
+                    2. 选 PLC 端子
+                  </Badge>
+                  <span className="text-muted-foreground">→</span>
+                  <Badge
+                    variant={wizardState.step === 3 ? 'default' : 'outline'}
+                    className={cn(
+                      'h-5 rounded-sm px-2 text-[11px]',
+                      wizardState.step !== 3 && 'bg-card text-foreground',
+                    )}
+                  >
+                    3. 3D I/O 浮标强制验证
+                  </Badge>
+                  <span className="ml-1 text-foreground">
+                    {wizardState.step === 1
+                      ? '请点击左侧「传感器输入」或右侧「执行器输出」中的任一 3D 设备卡片'
+                      : wizardState.step === 2 && wizardSelectedPort
+                        ? `已选「${wizardSelectedPort.label} (${wizardSelectedPort.direction})」，请点击中央高亮的兼容 PLC 端子完成绑定`
+                        : wizardSelectedPort && wizardState.boundAddress
+                          ? `已绑定「${wizardSelectedPort.label}」↔ ${wizardState.boundAddress}，请点击右侧按钮强制验证`
+                          : '请继续完成绑定验证'}
+                  </span>
+                </div>
+
+                {wizardState.step === 3 && wizardSelectedPort && (
+                  <div className="flex items-center gap-1.5">
+                    {(wizardSelectedPort.direction === 'DI' ||
+                      wizardSelectedPort.direction === 'DO') && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant={wizardState.verified ? 'secondary' : 'default'}
+                        data-testid="io-wizard-force-btn"
+                        className="h-6 gap-1 px-2 text-xs"
+                        onClick={() => {
+                          props.onSetForceDigital(wizardSelectedPort.portId, true, true)
+                          setWizardState((prev) => advanceIoWizardOnForceVerify(prev))
+                        }}
+                      >
+                        <CheckCircle2 className="size-3" />
+                        <span>{wizardState.verified ? '已强制置 1' : '强制置 1 验证'}</span>
+                      </Button>
+                    )}
+                    {props.onVerifyWith3dIoTags && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        data-testid="io-wizard-3dio-btn"
+                        className="h-6 px-2 text-xs"
+                        onClick={() => {
+                          setWizardState((prev) => advanceIoWizardOnForceVerify(prev))
+                          props.onVerifyWith3dIoTags?.()
+                        }}
+                      >
+                        前往 3D I/O 浮标验证
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      className="h-6 px-2 text-xs"
+                      onClick={() => setWizardState(createInitialIoWizardState(true))}
+                    >
+                      映射下一项
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {conflicts.length > 0 && (
               <Alert
                 className="io-conflict-stripe shrink-0 border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)]/60 px-3 py-2"
@@ -1015,7 +1220,14 @@ export function IoMappingModal(props: IoMappingModalProps) {
                   data-testid="io-visual-3col"
                 >
                   {/* Column 1: 3D Field Sensor Inputs */}
-                  <div className="flex min-h-0 flex-col overflow-clip rounded-md border border-border bg-muted/20">
+                  <div
+                    className={cn(
+                      'flex min-h-0 flex-col overflow-clip rounded-md border bg-muted/20',
+                      wizardState.enabled && wizardState.step === 1
+                        ? 'border-primary ring-1 ring-primary/40'
+                        : 'border-border',
+                    )}
+                  >
                     <div className="flex shrink-0 items-center justify-between border-b border-border bg-sidebar px-3 py-2">
                       <span className="text-xs font-semibold text-foreground">
                         3D 传感器输入 ({inputPorts.length})
@@ -1057,6 +1269,18 @@ export function IoMappingModal(props: IoMappingModalProps) {
                               liveDigital={liveDigital}
                               liveAnalog={liveAnalog}
                               forced={Boolean(forceDig?.enabled)}
+                              wizardSelected={
+                                wizardState.enabled && wizardState.selectedPortId === port.portId
+                              }
+                              wizardPickActive={wizardState.enabled && wizardState.step === 1}
+                              onWizardSelect={
+                                wizardState.enabled
+                                  ? () =>
+                                      setWizardState((prev) =>
+                                        advanceIoWizardOnPortSelect(prev, port.portId),
+                                      )
+                                  : undefined
+                              }
                               onToggleForce={
                                 port.direction === 'DI'
                                   ? () =>
@@ -1076,7 +1300,14 @@ export function IoMappingModal(props: IoMappingModalProps) {
                   </div>
 
                   {/* Column 2: Center Siemens/Mitsubishi PLC Hardware Terminal & Status LEDs Card */}
-                  <div className="flex min-h-0 flex-col overflow-clip rounded-md border border-border bg-sidebar">
+                  <div
+                    className={cn(
+                      'flex min-h-0 flex-col overflow-clip rounded-md border bg-sidebar',
+                      wizardState.enabled && wizardState.step === 2
+                        ? 'border-primary ring-1 ring-primary/40'
+                        : 'border-border',
+                    )}
+                  >
                     <div className="flex shrink-0 items-center justify-between border-b border-border bg-card px-3 py-2">
                       <div className="flex items-center gap-2">
                         <Cpu className="size-4 text-primary" />
@@ -1136,6 +1367,16 @@ export function IoMappingModal(props: IoMappingModalProps) {
                                     { targetProfile },
                                   ).ok
                                 : true
+                            const wizardCompatible =
+                              wizardState.enabled &&
+                              wizardState.step === 2 &&
+                              Boolean(wizardSelectedPort) &&
+                              validatePlcAddressForPort(
+                                brand,
+                                wizardSelectedPort!.direction,
+                                addr,
+                                { targetProfile },
+                              ).ok
                             return (
                               <VisualPlcTerminalSlot
                                 key={addr}
@@ -1144,6 +1385,17 @@ export function IoMappingModal(props: IoMappingModalProps) {
                                 active={bound.some((b) => b.active)}
                                 hasConflict={conflictAddrSet.has(addr)}
                                 dropCompatible={dropCompatible}
+                                wizardSelectable={wizardCompatible}
+                                wizardBoundHighlight={
+                                  wizardState.enabled &&
+                                  wizardState.step === 3 &&
+                                  wizardState.boundAddress === addr
+                                }
+                                onWizardPickAddress={(pickedAddr) => {
+                                  if (wizardSelectedPort) {
+                                    tryBindByDrop(wizardSelectedPort.portId, pickedAddr)
+                                  }
+                                }}
                               />
                             )
                           })}
@@ -1164,6 +1416,16 @@ export function IoMappingModal(props: IoMappingModalProps) {
                                     { targetProfile },
                                   ).ok
                                 : true
+                            const wizardCompatible =
+                              wizardState.enabled &&
+                              wizardState.step === 2 &&
+                              Boolean(wizardSelectedPort) &&
+                              validatePlcAddressForPort(
+                                brand,
+                                wizardSelectedPort!.direction,
+                                addr,
+                                { targetProfile },
+                              ).ok
                             return (
                               <VisualPlcTerminalSlot
                                 key={addr}
@@ -1172,6 +1434,17 @@ export function IoMappingModal(props: IoMappingModalProps) {
                                 active={bound.some((b) => b.active)}
                                 hasConflict={conflictAddrSet.has(addr)}
                                 dropCompatible={dropCompatible}
+                                wizardSelectable={wizardCompatible}
+                                wizardBoundHighlight={
+                                  wizardState.enabled &&
+                                  wizardState.step === 3 &&
+                                  wizardState.boundAddress === addr
+                                }
+                                onWizardPickAddress={(pickedAddr) => {
+                                  if (wizardSelectedPort) {
+                                    tryBindByDrop(wizardSelectedPort.portId, pickedAddr)
+                                  }
+                                }}
                               />
                             )
                           })}
@@ -1181,7 +1454,14 @@ export function IoMappingModal(props: IoMappingModalProps) {
                   </div>
 
                   {/* Column 3: 3D Field Actuator Outputs */}
-                  <div className="flex min-h-0 flex-col overflow-clip rounded-md border border-border bg-muted/20">
+                  <div
+                    className={cn(
+                      'flex min-h-0 flex-col overflow-clip rounded-md border bg-muted/20',
+                      wizardState.enabled && wizardState.step === 1
+                        ? 'border-primary ring-1 ring-primary/40'
+                        : 'border-border',
+                    )}
+                  >
                     <div className="flex shrink-0 items-center justify-between border-b border-border bg-sidebar px-3 py-2">
                       <span className="text-xs font-semibold text-foreground">
                         3D 执行器输出 ({outputPorts.length})
@@ -1223,6 +1503,18 @@ export function IoMappingModal(props: IoMappingModalProps) {
                               liveDigital={liveDigital}
                               liveAnalog={liveAnalog}
                               forced={Boolean(forceDig?.enabled)}
+                              wizardSelected={
+                                wizardState.enabled && wizardState.selectedPortId === port.portId
+                              }
+                              wizardPickActive={wizardState.enabled && wizardState.step === 1}
+                              onWizardSelect={
+                                wizardState.enabled
+                                  ? () =>
+                                      setWizardState((prev) =>
+                                        advanceIoWizardOnPortSelect(prev, port.portId),
+                                      )
+                                  : undefined
+                              }
                               onToggleForce={
                                 port.direction === 'DO'
                                   ? () =>

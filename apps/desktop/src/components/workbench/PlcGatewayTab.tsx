@@ -30,6 +30,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
   Select,
   SelectContent,
@@ -43,6 +44,7 @@ import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { notify } from '@/lib/notify'
+import { resolvePlcConnectionPresentation } from '@/lib/plc-status-presentation'
 import { cn } from '@/lib/utils'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 
@@ -90,29 +92,6 @@ const DRIVER_OPTIONS: readonly { id: PlcDriverKind; label: string }[] = [
   { id: 'MITSUBISHI_GX_SIM2', label: '三菱 GX Simulator2（MX Component）' },
   { id: 'MITSUBISHI_MC_TCP', label: '三菱实体 PLC 以太网（MC 3E / Modbus）' },
 ]
-
-function connectionBadge(
-  driver: PlcDriverKind,
-  state: string,
-  builtinRunning: boolean,
-  rttUs: number,
-): { label: string; tone: 'ok' | 'warn' | 'err' | 'idle' } {
-  if (driver === 'BUILTIN_IEC') {
-    return builtinRunning
-      ? { label: '内置软 PLC 运行中', tone: 'ok' }
-      : { label: '内置软 PLC 待命', tone: 'idle' }
-  }
-  switch (state) {
-    case 'PlcRunSynced':
-      return { label: `已同步 RUN · ${(rttUs / 1000).toFixed(1)} ms`, tone: 'ok' }
-    case 'BridgeReady':
-      return { label: '已连接 · 等待外部 CPU 切至 RUN', tone: 'warn' }
-    case 'DisconnectedFrozen':
-      return { label: '断线急停冻结（输出已清零）', tone: 'err' }
-    default:
-      return { label: '未连接外部 PLC', tone: 'idle' }
-  }
-}
 
 export function PlcGatewayTab(props: PlcGatewayTabProps) {
   const { activeProject, simSnap, plcConfig } = props
@@ -170,12 +149,13 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
   const effectiveSpeed = Math.round((simSnap?.upiHeader.simSpeedPermille ?? 1000) / 1000)
 
   const sceneDef = automation ? getBenchmarkSceneDefinition(automation.sceneId) : null
-  const badge = connectionBadge(
-    bridge?.driver ?? activeDriver,
-    bridge?.state ?? 'Configured',
-    Boolean(automation?.builtinPlcRunning),
-    bridge?.lastRttUs ?? simSnap?.upiHeader.sidecarRttUs ?? 0,
-  )
+  const badge = resolvePlcConnectionPresentation({
+    driver: bridge?.driver ?? activeDriver,
+    bridgeState: bridge?.state ?? 'Configured',
+    builtinPlcRunning: Boolean(automation?.builtinPlcRunning),
+    rttUs: bridge?.lastRttUs ?? simSnap?.upiHeader.sidecarRttUs ?? 0,
+    diagnosticMessage: bridge?.diagnosticMessage,
+  })
 
   const benchmarkScenes = useMemo(
     () =>
@@ -489,7 +469,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                   ) : (
                     <ChevronRight className="size-3.5" />
                   )}
-                  <span>示范 ST 源码</span>
+                  <span>示范 LD 源码</span>
                 </span>
               </Button>
             </CollapsibleTrigger>
@@ -658,7 +638,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
 
         <div
           className={cn(
-            'flex items-center gap-2 rounded-sm border px-2.5 py-1.5 text-xs font-medium',
+            'flex items-center justify-between gap-2 rounded-sm border px-2.5 py-1.5 text-xs font-medium',
             badge.tone === 'ok'
               ? 'border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)]/60 text-[var(--signal-ok-text)]'
               : badge.tone === 'warn'
@@ -669,8 +649,29 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
           )}
           data-testid="plc-connection-status"
         >
-          <span className={cn('size-2 shrink-0 rounded-full', dotToneClass)} />
-          <span className="mono truncate">{badge.label}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className={cn('size-2 shrink-0 rounded-full', dotToneClass)} />
+            <span className="mono truncate">{badge.label}</span>
+          </span>
+          {badge.hasReasonAction && badge.reasonText && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  data-testid="gateway-plc-reason-btn"
+                  className="h-5 shrink-0 px-1.5 text-[11px] text-[var(--signal-err-text)] underline underline-offset-2"
+                >
+                  查看原因
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent side="left" className="w-64 p-2.5 text-xs">
+                <p className="font-semibold text-[var(--signal-err-text)]">断线诊断详情</p>
+                <p className="mt-1 leading-relaxed text-muted-foreground">{badge.reasonText}</p>
+              </PopoverContent>
+            </Popover>
+          )}
         </div>
 
         <div className="flex flex-col gap-1">

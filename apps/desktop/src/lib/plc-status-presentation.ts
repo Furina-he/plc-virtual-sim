@@ -1,0 +1,123 @@
+import type { PlcDriverKind } from '@plc-sim/core'
+
+export type PlcStatusTone = 'ok' | 'warn' | 'err' | 'idle'
+export type PlcLedState = 'run' | 'stop' | 'fault'
+
+export interface PlcConnectionPresentation {
+  readonly label: string
+  readonly shortLed: 'RUN' | 'STOP' | 'FAULT'
+  readonly ledState: PlcLedState
+  readonly tone: PlcStatusTone
+  readonly dotClass: string
+  readonly isExternal: boolean
+  readonly hasReasonAction: boolean
+  readonly reasonText: string | null
+}
+
+/**
+ * Single source of truth for PLC connection status copy across the entire desktop UI:
+ * `WorkbenchStatusBar`, `PlcGatewayTab`, and `IoMappingModal` (`feature-plc-hmi-and-scenes.md` F-404).
+ *
+ * - Built-in Soft PLC (2 states): `内置软 PLC 运行中` / `内置软 PLC 待命`
+ * - External PLC (4 states):
+ *   1. `未连接外部 PLC`
+ *   2. `已连接 · 等待 PLC 切至 RUN`
+ *   3. `已同步 RUN · <RTT> ms`
+ *   4. `已断线 · 机构已冻结` (exposes `[查看原因]` action)
+ */
+export function resolvePlcConnectionPresentation(input: {
+  readonly driver: PlcDriverKind
+  readonly bridgeState?: string | null
+  readonly builtinPlcRunning?: boolean
+  readonly rttUs?: number
+  readonly diagnosticMessage?: string | null
+}): PlcConnectionPresentation {
+  if (input.driver === 'BUILTIN_IEC') {
+    if (input.builtinPlcRunning) {
+      return {
+        label: '内置软 PLC 运行中',
+        shortLed: 'RUN',
+        ledState: 'run',
+        tone: 'ok',
+        dotClass: 'bg-[var(--signal-ok)]',
+        isExternal: false,
+        hasReasonAction: false,
+        reasonText: null,
+      }
+    }
+    return {
+      label: '内置软 PLC 待命',
+      shortLed: 'STOP',
+      ledState: 'stop',
+      tone: 'idle',
+      dotClass: 'bg-muted-foreground/50',
+      isExternal: false,
+      hasReasonAction: false,
+      reasonText: null,
+    }
+  }
+
+  switch (input.bridgeState) {
+    case 'PlcRunSynced': {
+      const rttMs = ((input.rttUs ?? 0) / 1000).toFixed(1)
+      return {
+        label: `已同步 RUN · ${rttMs} ms`,
+        shortLed: 'RUN',
+        ledState: 'run',
+        tone: 'ok',
+        dotClass: 'bg-[var(--signal-ok)]',
+        isExternal: true,
+        hasReasonAction: false,
+        reasonText: null,
+      }
+    }
+    case 'BridgeReady':
+      return {
+        label: '已连接 · 等待 PLC 切至 RUN',
+        shortLed: 'STOP',
+        ledState: 'stop',
+        tone: 'warn',
+        dotClass: 'bg-[var(--signal-warn)]',
+        isExternal: true,
+        hasReasonAction: false,
+        reasonText: null,
+      }
+    case 'DisconnectedFrozen':
+      return {
+        label: '已断线 · 机构已冻结',
+        shortLed: 'FAULT',
+        ledState: 'fault',
+        tone: 'err',
+        dotClass: 'bg-[var(--signal-err)]',
+        isExternal: true,
+        hasReasonAction: true,
+        reasonText:
+          input.diagnosticMessage?.trim() ||
+          '外部 PLC 通讯超时或连接中断，全部输出已安全清零并冻结机构。请检查仿真器/网线后重连或切回内置软 PLC。',
+      }
+    case 'Error':
+      return {
+        label: '未连接外部 PLC',
+        shortLed: 'FAULT',
+        ledState: 'fault',
+        tone: 'err',
+        dotClass: 'bg-[var(--signal-err)]',
+        isExternal: true,
+        hasReasonAction: Boolean(input.diagnosticMessage?.trim()),
+        reasonText:
+          input.diagnosticMessage?.trim() ||
+          '外部 PLC 通讯连接失败，请确认本机通讯服务、目标 IP / 站号与驱动组件状态。',
+      }
+    default:
+      return {
+        label: '未连接外部 PLC',
+        shortLed: 'STOP',
+        ledState: 'stop',
+        tone: 'idle',
+        dotClass: 'bg-muted-foreground/50',
+        isExternal: true,
+        hasReasonAction: false,
+        reasonText: null,
+      }
+  }
+}
