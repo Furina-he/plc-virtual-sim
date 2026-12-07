@@ -7,12 +7,17 @@ on:
         description: 'Optional artifact label suffix (e.g. v0.1.0-hil-r1)'
         required: false
         default: 'v0.1.0-hil'
+      publish_release:
+        description: 'Also publish a GitHub Release using release_label as tag'
+        type: boolean
+        required: false
+        default: false
   push:
     tags:
       - 'v*'
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -89,3 +94,49 @@ jobs:
             release/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "${{ inputs.release_label }}" }
+          $shaBlock = (Get-Content -Raw release\SHA256SUMS.txt).Trim()
+          $template = @'
+          ## 电气控制与 PLC 应用技术虚拟仿真教学软件（__TAG__ · Windows x64 纯离线版）
+
+          面向真机硬件在环（HIL）测试与全功能试用的纯离线 Windows 桌面交付包。零外网请求、零西门子/三菱商业私有 DLL，自包含 `.NET 10` 双架构 Sidecar（`plc-bridge-x64.exe` + 32 位 STA `plc-bridge-mx86.exe`）、108 项离线 3D 工业模型与全套离线字体。
+
+          ### 下载说明
+          - **`plc-virtual-sim-*-win-x64-portable.zip`**（**推荐真机测试与 Agent 首选**）：解压到任意英文路径即用，可直接调用 `plc-virtual-sim.exe --verify-coi` 与 `resources\sidecar\plc-bridge-{x64,mx86}.exe --probe-env`。
+          - **`plc-virtual-sim-*-win-x64-setup.exe`**：Windows NSIS 离线安装程序（支持免管理员用户目录安装及 `/S` 静默参数）。
+          - **`HIL-AGENT-RUNBOOK.md`**：偏 Agent / 工程化真机测试执行手册（含 Phase 0 自动化预检、西门子/三菱四路 HIL 最小 SCL/ST 测试程序、故障码排障表与结构化 JSON 反馈模板）。
+
+          ### SHA-256 校验
+          ```text
+          __SHA__
+          ```
+          '@
+          $notes = $template.Replace('__TAG__', $tag).Replace('__SHA__', $shaBlock)
+          $notesFile = "release\RELEASE_NOTES.md"
+          Set-Content -Path $notesFile -Value $notes -Encoding UTF8
+
+          $files = @(
+            (Get-Item release\*-setup.exe).FullName,
+            (Get-Item release\*-portable.zip).FullName,
+            (Resolve-Path release\HIL-AGENT-RUNBOOK.md).Path,
+            (Resolve-Path release\SHA256SUMS.txt).Path
+          )
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit $tag --title "PLC Virtual Sim $tag (Windows x64 Offline)" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release upload $tag @files --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create $tag @files --title "PLC Virtual Sim $tag (Windows x64 Offline)" --notes-file $notesFile --target "${{ github.sha }}"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
