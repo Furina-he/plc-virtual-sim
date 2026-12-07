@@ -61,7 +61,7 @@ Write-Host "VERIFY_COI_EXIT_CODE=$($p.ExitCode)"
 
 - `plc-bridge-x64.exe --probe-env` 返回退出码 `0` 与单行 JSON，其中：
   - `arch == "x64"`，`processArchitecture == "X64"`；
-  - 读取 `plcsimAdvancedApiFound`、`mxComponentV5X64Registered`、`mxComponentV4X86Registered`、`localhostPort102Listening` 与 `isElevated`，自动确定本机可执行的后续 Suite。
+  - 读取 `plcSimAdvancedApiFound`、`mxComponentV5X64Registered`、`mxComponentV4X86Registered`、`localhostPort102Listening` 与 `isElevated`，自动确定本机可执行的后续 Suite。
 - `plc-bridge-mx86.exe --probe-env` 返回退出码 `0` 且 `arch == "mx86"`、`processArchitecture == "X86"`。
 - `plc-virtual-sim.exe --verify-coi` 退出码为 `0`，输出中 `crossOriginIsolated: true`、`assetsOk: true`、`isPackaged: true`、`sidecarX64Found: true`、`sidecarMx86Found: true`、`p95ClickToFirstFrameMs <= 300`。
 - **无硬件 UI 环回冒烟（可选 1 分钟）：** 双击启动 `plc-virtual-sim.exe` → 进入 `A-01 数码显示控制实训` → 展开底部/右侧「PLC 通讯」→ 通道切至 `西门子实体 PLC 以太网` → 点击 **「本地环回测试」** → 验证状态灯绿灯 `已同步 RUN`、倍速锁定 `1x` → 点 **「模拟断线急停」** 立即切红灯 `断线急停冻结（输出已清零）` → 点 **「导出联调日志」** 确认可正常下载 JSON。

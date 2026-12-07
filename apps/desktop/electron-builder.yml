@@ -8,7 +8,7 @@ directories:
   output: ../../release
 
 asar: true
-compression: maximum
+compression: normal
 npmRebuild: false
 nodeGypRebuild: false
 buildDependenciesFromSource: false

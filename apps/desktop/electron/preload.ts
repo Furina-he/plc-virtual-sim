@@ -95,8 +95,8 @@ export interface SidecarEnvProbeIpcReport {
   dotnetVersion: string
   isElevated: boolean
   isMockEnv: boolean
-  plcsimAdvancedApiFound: boolean
-  plcsimAdvancedApiPath?: string | null
+  plcSimAdvancedApiFound: boolean
+  plcSimAdvancedApiPath?: string | null
   mxComponentV5X64Registered: boolean
   mxComponentV4X86Registered: boolean
   localhostPort102Listening?: boolean | null
