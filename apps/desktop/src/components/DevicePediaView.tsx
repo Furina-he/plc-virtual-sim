@@ -3,6 +3,7 @@ import {
   DEFAULT_PEDIA_CLIPPING,
   isAnyPediaClippingActive,
   mountDevicePediaViewport,
+  notifyInteractiveGlbActivity,
   preloadGlbAssets,
   type DevicePediaViewportHandle,
   type PediaClippingAxis,
@@ -240,6 +241,7 @@ export function DevicePediaView() {
   }, [highlightedPartNode])
 
   const handleSelectDevice = (entry: DevicePediaEntry): void => {
+    notifyInteractiveGlbActivity(650)
     setReloadNonce(0)
     setHighlightedPartNode(null)
     setSelectedPediaId(entry.id)

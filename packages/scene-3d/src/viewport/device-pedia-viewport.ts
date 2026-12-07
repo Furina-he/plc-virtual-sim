@@ -358,8 +358,10 @@ export function mountDevicePediaViewport(
   renderer.toneMapping = THREE.NeutralToneMapping
   renderer.toneMappingExposure = currentTheme === 'dark' ? 1.14 : 1.06
   renderer.localClippingEnabled = true
-  renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = isSoftwareRasterizer ? THREE.BasicShadowMap : THREE.PCFShadowMap
+  // On CPU-only software WebGL (SwiftShader/llvmpipe), the radial pedestal contactShadowDisc
+  // provides crisp grounding without doubling every 22k-tri CAD switch via a software shadow pass.
+  renderer.shadowMap.enabled = !isSoftwareRasterizer
+  renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.domElement.style.display = 'block'
   renderer.domElement.style.width = '100%'
   renderer.domElement.style.height = '100%'
@@ -1046,7 +1048,7 @@ export function mountDevicePediaViewport(
       const maxPartDepth = req.explosionParts.reduce((m, p) => Math.max(m, p.depth), 0)
       loaded.root.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
-          obj.castShadow = true
+          obj.castShadow = !isSoftwareRasterizer
           obj.receiveShadow = !isSoftwareRasterizer
           const mats = Array.isArray(obj.material)
             ? obj.material

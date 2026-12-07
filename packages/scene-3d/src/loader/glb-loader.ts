@@ -376,6 +376,7 @@ export async function loadGlbAssetWithAnchors(
   if (!options.bypassCache) {
     const cached = templateCache.get(url)
     if (cached) {
+      notifyInteractiveGlbActivity(320)
       touchCacheEntry(url, cached)
       options.onProgress?.(cached.byteLength, cached.byteLength)
       const root = cloneWithIndependentMaterials(cached.scene)
