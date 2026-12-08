@@ -180,7 +180,13 @@ describe('P7 Review Regressions (P7a / P7b)', () => {
       })
       expect(isInternalLadderDialect(pkg.programFile.content)).toBe(false)
       expect(pkg.programFile.content).not.toMatch(/\bEND_LADDER\b/)
-      expect(pkg.programFile.content).toContain('PROGRAM Main')
+      if (brand === 'SIEMENS') {
+        expect(pkg.programFile.content).toContain('FUNCTION_BLOCK "FB_A_01"')
+        expect(pkg.programFile.content).toContain('DATA_BLOCK "DB_A_01"')
+        expect(pkg.programFile.content).toContain('ORGANIZATION_BLOCK "Main"')
+      } else {
+        expect(pkg.programFile.content).toContain('PROGRAM Main')
+      }
       expect(pkg.programFile.content).toContain(':=')
     }
   })
