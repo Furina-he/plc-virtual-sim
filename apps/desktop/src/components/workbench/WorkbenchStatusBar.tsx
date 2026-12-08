@@ -86,7 +86,7 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
                     variant="ghost"
                     size="xs"
                     data-testid="statusbar-plc-reason-btn"
-                    className="h-5 px-1.5 text-[11px] text-[var(--signal-err-text)] underline underline-offset-2 hover:bg-[var(--signal-err-bg)]/50"
+                    className="h-5 px-1.5 text-xs text-[var(--signal-err-text)] underline underline-offset-2 hover:bg-[var(--signal-err-bg)]/50"
                   >
                     查看原因
                   </Button>

@@ -10,8 +10,12 @@ import {
   FolderOpen,
   LayoutGrid,
   Mic,
+  PanelBottom,
+  PanelLeft,
+  PanelRight,
   Pause,
   Play,
+  Power,
   Save,
   Search,
   Square,
@@ -20,6 +24,7 @@ import {
 import { AppTitleBar } from '@/components/AppTitleBar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ButtonGroup } from '@/components/ui/button-group'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -62,6 +67,7 @@ export interface WorkbenchTopBarProps {
   readonly leftDockOpen: boolean
   readonly bottomDockOpen: boolean
   readonly rightDockOpen: boolean
+  readonly stepProgress?: { readonly completed: number; readonly total: number } | null
   readonly wireCount: number
   readonly qf1State: { readonly id: string; readonly closed: boolean; readonly tripped: boolean } | null
   readonly automation?: AutomationRuntimeStatus | null
@@ -157,7 +163,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-7 min-w-0 max-w-[390px] gap-1.5 px-2 text-xs font-medium"
+                className="h-7 min-w-0 max-w-[330px] gap-1.5 px-2 text-xs font-medium"
                 data-testid="topbar-project-trigger"
               >
                 <Badge
@@ -466,8 +472,32 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                   </DropdownMenuCheckboxItem>
                 </>
               )}
+
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="justify-between gap-2 text-xs"
+                onClick={props.onOpenCommandPalette}
+              >
+                <span className="flex items-center gap-1.5">
+                  <Search className="size-3.5" />
+                  <span>打开命令搜索</span>
+                </span>
+                <Kbd>Ctrl+K</Kbd>
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+
+          {!isAutomationScene && props.stepProgress && props.stepProgress.total > 0 && (
+            <span
+              className="mono hidden items-center gap-0.5 rounded-sm border border-border bg-muted/60 px-1.5 py-0.5 text-xs text-muted-foreground sm:inline-flex"
+              title={`实训步骤进度：已完成 ${props.stepProgress.completed} / ${props.stepProgress.total} 步`}
+              data-testid="topbar-step-progress"
+            >
+              <span className="font-semibold text-foreground">{props.stepProgress.completed}</span>
+              <span>/</span>
+              <span>{props.stepProgress.total}</span>
+            </span>
+          )}
         </div>
       }
       right={
@@ -529,37 +559,32 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
             </>
           ) : (
             qf1State && (
-              /* 4. Electrical Main Breaker QF1 */
+              /* 4. Electrical Main Breaker QF1 (High-contrast primary CTA matching virtual's 上电/断电) */
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     type="button"
                     size="sm"
-                    variant={qf1State.closed ? 'default' : 'outline'}
+                    variant={qf1State.closed ? 'destructive' : 'default'}
                     onClick={() => props.onToggleQf1(qf1State.id, !qf1State.closed)}
-                    className={cn(
-                      'mono h-7 gap-1.5 px-2.5 text-xs',
-                      qf1State.closed &&
-                        'border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90',
-                    )}
+                    className="h-7 gap-1.5 px-2.5 text-xs font-medium"
                     data-testid="topbar-qf1-btn"
                   >
-                    <span
-                      className={cn(
-                        'size-2 rounded-full',
-                        qf1State.tripped
-                          ? 'bg-[var(--signal-err)]'
-                          : qf1State.closed
-                            ? 'bg-current'
-                            : 'bg-muted-foreground/50',
-                      )}
-                    />
+                    <Power className="size-3.5" />
                     <span>
-                      QF1 {qf1State.tripped ? '脱扣' : qf1State.closed ? '合闸' : '分闸'}
+                      {qf1State.tripped
+                        ? 'QF1 脱扣'
+                        : qf1State.closed
+                          ? 'QF1 断电'
+                          : 'QF1 上电'}
                     </span>
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom">切换总断路器 QF1 合闸 / 分闸</TooltipContent>
+                <TooltipContent side="bottom">
+                  {qf1State.closed
+                    ? '总断路器 QF1 已合闸带电（点击拉闸断电）'
+                    : '总断路器 QF1 已分闸安全（点击合闸上电）'}
+                </TooltipContent>
               </Tooltip>
             )
           )}
@@ -635,26 +660,81 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
             </DropdownMenu>
           )}
 
-          {/* 6. Command Palette trigger (Electrical mode; Ctrl+K works everywhere) */}
-          {!isSoftIoAutomationMode && (
+          <Separator orientation="vertical" className="mx-0.5 h-4" />
+
+          {/* Independent pane toggle icons (strictly <= 9 total visible header buttons including theme toggle!) */}
+          <ButtonGroup aria-label="停靠栏显隐开关">
+            {!isSoftIoAutomationMode && (
+              <>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant={props.leftDockOpen ? 'secondary' : 'ghost'}
+                      size="icon-sm"
+                      aria-pressed={props.leftDockOpen}
+                      aria-label={props.leftDockOpen ? '收起左侧向导栏' : '展开左侧向导栏'}
+                      data-testid="topbar-toggle-left-btn"
+                      onClick={() => props.onToggleLeftDock(!props.leftDockOpen)}
+                      className={cn(
+                        'size-7',
+                        props.leftDockOpen && 'bg-primary/12 text-primary hover:bg-primary/18',
+                      )}
+                    >
+                      <PanelLeft className="size-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">
+                    {props.leftDockOpen ? '收起左侧步骤向导' : '展开左侧步骤向导'}
+                  </TooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant={props.bottomDockOpen ? 'secondary' : 'ghost'}
+                      size="icon-sm"
+                      aria-pressed={props.bottomDockOpen}
+                      aria-label={props.bottomDockOpen ? '收起底部宽幅坞' : '展开底部宽幅坞'}
+                      data-testid="topbar-toggle-bottom-btn"
+                      onClick={() => props.onToggleBottomDock(!props.bottomDockOpen)}
+                      className={cn(
+                        'size-7',
+                        props.bottomDockOpen && 'bg-primary/12 text-primary hover:bg-primary/18',
+                      )}
+                    >
+                      <PanelBottom className="size-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">
+                    {props.bottomDockOpen ? '收起底部原理图' : '展开底部交互原理图'}
+                  </TooltipContent>
+                </Tooltip>
+              </>
+            )}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant={props.rightDockOpen ? 'secondary' : 'ghost'}
                   size="icon-sm"
-                  onClick={props.onOpenCommandPalette}
-                  aria-label="打开全局命令面板"
+                  aria-pressed={props.rightDockOpen}
+                  aria-label={props.rightDockOpen ? '收起右侧检查面板' : '展开右侧检查面板'}
+                  data-testid="topbar-toggle-right-btn"
+                  onClick={() => props.onToggleRightDock(!props.rightDockOpen)}
+                  className={cn(
+                    'size-7',
+                    props.rightDockOpen && 'bg-primary/12 text-primary hover:bg-primary/18',
+                  )}
                 >
-                  <Search className="size-3.5" />
+                  <PanelRight className="size-3.5" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom" className="flex items-center gap-1.5">
-                <span>全局命令面板</span>
-                <Kbd>Ctrl+K</Kbd>
+              <TooltipContent side="bottom">
+                {props.rightDockOpen ? '收起右侧检查面板' : '展开右侧检查面板'}
               </TooltipContent>
             </Tooltip>
-          )}
+          </ButtonGroup>
         </div>
       }
     />

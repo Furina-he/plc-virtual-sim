@@ -141,8 +141,9 @@ function ToolIcon({ tool }: { readonly tool: ActiveWorkbenchTool }) {
 }
 
 /**
- * Floating 3D Viewport Tool Dock (`DESIGN.md` Section 3.2):
- * Anchored bottom-left so bottom-right stays completely clear for `sonner` Toaster notifications.
+ * Docked Bottom Action Strip (`DESIGN.md` Section 3.2):
+ * Physically separated below the 3D WebGL canvas (`border-t bg-sidebar`) so benchtops,
+ * drawers, benchtop instruments, and bottom-right `sonner` notifications are never covered.
  */
 export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
   const storeAuto = useSimTelemetryStore((s) =>
@@ -152,14 +153,16 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
   )
   const automation = props.automation !== undefined ? props.automation : storeAuto
 
-  return (
-    <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-10 flex items-end justify-start gap-2">
-      {props.isSoftIoAutomationMode && automation && props.activeAutomationDef ? (
-        <div
-          className="pointer-events-auto flex max-w-[calc(100%-16px)] flex-wrap items-center gap-2 rounded-md border border-border bg-card/95 px-2.5 py-1.5 shadow-md"
-          role="toolbar"
-          aria-label="自动化场景现场操控台"
-        >
+  if (props.isSoftIoAutomationMode) {
+    if (!automation || !props.activeAutomationDef) return null
+    return (
+      <div
+        className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-sidebar px-2.5 py-1"
+        role="toolbar"
+        aria-label="自动化场景现场操控台"
+        data-testid="stage-bottom-toolbar"
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Badge variant="secondary" className="mono h-6 shrink-0 rounded-sm px-2 text-xs">
             {props.activeProject.sceneId} · {automation.sceneSnapshot.metrics.phaseLabel}
           </Badge>
@@ -244,20 +247,27 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
             <span className="text-xs text-muted-foreground">点击顶栏「运行」启动自动工艺循环</span>
           )}
         </div>
-      ) : (
-        <div className="pointer-events-auto flex max-w-full flex-col items-start gap-1.5">
-          {/* Contextual Wire Prep Strip (slides in cleanly when Wire tool is active) */}
-          <AnimatePresence>
-            {props.showWirePrepStrip && (
-              <motion.div
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 6 }}
-                transition={{ duration: 0.15, ease: 'easeOut' }}
-                className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-card/95 px-2.5 py-1.5 shadow-md"
-                role="toolbar"
-                aria-label="导线相色与规格预制"
-              >
+      </div>
+    )
+  }
+
+  return (
+    <div className="shrink-0 border-t border-border bg-sidebar" data-testid="stage-bottom-toolbar">
+      {/* Contextual Wire Prep Sub-Bar (expands cleanly above main 5-tool strip only when Wire tool active) */}
+      <AnimatePresence initial={false}>
+        {props.showWirePrepStrip && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.14, ease: 'easeOut' }}
+            className="overflow-hidden border-b border-border bg-card"
+          >
+            <div
+              className="flex flex-wrap items-center gap-1.5 px-2.5 py-1"
+              role="toolbar"
+              aria-label="导线相色与规格预制"
+            >
                 <div className="flex items-center gap-0.5" role="group" aria-label="国标相线色标">
                   {WIRE_PHASES.map((ph) => (
                     <Tooltip key={ph.code}>
@@ -388,16 +398,18 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
                     </Tooltip>
                   </div>
                 )}
-              </motion.div>
-            )}
-          </AnimatePresence>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-          {/* 5-Tool Dock + Undo/Redo + Construction Mode */}
-          <div
-            className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-card/95 px-2 py-1 shadow-md"
-            role="toolbar"
-            aria-label="电工实训工具栏"
-          >
+      {/* Main Docked 5-Tool Strip + Undo/Redo + Construction Mode */}
+      <div
+        className="flex h-9 items-center justify-between gap-2 px-2.5"
+        role="toolbar"
+        aria-label="电工实训工具栏"
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
             <ToggleGroup
               type="single"
               variant="default"
@@ -487,30 +499,27 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
                 </TooltipContent>
               </Tooltip>
             </ButtonGroup>
-
-            <Separator orientation="vertical" className="h-4" />
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={props.constructionMode === 'strict' ? 'secondary' : 'outline'}
-                  onClick={props.onToggleConstructionMode}
-                  className="h-7 px-2 text-xs"
-                >
-                  {props.constructionMode === 'strict' ? '规范施工' : '高效联调'}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top">
-                {props.constructionMode === 'strict'
-                  ? '规范施工档：接线后须用螺丝刀紧固端子（点击切至高效联调档）'
-                  : '高效联调档：自动完成剥线、压接与紧固（点击切回规范施工档）'}
-              </TooltipContent>
-            </Tooltip>
-          </div>
         </div>
-      )}
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              size="xs"
+              variant={props.constructionMode === 'strict' ? 'secondary' : 'outline'}
+              onClick={props.onToggleConstructionMode}
+              className="h-7 shrink-0 px-2.5 text-xs"
+            >
+              {props.constructionMode === 'strict' ? '规范施工' : '高效联调'}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">
+            {props.constructionMode === 'strict'
+              ? '规范施工档：接线后须用螺丝刀紧固端子（点击切至高效联调档）'
+              : '高效联调档：自动完成剥线、压接与紧固（点击切回规范施工档）'}
+          </TooltipContent>
+        </Tooltip>
+      </div>
     </div>
   )
 }

@@ -633,6 +633,9 @@ export function resolveInitialBootParams(search: string): {
         : 'schematic'
   let drawerOpen =
     layoutPreset === 'meter_fault' ||
+    (!resolvedScene.isAutomation &&
+      (layoutPreset === 'wiring' || layoutPreset === 'schematic') &&
+      params.get('drawer') !== 'closed') ||
     (resolvedScene.isAutomation && layoutPreset !== 'plc_coding' && params.get('drawer') !== 'closed')
   let initialBenchMeter: BenchMeterId | null =
     !resolvedScene.isAutomation && (layoutPreset === 'meter_fault' || electricalEntryMode === 'troubleshoot')
@@ -670,7 +673,13 @@ export function resolveInitialBootParams(search: string): {
   }
   const drawerTab = normalizeDrawerTabParam(
     queryDrawer,
-    electricalEntryMode === 'troubleshoot' ? 'fault' : resolvedScene.defaultDrawerTab,
+    electricalEntryMode === 'troubleshoot'
+      ? 'fault'
+      : !resolvedScene.isAutomation && (electricalEntryMode === 'guided' || electricalEntryMode === 'autonomous')
+        ? 'assembly'
+        : !resolvedScene.isAutomation && electricalEntryMode === 'demo'
+          ? 'control'
+          : resolvedScene.defaultDrawerTab,
   )
   if (resolvedScene.isAutomation && !rawPreset && queryBottom !== 'ladder') {
     leftDockOpen = false
@@ -834,7 +843,11 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
         ? 'plc'
         : entryMode === 'troubleshoot'
           ? 'fault'
-          : resolved.defaultDrawerTab
+          : entryMode === 'guided' || entryMode === 'autonomous'
+            ? 'assembly'
+            : entryMode === 'demo'
+              ? 'control'
+              : resolved.defaultDrawerTab
 
       return {
         surface: 'workbench',
@@ -850,7 +863,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
         leftDockTab: 'guide',
         bottomDockOpen: openCoding,
         bottomDockTab: openCoding ? 'ladder' : isAuto ? 'plc_io' : 'schematic',
-        drawerOpen: openCoding ? false : isAuto || entryMode === 'troubleshoot',
+        drawerOpen: openCoding ? false : true,
         drawerTab: nextDrawerTab,
         activeBenchMeter: !isAuto && entryMode === 'troubleshoot' ? 'dmm' : null,
         benchMeters: createDefaultBenchMetersState(isAuto),
@@ -905,8 +918,14 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
         leftDockTab: 'guide',
         bottomDockOpen: hasSavedLadder,
         bottomDockTab: hasSavedLadder ? 'ladder' : resolved.isAutomation ? 'plc_io' : 'schematic',
-        drawerOpen: hasSavedLadder ? false : isTroubleshoot || resolved.isAutomation,
-        drawerTab: isTroubleshoot ? 'fault' : resolved.defaultDrawerTab,
+        drawerOpen: hasSavedLadder ? false : true,
+        drawerTab: isTroubleshoot
+          ? 'fault'
+          : !resolved.isAutomation && (nextEntryMode === 'guided' || nextEntryMode === 'autonomous')
+            ? 'assembly'
+            : !resolved.isAutomation && nextEntryMode === 'demo'
+              ? 'control'
+              : resolved.defaultDrawerTab,
         activeBenchMeter: !resolved.isAutomation && isTroubleshoot ? 'dmm' : null,
         meterRange: hydrateDmmRangeFromProject(project),
         benchMeters: hydrateBenchMetersFromProject(project, resolved.isAutomation),
@@ -1095,7 +1114,15 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
             leftDockOpen: true,
             leftDockTab: 'guide',
             bottomDockOpen: false,
-            drawerOpen: false,
+            drawerOpen: !isAuto,
+            ...(!isAuto
+              ? {
+                  drawerTab:
+                    s.electricalEntryMode === 'demo'
+                      ? ('control' as const)
+                      : ('assembly' as const),
+                }
+              : {}),
             ...(
               !isAuto &&
               (s.electricalEntryMode === 'guided' || s.electricalEntryMode === 'autonomous') &&

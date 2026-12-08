@@ -9,6 +9,10 @@ const ASSET_MIME_MAP: Record<string, string> = {
   '.glb': 'model/gltf-binary',
   '.hdr': 'application/octet-stream',
   '.ktx2': 'image/ktx2',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
   '.json': 'application/json; charset=utf-8',
 }
 

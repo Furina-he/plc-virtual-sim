@@ -15,7 +15,7 @@ export interface WorkbenchOnboardingBannerProps {
 const ELECTRICAL_STEPS = [
   {
     title: '3D 视角与单台聚焦',
-    body: '左键空白拖拽平移视角、右键拖拽旋转观察、滚轮沿光标缩放；按 1/2/3/4 或点右上角机位胶囊可在柜面与电机间切换。',
+    body: '左键空白拖拽平移视角、右键拖拽旋转观察、滚轮沿光标缩放；按 1/2/3/4 或点视口上方工具栏机位按钮可在柜面与电机间切换。',
   },
   {
     title: '步骤向导与智能接线',
@@ -73,8 +73,8 @@ export function WorkbenchOnboardingBanner({
       data-onboarding-kind={isAutomationScene ? 'automation' : 'electrical'}
       className={
         avoidTopRight
-          ? 'pointer-events-auto absolute top-12 left-3 z-20 w-80'
-          : 'pointer-events-auto absolute top-12 right-3 z-20 w-80'
+          ? 'pointer-events-auto absolute top-2.5 left-3 z-20 w-80'
+          : 'pointer-events-auto absolute top-2.5 right-3 z-20 w-80'
       }
     >
       <Card className="gap-2 py-2.5 shadow-lg">

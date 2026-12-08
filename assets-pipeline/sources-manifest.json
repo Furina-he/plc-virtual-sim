@@ -742,5 +742,15 @@
     "model": "Electrician Translucent-Amber Slotted Voltage Test Pen (driver-hand-screwdriver-61ecc731)",
     "license": "CC0-1.0",
     "sha256": "ce270d986fa812059bbe192b7d0b6329d4c518f349ed9d31712ac3fd7411f3f9"
+  },
+  {
+    "key": "env-bench-oak-veneer",
+    "filename": "washed_grey_oak_veneer_diff_1k.jpg",
+    "format": "texture",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/washed_grey_oak_veneer/washed_grey_oak_veneer_diff_1k.jpg",
+    "vendor": "Poly Haven (Jenelle van Heerden)",
+    "model": "Washed Grey Oak Veneer 1K Diffuse PBR Texture",
+    "license": "CC0-1.0",
+    "sha256": "17cdfffc65a814265e7d3e288a3de1615e0ccc691ecca10ab02d7fd72dc10f64"
   }
 ]

@@ -49,6 +49,7 @@ import {
   DUAL_BAY_OVERVIEW_TARGET,
   MOTOR_BENCH_FOCUS_TARGET,
   mountTrainingRoomViewport,
+  OFFLINE_BENCH_OAK_TEX_PATH,
   resolveStageBayMode,
   type AutomationDirectControlEvent,
   type BenchMeterInteractEvent,
@@ -72,6 +73,7 @@ import { OFFLINE_ENV_HDR_PATH } from '@plc-sim/training-packs'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { usePanelRef } from 'react-resizable-panels'
 import { Button } from '@/components/ui/button'
+import { Progress } from '@/components/ui/progress'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -168,6 +170,7 @@ import { WorkbenchInspectorTabs } from './workbench/WorkbenchInspectorTabs'
 import { WorkbenchOnboardingBanner } from './workbench/WorkbenchOnboardingBanner'
 import {
   WorkbenchStageOverlays,
+  WorkbenchStageTopBar,
   type ClickRipplePoint,
   type StageContextMenuState,
 } from './workbench/WorkbenchStageOverlays'
@@ -530,7 +533,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         if (!left.isCollapsed()) left.collapse()
       } else {
         if (left.isCollapsed()) left.expand()
-        left.resize(240)
+        left.resize(232)
       }
     }
     if (bottom) {
@@ -546,7 +549,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         if (!right.isCollapsed()) right.collapse()
       } else {
         if (right.isCollapsed()) right.expand()
-        right.resize(268)
+        right.resize(260)
       }
     }
   }, [
@@ -709,6 +712,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     const handle = mountTrainingRoomViewport({
       container,
       envHdrUrl: `/${OFFLINE_ENV_HDR_PATH}`,
+      benchWoodTexUrl: `/${OFFLINE_BENCH_OAK_TEX_PATH}`,
       theme: useWorkbenchStore.getState().theme,
       onCameraChange: setCameraState,
       onKeyboardFocusChange: setKeyboardFocus,
@@ -4025,6 +4029,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         leftDockOpen={leftDockOpen}
         bottomDockOpen={bottomDockOpen}
         rightDockOpen={drawerOpen}
+        stepProgress={
+          !isAutomationScene
+            ? { completed: guidanceEval.completedCount, total: guidanceEval.totalCount }
+            : null
+        }
         wireCount={effectiveWires.length}
         qf1State={qf1State}
         hasAutomation={hasAutomation}
@@ -4084,13 +4093,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           id="plc-workbench-layout"
           className="h-full w-full"
         >
-          {/* Left Dock (240px): Focused Turn-by-Turn Student Task Guide */}
+          {/* Left Dock (232px): Focused Turn-by-Turn Student Task Guide */}
           <ResizablePanel
             panelRef={leftPanelRef}
             id="wb-left-dock"
-            defaultSize={leftDockOpen ? 240 : 0}
-            minSize={220}
-            maxSize={320}
+            defaultSize={leftDockOpen ? 232 : 0}
+            minSize={212}
+            maxSize={312}
             collapsible
             collapsedSize={0}
             groupResizeBehavior="preserve-pixel-size"
@@ -4105,9 +4114,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               aria-label="实训步骤向导面板"
             >
               <div className="flex h-9 shrink-0 items-center justify-between gap-1.5 border-b border-border px-3">
-                <span className="truncate text-sm font-medium text-foreground">
-                  {isAutomationScene ? '联调向导' : '步骤向导'}
-                </span>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-sm font-medium text-foreground">
+                    {isAutomationScene ? '联调向导' : '步骤向导'}
+                  </span>
+                  {guidanceEval.totalCount > 0 && (
+                    <span className="mono shrink-0 text-xs text-muted-foreground">
+                      {guidanceEval.completedCount}/{guidanceEval.totalCount}
+                    </span>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-0.5">
                   <Tooltip>
@@ -4126,6 +4142,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   </Tooltip>
                 </div>
               </div>
+              {guidanceEval.totalCount > 0 && (
+                <Progress
+                  value={Math.round(
+                    (guidanceEval.completedCount / Math.max(1, guidanceEval.totalCount)) * 100,
+                  )}
+                  aria-label="实训步骤完成进度"
+                  className="h-0.5 shrink-0 rounded-none bg-border/60"
+                />
+              )}
 
               <div className="min-h-0 flex-1 overflow-clip">
                 <ScrollArea className="h-full">
@@ -4178,18 +4203,72 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               id="plc-workbench-center-vertical"
               className="h-full w-full"
             >
-              {/* Top: 3D Training Stage */}
+              {/* Top: 3D Training Stage (`Docked Top Bar | Clean 3D Canvas | Docked Bottom Tool Bar`) */}
               <ResizablePanel id="wb-center-stage" minSize={220}>
                 <section
-                  ref={stageSectionRef}
-                  className="relative h-full w-full overflow-clip bg-background"
+                  className="flex h-full w-full flex-col overflow-clip bg-background"
                   data-testid="workbench-stage"
                   aria-label="三维实训视口"
-                  onPointerDown={handleStagePointerDown}
                 >
-                  <div ref={stageHostRef} className="stage-canvas-host" />
+                  <WorkbenchStageTopBar
+                    sceneId={activeProject.sceneId}
+                    isAutomationScene={isAutomationScene}
+                    isSoftIoAutomationMode={isSoftIoAutomationMode}
+                    bottomDockOpen={bottomDockOpen}
+                    bottomDockTab={bottomDockTab}
+                    cameraMode={cameraMode}
+                    activeCameraPreset={activeCameraPreset}
+                    showCurrentFlow={showCurrentFlow}
+                    show3dIoTags={show3dIoTags}
+                    layoutArrangeMode={layoutArrangeMode}
+                    audioMuted={audioMuted}
+                    activeBenchMeter={activeBenchMeter}
+                    drawerOpen={drawerOpen}
+                    onSelectCameraPreset={handleSelectCameraPreset}
+                    onResetCameraView={handleResetCameraView}
+                    onToggleCurrentFlow={() => setShowCurrentFlow((v) => !v)}
+                    onToggle3dIoTags={() => setShow3dIoTags((v) => !v)}
+                    onToggleBottomDock={() => {
+                      if (bottomDockOpen && (!isSoftIoAutomationMode || bottomDockTab === 'plc_io')) {
+                        setBottomDockOpen(false)
+                      } else {
+                        openBottomDockTab(isSoftIoAutomationMode ? 'plc_io' : 'schematic')
+                        if (!isSoftIoAutomationMode) setSchematicOpenedOnce(true)
+                      }
+                    }}
+                    onToggleLadderDock={
+                      isSoftIoAutomationMode
+                        ? () => {
+                            if (bottomDockOpen && bottomDockTab === 'ladder') {
+                              setBottomDockOpen(false)
+                            } else {
+                              openBottomDockTab('ladder')
+                            }
+                          }
+                        : undefined
+                    }
+                    onToggleBenchMeterCard={() => {
+                      if (activeBenchMeter) {
+                        setActiveBenchMeter(null)
+                      } else {
+                        handleActivateBenchDmm()
+                      }
+                    }}
+                    onToggleLayoutArrangeMode={() => setLayoutArrangeMode(!layoutArrangeMode)}
+                    onToggleAudioMuted={() => setAudioMuted(!audioMuted)}
+                    onOpenRightDock={() => setDrawerOpen(true)}
+                  />
 
-                  <WorkbenchStageOverlays
+                  <div
+                    ref={(node) => {
+                      stageSectionRef.current = node
+                    }}
+                    className="relative min-h-0 flex-1 overflow-clip bg-muted/40"
+                    onPointerDown={handleStagePointerDown}
+                  >
+                    <div ref={stageHostRef} className="stage-canvas-host" />
+
+                    <WorkbenchStageOverlays
                     activeProject={activeProject}
                     isAutomationScene={isAutomationScene}
                     isSoftIoAutomationMode={isSoftIoAutomationMode}
@@ -4371,6 +4450,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                       setOnboardingNonce((v) => v + 1)
                     }}
                   />
+                  </div>
 
                   <WorkbenchBottomBar
                     activeProject={activeProject}
@@ -4564,12 +4644,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
           <ResizableHandle aria-label="调整右侧栏宽度" />
 
-          {/* Right Dock (268px): Clean Line-Tab Inspector */}
+          {/* Right Dock (260px): Clean Line-Tab Inspector */}
           <ResizablePanel
             panelRef={rightPanelRef}
             id="wb-right-dock"
-            defaultSize={drawerOpen ? 268 : 0}
-            minSize={252}
+            defaultSize={drawerOpen ? 260 : 0}
+            minSize={244}
             maxSize={360}
             collapsible
             collapsedSize={0}

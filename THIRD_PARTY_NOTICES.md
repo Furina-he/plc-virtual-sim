@@ -91,6 +91,14 @@ All production 3D assets under `assets/` are converted strictly from permissive 
 - **Author:** Sergej Majboroda / Poly Haven
 - **License:** CC0 1.0 Universal (Public Domain Dedication)
 
+### Poly Haven — Offline Lab Bench Wood Veneer Texture (`CC0-1.0`)
+
+- **Asset:** `assets/env/washed_grey_oak_veneer_diff_1k.jpg`
+- **Upstream Source:** `https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/washed_grey_oak_veneer/washed_grey_oak_veneer_diff_1k.jpg` (`https://polyhaven.com/a/washed_grey_oak_veneer`)
+- **Author:** Jenelle van Heerden / Poly Haven
+- **License:** CC0 1.0 Universal (Public Domain Dedication)
+- **Notes:** Unmodified 1K sRGB diffuse map used on the dual-bay bevelled training bench tops (`packages/scene-3d/src/visuals/lab-bench-builder.ts`). The industrial training bench structural proportion & dual-drawer/header form language is shared with team sister repository `Furina-he/virtual` under project-owner cross-repo authorization (`docs/adr/006-schematic-and-workbench-ux-overhaul.md`).
+
 ### FreeCAD Parts Library (`CC-BY-3.0`)
 
 - **Upstream Repository:** `https://github.com/FreeCAD/FreeCAD-library` (pinned commit `abe9eaf5243196137c68b25dda740b30dae6a423`)

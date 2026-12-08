@@ -62,10 +62,8 @@ import { createOfflinePmremEnvironment, type OfflinePmremHandle } from '../light
 import { loadGlbAssetWithAnchors, type LoadedGlbAsset } from '../loader/glb-loader'
 import {
   attachSubtleCadEdges,
-  createAluminumExtrusionTexture,
   createDeviceFaceplateMesh,
   createEpoxyFloorTexture,
-  createEsdBenchMatTexture,
   createIndicatorGlowTexture,
   createPerforatedBackplaneTexture,
   createRadialContactShadowTexture,
@@ -78,6 +76,13 @@ import {
   updateCadEdgeTheme,
   type TerminalPostHandle,
 } from '../visuals/industrial-polish'
+import {
+  buildAutomationIslandBench,
+  buildCabinetTrainingBench,
+  createFallbackOakVeneerTexture,
+  loadOfflineOakVeneerTexture,
+  OFFLINE_BENCH_OAK_TEX_PATH,
+} from '../visuals/lab-bench-builder'
 import {
   AutomationStageController,
   type ProjectedAutomationTagAnchor,
@@ -474,6 +479,12 @@ export interface ViewportSimSnapshot {
   readonly devices: Readonly<Record<string, ViewportDeviceVisualState>>
   readonly overcurrentWireIds?: readonly string[]
   readonly energizedWireIds?: readonly string[]
+  readonly mainSupplyVoltages?: {
+    readonly uabV: number
+    readonly ubcV: number
+    readonly ucaV: number
+    readonly powered: boolean
+  }
 }
 
 export interface ProbeMarkerState {
@@ -594,6 +605,7 @@ export interface TrainingRoomViewportOptions {
   readonly container: HTMLElement
   readonly sampleAssetUrl?: string
   readonly envHdrUrl?: string
+  readonly benchWoodTexUrl?: string
   readonly theme?: ViewportTheme
   readonly reducedMotion?: boolean
   readonly onCameraChange?: (state: CameraFrameState) => void
@@ -710,59 +722,58 @@ interface RoomLightingPalette {
 }
 
 const LIGHT_ROOM_PALETTE: RoomLightingPalette = {
-  background: '#f1f3f5',
+  background: '#f4f5f7',
   exposure: 1.0,
   envIntensity: 0.64,
   ambientColor: '#ffffff',
-  ambientIntensity: 0.26,
-  hemiSky: '#fafafa',
-  hemiGround: '#d4d4d8',
-  hemiIntensity: 0.50,
+  ambientIntensity: 0.28,
+  hemiSky: '#ffffff',
+  hemiGround: '#d8d5cf',
+  hemiIntensity: 0.52,
   keyColor: '#fffdf8',
   keyIntensity: 1.50,
-  fillColor: '#e4e9ee',
-  fillIntensity: 0.50,
-  wallColor: '#f4f4f5',
-  wainscotColor: '#e4e4e7',
-  cabinetOuterColor: '#667a8c',
-  cabinetBezelColor: '#3f5263',
+  fillColor: '#e8edf2',
+  fillIntensity: 0.52,
+  wallColor: '#f4f5f7',
+  wainscotColor: '#e4e7eb',
+  cabinetOuterColor: '#41505d',
+  cabinetBezelColor: '#33404c',
   shelfColor: '#64748b',
-  // Matte low-contrast light-gray work deck so PLC mechanisms stay the unmistakable hero (DESIGN.md §6.2)
-  islandDeckColor: '#c9d2dc',
-  islandFrameColor: '#98a6b4',
-  motorPadColor: '#738290',
+  islandDeckColor: '#d2d9e0',
+  islandFrameColor: '#41505d',
+  motorPadColor: '#556370',
   floorLineColor: '#b8c4ce',
-  taskLightIntensity: 0.28,
+  taskLightIntensity: 0.30,
   backplaneShadowOpacity: 0.34,
-  shadowOpacity: 0.22,
+  shadowOpacity: 0.26,
 }
 
 const DARK_ROOM_PALETTE: RoomLightingPalette = {
-  background: '#111114',
+  background: '#14171c',
   // Calibrated exposure/key/env prevents white PA66 plastic (QF1/FU1/FU2) blowout while preserving >= 4.5:1 silkscreen legibility
   exposure: 0.94,
   envIntensity: 0.52,
   ambientColor: '#d4d4d8',
-  ambientIntensity: 0.24,
+  ambientIntensity: 0.25,
   hemiSky: '#dce3ea',
-  hemiGround: '#18181b',
-  hemiIntensity: 0.42,
+  hemiGround: '#1a1e24',
+  hemiIntensity: 0.44,
   keyColor: '#f8fafc',
   keyIntensity: 1.32,
   fillColor: '#94a3b8',
   fillIntensity: 0.44,
-  wallColor: '#18181b',
-  wainscotColor: '#27272a',
-  cabinetOuterColor: '#3f4e5c',
-  cabinetBezelColor: '#27272a',
+  wallColor: '#181c22',
+  wainscotColor: '#242931',
+  cabinetOuterColor: '#333e49',
+  cabinetBezelColor: '#252c35',
   shelfColor: '#2d3741',
-  islandDeckColor: '#2f3842',
-  islandFrameColor: '#3f4b57',
-  motorPadColor: '#26323e',
+  islandDeckColor: '#2b333c',
+  islandFrameColor: '#333e49',
+  motorPadColor: '#27313b',
   floorLineColor: '#2f3e4c',
-  taskLightIntensity: 0.20,
+  taskLightIntensity: 0.22,
   backplaneShadowOpacity: 0.46,
-  shadowOpacity: 0.36,
+  shadowOpacity: 0.42,
 }
 
 const WIRE_HEX_BY_COLOR: Readonly<Record<WireColor, string>> = {
@@ -1106,6 +1117,7 @@ export function mountTrainingRoomViewport(
 
   let activeShadowFocusKind: 'cabinet' | 'motor' | 'island' | 'fps' = 'cabinet'
   let syncShadowFrustumRef: () => void = () => {}
+  let syncBackdropModeRef: () => void = () => {}
 
   const enterWorkstationFocus = (
     target: WorkstationFocusTarget = DEFAULT_CABINET_FOCUS_TARGET,
@@ -1119,6 +1131,7 @@ export function mountTrainingRoomViewport(
       activeShadowFocusKind = 'cabinet'
     }
     syncShadowFrustumRef()
+    syncBackdropModeRef()
     syncCameraTelemetry()
     syncFocusTelemetry()
   }
@@ -1127,6 +1140,7 @@ export function mountTrainingRoomViewport(
     cameraCtrl.exitFocus({ reducedMotion })
     activeShadowFocusKind = 'fps'
     syncShadowFrustumRef()
+    syncBackdropModeRef()
     hoveredTerminal = null
     terminalHoverEmitter.emit(null)
     syncCameraTelemetry()
@@ -1368,15 +1382,15 @@ export function mountTrainingRoomViewport(
     })
     .catch(() => {})
 
-  // Shared industrial procedural textures
+  // Shared industrial procedural textures & offline CC0 pale oak veneer map
+  const benchMaxAniso = resolveSilkscreenAnisotropy(renderer.capabilities.getMaxAnisotropy())
   const floorTexLight = createEpoxyFloorTexture('light')
   const floorTexDark = createEpoxyFloorTexture('dark')
   const backplaneTexLight = createPerforatedBackplaneTexture('light')
   const backplaneTexDark = createPerforatedBackplaneTexture('dark')
-  const aluTexLight = createAluminumExtrusionTexture('light')
-  const aluTexDark = createAluminumExtrusionTexture('dark')
-  const esdTexLight = createEsdBenchMatTexture('light')
-  const esdTexDark = createEsdBenchMatTexture('dark')
+  const fallbackOakTex = createFallbackOakVeneerTexture()
+  let loadedOakTex: THREE.Texture | null = null
+  const oakTexAbort = new AbortController()
   const contactShadowTex = createRadialContactShadowTexture()
   const backplaneShadowTex = createSoftBackplaneShadowTexture()
   const indicatorGlowTex = createIndicatorGlowTexture()
@@ -1388,7 +1402,7 @@ export function mountTrainingRoomViewport(
   const sharedTerminalAssets = createSharedTerminalPostAssets()
 
   // =========================================================================
-  // 1. Industrial Training Workshop Architectural Shell
+  // 1. Clean Seamless Studio Cyclorama & FPS Architectural Workshop Shell (`DESIGN.md` §6.2)
   // =========================================================================
   const floorMaterial = new THREE.MeshStandardMaterial({
     color: '#ffffff',
@@ -1396,7 +1410,14 @@ export function mountTrainingRoomViewport(
     roughness: 0.72,
     metalness: 0.04,
   })
-  const floorPlane = new THREE.Mesh(new THREE.PlaneGeometry(14, 10), floorMaterial)
+  const studioShadowFloorMat = new THREE.ShadowMaterial({
+    color: '#0f172a',
+    opacity: 0.14,
+  })
+  const floorPlane: THREE.Mesh<THREE.PlaneGeometry, THREE.Material> = new THREE.Mesh(
+    new THREE.PlaneGeometry(24, 20),
+    studioShadowFloorMat as THREE.Material,
+  )
   floorPlane.rotation.x = -Math.PI / 2
   floorPlane.position.set(1.0, -0.002, 0.2)
   floorPlane.receiveShadow = true
@@ -1448,7 +1469,7 @@ export function mountTrainingRoomViewport(
   scene.add(frontZoneStrip)
 
   // =========================================================================
-  // 2. Left Bay: Recessed Sheet-Metal Electrical / PLC Control Cabinet & ESD Bench
+  // 2. Left Bay: `virtual`-family Precision Electrical & PLC Control Bench
   // =========================================================================
   const workstationGroup = new THREE.Group()
   workstationGroup.name = 'Workstation_CabinetMain'
@@ -1456,152 +1477,39 @@ export function mountTrainingRoomViewport(
   const backplaneMaterial = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     map: backplaneTexLight,
-    roughness: 0.62,
-    metalness: 0.14,
+    roughness: 0.64,
+    metalness: 0.12,
   })
-  const backplane = new THREE.Mesh(new THREE.PlaneGeometry(1.44, 1.12), backplaneMaterial)
-  backplane.position.set(0, 1.42, -2.06)
+  const backplane = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 1.10), backplaneMaterial)
+  backplane.position.set(0, 1.425, -2.06)
   backplane.receiveShadow = true
   workstationGroup.add(backplane)
 
-  const cabinetOuterMat = new THREE.MeshStandardMaterial({
-    color: '#667a8c',
-    roughness: 0.44,
-    metalness: 0.35,
-  })
-  const cabinetBezelMat = new THREE.MeshStandardMaterial({
-    color: '#3f5263',
-    roughness: 0.42,
-    metalness: 0.42,
-  })
-  const aluMaterial = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
-    map: aluTexLight,
-    roughness: 0.32,
-    metalness: 0.72,
-  })
-  const esdBenchMat = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
-    map: esdTexLight,
-    roughness: 0.64,
-    metalness: 0.04,
-  })
-  const shelfMaterial = new THREE.MeshStandardMaterial({
-    color: '#4c5f70',
-    roughness: 0.52,
-    metalness: 0.32,
-  })
+  const cabinetBench = buildCabinetTrainingBench(currentTheme, fallbackOakTex, benchMaxAniso)
+  workstationGroup.add(cabinetBench.group)
 
-  // Recessed 22cm-deep sheet-metal enclosure cabinet shell
-  const cabBackShell = new THREE.Mesh(new THREE.BoxGeometry(1.54, 1.22, 0.04), cabinetOuterMat)
-  cabBackShell.position.set(0, 1.42, -2.10)
-  cabBackShell.castShadow = true
-  cabBackShell.receiveShadow = true
-
-  const cabTopCanopy = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.045, 0.24), cabinetOuterMat)
-  cabTopCanopy.position.set(0, 2.01, -1.99)
-  cabTopCanopy.castShadow = true
-  const cabBotSill = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.04, 0.22), cabinetOuterMat)
-  cabBotSill.position.set(0, 0.855, -2.00)
-  const cabLeftWall = new THREE.Mesh(new THREE.BoxGeometry(0.042, 1.18, 0.22), cabinetOuterMat)
-  cabLeftWall.position.set(-0.749, 1.42, -2.00)
-  cabLeftWall.castShadow = true
-  const cabRightWall = new THREE.Mesh(new THREE.BoxGeometry(0.042, 1.18, 0.22), cabinetOuterMat)
-  cabRightWall.position.set(0.749, 1.42, -2.00)
-  cabRightWall.castShadow = true
-
-  // Crisp inner chamfer bezel frame
-  const bezelTop = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.024, 0.032), cabinetBezelMat)
-  bezelTop.position.set(0, 1.985, -1.91)
-  const bezelBot = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.024, 0.032), cabinetBezelMat)
-  bezelBot.position.set(0, 0.865, -1.91)
-  const bezelLeft = new THREE.Mesh(new THREE.BoxGeometry(0.024, 1.14, 0.032), cabinetBezelMat)
-  bezelLeft.position.set(-0.732, 1.42, -1.91)
-  const bezelRight = new THREE.Mesh(new THREE.BoxGeometry(0.024, 1.14, 0.032), cabinetBezelMat)
-  bezelRight.position.set(0.732, 1.42, -1.91)
-
-  // Overhead integrated LED cabinet work-light bar
-  const ledBarFixture = new THREE.Mesh(
-    new THREE.BoxGeometry(0.92, 0.018, 0.035),
-    cabinetBezelMat,
-  )
-  ledBarFixture.position.set(0, 1.978, -1.96)
-  const ledDiffuserMat = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
-    emissive: '#e0f4ff',
-    emissiveIntensity: 1.4,
-    roughness: 0.2,
-  })
-  const ledDiffuser = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.008, 0.022), ledDiffuserMat)
-  ledDiffuser.position.set(0, 1.967, -1.96)
-
-  workstationGroup.add(
-    cabBackShell,
-    cabTopCanopy,
-    cabBotSill,
-    cabLeftWall,
-    cabRightWall,
-    bezelTop,
-    bezelBot,
-    bezelLeft,
-    bezelRight,
-    ledBarFixture,
-    ledDiffuser,
-  )
-
-  // ESD Anti-Static Bench Top + 40x40 T-slot aluminum extrusion legs & lower tool shelf
-  const benchTop = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.042, 0.62), esdBenchMat)
-  benchTop.position.set(0, 0.83, -1.82)
-  benchTop.receiveShadow = true
-  benchTop.castShadow = true
-
-  const benchEdgeTrim = new THREE.Mesh(new THREE.BoxGeometry(1.63, 0.044, 0.018), cabinetBezelMat)
-  benchEdgeTrim.position.set(0, 0.83, -1.505)
-
-  // Soft muted matte anti-vibration motor mounting pad on bench center
-  const motorPadMat = new THREE.MeshStandardMaterial({
-    color: LIGHT_ROOM_PALETTE.motorPadColor,
-    roughness: 0.88,
-    metalness: 0.0,
-  })
-  const motorPad = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.006, 0.28), motorPadMat)
-  motorPad.position.set(0, 0.854, -1.76)
-  motorPad.receiveShadow = true
-
-  const legPositions: readonly [number, number][] = [
-    [-0.73, -2.06],
-    [0.73, -2.06],
-    [-0.73, -1.58],
-    [0.73, -1.58],
-  ]
-  for (const [lx, lz] of legPositions) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.81, 0.046), aluMaterial)
-    leg.position.set(lx, 0.405, lz)
-    leg.castShadow = true
-    leg.receiveShadow = true
-    workstationGroup.add(leg)
-  }
-  const frontBeam = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.042, 0.042), aluMaterial)
-  frontBeam.position.set(0, 0.22, -1.58)
-  const rearBeam = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.042, 0.042), aluMaterial)
-  rearBeam.position.set(0, 0.22, -2.06)
-  const lowerShelf = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.02, 0.46), shelfMaterial)
-  lowerShelf.position.set(0, 0.24, -1.82)
-  lowerShelf.receiveShadow = true
-
-  workstationGroup.add(benchTop, benchEdgeTrim, motorPad, frontBeam, rearBeam, lowerShelf)
-
-  // Soft radial contact shadow under electrical workbench
+  // Soft radial contact shadow under electrical training bench + tabletop instrument/motor zones
   const benchShadowMat = new THREE.MeshBasicMaterial({
     map: contactShadowTex,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.26,
     depthWrite: false,
   })
-  const benchShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.05, 1.02), benchShadowMat)
+  const benchShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.26, 1.14), benchShadowMat)
   benchShadow.rotation.x = -Math.PI / 2
-  benchShadow.position.set(0, 0.002, -1.82)
+  benchShadow.position.set(0, 0.0018, -1.78)
   workstationGroup.add(benchShadow)
+
+  const worktopShadowMat = new THREE.MeshBasicMaterial({
+    map: contactShadowTex,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+  })
+  const motorWorktopShadow = new THREE.Mesh(new THREE.PlaneGeometry(0.60, 0.40), worktopShadowMat)
+  motorWorktopShadow.rotation.x = -Math.PI / 2
+  motorWorktopShadow.position.set(0, 0.8516, -1.76)
+  workstationGroup.add(motorWorktopShadow)
 
   // Real profiled hat-section DIN35 zinc-plated steel rails
   const railMaterial = new THREE.MeshStandardMaterial({
@@ -1701,64 +1609,31 @@ export function mountTrainingRoomViewport(
   bridgeTrayGroup.add(bridgeSpan, bridgeRailFront, bridgeRailRear, bridgeCable, islandRiserPost)
   scene.add(bridgeTrayGroup)
 
-  // Right Bay: Compact Low-Contrast Industrial Process Island (`DESIGN.md` §6.2)
-  // Top deck surface strictly stays at world Y = 0.860m; front overhang tightened to eliminate empty dark apron.
+  // Right Bay: Matching `virtual`-family Precision Automation Process Island (`DESIGN.md` §6.2)
+  // Top inset tooling deck surface strictly stays at world Y = 0.860m.
   const islandGroup = new THREE.Group()
   islandGroup.name = 'IndustrialProcessIsland'
 
-  const islandDeckMat = new THREE.MeshStandardMaterial({
-    color: LIGHT_ROOM_PALETTE.islandDeckColor,
-    roughness: 0.84,
-    metalness: 0.02,
-  })
-  const islandFrameMat = new THREE.MeshStandardMaterial({
-    color: LIGHT_ROOM_PALETTE.islandFrameColor,
-    roughness: 0.58,
-    metalness: 0.36,
-  })
-  const islandDeck = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.026, 1.00), islandDeckMat)
-  islandDeck.position.set(2.35, 0.847, -1.59)
-  islandDeck.receiveShadow = true
-  islandDeck.castShadow = true
-  islandGroup.add(islandDeck)
+  const islandBench = buildAutomationIslandBench(currentTheme, fallbackOakTex, benchMaxAniso)
+  islandGroup.add(islandBench.group)
 
-  // Slender recessed matte metal legs & perimeter tie rails so mechanisms stay visual hero
-  const islandLegCoords: readonly [number, number][] = [
-    [1.46, -2.04],
-    [3.24, -2.04],
-    [1.46, -1.14],
-    [3.24, -1.14],
-  ]
-  for (const [lx, lz] of islandLegCoords) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.834, 0.032), islandFrameMat)
-    leg.position.set(lx, 0.417, lz)
-    leg.castShadow = true
-    leg.receiveShadow = true
-    islandGroup.add(leg)
-  }
-  const islandFrontRail = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.026, 0.026), islandFrameMat)
-  islandFrontRail.position.set(2.35, 0.20, -1.14)
-  const islandRearRail = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.026, 0.026), islandFrameMat)
-  islandRearRail.position.set(2.35, 0.20, -2.04)
-  const islandLeftRail = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.026, 0.90), islandFrameMat)
-  islandLeftRail.position.set(1.46, 0.20, -1.59)
-  const islandRightRail = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.026, 0.90), islandFrameMat)
-  islandRightRail.position.set(3.24, 0.20, -1.59)
-
-  // Low slender rear rail framing the process bay quietly without visual clutter
-  const rearGuardTop = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.018, 0.018), islandFrameMat)
-  rearGuardTop.position.set(2.35, 1.01, -2.07)
-  for (const gx of [1.46, 2.35, 3.24]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.15, 0.018), islandFrameMat)
-    post.position.set(gx, 0.935, -2.07)
-    islandGroup.add(post)
-  }
-  islandGroup.add(islandFrontRail, islandRearRail, islandLeftRail, islandRightRail, rearGuardTop)
+  // Async offline load of Poly Haven CC0 pale oak veneer map (zero external network)
+  const benchWoodUrl = options.benchWoodTexUrl ?? `/${OFFLINE_BENCH_OAK_TEX_PATH}`
+  void loadOfflineOakVeneerTexture(benchWoodUrl, benchMaxAniso, oakTexAbort.signal).then((tex) => {
+    if (!tex) return
+    if (disposed) {
+      tex.dispose()
+      return
+    }
+    loadedOakTex = tex
+    cabinetBench.setWoodTexture(tex)
+    islandBench.setWoodTexture(tex)
+  })
 
   // Soft radial contact shadow under industrial process island
-  const islandShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.26, 1.38), benchShadowMat)
+  const islandShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.50, 1.56), benchShadowMat)
   islandShadow.rotation.x = -Math.PI / 2
-  islandShadow.position.set(2.35, 0.002, -1.59)
+  islandShadow.position.set(2.35, 0.0018, -1.59)
   islandGroup.add(islandShadow)
 
   let focusAutomationStageRef: () => void = () => {}
@@ -1800,36 +1675,36 @@ export function mountTrainingRoomViewport(
         keyLight.shadow.camera.near = 0.5
         keyLight.shadow.camera.far = 9.0
       } else {
-        // Cabinet front face: 1.90m / 2048 = 0.93 mm/texel (<= 2mm gate!)
-        const halfW = 0.95
-        const halfH = 0.86
+        // Full precision cabinet bench: 2.16m / 2048 = 1.05 mm/texel (<= 2mm gate!)
+        const halfW = 1.08
+        const halfH = 1.12
         const tx = snapToTexel(0, halfW * 2)
-        const ty = snapToTexel(1.28, halfH * 2)
-        const tz = snapToTexel(-1.90, halfW * 2)
+        const ty = snapToTexel(1.22, halfH * 2)
+        const tz = snapToTexel(-1.82, halfW * 2)
         keyLight.target.position.set(tx, ty, tz)
-        keyLight.position.set(tx + 1.35, ty + 2.85, tz + 3.65)
+        keyLight.position.set(tx + 1.45, ty + 2.95, tz + 3.75)
         keyLight.shadow.camera.left = -halfW
         keyLight.shadow.camera.right = halfW
         keyLight.shadow.camera.top = halfH
         keyLight.shadow.camera.bottom = -halfH
         keyLight.shadow.camera.near = 0.5
-        keyLight.shadow.camera.far = 10.5
+        keyLight.shadow.camera.far = 11.0
       }
     } else if (currentStageBayMode === 'island-only' && activeShadowFocusKind !== 'fps') {
-      // Compact process island: 2.16m / 2048 = 1.05 mm/texel (<= 2mm gate!)
-      const halfW = 1.08
-      const halfH = 1.02
+      // Precision process island bench: 2.32m / 2048 = 1.13 mm/texel (<= 2mm gate!)
+      const halfW = 1.16
+      const halfH = 1.12
       const tx = snapToTexel(2.35, halfW * 2)
-      const ty = snapToTexel(1.06, halfH * 2)
+      const ty = snapToTexel(0.94, halfH * 2)
       const tz = snapToTexel(-1.59, halfW * 2)
       keyLight.target.position.set(tx, ty, tz)
-      keyLight.position.set(tx + 1.45, ty + 3.25, tz + 3.15)
+      keyLight.position.set(tx + 1.55, ty + 3.30, tz + 3.25)
       keyLight.shadow.camera.left = -halfW
       keyLight.shadow.camera.right = halfW
       keyLight.shadow.camera.top = halfH
       keyLight.shadow.camera.bottom = -halfH
       keyLight.shadow.camera.near = 0.5
-      keyLight.shadow.camera.far = 11.0
+      keyLight.shadow.camera.far = 11.5
     } else {
       // Full dual-bay / FPS roam frustum
       const tx = snapToTexel(1.1, 5.6)
@@ -2002,7 +1877,7 @@ export function mountTrainingRoomViewport(
   }
 
   const focusHitTarget = backplane
-  const islandHitTarget = islandDeck
+  const islandHitTarget = islandBench.deckMesh
   scene.add(workstationGroup)
 
   // Highlight rings: focused terminal (amber), pending start (cyan), hovered terminal (bright teal), guided hints
@@ -2131,6 +2006,26 @@ export function mountTrainingRoomViewport(
   let layoutGeneration = 0
   let layoutAbort: AbortController | null = null
 
+  const syncBackdropMode = (): void => {
+    const isFps = activeShadowFocusKind === 'fps'
+    rearWall.visible = isFps
+    rearWainscot.visible = isFps
+    frontZoneStrip.visible = isFps
+    floorGridLight.visible = isFps && currentTheme === 'light'
+    floorGridDark.visible = isFps && currentTheme === 'dark'
+    if (isFps) {
+      floorMaterial.map = currentTheme === 'dark' ? floorTexDark : floorTexLight
+      floorMaterial.needsUpdate = true
+      floorPlane.material = floorMaterial
+    } else {
+      // Seamless infinite studio backdrop (shadow-only floor eliminates any harsh horizon edge)
+      studioShadowFloorMat.color.set(currentTheme === 'dark' ? '#020617' : '#1e293b')
+      studioShadowFloorMat.opacity = currentTheme === 'dark' ? 0.36 : 0.14
+      floorPlane.material = studioShadowFloorMat
+    }
+  }
+  syncBackdropModeRef = syncBackdropMode
+
   const applyTheme = (theme: ViewportTheme): void => {
     currentTheme = theme
     const p = theme === 'dark' ? DARK_ROOM_PALETTE : LIGHT_ROOM_PALETTE
@@ -2149,30 +2044,20 @@ export function mountTrainingRoomViewport(
     fillLight.intensity = p.fillIntensity
     wallMaterial.color.set(p.wallColor)
     wainscotMaterial.color.set(p.wainscotColor)
-    cabinetOuterMat.color.set(p.cabinetOuterColor)
-    cabinetBezelMat.color.set(p.cabinetBezelColor)
-    shelfMaterial.color.set(p.shelfColor)
-    islandDeckMat.color.set(p.islandDeckColor)
-    islandFrameMat.color.set(p.islandFrameColor)
-    motorPadMat.color.set(p.motorPadColor)
+    cabinetBench.applyTheme(theme)
+    islandBench.applyTheme(theme)
     floorLineMat.color.set(p.floorLineColor)
     cabinetTaskLight.intensity = p.taskLightIntensity
     backplaneContactShadowMat.opacity = p.backplaneShadowOpacity
     benchShadowMat.opacity = p.shadowOpacity
-    floorMaterial.map = theme === 'dark' ? floorTexDark : floorTexLight
-    floorMaterial.needsUpdate = true
+    worktopShadowMat.opacity = theme === 'dark' ? 0.34 : 0.22
     backplaneMaterial.map = theme === 'dark' ? backplaneTexDark : backplaneTexLight
     backplaneMaterial.needsUpdate = true
-    aluMaterial.map = theme === 'dark' ? aluTexDark : aluTexLight
-    aluMaterial.needsUpdate = true
-    esdBenchMat.map = theme === 'dark' ? esdTexDark : esdTexLight
-    esdBenchMat.needsUpdate = true
     railMaterial.map = theme === 'dark' ? railTexDark : railTexLight
     railMaterial.needsUpdate = true
     ductMaterial.map = theme === 'dark' ? ductTexDark : ductTexLight
     ductMaterial.needsUpdate = true
-    floorGridLight.visible = theme === 'light'
-    floorGridDark.visible = theme === 'dark'
+    syncBackdropMode()
     for (const rt of mountedDevices.values()) {
       updateCadEdgeTheme(rt.cadEdgeMaterials, theme)
     }
@@ -3103,6 +2988,7 @@ export function mountTrainingRoomViewport(
 
   const stepDeviceKinematics = (dtSec: number): void => {
     let glowCount = 0
+    let updatedCabinetVoltages = false
     for (const [compId, rt] of mountedDevices.entries()) {
       const st = latestSnapshot.devices[compId]
       for (const [pName, pNode] of rt.asset.anchors.pivots.entries()) {
@@ -3168,7 +3054,15 @@ export function mountTrainingRoomViewport(
           st.powerMeterVoltages.ucaV,
           st.powerMeterVoltages.powered,
         )
+        cabinetBench.updateVoltages(st.powerMeterVoltages)
+        updatedCabinetVoltages = true
+      } else if (st?.powerMeterVoltages) {
+        cabinetBench.updateVoltages(st.powerMeterVoltages)
+        updatedCabinetVoltages = true
       }
+    }
+    if (!updatedCabinetVoltages && latestSnapshot.mainSupplyVoltages) {
+      cabinetBench.updateVoltages(latestSnapshot.mainSupplyVoltages)
     }
 
     // Batch any active automation-stage LED / traffic-lamp glows into the exact same single draw call
@@ -3411,41 +3305,32 @@ export function mountTrainingRoomViewport(
 
   const focusCabinetContent = (): void => {
     workstationGroup.updateWorldMatrix(true, true)
-    const unionBox = new THREE.Box3()
+    // Frame the signature precision training bench (header nameplate, live 3-phase voltmeters,
+    // all mounted DIN35 devices, motor, benchtop DMM, bevelled oak top & twin drawers) with slight
+    // 3/4 depth angle matching sister repo `virtual`'s confident operational view.
+    // Users click / double-click any device to step-zoom into >= 26px terminal spacing.
+    const benchHeroBox = new THREE.Box3(
+      new THREE.Vector3(-0.84, 0.56, -2.08),
+      new THREE.Vector3(0.84, 2.24, -1.42),
+    )
     const tmpBox = new THREE.Box3()
     for (const rt of mountedDevices.values()) {
       rt.container.updateWorldMatrix(true, true)
       tmpBox.setFromObject(rt.container)
-      if (!tmpBox.isEmpty()) unionBox.union(tmpBox)
+      if (!tmpBox.isEmpty()) benchHeroBox.union(tmpBox)
     }
-    if (latestBenchMetersInput) {
-      const meterRoots = benchInstruments.getInteractiveRoots()
-      for (const r of meterRoots) {
-        if (!r.visible) continue
-        r.updateWorldMatrix(true, true)
-        tmpBox.setFromObject(r)
-        if (!tmpBox.isEmpty()) unionBox.union(tmpBox)
-      }
-    }
-    if (unionBox.isEmpty()) {
-      enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
-      return
-    }
-    // Slight padding so device nameplates & bottom bench instruments breathe comfortably
-    unionBox.expandByVector(new THREE.Vector3(0.025, 0.02, 0.015))
-    const center = unionBox.getCenter(new THREE.Vector3())
-    const azimuth = 0.02
-    const elevation = 0.06
+    const center = benchHeroBox.getCenter(new THREE.Vector3())
+    const azimuth = 0.08
+    const elevation = 0.11
     const dist = Math.max(
-      0.64,
-      Math.min(1.18, computeTightFramingDistance(unionBox, azimuth, elevation, 0.80, 0.24)),
+      1.42,
+      Math.min(2.12, computeTightFramingDistance(benchHeroBox, azimuth, elevation, 0.86, 0.24)),
     )
     const cosE = Math.cos(elevation)
-    // Shift lookAt slightly down (-0.045m) so mounted devices & bench DMM sit cleanly above the floating bottom tool bar
-    const lookY = center.y - 0.045
+    const lookY = center.y - 0.01
     enterWorkstationFocus({
       id: 'cabinet-content-fit',
-      label: '配电柜核心构图',
+      label: '实训台操作视角',
       orbitKind: 'cabinet',
       cameraPosition: [
         center.x + Math.sin(azimuth) * cosE * dist,
@@ -5216,10 +5101,10 @@ export function mountTrainingRoomViewport(
 
     const rayTargets: THREE.Object3D[] = []
     if (workstationGroup.visible) {
-      rayTargets.push(devicesGroup, benchInstruments.root, backplane, benchTop)
+      rayTargets.push(devicesGroup, benchInstruments.root, backplane, cabinetBench.topMesh)
     }
     if (islandGroup.visible) {
-      rayTargets.push(automationStage.root, islandDeck)
+      rayTargets.push(automationStage.root, islandBench.deckMesh, islandBench.woodTop)
     }
     let cursorPoint: Vec3 | undefined
     const hits = rayTargets.length > 0 ? raycaster.intersectObjects(rayTargets, true) : []
@@ -5409,20 +5294,24 @@ export function mountTrainingRoomViewport(
       })
       return
     }
-    // Keep framing tightly above tabletop deck (Y >= 0.855) and crop out table legs naturally
-    box.min.y = Math.max(box.min.y, 0.855)
-    box.expandByVector(new THREE.Vector3(0.025, 0.02, 0.025))
-    const center = box.getCenter(new THREE.Vector3())
-    const size = box.getSize(new THREE.Vector3())
-    const azimuth = 0.10
-    const elevation = 0.50
+    // Include bevelled oak tabletop edge & drawer upper profile so small/large scenes alike
+    // sit solidly grounded on the physical island bench while mechanisms stay dominant hero.
+    const framedBox = box.clone()
+    framedBox.min.y = Math.min(framedBox.min.y, 0.68)
+    framedBox.min.x = Math.min(framedBox.min.x, 1.48)
+    framedBox.max.x = Math.max(framedBox.max.x, 3.22)
+    framedBox.min.z = Math.min(framedBox.min.z, -2.06)
+    framedBox.max.z = Math.max(framedBox.max.z, -1.10)
+    framedBox.expandByVector(new THREE.Vector3(0.025, 0.025, 0.025))
+    const center = framedBox.getCenter(new THREE.Vector3())
+    const azimuth = 0.15
+    const elevation = 0.41
     const dist = Math.max(
-      0.76,
-      Math.min(1.68, computeTightFramingDistance(box, azimuth, elevation, 0.77, 0.24)),
+      1.18,
+      Math.min(1.92, computeTightFramingDistance(framedBox, azimuth, elevation, 0.85, 0.24)),
     )
     const cosE = Math.cos(elevation)
-    // Aim slightly upward into the mechanism center so table legs fall cleanly below the bottom frame edge
-    const lookY = center.y + size.y * 0.08
+    const lookY = center.y + 0.05
     enterWorkstationFocus({
       id: 'automation-stage-fit',
       label: '工艺岛台视角',
@@ -5624,7 +5513,11 @@ export function mountTrainingRoomViewport(
       emitterGlowMat.dispose()
       backplaneContactShadows.dispose()
       emitterGlowInstanced.dispose()
-      islandFrameMat.dispose()
+      oakTexAbort.abort()
+      cabinetBench.dispose()
+      islandBench.dispose()
+      studioShadowFloorMat.dispose()
+      worktopShadowMat.dispose()
       floorLineMat.dispose()
       wireHandleEndGeo.dispose()
       wireHandleEndMat.dispose()
@@ -5648,10 +5541,8 @@ export function mountTrainingRoomViewport(
       floorTexDark?.dispose()
       backplaneTexLight?.dispose()
       backplaneTexDark?.dispose()
-      aluTexLight?.dispose()
-      aluTexDark?.dispose()
-      esdTexLight?.dispose()
-      esdTexDark?.dispose()
+      fallbackOakTex?.dispose()
+      loadedOakTex?.dispose()
       contactShadowTex?.dispose()
       backplaneShadowTex?.dispose()
       indicatorGlowTex?.dispose()

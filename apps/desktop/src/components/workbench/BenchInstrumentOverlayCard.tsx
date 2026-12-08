@@ -203,7 +203,7 @@ export function BenchInstrumentOverlayCard(props: BenchInstrumentOverlayCardProp
         animate={{ opacity: 1, x: 0 }}
         exit={{ opacity: 0, x: 10 }}
         transition={{ duration: 0.16, ease: 'easeOut' }}
-        className="pointer-events-auto absolute top-12 right-2.5 z-20"
+        className="pointer-events-auto absolute top-2.5 right-2.5 z-20"
         data-testid="bench-instrument-card"
         role="region"
         aria-label="3D 台面仪器同步读数卡"

@@ -196,6 +196,13 @@ async function main(): Promise<void> {
     await downloadVerified(src, dlPath)
 
     if (src.format === 'texture') {
+      if (src.key.startsWith('env-')) {
+        const envTexOut = resolve(repoRoot, 'assets/env', src.filename)
+        mkdirSync(dirname(envTexOut), { recursive: true })
+        copyFileSync(dlPath, envTexOut)
+        console.log(`[reproduce] Synced environment texture -> assets/env/${src.filename}`)
+        continue
+      }
       const rel = src.targetRelativeRawPath ?? src.filename
       const texOut = resolve(rawDir, rel)
       mkdirSync(dirname(texOut), { recursive: true })

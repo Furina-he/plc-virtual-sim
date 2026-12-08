@@ -491,13 +491,14 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
             <dt className="text-muted-foreground">供电状态</dt>
             <dd
               className={cn(
-                'mono font-semibold',
+                'mono whitespace-nowrap font-semibold',
                 simSnap?.mainPowerEnergized
                   ? 'text-[var(--signal-warn-text)]'
                   : 'text-[var(--signal-ok-text)]',
               )}
+              title={simSnap?.mainPowerEnergized ? '合闸带电 (380/220 V)' : '已断电安全'}
             >
-              {simSnap?.mainPowerEnergized ? '合闸带电 (380/220 V)' : '已断电安全'}
+              {simSnap?.mainPowerEnergized ? '合闸带电 · 380 V' : '已断电安全'}
             </dd>
             <dt className="text-muted-foreground">元件 / 导线</dt>
             <dd className="mono tabular text-foreground">
@@ -614,7 +615,9 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                 )}
 
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs text-muted-foreground">短接连片</span>
+                  <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+                    短接片
+                  </span>
                   <ToggleGroup
                     type="single"
                     variant="outline"
@@ -1049,17 +1052,18 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
               type="button"
               variant="ghost"
               size="xs"
-              className="h-7 w-full justify-between px-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
+              className="h-7 w-full justify-between gap-1.5 px-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
+              title="元件与 3D 仪表托盘（支持直接拖入 3D 导轨或台面）"
             >
-              <span className="flex items-center gap-1">
+              <span className="flex min-w-0 items-center gap-1">
                 {trayOpen ? (
-                  <ChevronDown className="size-3.5" />
+                  <ChevronDown className="size-3.5 shrink-0" />
                 ) : (
-                  <ChevronRight className="size-3.5" />
+                  <ChevronRight className="size-3.5 shrink-0" />
                 )}
-                <span>元件与 3D 仪表托盘（支持拖入 3D）</span>
+                <span className="truncate">元件与 3D 仪表托盘</span>
               </span>
-              <Badge variant="secondary" className="mono h-4.5 px-1.5 text-xs">
+              <Badge variant="secondary" className="mono h-4.5 shrink-0 px-1.5 text-xs">
                 {MOUNTABLE_CABINET_CATALOG.length + BENCH_METER_CATALOG.length}
               </Badge>
             </Button>

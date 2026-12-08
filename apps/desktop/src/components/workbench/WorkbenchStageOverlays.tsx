@@ -18,6 +18,7 @@ import type {
 } from '@plc-sim/scene-3d'
 import {
   BookOpen,
+  Code2,
   Cpu,
   Crosshair,
   Gauge,
@@ -442,7 +443,7 @@ function StageInPlaceTuningPopover(props: {
       onWheel={handlePopoverWheel}
       className={cn(
         'pointer-events-auto absolute z-20 w-64',
-        !anchoredStyle && 'top-12 right-3',
+        !anchoredStyle && 'top-2.5 right-3',
       )}
       role="region"
       aria-label="就地参数整定"
@@ -601,269 +602,288 @@ function StageInPlaceTuningPopover(props: {
   )
 }
 
+export interface WorkbenchStageTopBarProps {
+  readonly sceneId: string
+  readonly isAutomationScene: boolean
+  readonly isSoftIoAutomationMode: boolean
+  readonly bottomDockOpen: boolean
+  readonly bottomDockTab?: 'schematic' | 'plc_io' | 'ladder'
+  readonly cameraMode: 'fps' | 'focus'
+  readonly activeCameraPreset: CameraPresetId
+  readonly showCurrentFlow: boolean
+  readonly show3dIoTags: boolean
+  readonly layoutArrangeMode?: boolean
+  readonly audioMuted?: boolean
+  readonly activeBenchMeter?: BenchMeterId | null
+  readonly drawerOpen: boolean
+  readonly onSelectCameraPreset: (preset: CameraPresetId) => void
+  readonly onResetCameraView: () => void
+  readonly onToggleCurrentFlow: () => void
+  readonly onToggle3dIoTags: () => void
+  readonly onToggleBottomDock: () => void
+  readonly onToggleLadderDock?: () => void
+  readonly onToggleBenchMeterCard?: () => void
+  readonly onToggleLayoutArrangeMode?: () => void
+  readonly onToggleAudioMuted?: () => void
+  readonly onOpenRightDock: () => void
+}
+
 /**
- * Central 3D viewport overlays (`ADR-008` / `DESIGN.md` Section 3.2):
- * - Single-row compact top viewport control bar (strictly no second-line overflow)
- * - Mini "Current Step" capsule on top-left when left guide dock is collapsed
- * - Edge-clamped 3D I/O tags, terminal tooltip, in-place tuning popover & quick-target dock
+ * Docked Single-Row 3D Viewport Control Bar (`DESIGN.md` Section 3.2):
+ * Mirrors sister repo `virtual`'s fixed `border-b` bar directly above the 3D WebGL canvas
+ * so viewport controls never float on top of the bench header nameplate or devices.
  */
-export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
-  const { activeProject, tuningDeviceId, selectedWireObj, stageBounds } = props
-
-  const maxX = Math.max(320, stageBounds.width)
-  const maxY = Math.max(240, stageBounds.height)
-
+export function WorkbenchStageTopBar(props: WorkbenchStageTopBarProps) {
   const effectiveCameraValue: CameraPresetId =
     props.cameraMode === 'fps' ? 'fps' : props.activeCameraPreset
 
   const useIslandCameraSet =
-    props.isAutomationScene &&
-    props.activeProject.sceneId !== 'A-09' &&
-    props.activeProject.sceneId !== 'A-10'
+    props.isAutomationScene && props.sceneId !== 'A-09' && props.sceneId !== 'A-10'
+
+  const isLadderActive = props.bottomDockOpen && props.bottomDockTab === 'ladder'
+  const isPlcIoActive = props.bottomDockOpen && props.bottomDockTab === 'plc_io'
 
   return (
-    <>
-      {/* Top Single-Row Overlay Row: Left Mini Step Capsule + Right Single-Row 3D Control Strip */}
-      <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-10 flex items-center justify-between gap-2">
-        {/* Top-Left: Mini "Current Step" Capsule when Left Guide Dock is collapsed */}
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          {!props.leftDockOpen && (
+    <div
+      data-testid="stage-top-toolbar"
+      className="flex h-9 shrink-0 flex-nowrap items-center justify-between gap-2 overflow-hidden border-b border-border bg-sidebar px-2.5"
+      role="toolbar"
+      aria-label="三维视口控制条"
+    >
+      {/* Left: Camera Preset ToggleGroup + Reset */}
+      <div className="flex shrink-0 flex-nowrap items-center gap-1">
+        <div data-testid="camera-preset-pill" aria-label="三维机位切换">
+          <ToggleGroup
+            type="single"
+            variant="default"
+            size="sm"
+            spacing={0}
+            value={effectiveCameraValue}
+            onValueChange={(v) => {
+              if (v) props.onSelectCameraPreset(v as CameraPresetId)
+            }}
+          >
+            {useIslandCameraSet ? (
+              <>
+                <ToggleGroupItem
+                  value="island"
+                  className="h-6 px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                >
+                  岛台
+                </ToggleGroupItem>
+                <ToggleGroupItem
+                  value="top"
+                  className="h-6 px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                >
+                  俯视
+                </ToggleGroupItem>
+                {!props.isSoftIoAutomationMode && (
+                  <ToggleGroupItem
+                    value="overview"
+                    className="h-6 px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  >
+                    双工位
+                  </ToggleGroupItem>
+                )}
+              </>
+            ) : (
+              <>
+                <ToggleGroupItem
+                  value="cabinet"
+                  className="h-6 px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                >
+                  柜面
+                </ToggleGroupItem>
+                <ToggleGroupItem
+                  value="motor"
+                  className="h-6 px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                >
+                  电机
+                </ToggleGroupItem>
+              </>
+            )}
+            <ToggleGroupItem
+              value="fps"
+              className="h-6 px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+            >
+              漫游
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+
+        <Separator orientation="vertical" className="mx-0.5 h-4" />
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              onClick={props.onResetCameraView}
+              aria-label="复位工位视角"
+            >
+              <RotateCcw className="size-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">复位默认工位视角</TooltipContent>
+        </Tooltip>
+      </div>
+
+      {/* Right: Context Overlays & High-Frequency Mode Toggles */}
+      <div className="flex shrink-0 flex-nowrap items-center gap-1">
+        {props.isSoftIoAutomationMode ? (
+          <>
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   type="button"
-                  variant="secondary"
                   size="xs"
-                  onClick={props.onOpenLeftDock}
-                  data-testid="stage-mini-step-capsule"
-                  className="pointer-events-auto h-7 max-w-[min(440px,calc(100%-8px))] gap-1.5 rounded-md border border-border bg-card/95 px-2.5 text-xs shadow-sm hover:bg-card"
+                  variant={props.show3dIoTags ? 'secondary' : 'ghost'}
+                  onClick={props.onToggle3dIoTags}
+                  className={cn(
+                    'h-6 gap-1 px-2 text-xs',
+                    props.show3dIoTags && 'bg-primary/12 text-primary',
+                  )}
                 >
-                  <PanelLeft className="size-3.5 shrink-0 text-primary" />
-                  <span className="shrink-0 font-semibold text-primary">
-                    {props.miniStepBadge}
-                  </span>
-                  <span className="mono truncate font-medium text-foreground">
-                    {props.miniStepTitle}
-                  </span>
+                  <Tag className="size-3.5" />
+                  <span>3D I/O</span>
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">展开左侧步骤向导面板</TooltipContent>
+              <TooltipContent side="bottom">开关三维设备实时 I/O 悬浮标签</TooltipContent>
             </Tooltip>
-          )}
-        </div>
 
-        {/* Top-Right: Single-Row Compact 3D Viewport Control Strip (strictly flex-nowrap, zero 2nd row!) */}
-        <div
-          data-testid="stage-top-toolbar"
-          className="pointer-events-auto flex shrink-0 flex-nowrap items-center gap-1 rounded-md border border-border bg-card/95 px-1.5 py-1 shadow-sm"
-          role="toolbar"
-          aria-label="三维视口控制条"
-        >
-          <div data-testid="camera-preset-pill" aria-label="三维机位切换">
-            <ToggleGroup
-              type="single"
-              variant="default"
-              size="sm"
-              spacing={0}
-              value={effectiveCameraValue}
-              onValueChange={(v) => {
-                if (v) props.onSelectCameraPreset(v as CameraPresetId)
-              }}
-            >
-              {useIslandCameraSet ? (
-                <>
-                  <ToggleGroupItem
-                    value="island"
-                    className="h-6 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+            {props.onToggleLadderDock && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={isLadderActive ? 'secondary' : 'ghost'}
+                    onClick={props.onToggleLadderDock}
+                    data-testid="stage-toggle-ladder-btn"
+                    className={cn(
+                      'h-6 gap-1 px-2 text-xs',
+                      isLadderActive && 'bg-primary/12 text-primary',
+                    )}
                   >
-                    岛台
-                  </ToggleGroupItem>
-                  <ToggleGroupItem
-                    value="top"
-                    className="h-6 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-                  >
-                    俯视
-                  </ToggleGroupItem>
-                  {!props.isSoftIoAutomationMode && (
-                    <ToggleGroupItem
-                      value="overview"
-                      className="h-6 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-                    >
-                      双工位
-                    </ToggleGroupItem>
+                    <Code2 className="size-3.5" />
+                    <span>梯形图</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">展开或收起底部内置梯形图编程与监控画布</TooltipContent>
+              </Tooltip>
+            )}
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={isPlcIoActive ? 'secondary' : 'ghost'}
+                  onClick={props.onToggleBottomDock}
+                  className={cn(
+                    'h-6 gap-1 px-2 text-xs',
+                    isPlcIoActive && 'bg-primary/12 text-primary',
                   )}
-                </>
-              ) : (
-                <>
-                  <ToggleGroupItem
-                    value="cabinet"
-                    className="h-6 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-                  >
-                    柜面
-                  </ToggleGroupItem>
-                  <ToggleGroupItem
-                    value="motor"
-                    className="h-6 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-                  >
-                    电机
-                  </ToggleGroupItem>
-                </>
-              )}
-              <ToggleGroupItem
-                value="fps"
-                className="h-6 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-              >
-                漫游
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </div>
+                >
+                  <Cpu className="size-3.5" />
+                  <span>I/O 监控</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">展开或折叠底部实时 I/O 监控条</TooltipContent>
+            </Tooltip>
+          </>
+        ) : (
+          <>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={props.showCurrentFlow ? 'secondary' : 'ghost'}
+                  onClick={props.onToggleCurrentFlow}
+                  className={cn(
+                    'h-6 gap-1 px-2 text-xs',
+                    props.showCurrentFlow && 'bg-primary/12 text-primary',
+                  )}
+                >
+                  <Zap className="size-3.5" />
+                  <span>电流</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">高亮带电导线与得电回路</TooltipContent>
+            </Tooltip>
 
-          <Separator orientation="vertical" className="h-4" />
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={props.bottomDockOpen ? 'secondary' : 'ghost'}
+                  onClick={props.onToggleBottomDock}
+                  data-testid="stage-toggle-schematic-btn"
+                  className={cn(
+                    'h-6 gap-1 px-2 text-xs',
+                    props.bottomDockOpen && 'bg-primary/12 text-primary',
+                  )}
+                >
+                  <Network className="size-3.5" />
+                  <span>原理图</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">展开或折叠底部横幅 GB/T 4728 交互原理图</TooltipContent>
+            </Tooltip>
 
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                onClick={props.onResetCameraView}
-                aria-label="复位工位视角"
-              >
-                <RotateCcw className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">复位默认工位视角</TooltipContent>
-          </Tooltip>
-
-          {props.isSoftIoAutomationMode ? (
-            <>
+            {props.onToggleBenchMeterCard && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     type="button"
                     size="xs"
-                    variant={props.show3dIoTags ? 'secondary' : 'ghost'}
-                    onClick={props.onToggle3dIoTags}
+                    variant={props.activeBenchMeter ? 'secondary' : 'ghost'}
+                    onClick={props.onToggleBenchMeterCard}
+                    data-testid="stage-toggle-bench-meter-btn"
                     className={cn(
                       'h-6 gap-1 px-2 text-xs',
-                      props.show3dIoTags && 'bg-primary/12 text-primary',
+                      props.activeBenchMeter && 'bg-primary/12 text-primary',
                     )}
                   >
-                    <Tag className="size-3.5" />
-                    <span>3D I/O</span>
+                    <Gauge className="size-3.5" />
+                    <span>仪表</span>
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom">开关三维设备实时 I/O 悬浮标签</TooltipContent>
+                <TooltipContent side="bottom">
+                  激活 3D 台面仪器（万用表 / 钳表 / 转速表）与同步读数卡 (M)
+                </TooltipContent>
               </Tooltip>
+            )}
 
+            {props.onToggleLayoutArrangeMode && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     type="button"
                     size="xs"
-                    variant={props.bottomDockOpen ? 'secondary' : 'ghost'}
-                    onClick={props.onToggleBottomDock}
-                    className={cn(
-                      'h-6 gap-1 px-2 text-xs',
-                      props.bottomDockOpen && 'bg-primary/12 text-primary',
-                    )}
+                    variant={props.layoutArrangeMode ? 'default' : 'ghost'}
+                    onClick={props.onToggleLayoutArrangeMode}
+                    data-testid="stage-layout-arrange-btn"
+                    className="h-6 gap-1 px-2 text-xs"
                   >
-                    <Cpu className="size-3.5" />
-                    <span>I/O 监控</span>
+                    <Move className="size-3.5" />
+                    <span>排布</span>
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom">展开或折叠底部实时 I/O 监控条</TooltipContent>
+                <TooltipContent side="bottom">
+                  布局整理模式：断电下拖动已装 3D 元器件沿 DIN35 导轨或台面重排（导线自动重新走槽）
+                </TooltipContent>
               </Tooltip>
-            </>
-          ) : (
-            <>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant={props.showCurrentFlow ? 'secondary' : 'ghost'}
-                    onClick={props.onToggleCurrentFlow}
-                    className={cn(
-                      'h-6 gap-1 px-1.5 text-xs',
-                      props.showCurrentFlow && 'bg-primary/12 text-primary',
-                    )}
-                  >
-                    <Zap className="size-3.5" />
-                    <span>电流</span>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">高亮带电导线与得电回路</TooltipContent>
-              </Tooltip>
+            )}
+          </>
+        )}
 
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant={props.bottomDockOpen ? 'secondary' : 'ghost'}
-                    onClick={props.onToggleBottomDock}
-                    data-testid="stage-toggle-schematic-btn"
-                    className={cn(
-                      'h-6 gap-1 px-1.5 text-xs',
-                      props.bottomDockOpen && 'bg-primary/12 text-primary',
-                    )}
-                  >
-                    <Network className="size-3.5" />
-                    <span>原理图</span>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">展开或折叠底部横幅 GB/T 4728 交互原理图</TooltipContent>
-              </Tooltip>
-
-              {props.onToggleBenchMeterCard && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant={props.activeBenchMeter ? 'secondary' : 'ghost'}
-                      onClick={props.onToggleBenchMeterCard}
-                      data-testid="stage-toggle-bench-meter-btn"
-                      className={cn(
-                        'h-6 gap-1 px-1.5 text-xs',
-                        props.activeBenchMeter && 'bg-primary/12 text-primary',
-                      )}
-                    >
-                      <Gauge className="size-3.5" />
-                      <span>仪表</span>
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">
-                    激活 3D 台面仪器（万用表 / 钳表 / 转速表）与同步读数卡 (M)
-                  </TooltipContent>
-                </Tooltip>
-              )}
-
-              {props.onToggleLayoutArrangeMode && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant={props.layoutArrangeMode ? 'default' : 'ghost'}
-                      onClick={props.onToggleLayoutArrangeMode}
-                      data-testid="stage-layout-arrange-btn"
-                      className="h-6 gap-1 px-1.5 text-xs"
-                    >
-                      <Move className="size-3.5" />
-                      <span>排布</span>
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">
-                    布局整理模式：断电下拖动已装 3D 元器件沿 DIN35 导轨或台面重排（导线自动重新走槽）
-                  </TooltipContent>
-                </Tooltip>
-              )}
-            </>
-          )}
-
-          {props.onToggleAudioMuted && (
+        {props.onToggleAudioMuted && (
+          <>
+            <Separator orientation="vertical" className="mx-0.5 h-4" />
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -885,35 +905,75 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
                 {props.audioMuted ? '已静音（点击开启离线合成音效）' : '点击静音旋钮/蜂鸣/工具音效'}
               </TooltipContent>
             </Tooltip>
-          )}
+          </>
+        )}
 
-          {!props.drawerOpen && (
-            <>
-              <Separator orientation="vertical" className="h-4" />
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    onClick={props.onOpenRightDock}
-                    className="h-6 gap-1 px-2 text-xs"
-                  >
-                    <PanelRight className="size-3.5" />
-                    <span>面板</span>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">展开右侧检查面板</TooltipContent>
-              </Tooltip>
-            </>
-          )}
-        </div>
+        {!props.drawerOpen && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={props.onOpenRightDock}
+                className="h-6 gap-1 px-2 text-xs"
+              >
+                <PanelRight className="size-3.5" />
+                <span>面板</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">展开右侧检查面板</TooltipContent>
+          </Tooltip>
+        )}
       </div>
+    </div>
+  )
+}
+
+/**
+ * Central 3D viewport overlays (`ADR-008` / `DESIGN.md` Section 3.2):
+ * Mounted directly inside the WebGL canvas frame so projected 3D pixel coordinates
+ * stay exact with zero offset from the docked top/bottom viewport toolbars.
+ */
+export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
+  const { activeProject, tuningDeviceId, selectedWireObj, stageBounds } = props
+
+  const maxX = Math.max(320, stageBounds.width)
+  const maxY = Math.max(240, stageBounds.height)
+
+  return (
+    <>
+      {/* Top-Left: Quiet Single-Line "Current Step" Micro-Bar when Left Guide Dock is collapsed */}
+      {!props.leftDockOpen && (
+        <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 flex max-w-[min(460px,calc(100%-20px))] items-center">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={props.onOpenLeftDock}
+                data-testid="stage-mini-step-capsule"
+                className="pointer-events-auto h-7 max-w-full gap-1.5 rounded-md border-primary/35 bg-background/95 px-2.5 text-xs shadow-sm hover:bg-background"
+              >
+                <PanelLeft className="size-3.5 shrink-0 text-primary" />
+                <span className="shrink-0 font-semibold text-primary">
+                  {props.miniStepBadge}
+                </span>
+                <span className="truncate font-medium text-foreground">
+                  {props.miniStepTitle}
+                </span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">展开左侧步骤向导面板</TooltipContent>
+          </Tooltip>
+        </div>
+      )}
 
       {!props.webglReady && (
         <Badge
           variant="secondary"
-          className="pointer-events-none absolute top-12 left-1/2 z-10 -translate-x-1/2 rounded-sm border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-xs text-[var(--signal-warn-text)]"
+          className="pointer-events-none absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-sm border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-xs text-[var(--signal-warn-text)]"
         >
           无头兼容预览（未启用硬件 3D）
         </Badge>

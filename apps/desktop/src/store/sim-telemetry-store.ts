@@ -208,10 +208,26 @@ export function pushSnapshotToViewport(
     vp.applyAutomationSnapshot(null)
   }
 
+  const firstPowerMeter = Object.values(snap.powerMeters ?? {})[0]
+  const mainSupplyVoltages = firstPowerMeter
+    ? {
+        uabV: firstPowerMeter.uabV,
+        ubcV: firstPowerMeter.ubcV,
+        ucaV: firstPowerMeter.ucaV,
+        powered: firstPowerMeter.powered,
+      }
+    : {
+        uabV: snap.mainPowerEnergized ? 380.0 : 0,
+        ubcV: snap.mainPowerEnergized ? 380.0 : 0,
+        ucaV: snap.mainPowerEnergized ? 380.0 : 0,
+        powered: snap.mainPowerEnergized,
+      }
+
   vp.applySimulationSnapshot({
     devices: deviceVisuals,
     overcurrentWireIds,
     energizedWireIds,
+    mainSupplyVoltages,
   })
 }
 
