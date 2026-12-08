@@ -299,6 +299,10 @@ export class SimKernel {
     this.circuitEngine?.setConstructionMode(mode)
   }
 
+  setBenchSupplyOn(on: boolean): void {
+    this.circuitEngine?.setBenchSupplyOn(on)
+  }
+
   setFaults(faults: readonly FaultDecorator[]): void {
     if (!this.circuitEngine) return
     const prevCount = this.circuitEngine.getFaults().length
@@ -350,6 +354,14 @@ export class SimKernel {
     if (!endpointCheck.ok) {
       return endpointCheck
     }
+    if (this.circuitEngine.isWireEnergized(res.value)) {
+      return this.auditElectricalRule({
+        ok: false,
+        code: 'live_wiring_forbidden',
+        message:
+          '实训台总电源未断开，QF1 上游进线端仍带电 (220/380 V)，严禁带电接线，请先切断「实训台总电源」。',
+      })
+    }
     this.circuitEngine.setWires([...this.circuitEngine.getWires(), res.value])
     this.measuredPostRepairRevision = null
     return this.auditElectricalRule(res)
@@ -361,6 +373,19 @@ export class SimKernel {
   ): ElectricalRuleResult<WireInstance[]> {
     if (!this.circuitEngine) {
       return { ok: true, value: [] }
+    }
+    const targetWire = this.circuitEngine.getWires().find((w) => w.id === wireId)
+    if (
+      targetWire &&
+      !this.circuitEngine.isMainPowerEnergized() &&
+      this.circuitEngine.isWireEnergized(targetWire)
+    ) {
+      return this.auditElectricalRule({
+        ok: false,
+        code: 'live_wiring_forbidden',
+        message:
+          '该导线位于 QF1 上游进线侧且实训台总电源未断开，当前带电 220/380 V，严禁带电拆除，请先切断「实训台总电源」。',
+      })
     }
     const res = validateWireRemoval({
       wireId,
@@ -412,6 +437,14 @@ export class SimKernel {
       return { ok: false, code: 'component_not_found', message: '未找到待修改的导线。' }
     }
     const prev = existing[idx]!
+    if (this.circuitEngine.isWireEnergized(prev)) {
+      return this.auditElectricalRule({
+        ok: false,
+        code: 'live_wiring_forbidden',
+        message:
+          '该导线位于带电进线侧且实训台总电源未断开，严禁带电改接或调整，请先切断「实训台总电源」。',
+      })
+    }
     const tightnessPatched =
       patch.screwTightened !== undefined ||
       patch.fromScrewTightened !== undefined ||
@@ -448,6 +481,14 @@ export class SimKernel {
       const endpointCheck = this.validateWireEndpointsExist(candidate)
       if (!endpointCheck.ok) {
         return endpointCheck
+      }
+      if (this.circuitEngine.isWireEnergized(candidate)) {
+        return this.auditElectricalRule({
+          ok: false,
+          code: 'live_wiring_forbidden',
+          message:
+            '目标端子处于上游进线带电状态 (220/380 V)，严禁带电改接导线，请先切断「实训台总电源」。',
+        })
       }
       const others = existing.filter((w) => w.id !== wireId)
       const checked = validateAndPrepareWireAddition({
@@ -553,6 +594,22 @@ export class SimKernel {
         message: '主断路器 QF 合闸带电期间禁止拆修更换元器件或导线，请先拉闸断电。',
       })
     }
+    const targetWireForRepair = this.circuitEngine.getWires().find((w) => w.id === targetId)
+    const targetDeviceId = targetId.includes(':') ? targetId.split(':')[0]! : targetId
+    const targetTermId = targetId.includes(':') ? targetId.split(':')[1] : undefined
+    const targetLive = targetWireForRepair
+      ? this.circuitEngine.isWireEnergized(targetWireForRepair)
+      : targetTermId
+        ? this.circuitEngine.isTerminalEnergized(targetDeviceId, targetTermId)
+        : this.circuitEngine.isDeviceEnergized(targetDeviceId)
+    if (targetLive) {
+      return this.auditElectricalRule({
+        ok: false,
+        code: 'live_wiring_forbidden',
+        message:
+          '目标处于上游进线带电侧 (220/380 V)，严禁带电拆修，请先切断「实训台总电源」。',
+      })
+    }
     const active = this.circuitEngine.getFaults()
     const matchesTarget = (faultTarget: string): boolean => {
       if (faultTarget === targetId) return true
@@ -587,6 +644,12 @@ export class SimKernel {
     bundle: EncryptedFaultBundle,
     passphrase: string,
   ): Promise<{ readonly ok: true; readonly faultCount: number } | { readonly ok: false; readonly message: string }> {
+    if (this.examMode === 'active_teacher_exam') {
+      return {
+        ok: false,
+        message: '当前加密考核已解锁进行中，禁止重复解锁以防清零安全违章与误换审计记录。',
+      }
+    }
     try {
       const decrypted = await decryptFaultBundle(bundle, passphrase)
       if (decrypted.length === 0) {
@@ -799,6 +862,17 @@ export class SimKernel {
   ): ElectricalRuleResult<{ readonly wires: WireInstance[]; readonly tightenedCount: number }> {
     if (!this.circuitEngine) {
       return { ok: true, value: { wires: [], tightenedCount: 0 } }
+    }
+    if (
+      !this.circuitEngine.isMainPowerEnergized() &&
+      this.circuitEngine.isTerminalEnergized(componentId, terminalId)
+    ) {
+      return this.auditElectricalRule({
+        ok: false,
+        code: 'live_wiring_forbidden',
+        message:
+          '该端子位于 QF1 上游进线侧且实训台总电源未断开，当前带电 220/380 V，严禁带电紧固螺钉，请先切断「实训台总电源」。',
+      })
     }
     const res = tightenWiresAtTerminal({
       componentId,

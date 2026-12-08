@@ -128,7 +128,9 @@ import {
 } from './workbench/ladder/ladder-popout-bridge'
 import {
   clearLadderSessionDraft,
+  clearLadderSessionDraftsForScope,
   getLadderSessionDraft,
+  mergeActiveLadderDraftsIntoProject,
 } from '@/store/ladder-history'
 import {
   areMultimeterReadingsEqual,
@@ -329,6 +331,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const topologyWires = useSimTelemetryStore((s) => s.topologyWires)
   const topologySignature = useSimTelemetryStore((s) => s.topologySignature)
   const mainPowerEnergized = useSimTelemetryStore((s) => s.mainPowerEnergized)
+  const upstreamSupplyLive = useSimTelemetryStore((s) => s.upstreamSupplyLive)
   const shortCircuitDetected = useSimTelemetryStore((s) => s.shortCircuitDetected)
   const anyBreakerTripped = useSimTelemetryStore((s) => s.anyBreakerTripped)
   const qf1State = useSimTelemetryStore((s) => s.qf1State)
@@ -487,22 +490,38 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const handleRuleError = useCallback(
     (code: string, message: string) => {
       if (code === 'live_wiring_forbidden') {
+        const isUpstreamBenchLive =
+          message.includes('实训台总电源') ||
+          (!simClientRef.current?.getLatestSnapshot()?.mainPowerEnergized &&
+            Boolean(simClientRef.current?.getLatestSnapshot()?.upstreamSupplyLive))
         notify(message, {
           id: 'rule-live-wiring',
           severity: 'error',
-          action: {
-            label: '立即拉闸断电',
-            onClick: () => {
-              void powerOffAllBreakers().then((ok) => {
-                if (!ok) {
-                  notify('仍有断路器处于合闸状态，请检查柜内全部断路器。', {
-                    id: 'poweroff-partial',
-                    severity: 'error',
+          action: isUpstreamBenchLive
+            ? {
+                label: '切断台面总电源',
+                onClick: () => {
+                  void simClientRef.current?.setBenchSupplyOn(false).then(() => {
+                    notify('已切断实训台总电源，全柜已处于 0 V 安全隔离状态。', {
+                      id: 'bench-supply-off',
+                      severity: 'info',
+                    })
                   })
-                }
-              })
-            },
-          },
+                },
+              }
+            : {
+                label: '立即拉闸断电',
+                onClick: () => {
+                  void powerOffAllBreakers().then((ok) => {
+                    if (!ok) {
+                      notify('仍有断路器处于合闸状态，请检查柜内全部断路器。', {
+                        id: 'poweroff-partial',
+                        severity: 'error',
+                      })
+                    }
+                  })
+                },
+              },
         })
       } else {
         notify(message, { id: `rule-${code}`, severity: 'error' })
@@ -1045,10 +1064,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       }
       updateActiveProject(() => hydratedProject, false)
       resetTopologyHistory(sig, hydratedProject, electricalEntryMode)
+      const initialBenchSupplyOn =
+        electricalEntryMode === 'demo' || electricalEntryMode === 'troubleshoot'
       void client
         .loadCircuit(
           {
             ...built.circuitInit,
+            benchSupplyOn: initialBenchSupplyOn,
             constructionMode: useWorkbenchStore.getState().constructionMode,
           },
           Boolean(currentProject.encryptedFaults),
@@ -1058,12 +1080,17 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     } else {
       resetTopologyHistory(sig, currentProject, electricalEntryMode)
       const devices = mountedComponentsToDeviceSpecs(currentProject.components)
+      const initialBenchSupplyOn =
+        electricalEntryMode === 'demo' ||
+        electricalEntryMode === 'troubleshoot' ||
+        Boolean(currentProject.encryptedFaults)
       void client
         .loadCircuit(
           {
             devices,
             wires: currentProject.wires,
             faults: currentProject.encryptedFaults ? [] : currentProject.faults,
+            benchSupplyOn: initialBenchSupplyOn,
             constructionMode: useWorkbenchStore.getState().constructionMode,
           },
           Boolean(currentProject.encryptedFaults),
@@ -2859,7 +2886,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           ? '3D 万用表测量中 · 左键红笔(+) · Shift+左键黑笔(COM)'
           : (snap?.mainPowerEnergized ?? mainPowerEnergized)
             ? '已合闸上电（接线前请先断电）'
-            : '已断电安全 · 点击两端子直接接线，点击导线可选中/拆除',
+            : (snap?.upstreamSupplyLive ?? upstreamSupplyLive)
+              ? 'QF1 上游进线带电 (220/380 V) · 拆改进线前请先切断实训台总电源'
+              : '已断电安全 · 点击两端子直接接线，点击导线可选中/拆除',
     }),
     [
       activeProject.sceneId,
@@ -2870,6 +2899,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       drawerTab,
       effectiveWires,
       mainPowerEnergized,
+      upstreamSupplyLive,
       highlightedComponentId,
       hoverTerm?.key,
       hoveredSchematicTermKey,
@@ -3105,7 +3135,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       setVoltageProbeKey(null)
       viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
       setActiveCameraPreset('cabinet')
-      await client?.loadCircuit({ ...built.circuitInit, constructionMode })
+      await client?.loadCircuit({
+        ...built.circuitInit,
+        benchSupplyOn: mode === 'demo' || mode === 'troubleshoot',
+        constructionMode,
+      })
       if (mode === 'troubleshoot') {
         const res = await client?.injectRandomPracticeFault()
         openDrawerTab('fault')
@@ -3153,12 +3187,25 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   const handleSwitchAutomationScene = useCallback(
     async (sceneId: BenchmarkAutomationSceneId) => {
-      const built = buildProjectFromAutomationScene(sceneId)
+      // Flush any active in-memory ladder draft into plcPrograms and preserve it across scene switches
+      const st = useWorkbenchStore.getState()
+      const prevScope = `${st.activeProject.projectId}:${st.projectSessionNonce}`
+      const mergedPrev = mergeActiveLadderDraftsIntoProject(st.activeProject, prevScope)
+      if (mergedPrev.mergedCount > 0) {
+        clearLadderSessionDraftsForScope(prevScope)
+      }
+      const preservedPlcPrograms = mergedPrev.project.plcPrograms
+
+      const builtBase = buildProjectFromAutomationScene(sceneId)
+      const built: PlcProject = preservedPlcPrograms
+        ? { ...builtBase, plcPrograms: preservedPlcPrograms }
+        : builtBase
       const sceneDef = getBenchmarkSceneDefinition(sceneId)
       const prof = resolveDriverIoProfile(activeProject.driver)
-      const nextNonce = useWorkbenchStore.getState().projectSessionNonce + 1
+      const nextNonce = st.projectSessionNonce + 1
       const nextSig = `${simClientGenRef.current}:${nextNonce}:${built.projectId}:${built.sceneId}:${electricalEntryMode}`
       loadedProjectSignatureRef.current = nextSig
+      setLadderDirty(false)
       loadProject(built, null)
       resetTopologyHistory(nextSig, built)
       useSimTelemetryStore.getState().reset(sceneId)
@@ -3181,7 +3228,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         window.setTimeout(() => viewportRef.current?.focusAutomationStage?.(), 180)
       }
     },
-    [activeProject.driver, electricalEntryMode, loadProject, openDrawerTab],
+    [activeProject.driver, electricalEntryMode, loadProject, openDrawerTab, setLadderDirty],
   )
 
   // PLC & HMI callbacks
@@ -3575,7 +3622,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         } else if (mainPowerEnergized) {
           openDrawerTab('control')
         } else {
-          void simClientRef.current?.setBreakerClosed(qf1Id, true)
+          void (async () => {
+            await simClientRef.current?.setBenchSupplyOn(true)
+            await simClientRef.current?.setBreakerClosed(qf1Id, true)
+          })()
         }
         return
       case 'measure':
@@ -4732,6 +4782,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   pickedSuspectTargetId={pickedSuspectTargetId}
                   isSoftIoTopbarActive={isSoftIoAutomationMode}
                   onPowerOffAll={() => void powerOffAllBreakers()}
+                  onSetBenchSupplyOn={(on) => void simClientRef.current?.setBenchSupplyOn(on)}
                   onSetBreakerClosed={(id, closed) =>
                     void simClientRef.current?.setBreakerClosed(id, closed)
                   }
@@ -4915,6 +4966,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         isAutomationScene={isAutomationScene}
         isSoftIoAutomationMode={isSoftIoAutomationMode}
         mainPowerEnergized={mainPowerEnergized}
+        upstreamSupplyLive={upstreamSupplyLive}
         qf1Tripped={Boolean(qf1State?.tripped)}
         wireCount={effectiveWires.length}
         unfastenedWireCount={unfastenedWireCount}

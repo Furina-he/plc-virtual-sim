@@ -51,18 +51,20 @@ public static class ModbusMappedIoSynchronizer
             }
 
             var kind = rule.Kind.Trim().ToUpperInvariant();
-            if (kind == "DI" && isCoil)
+            if (kind == "DI" && isCoil &&
+                SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var diSlot))
             {
                 // Never write to PLC physical output Y coils even if misconfigured as DI
                 if (parsed.Area == "Y") continue;
-                var val = SidecarPlcAddressParser.GetBit(incoming.BitPayload, parsed.FlatBitSlot);
+                var val = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot);
                 transport.WriteCoil(modbusOffset, val);
             }
-            else if (kind == "DO" && isCoil)
+            else if (kind == "DO" && isCoil &&
+                SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var doSlot))
             {
                 if (transport.TryReadCoil(modbusOffset, out var coilVal))
                 {
-                    SidecarPlcAddressParser.SetBit(doBits, parsed.FlatBitSlot, coilVal);
+                    SidecarPlcAddressParser.SetBit(doBits, doSlot, coilVal);
                 }
             }
             else if (kind == "AI" && !isCoil &&

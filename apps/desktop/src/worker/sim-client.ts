@@ -505,6 +505,8 @@ export class SimWorkerClient {
       snap: this.fallbackKernel.getLastCircuitSnapshot(),
       constructionMode: engine?.getConstructionMode() ?? 'fast',
       mainPowerEnergized: engine?.isMainPowerEnergized() ?? false,
+      benchSupplyOn: engine?.isBenchSupplyOn() ?? true,
+      upstreamSupplyLive: engine?.isUpstreamSupplyLive() ?? false,
       devices: engine?.getDevices() ?? [],
       wireInstances: engine?.getWires() ?? [],
       switchesPressed: engine?.getSwitchesPressedSnapshot() ?? {},
@@ -662,6 +664,10 @@ export class SimWorkerClient {
 
   removeComponent(componentId: string): Promise<ElectricalRuleResult<CircuitDeviceSpec[]>> {
     return this.rpc({ method: 'removeComponent', componentId })
+  }
+
+  setBenchSupplyOn(on: boolean): Promise<boolean> {
+    return this.rpc({ method: 'setBenchSupplyOn', on })
   }
 
   setBreakerClosed(breakerId: string, closed: boolean): Promise<boolean> {

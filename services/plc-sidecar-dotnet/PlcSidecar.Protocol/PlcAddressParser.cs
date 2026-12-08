@@ -273,6 +273,42 @@ public static partial class SidecarPlcAddressParser
     }
 
     /// <summary>
+    /// Exact C# mirror of `packages/core/src/io/address-parser.ts:resolvePlcAddressBitSlot`.
+    /// Segregates process-image I/Q/X/Y bits (0..127) from M internal memory bits (128..255)
+    /// so distinct PLC memory areas never alias inside the 32B UPI bit payload.
+    /// </summary>
+    public static bool TryResolveBitSlot(ParsedPlcAddress parsed, out int slot)
+    {
+        slot = -1;
+        if (!parsed.IsBit || parsed.FlatBitSlot < 0) return false;
+        if (parsed.Area == "M")
+        {
+            if (parsed.FlatBitSlot >= 128) return false;
+            slot = 128 + parsed.FlatBitSlot;
+            return true;
+        }
+        if (parsed.FlatBitSlot >= 128) return false;
+        slot = parsed.FlatBitSlot;
+        return true;
+    }
+
+    public static bool TryResolveRuleBitSlot(
+        SidecarIoMappingRule rule,
+        ParsedPlcAddress parsed,
+        out int slot)
+    {
+        const int maxBitSlots = SidecarProtocolConstants.BitPayloadBytes * 8;
+        if (rule.FrameSlot.HasValue &&
+            rule.FrameSlot.Value >= 0 &&
+            rule.FrameSlot.Value < maxBitSlots)
+        {
+            slot = rule.FrameSlot.Value;
+            return true;
+        }
+        return TryResolveBitSlot(parsed, out slot);
+    }
+
+    /// <summary>
     /// Maps a single parsed Mitsubishi/Modbus PLC address to its exact non-overlapping Modbus TCP
     /// target address without ever touching unassigned coils or registers.
     ///  - Y (DO): Coils 0..511 (read-only)

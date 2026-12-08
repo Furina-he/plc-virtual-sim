@@ -288,7 +288,10 @@ public sealed class SidecarProtocolTests
         spy.RegistersToRead[200] = 1500; // D200 = 1500
 
         var di = new byte[SidecarProtocolConstants.BitPayloadBytes];
-        SidecarPlcAddressParser.SetBit(di, 100, true); // M100 = 1
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, "M100", out var parsedM100));
+        Assert.True(SidecarPlcAddressParser.TryResolveBitSlot(parsedM100!, out var m100Slot));
+        Assert.Equal(228, m100Slot); // M area segregated to 128..255 so M0 never aliases X000
+        SidecarPlcAddressParser.SetBit(di, m100Slot, true); // M100 = 1
         var ai = new short[SidecarProtocolConstants.AnalogChannelCount];
         ai[0] = 2400; // D100 -> slot 0
 

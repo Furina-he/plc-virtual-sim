@@ -4,6 +4,7 @@ import {
   loadGlbAssetWithAnchors,
   type LoadedGlbAsset,
 } from '../loader/glb-loader'
+import { applySevenSegSegmentMaterial, extractNativeSevenSegMeshes } from './seven-seg-native'
 
 /** Reuses the validated Auer ZMR-4ZDC-ZDE manufacturer CAD signal tower GLB asset. */
 const SIGNAL_TOWER_GLB_URL = '/assets/cabinet/alarm-seg7-beacon.glb'
@@ -768,12 +769,23 @@ export class AutomationStageController {
         (housing) => {
           if (!housing) return
           this.loadedAssets.push(housing)
-          housing.root.position.set(0, stageBaseY + 0.24, stageCenterZ - 0.08)
+          housing.root.position.set(0, stageBaseY + 0.24, stageCenterZ - 0.02)
           this.tagAutomationSubtree(housing.root, { portId: 'seg_a', partId: 'seven_seg_display' })
+          const nativeSegs = extractNativeSevenSegMeshes(housing.root)
+          this.sevenSegMeshes.clear()
+          for (const [segId, mesh] of nativeSegs.entries()) {
+            this.proceduralMeshes.push(mesh)
+            this.sevenSegMeshes.set(segId, mesh)
+          }
+          if (this.sevenSegMeshes.size === 0) {
+            this.buildSevenSegOverlay(0, stageBaseY + 0.24, stageCenterZ + 0.048, 1)
+          }
           this.root.add(housing.root)
+          if (this.latestSnapshot?.sceneId === 'A-01') {
+            this.applyRuntimeValues(this.latestSnapshot)
+          }
         },
       )
-      this.buildSevenSegOverlay(0, stageBaseY + 0.24, stageCenterZ + 0.048, 1)
       this.registerTagAnchor('seg_a', 0, stageBaseY + 0.44, stageCenterZ)
       return
     }
@@ -985,7 +997,6 @@ export class AutomationStageController {
         this.addLed(`hl_seat_${i + 1}`, podiumX[i]!, stageBaseY + 0.23, stageCenterZ + 0.12, 0.016, false, `lamp_team_${i + 1}`)
       }
       this.addLed('ha_buzzer', 0, stageBaseY + 0.46, stageCenterZ - 0.06, 0.016, false, 'buzzer')
-      this.buildSevenSegOverlay(0, stageBaseY + 0.28, stageCenterZ - 0.032, 0.72)
 
       void Promise.all([
         this.loadStageGlb(BENCHMARK_SCENE_GLB_URLS.sevenSegDisplay, gen, abort.signal),
@@ -998,7 +1009,19 @@ export class AutomationStageController {
           this.loadedAssets.push(board)
           board.root.scale.setScalar(0.72)
           board.root.position.set(0, stageBaseY + 0.28, stageCenterZ - 0.14)
+          const nativeSegs = extractNativeSevenSegMeshes(board.root)
+          this.sevenSegMeshes.clear()
+          for (const [segId, mesh] of nativeSegs.entries()) {
+            this.proceduralMeshes.push(mesh)
+            this.sevenSegMeshes.set(segId, mesh)
+          }
+          if (this.sevenSegMeshes.size === 0) {
+            this.buildSevenSegOverlay(0, stageBaseY + 0.28, stageCenterZ - 0.032, 0.72)
+          }
           this.root.add(board.root)
+          if (this.latestSnapshot?.sceneId === 'A-05') {
+            this.applyRuntimeValues(this.latestSnapshot)
+          }
         }
         podiums.forEach((p, idx) => {
           if (!p) return
@@ -1699,9 +1722,7 @@ export class AutomationStageController {
           snap.sceneId === 'A-05'
             ? segIdx >= 0 && Boolean((seatMask >> segIdx) & 1)
             : Boolean(ch[id])
-        const mat = mesh.material as THREE.MeshStandardMaterial
-        mat.color.set(lit ? '#ef4444' : '#2b3945')
-        mat.emissive.set(lit ? '#dc2626' : '#000000')
+        applySevenSegSegmentMaterial(mesh, lit)
       }
       if (snap.sceneId === 'A-05') {
         const seatColors = ['#2563eb', '#16a34a', '#d97706', '#9333ea']

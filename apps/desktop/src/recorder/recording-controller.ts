@@ -44,6 +44,7 @@ export interface StopAndSaveResult {
   readonly saved: boolean
   readonly canceled?: boolean
   readonly filePath?: string
+  readonly preservedCachePath?: string
   readonly error?: string
 }
 
@@ -62,6 +63,7 @@ export class StreamingRecordingController {
   private bytesWritten = 0
   private timerId: number | null = null
   private stopping = false
+  private diskSpaceExhaustedTriggered = false
 
   constructor(callbacks: RecordingControllerCallbacks) {
     this.callbacks = callbacks
@@ -93,6 +95,7 @@ export class StreamingRecordingController {
     const spec = PRESET_SPECS[options.preset]
     this.projectName = options.projectName
     this.stopping = false
+    this.diskSpaceExhaustedTriggered = false
     this.accumulatedMs = 0
     this.bytesWritten = 0
     this.chunkQueue = Promise.resolve()
@@ -140,17 +143,22 @@ export class StreamingRecordingController {
       const activeId = this.sessionId
       const blob = evt.data
       this.chunkQueue = this.chunkQueue.then(async () => {
+        if (this.diskSpaceExhaustedTriggered) return
         const buffer = await blob.arrayBuffer()
         const res = await api.appendChunk(activeId, new Uint8Array(buffer))
         this.bytesWritten = res.bytesWritten
         this.callbacks.onProgress(this.getCurrentElapsedMs(), this.bytesWritten)
-        if (!res.ok && res.code === 'disk_space_exhausted' && !this.stopping) {
+        if (!res.ok && res.code === 'disk_space_exhausted' && !this.stopping && !this.diskSpaceExhaustedTriggered) {
+          this.diskSpaceExhaustedTriggered = true
           this.callbacks.onNotice({
             severity: 'error',
             code: 'disk_space_exhausted',
             message: '磁盘剩余空间不足 100 MiB，已自动安全封尾当前有效录制片段，请选择其他盘符保存。',
           })
-          await this.stopAndSave('disk_space_exhausted')
+          // Schedule stopAndSave outside chunkQueue so awaiting chunkQueue inside stopAndSave never deadlocks
+          queueMicrotask(() => {
+            void this.stopAndSave('disk_space_exhausted')
+          })
         }
       })
     }
@@ -256,21 +264,26 @@ export class StreamingRecordingController {
         message: '已取消保存，录屏内容未丢弃，可重新导出或放弃。',
       })
     } else if (res.error) {
+      const cacheHint = res.preservedCachePath
+        ? `；原缓存文件已保留于 ${res.preservedCachePath}，未丢失`
+        : ''
       this.callbacks.onNotice({
         severity: 'error',
         code: 'recording_finalize_failed',
-        message: `录屏封尾保存失败：${res.error}`,
+        message: `录屏封尾保存失败：${res.error}${cacheHint}`,
       })
     }
 
     this.sessionId = null
     this.recorder = null
     this.stopping = false
+    this.diskSpaceExhaustedTriggered = false
     this.callbacks.onStatusChange('idle')
     return {
       saved: Boolean(res.saved),
       canceled: res.canceled,
       filePath: res.filePath,
+      preservedCachePath: res.preservedCachePath,
       error: res.error,
     }
   }

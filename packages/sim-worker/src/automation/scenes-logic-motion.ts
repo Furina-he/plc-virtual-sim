@@ -85,9 +85,11 @@ export const A02_DEF: BenchmarkSceneDefinition = {
     let simTime = 0
     let lastTick = 0
     let completedCycles = 0
+    let rejectedIncompleteCount = 0
     let hasPartA = false
     let hasPartB = false
     let pressed = false
+    let sorted = false
     let prevPush = false
 
     return {
@@ -106,9 +108,11 @@ export const A02_DEF: BenchmarkSceneDefinition = {
         simTime = 0
         lastTick = 0
         completedCycles = 0
+        rejectedIncompleteCount = 0
         hasPartA = false
         hasPartB = false
         pressed = false
+        sorted = false
         prevPush = false
         controls.btn_start = true
         controls.btn_stop = false
@@ -140,6 +144,7 @@ export const A02_DEF: BenchmarkSceneDefinition = {
           hasPartA = false
           hasPartB = false
           pressed = false
+          sorted = false
         }
         prevPush = pushBase
 
@@ -157,13 +162,33 @@ export const A02_DEF: BenchmarkSceneDefinition = {
           tick,
         })
 
+        // Evaluate exit-station sorting BEFORE belt discharge so the final sorting pulse is never missed
+        const preStepExitWindow = belt.hasItemInWindow(1.78, 2.02)
+        if (pressed && preStepExitWindow && sortEject) {
+          sorted = true
+        }
+
         const stepRes = belt.step(dt, { run: runBelt && pressCyl.positionM <= 0.04 }, null)
+        let incompleteDischargedThisTick = false
         if (stepRes.dischargedCount > 0) {
-          completedCycles += stepRes.dischargedCount
+          const fullyAssembled = hasPartA && hasPartB && pressed && sorted
+          if (fullyAssembled) {
+            completedCycles += stepRes.dischargedCount
+          } else {
+            rejectedIncompleteCount += stepRes.dischargedCount
+            incompleteDischargedThisTick = true
+          }
           hasPartA = false
           hasPartB = false
           pressed = false
+          sorted = false
         }
+        safety.evaluate('incomplete_workpiece_discharged', incompleteDischargedThisTick, {
+          severity: 'warn',
+          message:
+            '未完成装配工序流出告警：空底座或漏做 A/B 落料、压装、成品分拣的工件已流出输送带，判废不计入成品循环！',
+          tick,
+        })
 
         const entryHit = sEntry.sample(belt.hasItemInWindow(0.05, 0.25), dt)
         const aHit = sA.sample(belt.hasItemInWindow(0.5, 0.65), dt)
@@ -171,9 +196,11 @@ export const A02_DEF: BenchmarkSceneDefinition = {
         const pressHit = sPress.sample(belt.hasItemInWindow(1.38, 1.56), dt)
         const exitHit = sExit.sample(belt.hasItemInWindow(1.78, 1.98), dt)
 
+        // Enforce strict physical sequence: Base -> Part A -> Part B -> Press -> Sort Eject
         if (aHit && dropA) hasPartA = true
-        if (bHit && dropB) hasPartB = true
-        if (pressHit && pressCyl.atMaxLimit) pressed = true
+        if (hasPartA && bHit && dropB) hasPartB = true
+        if (hasPartA && hasPartB && pressHit && pressCyl.atMaxLimit) pressed = true
+        if (pressed && exitHit && sortEject) sorted = true
 
         emitter.setChannel('km_belt', runBelt)
         emitter.setChannel('yv_base_push', pushBase)
@@ -212,15 +239,19 @@ export const A02_DEF: BenchmarkSceneDefinition = {
           safety: safety.snapshot(),
           metrics: {
             completedCycles,
-            phaseLabel: pressed
-              ? `压装完成待出料 (成品 ${completedCycles} 件)`
-              : hasPartB
-                ? 'A+B 零件装配就绪 → 赴压装位'
-                : hasPartA
-                  ? 'A 零件已落位 → 赴 B 料工位'
-                  : belt.items.length > 0
-                    ? '底座输送中'
-                    : '上料待机',
+            phaseLabel: sorted
+              ? `成品分拣出料中 (成品 ${completedCycles} 件${rejectedIncompleteCount > 0 ? ` · 漏工序判废 ${rejectedIncompleteCount}` : ''})`
+              : pressed
+                ? `压装完成待分拣 (成品 ${completedCycles} 件)`
+                : hasPartB
+                  ? 'A+B 零件装配就绪 → 赴压装位'
+                  : hasPartA
+                    ? 'A 零件已落位 → 赴 B 料工位'
+                    : belt.items.length > 0
+                      ? '底座输送中'
+                      : rejectedIncompleteCount > 0
+                        ? `上料待机 (漏工序判废 ${rejectedIncompleteCount} 件)`
+                        : '上料待机',
             conveyorDeliveredCount: completedCycles,
           },
           operatorControls: { ...controls },
@@ -1292,6 +1323,9 @@ export const A18_DEF: BenchmarkSceneDefinition = {
     let lastTick = 0
     let completedCycles = 0
     let prevGateOpen = false
+    let activeTargetStation: number | null = null
+    let travelledSinceLastServiceM = 0
+    let validGateOpenedAtTarget = false
 
     const atStation = (idx: number) => Math.abs(cartX.positionM - (idx - 1)) <= 0.04
 
@@ -1306,6 +1340,9 @@ export const A18_DEF: BenchmarkSceneDefinition = {
         lastTick = 0
         completedCycles = 0
         prevGateOpen = false
+        activeTargetStation = null
+        travelledSinceLastServiceM = 0
+        validGateOpenedAtTarget = false
         controls.btn_start = true
         controls.btn_stop = false
         controls.auto_call_demo = true
@@ -1330,7 +1367,9 @@ export const A18_DEF: BenchmarkSceneDefinition = {
         const unloadGate = Boolean(io.doValues.yv_unload_gate)
         const gateOpen = loadGate || unloadGate
 
+        const prevCartPos = cartX.positionM
         cartX.step(dt, { extend: right, retract: left })
+        travelledSinceLastServiceM += Math.abs(cartX.positionM - prevCartPos)
 
         safety.evaluate('cart_dual_direction_short', right && left, {
           severity: 'error',
@@ -1343,9 +1382,29 @@ export const A18_DEF: BenchmarkSceneDefinition = {
           tick,
         })
 
+        // Verify real transport: cart must travel >= 0.45m, stop at called target station, and actuate matching gate
+        if (
+          gateOpen &&
+          !right &&
+          !left &&
+          activeTargetStation !== null &&
+          travelledSinceLastServiceM >= 0.45 &&
+          atStation(activeTargetStation)
+        ) {
+          const matchingGate = activeTargetStation === 1 ? loadGate : unloadGate
+          if (matchingGate) {
+            validGateOpenedAtTarget = true
+          }
+        }
+
         if (prevGateOpen && !gateOpen) {
-          completedCycles += 1
-          seqIdx = (seqIdx + 1) % callSeq.length
+          if (validGateOpenedAtTarget) {
+            completedCycles += 1
+            seqIdx = (seqIdx + 1) % callSeq.length
+            travelledSinceLastServiceM = 0
+            validGateOpenedAtTarget = false
+            activeTargetStation = null
+          }
         }
         prevGateOpen = gateOpen
 
@@ -1360,6 +1419,10 @@ export const A18_DEF: BenchmarkSceneDefinition = {
           c3 = desired === 3
           c4 = desired === 4
         }
+        if (c4) activeTargetStation = 4
+        else if (c3) activeTargetStation = 3
+        else if (c2) activeTargetStation = 2
+        else if (c1) activeTargetStation = 1
 
         emitter.setChannel('km_right', right)
         emitter.setChannel('km_left', left)

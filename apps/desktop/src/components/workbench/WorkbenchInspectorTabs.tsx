@@ -79,6 +79,11 @@ import {
   type BenchMeterCatalogItem,
   type MountableCatalogDevice,
 } from '@/labs/lab-layouts'
+import {
+  getLegalFaultKindsForTarget,
+  getParamMisconfigOptionsForTarget,
+  validateAndBuildTeacherFault,
+} from '@/lib/fault-authoring'
 import { notify } from '@/lib/notify'
 import { cn } from '@/lib/utils'
 import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
@@ -252,6 +257,7 @@ export interface WorkbenchInspectorTabsProps {
   readonly pickedSuspectTargetId?: string | null
   readonly isSoftIoTopbarActive?: boolean
   readonly onPowerOffAll: () => void
+  readonly onSetBenchSupplyOn?: (on: boolean) => void
   readonly onSetBreakerClosed: (breakerId: string, closed: boolean) => void
   readonly onSetSwitchPressed: (switchId: string, pressed: boolean) => void
   readonly onSetMotorBridge: (motorId: string, bridge: MotorBridgeMode) => void
@@ -353,6 +359,8 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
   const [teacherFaults, setTeacherFaults] = useState<FaultDecorator[]>([])
   const [teacherTargetId, setTeacherTargetId] = useState('')
   const [teacherKind, setTeacherKind] = useState<FaultDecoratorKind>('OPEN_CIRCUIT')
+  const [teacherParamKey, setTeacherParamKey] = useState('')
+  const [teacherParamValue, setTeacherParamValue] = useState('')
   const [teacherPassphrase, setTeacherPassphrase] = useState('')
 
   useEffect(() => {
@@ -431,6 +439,23 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
 
   const effectiveSuspectTarget = suspectTargetId || suspectTargetOptions[0]?.value || ''
   const effectiveTeacherTarget = teacherTargetId || suspectTargetOptions[0]?.value || ''
+  const legalTeacherKinds = useMemo(
+    () => getLegalFaultKindsForTarget(effectiveTeacherTarget, simSnap?.devices ?? [], wiresList),
+    [effectiveTeacherTarget, simSnap?.devices, wiresList],
+  )
+  const effectiveTeacherKind: FaultDecoratorKind = legalTeacherKinds.includes(teacherKind)
+    ? teacherKind
+    : (legalTeacherKinds[0] ?? 'OPEN_CIRCUIT')
+  const teacherParamOptions = useMemo(
+    () => getParamMisconfigOptionsForTarget(effectiveTeacherTarget, simSnap?.devices ?? []),
+    [effectiveTeacherTarget, simSnap?.devices],
+  )
+  const effectiveTeacherParamOption =
+    teacherParamOptions.find((o) => o.key === teacherParamKey) ?? teacherParamOptions[0] ?? null
+  const effectiveTeacherParamValueNum =
+    teacherParamValue.trim() !== ''
+      ? Number(teacherParamValue)
+      : (effectiveTeacherParamOption?.defaultFaultyValue ?? Number.NaN)
 
   const breakers = Object.values(simSnap?.breakers ?? {})
   const motors = Object.values(simSnap?.motors ?? {})
@@ -492,13 +517,24 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
             <dd
               className={cn(
                 'mono whitespace-nowrap font-semibold',
-                simSnap?.mainPowerEnergized
+                simSnap?.mainPowerEnergized || simSnap?.upstreamSupplyLive
                   ? 'text-[var(--signal-warn-text)]'
                   : 'text-[var(--signal-ok-text)]',
               )}
-              title={simSnap?.mainPowerEnergized ? '合闸带电 (380/220 V)' : '已断电安全'}
+              title={
+                simSnap?.mainPowerEnergized
+                  ? '合闸带电 (380/220 V)'
+                  : simSnap?.upstreamSupplyLive
+                    ? '上游进线带电 (QF1 分闸 · 220/380 V)'
+                    : '已断电安全 (0 V)'
+              }
+              data-testid="inspector-power-status"
             >
-              {simSnap?.mainPowerEnergized ? '合闸带电 · 380 V' : '已断电安全'}
+              {simSnap?.mainPowerEnergized
+                ? '合闸带电 · 380 V'
+                : simSnap?.upstreamSupplyLive
+                  ? '上游进线带电 (QF1 分)'
+                  : '已断电安全'}
             </dd>
             <dt className="text-muted-foreground">元件 / 导线</dt>
             <dd className="mono tabular text-foreground">
@@ -518,6 +554,30 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
             柜面开关与运行反馈
           </h3>
 
+          {props.onSetBenchSupplyOn && (
+            <div className="flex items-center justify-between gap-2 rounded-sm border border-border bg-card px-2.5 py-1.5">
+              <div className="flex min-w-0 flex-col">
+                <span className="mono text-xs font-semibold text-foreground">
+                  实训台总电源 {simSnap?.benchSupplyOn === false ? '断开' : '合闸'}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {simSnap?.benchSupplyOn === false
+                    ? '上级隔离 · 全柜 0 V 安全'
+                    : 'PWR 进线带电 · 380/220 V'}
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="xs"
+                variant={simSnap?.benchSupplyOn === false ? 'outline' : 'destructive'}
+                data-testid="bench-supply-toggle-btn"
+                onClick={() => props.onSetBenchSupplyOn?.(simSnap?.benchSupplyOn === false)}
+              >
+                {simSnap?.benchSupplyOn === false ? '合上总电源' : '切断总电源'}
+              </Button>
+            </div>
+          )}
+
           {breakers.map((b) => {
             const des = formatDeviceDesignator(activeProject, b.id)
             return (
@@ -526,7 +586,14 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                 className="flex items-center justify-between gap-2 rounded-sm border border-border bg-card px-2.5 py-1.5"
               >
                 <span className="mono text-xs font-semibold text-foreground">
-                  {des} {b.tripped ? '(保护脱扣)' : b.closed ? '合闸' : '分闸'}
+                  {des}{' '}
+                  {b.tripped
+                    ? '(保护脱扣)'
+                    : b.closed
+                      ? simSnap?.benchSupplyOn === false
+                        ? '合闸 (总电源断开 · 0 V)'
+                        : '合闸'
+                      : '分闸'}
                 </span>
                 <Button
                   type="button"
@@ -909,6 +976,23 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
   if (drawerTab === 'assembly') {
     return (
       <div className="flex flex-col gap-3 p-3">
+        {simSnap?.upstreamSupplyLive && props.onSetBenchSupplyOn && (
+          <Alert className="border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-2.5 py-2">
+            <AlertTriangle className="size-3.5 text-[var(--signal-warn-text)]" />
+            <AlertDescription className="flex items-center justify-between gap-2 text-xs text-[var(--signal-warn-text)]">
+              <span>QF1 上游进线仍带电 (220/380 V)，拆改 PWR→QF1 须先断总电源。</span>
+              <Button
+                type="button"
+                size="xs"
+                variant="destructive"
+                className="h-6 shrink-0 px-2 text-xs"
+                onClick={() => props.onSetBenchSupplyOn?.(false)}
+              >
+                切断总电源
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
         {/* TOP PRIORITY: Wired list with unfastened quick filter & ContextMenu */}
         <section className="flex flex-col gap-2" data-testid="assembly-wire-list-section">
           <div className="flex items-center justify-between gap-2">
@@ -1322,23 +1406,32 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
             <Card className="gap-1.5 py-2 shadow-none">
               <CardContent className="flex flex-col gap-1.5 px-2.5 py-0">
                 <p className="text-xs font-semibold text-foreground">已载入加密考核题包</p>
-                <div className="flex gap-1.5">
-                  <Input
-                    type="password"
-                    className="h-7 flex-1 text-xs"
-                    placeholder="输入教师考核口令"
-                    value={examPassphrase}
-                    onChange={(e) => setExamPassphrase(e.target.value)}
-                  />
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="default"
-                    onClick={() => void props.onUnlockEncryptedExam(examPassphrase)}
+                {audit?.examMode === 'active_teacher_exam' ? (
+                  <p
+                    className="text-xs leading-relaxed text-[var(--signal-ok-text)]"
+                    data-testid="exam-unlocked-lock-notice"
                   >
-                    解锁考题
-                  </Button>
-                </div>
+                    考核已解锁进行中（防重复解锁审计锁已启用，违规与误换记录不可重置）。
+                  </p>
+                ) : (
+                  <div className="flex gap-1.5">
+                    <Input
+                      type="password"
+                      className="h-7 flex-1 text-xs"
+                      placeholder="输入教师考核口令"
+                      value={examPassphrase}
+                      onChange={(e) => setExamPassphrase(e.target.value)}
+                    />
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="default"
+                      onClick={() => void props.onUnlockEncryptedExam(examPassphrase)}
+                    >
+                      解锁考题
+                    </Button>
+                  </div>
+                )}
               </CardContent>
             </Card>
           )}
@@ -1524,41 +1617,135 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
               value={effectiveTeacherTarget || null}
               options={suspectTargetOptions}
               placeholder="选择设障目标..."
-              onChange={(v) => v && setTeacherTargetId(v)}
+              onChange={(v) => {
+                if (!v) return
+                setTeacherTargetId(v)
+                setTeacherParamKey('')
+                setTeacherParamValue('')
+              }}
             />
             <Select
-              value={teacherKind}
-              onValueChange={(v) => setTeacherKind(v as FaultDecoratorKind)}
+              value={effectiveTeacherKind}
+              onValueChange={(v) => {
+                setTeacherKind(v as FaultDecoratorKind)
+                setTeacherParamKey('')
+                setTeacherParamValue('')
+              }}
             >
               <SelectTrigger aria-label="教师设障类型" className="h-7.5 w-full text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {(Object.keys(FAULT_KIND_LABELS) as FaultDecoratorKind[]).map((k) => (
+                {legalTeacherKinds.map((k) => (
                   <SelectItem key={k} value={k} className="text-xs">
                     {FAULT_KIND_LABELS[k]}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
+            {effectiveTeacherKind === 'PARAM_MISCONFIG' && effectiveTeacherParamOption && (
+              <div className="flex flex-col gap-1.5 rounded-sm border border-border bg-muted/30 p-2">
+                <Select
+                  value={effectiveTeacherParamOption.key}
+                  onValueChange={(k) => {
+                    setTeacherParamKey(k)
+                    const opt = teacherParamOptions.find((o) => o.key === k)
+                    setTeacherParamValue(opt ? String(opt.defaultFaultyValue) : '')
+                  }}
+                >
+                  <SelectTrigger aria-label="参数整定项" className="h-7 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {teacherParamOptions.map((opt) => (
+                      <SelectItem key={opt.key} value={opt.key} className="text-xs">
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <div className="flex items-center gap-1.5">
+                  <span className="shrink-0 text-xs text-muted-foreground">错误整定值</span>
+                  <Input
+                    type="number"
+                    className="mono h-7 flex-1 text-xs"
+                    min={effectiveTeacherParamOption.min}
+                    max={effectiveTeacherParamOption.max}
+                    step={effectiveTeacherParamOption.step}
+                    value={
+                      teacherParamValue !== ''
+                        ? teacherParamValue
+                        : String(effectiveTeacherParamOption.defaultFaultyValue)
+                    }
+                    onChange={(e) => setTeacherParamValue(e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {effectiveTeacherParamOption.presets.map((p) => (
+                    <Button
+                      key={p.label}
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      className="h-5.5 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                      onClick={() => setTeacherParamValue(String(p.value))}
+                    >
+                      {p.label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
             <Button
               type="button"
               size="xs"
               variant="outline"
               onClick={() => {
                 if (!effectiveTeacherTarget) return
-                setTeacherFaults((prev) => [
-                  ...prev,
-                  {
-                    id: `exam_f_${prev.length + 1}`,
-                    targetId: effectiveTeacherTarget,
-                    kind: teacherKind,
-                  },
-                ])
+                const built = validateAndBuildTeacherFault({
+                  id: `exam_f_${teacherFaults.length + 1}`,
+                  targetId: effectiveTeacherTarget,
+                  kind: effectiveTeacherKind,
+                  devices: simSnap?.devices ?? [],
+                  wires: wiresList,
+                  overrideParamKey: effectiveTeacherParamOption?.key,
+                  overrideParamValue: effectiveTeacherParamValueNum,
+                })
+                if (!built.ok) {
+                  notify(built.message, { id: 'teacher-fault-invalid', severity: 'error' })
+                  return
+                }
+                setTeacherFaults((prev) => [...prev, built.fault])
               }}
             >
               添加考核故障（已设 {teacherFaults.length} 项）
             </Button>
+            {teacherFaults.length > 0 && (
+              <div className="flex flex-col divide-y divide-border/60 rounded-sm border border-border bg-card">
+                {teacherFaults.map((f, idx) => (
+                  <div
+                    key={`${f.id}-${idx}`}
+                    className="flex items-center justify-between gap-1.5 px-2 py-1 text-xs"
+                  >
+                    <span className="truncate text-foreground">
+                      {targetLabelById.get(f.targetId) ?? f.targetId} · {FAULT_KIND_LABELS[f.kind]}
+                      {f.kind === 'PARAM_MISCONFIG' && f.overrideParamKey
+                        ? ` (${f.overrideParamKey}=${String(f.overrideParamValue)})`
+                        : ''}
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      className="h-5 shrink-0 px-1 text-xs"
+                      onClick={() => setTeacherFaults((prev) => prev.filter((_, i) => i !== idx))}
+                    >
+                      移出
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
             <Input
               type="password"
               className="h-7 text-xs"

@@ -33,11 +33,18 @@ import {
 } from './presets'
 import { HmiWidgetRenderer } from './HmiWidgetRenderer'
 
+export interface HmiControllerStatusBadge {
+  readonly label: string
+  readonly tone: 'ok' | 'warn' | 'err' | 'idle'
+  readonly channelLabel?: string
+}
+
 export interface HmiStudioCanvasProps {
   readonly project: HmiProjectData
   readonly brand: PlcBrand
   readonly registers: readonly number[]
   readonly activeAlarmMessage?: string | null
+  readonly controllerStatus?: HmiControllerStatusBadge
   readonly initialMode?: 'design' | 'runtime'
   readonly onChangeProject: (next: HmiProjectData) => void
   readonly onWriteRegister: (regIndex: number, value: number) => void
@@ -197,6 +204,7 @@ export function HmiStudioCanvas({
   brand,
   registers,
   activeAlarmMessage,
+  controllerStatus,
   initialMode = 'runtime',
   onChangeProject,
   onWriteRegister,
@@ -514,43 +522,79 @@ export function HmiStudioCanvas({
             </HmiToggleGroupItem>
           </HmiToggleGroup>
 
-          <span
-            data-testid="hmi-mode-badge"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              height: '24px',
-              padding: '0 8px',
-              borderRadius: '999px',
-              fontSize: '12px',
-              fontWeight: 600,
-              border:
-                mode === 'runtime'
-                  ? '1px solid var(--signal-ok-border, #86efac)'
-                  : '1px solid var(--primary, #007296)',
-              background:
-                mode === 'runtime'
-                  ? 'var(--signal-ok-bg, #ecfdf5)'
-                  : 'color-mix(in oklch, var(--primary, #007296) 12%, var(--card, #ffffff))',
-              color:
-                mode === 'runtime'
-                  ? 'var(--signal-ok-text, #166534)'
-                  : 'var(--primary, #007296)',
-            }}
-          >
-            <span
-              aria-hidden="true"
-              style={{
-                width: '7px',
-                height: '7px',
-                borderRadius: '50%',
-                background:
-                  mode === 'runtime' ? 'var(--signal-ok, #16a34a)' : 'var(--primary, #007296)',
-              }}
-            />
-            {mode === 'runtime' ? '实时运行态 · 点击控件直写 PLC' : '组态设计态 · 拖拽排版与改绑'}
-          </span>
+          {(() => {
+            const st = controllerStatus ?? { label: '控制器待命', tone: 'idle' as const }
+            const isDesign = mode === 'design'
+            const toneStyle = isDesign
+              ? {
+                  border: '1px solid var(--primary, #007296)',
+                  bg: 'color-mix(in oklch, var(--primary, #007296) 12%, var(--card, #ffffff))',
+                  fg: 'var(--primary, #007296)',
+                  dot: 'var(--primary, #007296)',
+                  text: '组态设计态 · 拖拽排版与改绑',
+                }
+              : st.tone === 'ok'
+                ? {
+                    border: '1px solid var(--signal-ok-border, #86efac)',
+                    bg: 'var(--signal-ok-bg, #ecfdf5)',
+                    fg: 'var(--signal-ok-text, #166534)',
+                    dot: 'var(--signal-ok, #16a34a)',
+                    text: `${st.label} · 控件实时直写`,
+                  }
+                : st.tone === 'warn'
+                  ? {
+                      border: '1px solid var(--signal-warn-border, #fcd34d)',
+                      bg: 'var(--signal-warn-bg, #fffbeb)',
+                      fg: 'var(--signal-warn-text, #92400e)',
+                      dot: 'var(--signal-warn, #d97706)',
+                      text: `操控画面 · ${st.label}`,
+                    }
+                  : st.tone === 'err'
+                    ? {
+                        border: '1px solid var(--signal-err-border, #fca5a5)',
+                        bg: 'var(--signal-err-bg, #fef2f2)',
+                        fg: 'var(--signal-err-text, #991b1b)',
+                        dot: 'var(--signal-err, #dc2626)',
+                        text: `操控画面 · ${st.label}`,
+                      }
+                    : {
+                        border: '1px solid var(--border, #d4d4d8)',
+                        bg: 'var(--card, #ffffff)',
+                        fg: 'var(--muted-foreground, #52525b)',
+                        dot: 'var(--muted-foreground, #71717a)',
+                        text: `操控画面 · ${st.label}（请先点击顶栏「运行」）`,
+                      }
+            return (
+              <span
+                data-testid="hmi-mode-badge"
+                data-status-tone={isDesign ? 'design' : st.tone}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  height: '24px',
+                  padding: '0 8px',
+                  borderRadius: '999px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  border: toneStyle.border,
+                  background: toneStyle.bg,
+                  color: toneStyle.fg,
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: '7px',
+                    height: '7px',
+                    borderRadius: '50%',
+                    background: toneStyle.dot,
+                  }}
+                />
+                {toneStyle.text}
+              </span>
+            )
+          })()}
 
           <span
             aria-hidden="true"
@@ -724,7 +768,9 @@ export function HmiStudioCanvas({
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  {/* Screen Operation Mode Pill (separated from truthful PLC controller status) */}
                   <span
+                    data-testid="hmi-screen-mode-badge"
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
@@ -734,25 +780,80 @@ export function HmiStudioCanvas({
                       fontSize: '12px',
                       fontWeight: 600,
                       background:
-                        mode === 'runtime' ? 'rgba(22, 163, 74, 0.22)' : 'rgba(0, 171, 202, 0.22)',
-                      color: mode === 'runtime' ? '#86efac' : '#7dd3fc',
+                        mode === 'runtime' ? 'rgba(113, 113, 122, 0.25)' : 'rgba(0, 171, 202, 0.22)',
+                      color: mode === 'runtime' ? '#e4e4e7' : '#7dd3fc',
                       border:
                         mode === 'runtime'
-                          ? '1px solid rgba(134, 239, 172, 0.4)'
+                          ? '1px solid rgba(161, 161, 170, 0.35)'
                           : '1px solid rgba(125, 211, 252, 0.45)',
                     }}
                   >
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        width: '6px',
-                        height: '6px',
-                        borderRadius: '50%',
-                        background: mode === 'runtime' ? '#4ade80' : '#38bdf8',
-                      }}
-                    />
-                    {mode === 'runtime' ? 'RUN 联调' : 'EDIT 组态'}
+                    {mode === 'runtime' ? '画面：运行操控' : '画面：组态编辑'}
                   </span>
+                  {/* Truthful PLC Controller Runtime Status Pill */}
+                  {(() => {
+                    const st = controllerStatus ?? {
+                      label: '控制器待命',
+                      tone: 'idle' as const,
+                    }
+                    const palette =
+                      st.tone === 'ok'
+                        ? {
+                            bg: 'rgba(22, 163, 74, 0.22)',
+                            fg: '#86efac',
+                            border: '1px solid rgba(134, 239, 172, 0.4)',
+                            dot: '#4ade80',
+                          }
+                        : st.tone === 'warn'
+                          ? {
+                              bg: 'rgba(217, 119, 6, 0.22)',
+                              fg: '#fcd34d',
+                              border: '1px solid rgba(252, 211, 77, 0.4)',
+                              dot: '#fbbf24',
+                            }
+                          : st.tone === 'err'
+                            ? {
+                                bg: 'rgba(220, 38, 38, 0.22)',
+                                fg: '#fca5a5',
+                                border: '1px solid rgba(252, 165, 165, 0.45)',
+                                dot: '#f87171',
+                              }
+                            : {
+                                bg: 'rgba(113, 113, 122, 0.24)',
+                                fg: '#d4d4d8',
+                                border: '1px solid rgba(161, 161, 170, 0.35)',
+                                dot: '#a1a1aa',
+                              }
+                    return (
+                      <span
+                        data-testid="hmi-controller-status-badge"
+                        data-status-tone={st.tone}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '1px 8px',
+                          borderRadius: '999px',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          background: palette.bg,
+                          color: palette.fg,
+                          border: palette.border,
+                        }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            width: '6px',
+                            height: '6px',
+                            borderRadius: '50%',
+                            background: palette.dot,
+                          }}
+                        />
+                        {st.label}
+                      </span>
+                    )
+                  })()}
                 </div>
               </div>
 
@@ -817,7 +918,8 @@ export function HmiStudioCanvas({
                       "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
                   }}
                 >
-                  {brand === 'SIEMENS' ? 'PROFINET / S7' : 'MC / SLMP'}
+                  {controllerStatus?.channelLabel ??
+                    (brand === 'SIEMENS' ? 'PROFINET / S7' : 'MC / SLMP')}
                 </span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>

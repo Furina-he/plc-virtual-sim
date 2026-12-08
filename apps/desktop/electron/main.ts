@@ -674,9 +674,12 @@ function registerIpcHandlers(): void {
           stoppedReason: finalized.stoppedReason,
         }
       } catch (err) {
-        activeRecorders.delete(payload.sessionId)
-        rec.cleanup()
-        return { saved: false, error: err instanceof Error ? err.message : String(err) }
+        // Preserve finalized/temp cache on export failure (e.g. target disk full or permission denied)
+        return {
+          saved: false,
+          preservedCachePath: rec.patchedFilePath || rec.tempFilePath,
+          error: err instanceof Error ? err.message : String(err),
+        }
       }
     },
   )
@@ -832,6 +835,31 @@ app.whenReady().then(async () => {
   registerIpcHandlers()
 
   mainWindow = createMainWindow(isVerifyCoi)
+  let allowCloseDuringRecording = false
+  mainWindow.on('close', (evt) => {
+    if (isVerifyCoi || allowCloseDuringRecording || activeRecorders.size === 0 || !mainWindow) {
+      return
+    }
+    evt.preventDefault()
+    void dialog
+      .showMessageBox(mainWindow, {
+        type: 'warning',
+        buttons: ['返回继续录制并保存', '放弃录屏并退出'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        title: '正在录屏',
+        message: '当前有尚未封尾保存的实训录屏',
+        detail:
+          '直接关闭窗口会丢弃本次录屏缓存。建议先点击「返回」，在工作台顶栏停止并保存视频后再退出。',
+      })
+      .then((res) => {
+        if (res.response === 1 && mainWindow && !mainWindow.isDestroyed()) {
+          allowCloseDuringRecording = true
+          mainWindow.close()
+        }
+      })
+  })
   mainWindow.on('closed', () => {
     if (schematicWindow && !schematicWindow.isDestroyed()) {
       schematicWindow.close()

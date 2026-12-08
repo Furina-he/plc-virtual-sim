@@ -226,7 +226,7 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
             wires={wires}
             simSnap={simSnap}
             showCurrentFlow={props.showCurrentFlow}
-            defaultFitMode="contain"
+            defaultFitMode="auto"
             activeInteractionMode={props.activeInteractionMode}
             highlightedComponentId={props.highlightedComponentId}
             hoveredTerminalKey={props.hoveredTerminalKey}

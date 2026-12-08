@@ -553,9 +553,10 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             }
 
             var kind = rule.Kind.ToUpperInvariant();
-            if (kind == "DI" && parsed.IsBit)
+            if (kind == "DI" && parsed.IsBit &&
+                SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var diSlot))
             {
-                var bitVal = SidecarPlcAddressParser.GetBit(incoming.BitPayload, parsed.FlatBitSlot);
+                var bitVal = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot);
                 var dataType = parsed.Area switch
                 {
                     "I" => DataType.Input,
@@ -565,7 +566,8 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 };
                 plc.WriteBit(dataType, parsed.DbNumber, parsed.ByteOrIndex, parsed.BitIndex, bitVal);
             }
-            else if (kind == "DO" && parsed.IsBit)
+            else if (kind == "DO" && parsed.IsBit &&
+                SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var doSlot))
             {
                 var dataType = parsed.Area switch
                 {
@@ -577,7 +579,7 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 var raw = plc.Read(dataType, parsed.DbNumber, parsed.ByteOrIndex, VarType.Bit, 1, (byte)parsed.BitIndex);
                 if (raw is bool bVal)
                 {
-                    SidecarPlcAddressParser.SetBit(doBits, parsed.FlatBitSlot, bVal);
+                    SidecarPlcAddressParser.SetBit(doBits, doSlot, bVal);
                 }
             }
             else if (kind == "AI" && !parsed.IsBit &&
@@ -617,17 +619,19 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             }
 
             var kind = rule.Kind.ToUpperInvariant();
-            if (kind == "DI" && parsed.IsBit)
+            if (kind == "DI" && parsed.IsBit &&
+                SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var diSlot))
             {
-                var val = SidecarPlcAddressParser.GetBit(incoming.BitPayload, parsed.FlatBitSlot);
+                var val = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot);
                 mc.Write(parsed.Canonical, val);
             }
-            else if (kind == "DO" && parsed.IsBit)
+            else if (kind == "DO" && parsed.IsBit &&
+                SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var doSlot))
             {
                 var read = mc.ReadBoolean(parsed.Canonical);
                 if (read.IsSucceed)
                 {
-                    SidecarPlcAddressParser.SetBit(doBits, parsed.FlatBitSlot, read.Value);
+                    SidecarPlcAddressParser.SetBit(doBits, doSlot, read.Value);
                 }
             }
             else if (kind == "AI" && !parsed.IsBit &&
@@ -743,19 +747,21 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             }
 
             var kind = rule.Kind.ToUpperInvariant();
-            if (kind == "DI" && parsed.IsBit)
+            if (kind == "DI" && parsed.IsBit &&
+                SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var diSlot))
             {
-                var val = SidecarPlcAddressParser.GetBit(incoming.BitPayload, parsed.FlatBitSlot) ? 1 : 0;
+                var val = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot) ? 1 : 0;
                 comType.InvokeMember("SetDevice", BindingFlags.InvokeMethod, null, comObj, [parsed.Canonical, val]);
             }
-            else if (kind == "DO" && parsed.IsBit)
+            else if (kind == "DO" && parsed.IsBit &&
+                SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var doSlot))
             {
                 var args = new object[] { parsed.Canonical, 0 };
                 var modifiers = new ParameterModifier(2);
                 modifiers[1] = true;
                 comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, comObj, args, [modifiers], null, null);
                 var readVal = Convert.ToInt32(args[1]);
-                SidecarPlcAddressParser.SetBit(doBits, parsed.FlatBitSlot, readVal != 0);
+                SidecarPlcAddressParser.SetBit(doBits, doSlot, readVal != 0);
             }
             else if (kind == "AI" && !parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aiSlot))

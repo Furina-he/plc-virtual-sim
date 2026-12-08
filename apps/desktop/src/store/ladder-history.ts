@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { temporal } from 'zundo'
+import { upsertScenePlcProgram, type PlcProgramMode, type PlcProject } from '@plc-sim/core'
 
 /**
  * Isolated `zundo` undo/redo history store for the built-in Ladder Editor (`feature-plc-editor.md` §6.2).
@@ -62,6 +63,69 @@ export function clearLadderSessionDraftsForScope(scopePrefix: string): void {
 
 export function clearAllLadderSessionDrafts(): void {
   sessionDrafts.clear()
+}
+
+export interface ScopedLadderDraftEntry {
+  readonly sessionKey: string
+  readonly sceneId: string
+  readonly mode: PlcProgramMode
+  readonly source: string
+  readonly dirty: boolean
+}
+
+export function listLadderSessionDraftsForScope(scopePrefix: string): ScopedLadderDraftEntry[] {
+  const prefix = `${scopePrefix}::`
+  const out: ScopedLadderDraftEntry[] = []
+  for (const [sessionKey, draft] of sessionDrafts.entries()) {
+    if (!sessionKey.startsWith(prefix)) continue
+    const rest = sessionKey.slice(prefix.length)
+    const sepIdx = rest.lastIndexOf(':')
+    if (sepIdx <= 0) continue
+    const sceneId = rest.slice(0, sepIdx)
+    const rawMode = rest.slice(sepIdx + 1)
+    if (rawMode !== 'guided' && rawMode !== 'autonomous') continue
+    out.push({
+      sessionKey,
+      sceneId,
+      mode: rawMode,
+      source: draft.source,
+      dirty: draft.dirty,
+    })
+  }
+  return out
+}
+
+/**
+ * Merges any in-memory ladder editor drafts for the active project session into
+ * `project.plcPrograms` so topbar Save / Save As and scene switches never lose
+ * freshly edited or compiled ladder programs even before an explicit "暂存" click.
+ */
+export function mergeActiveLadderDraftsIntoProject(
+  project: PlcProject,
+  scopePrefix: string,
+  nowIso = new Date().toISOString(),
+): { readonly project: PlcProject; readonly mergedCount: number } {
+  const drafts = listLadderSessionDraftsForScope(scopePrefix)
+  if (drafts.length === 0) {
+    return { project, mergedCount: 0 }
+  }
+  let nextPrograms = project.plcPrograms
+  let mergedCount = 0
+  for (const d of drafts) {
+    if (!d.source.trim()) continue
+    nextPrograms = upsertScenePlcProgram(nextPrograms, d.sceneId, d.mode, d.source, nowIso)
+    mergedCount += 1
+  }
+  if (mergedCount === 0) {
+    return { project, mergedCount: 0 }
+  }
+  return {
+    project: {
+      ...project,
+      plcPrograms: nextPrograms,
+    },
+    mergedCount,
+  }
 }
 
 export function resetLadderHistory(sessionKey: string, initialSource: string): void {

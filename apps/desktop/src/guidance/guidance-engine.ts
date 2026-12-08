@@ -719,14 +719,28 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
       }
     }
   } else {
-    heroAction = {
-      kind: 'complete',
-      badge: '验机通过',
-      title: '电路已闭环正常运行',
-      detail: '可开启原理图「电流流向」观察带电路径，或切至「排故」面板练手隐藏故障排查。',
-      tone: 'ok',
-      ctaLabel: '去排故练手',
-    }
+    const upstreamLive = Boolean(simSnap?.upstreamSupplyLive)
+    heroAction = mainPowerEnergized
+      ? {
+          kind: 'complete',
+          badge: '验机通过',
+          title: '电路已闭环正常运行',
+          detail: '可开启原理图「电流流向」观察带电路径，或切至「排故」面板练手隐藏故障排查。',
+          tone: 'ok',
+          ctaLabel: '去排故练手',
+        }
+      : {
+          kind: 'complete',
+          badge: '已完成验机（历史成绩）',
+          title: upstreamLive
+            ? '本课验机已通过（QF1 已分闸 · 上游进线带电）'
+            : '本课验机已通过（当前已断电）',
+          detail: upstreamLive
+            ? '历史验机通过记录已保留；注意 QF1 上游进线仍带电 220/380 V，如需拆改进线请先切断实训台总电源。'
+            : '历史验机通过记录已保留；如需继续测试或进入排故考核，可随时重新上电或切至「排故」面板。',
+          tone: upstreamLive ? 'warn' : 'ok',
+          ctaLabel: '去排故练手',
+        }
   }
 
   const verifyStepDetail =
@@ -796,7 +810,9 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
         : nextWireHint
           ? `下一建议连线：${nextWireHint.fromLabel} → ${nextWireHint.toLabel}`
           : verifiedDone
-            ? '回路已成功运行，可观察原理图带电路径或切至「排故」练手。'
+            ? mainPowerEnergized
+              ? '回路已成功运行，可观察原理图带电路径或切至「排故」练手。'
+              : '已完成本课验机（当前已断电），可随时重新合闸或切至「排故」练手。'
             : heroAction.title,
     antiSpoilerLocked: false,
     autonomousHidden: isAutonomous,

@@ -7,7 +7,7 @@ import {
   type WireColor,
   type WireInstance,
 } from '@plc-sim/core'
-import { ExternalLink, Maximize2, Minus, MoveHorizontal, Plus, Trash2, Zap } from 'lucide-react'
+import { Crosshair, ExternalLink, Maximize2, Minus, MoveHorizontal, Plus, Trash2, Zap } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -433,6 +433,26 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
     return map
   }, [doc.anchors])
 
+  // Compute disjoint circular hit radii per anchor so adjacent terminals (e.g. QF1:T1 / T2) never steal center hits
+  const anchorHitRadiusByKey = useMemo(() => {
+    const radii = new Map<string, number>()
+    for (let i = 0; i < doc.anchors.length; i++) {
+      const a = doc.anchors[i]!
+      let minDist = Infinity
+      for (let j = 0; j < doc.anchors.length; j++) {
+        if (i === j) continue
+        const b = doc.anchors[j]!
+        const d = Math.hypot(a.x - b.x, a.y - b.y)
+        if (d < minDist) minDist = d
+      }
+      const r = compact
+        ? Math.min(5, Math.max(3, minDist * 0.42))
+        : Math.min(10, Math.max(5.5, minDist * 0.44))
+      radii.set(a.key, Number(r.toFixed(2)))
+    }
+    return radii
+  }, [doc.anchors, compact])
+
   const wrongWireIdSet = useMemo(() => new Set(props.wrongWireIds ?? []), [props.wrongWireIds])
 
   const { resolvedTemplateWireMap, claimedWireIdSet } = useMemo(
@@ -534,6 +554,36 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
     }
   }
 
+  const focusNextWireStep = () => {
+    const hint = !props.antiSpoilerLocked ? props.nextWireHint : null
+    const vp = viewportRef.current
+    if (!hint || !vp) return
+    const a = anchorByKey.get(hint.fromKey)
+    const b = anchorByKey.get(hint.toKey)
+    if (!a || !b) return
+    setFitMode('width')
+    setZoom(1.15)
+    requestAnimationFrame(() => {
+      const el = viewportRef.current
+      if (!el) return
+      const mx = (a.x + b.x) / 2
+      const my = (a.y + b.y) / 2
+      const targetScale = computeSchematicSvgDimensions({
+        containerWidth: el.clientWidth,
+        containerHeight: el.clientHeight,
+        viewBoxWidth: doc.viewBox[2],
+        viewBoxHeight: doc.viewBox[3],
+        fitMode: 'width',
+        zoom: 1.15,
+      }).scale
+      el.scrollTo({
+        left: Math.max(0, mx * targetScale - el.clientWidth * 0.5),
+        top: Math.max(0, my * targetScale - el.clientHeight * 0.5),
+        behavior: 'smooth',
+      })
+    })
+  }
+
   const selectedWireObj = useMemo(
     () => (props.selectedWireId ? props.wires.find((w) => w.id === props.selectedWireId) ?? null : null),
     [props.selectedWireId, props.wires],
@@ -606,8 +656,13 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
               <TooltipContent side="bottom">缩小原理图</TooltipContent>
             </Tooltip>
 
-            <Badge variant="secondary" className="mono h-6 min-w-12 justify-center px-1.5 text-xs">
-              {Math.round(zoom * 100)}%
+            <Badge
+              variant="secondary"
+              className="mono h-6 min-w-12 justify-center px-1.5 text-xs"
+              title="当前原理图实际渲染倍率"
+              data-testid="schematic-effective-scale-badge"
+            >
+              {Math.round(svgMetrics.scale * 100)}%
             </Badge>
 
             <Tooltip>
@@ -631,9 +686,10 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
               size="xs"
               onClick={resetFitWidth}
               className="gap-1"
+              title="1:1 可读字号缩放（可拖拽与滚轮查看局部端子）"
             >
               <MoveHorizontal className="size-3" />
-              <span>适宽</span>
+              <span>1:1 可读</span>
             </Button>
 
             <Button
@@ -642,10 +698,26 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
               size="xs"
               onClick={resetFitContain}
               className="gap-1"
+              title="整图适配总览（缩略浏览全图结构）"
             >
               <Maximize2 className="size-3" />
-              <span>全图</span>
+              <span>整图适配</span>
             </Button>
+
+            {!props.antiSpoilerLocked && props.nextWireHint && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={focusNextWireStep}
+                className="gap-1"
+                title="自动放大并滚动定位到当前建议连线支路"
+                data-testid="schematic-focus-step-btn"
+              >
+                <Crosshair className="size-3" />
+                <span>聚焦步骤</span>
+              </Button>
+            )}
           </div>
 
           <div className="flex items-center gap-1">
@@ -1063,109 +1135,99 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
             )
           })}
 
-          {doc.anchors.map((a) => {
-            const isMounted = mountedIdSet ? mountedIdSet.has(a.componentId) : true
-            const canClickAnchor = interactive && isMounted
-            const isStart = props.wiringStartKey === a.key
-            const isHovered = props.hoveredTerminalKey === a.key
-            const isGuidedEndpoint =
-              !props.antiSpoilerLocked &&
-              props.nextWireHint &&
-              (props.nextWireHint.fromKey === a.key || props.nextWireHint.toKey === a.key)
-            const isRedProbe = props.dmmRedKey === a.key
-            const isBlackProbe = props.dmmBlackKey === a.key
+          {/* Visual-only anchor layer (dots, rings, terminal numbers & probe badges — NEVER intercepts pointer hits) */}
+          <g data-layer="terminal-visuals" pointerEvents="none">
+            {doc.anchors.map((a) => {
+              const isMounted = mountedIdSet ? mountedIdSet.has(a.componentId) : true
+              const isStart = props.wiringStartKey === a.key
+              const isHovered = props.hoveredTerminalKey === a.key
+              const isGuidedEndpoint =
+                !props.antiSpoilerLocked &&
+                props.nextWireHint &&
+                (props.nextWireHint.fromKey === a.key || props.nextWireHint.toKey === a.key)
+              const isRedProbe = props.dmmRedKey === a.key
+              const isBlackProbe = props.dmmBlackKey === a.key
 
-            return (
-              <g
-                key={a.key}
-                data-terminal={a.key}
-                data-mounted={isMounted ? '1' : '0'}
-                transform={`translate(${a.x}, ${a.y})`}
-                opacity={isMounted ? 1 : 0.35}
-                onMouseEnter={
-                  canClickAnchor
-                    ? () => {
-                        props.onHoverTerminal?.(a.key)
-                        props.onHoverDevice?.(a.componentId)
-                      }
-                    : undefined
-                }
-                onMouseLeave={
-                  canClickAnchor
-                    ? () => {
-                        props.onHoverTerminal?.(null)
-                        props.onHoverDevice?.(null)
-                      }
-                    : undefined
-                }
-                onClick={
-                  canClickAnchor
-                    ? (e) => {
-                        e.stopPropagation()
-                        props.onClickTerminal?.(a.componentId, a.terminalId, e.shiftKey)
-                      }
-                    : undefined
-                }
-                style={canClickAnchor ? { cursor: 'pointer' } : { cursor: 'not-allowed' }}
-              >
-                <circle r={compact ? 5 : 10} fill="transparent" />
+              return (
+                <g
+                  key={`vis-${a.key}`}
+                  transform={`translate(${a.x}, ${a.y})`}
+                  opacity={isMounted ? 1 : 0.35}
+                >
+                  {(isStart || isGuidedEndpoint || isHovered) && !compact && (
+                    <circle
+                      r={isStart ? 8.5 : 7.5}
+                      fill="none"
+                      stroke={isStart ? 'var(--bp-warn)' : 'var(--bp-accent)'}
+                      strokeWidth="2"
+                    />
+                  )}
 
-                {(isStart || isGuidedEndpoint || isHovered) && !compact && (
                   <circle
-                    r={isStart ? 8.5 : 7.5}
-                    fill="none"
-                    stroke={isStart ? 'var(--bp-warn)' : 'var(--bp-accent)'}
-                    strokeWidth="2"
+                    r={compact ? 2.1 : isStart || isHovered ? 4 : 3}
+                    fill={
+                      isStart
+                        ? 'var(--bp-warn)'
+                        : isRedProbe
+                          ? 'var(--signal-err)'
+                          : isBlackProbe
+                            ? 'var(--bp-ink)'
+                            : isGuidedEndpoint
+                              ? 'var(--bp-accent)'
+                              : 'var(--bp-bg)'
+                    }
+                    stroke={isStart ? 'var(--bp-warn)' : 'var(--bp-ink)'}
+                    strokeWidth="1.2"
                   />
-                )}
 
-                <circle
-                  r={compact ? 2.1 : isStart || isHovered ? 4 : 3}
-                  fill={
-                    isStart
-                      ? 'var(--bp-warn)'
-                      : isRedProbe
-                        ? 'var(--signal-err)'
-                        : isBlackProbe
-                          ? 'var(--bp-ink)'
-                          : isGuidedEndpoint
-                            ? 'var(--bp-accent)'
-                            : 'var(--bp-bg)'
-                  }
-                  stroke={isStart ? 'var(--bp-warn)' : 'var(--bp-ink)'}
-                  strokeWidth="1.2"
-                />
-
-                {!compact && a.label && (
-                  <text
-                    x={a.labelDx ?? 8}
-                    y={a.labelDy ?? 3}
-                    textAnchor={(a.labelDx ?? 8) < 0 ? 'end' : 'start'}
-                    className="gb-term-num"
-                  >
-                    {a.label}
-                  </text>
-                )}
-
-                {isRedProbe && !compact && (
-                  <g transform="translate(8, -10)">
-                    <rect x="0" y="-7" width="16" height="12" rx="2" fill="var(--signal-err)" />
-                    <text x="8" y="2" textAnchor="middle" fill="#ffffff" fontSize="8" fontWeight="700">
-                      红+
+                  {!compact && a.label && (
+                    <text
+                      x={a.labelDx ?? 8}
+                      y={a.labelDy ?? 3}
+                      textAnchor={(a.labelDx ?? 8) < 0 ? 'end' : 'start'}
+                      className="gb-term-num pointer-events-none select-none"
+                      pointerEvents="none"
+                    >
+                      {a.label}
                     </text>
-                  </g>
-                )}
-                {isBlackProbe && !compact && (
-                  <g transform="translate(-24, -10)">
-                    <rect x="0" y="-7" width="16" height="12" rx="2" fill="var(--bp-ink)" />
-                    <text x="8" y="2" textAnchor="middle" fill="var(--bp-bg)" fontSize="8" fontWeight="700">
-                      黑-
-                    </text>
-                  </g>
-                )}
-              </g>
-            )
-          })}
+                  )}
+
+                  {isRedProbe && !compact && (
+                    <g transform="translate(8, -10)">
+                      <rect x="0" y="-7" width="16" height="12" rx="2" fill="var(--signal-err)" />
+                      <text
+                        x="8"
+                        y="2"
+                        textAnchor="middle"
+                        fill="#ffffff"
+                        fontSize="8"
+                        fontWeight="700"
+                        className="pointer-events-none select-none"
+                      >
+                        红+
+                      </text>
+                    </g>
+                  )}
+                  {isBlackProbe && !compact && (
+                    <g transform="translate(-24, -10)">
+                      <rect x="0" y="-7" width="16" height="12" rx="2" fill="var(--bp-ink)" />
+                      <text
+                        x="8"
+                        y="2"
+                        textAnchor="middle"
+                        fill="var(--bp-bg)"
+                        fontSize="8"
+                        fontWeight="700"
+                        className="pointer-events-none select-none"
+                      >
+                        黑-
+                      </text>
+                    </g>
+                  )}
+                </g>
+              )
+            })}
+          </g>
 
           {/* Bottom Title Block (GB/T 4728 Standard Title Strip) */}
           <rect
@@ -1196,6 +1258,51 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
               已接 {matchedCount}/{doc.wires.length} 线
             </text>
           )}
+
+          {/* Topmost dedicated terminal hitbox layer (disjoint circles, strictly above wires/symbols/labels) */}
+          <g data-layer="terminal-hitboxes">
+            {doc.anchors.map((a) => {
+              const isMounted = mountedIdSet ? mountedIdSet.has(a.componentId) : true
+              const canClickAnchor = interactive && isMounted
+              const hitR = anchorHitRadiusByKey.get(a.key) ?? (compact ? 4.5 : 8)
+              return (
+                <circle
+                  key={a.key}
+                  data-terminal={a.key}
+                  data-mounted={isMounted ? '1' : '0'}
+                  cx={a.x}
+                  cy={a.y}
+                  r={hitR}
+                  fill="transparent"
+                  onMouseEnter={
+                    canClickAnchor
+                      ? () => {
+                          props.onHoverTerminal?.(a.key)
+                          props.onHoverDevice?.(a.componentId)
+                        }
+                      : undefined
+                  }
+                  onMouseLeave={
+                    canClickAnchor
+                      ? () => {
+                          props.onHoverTerminal?.(null)
+                          props.onHoverDevice?.(null)
+                        }
+                      : undefined
+                  }
+                  onClick={
+                    canClickAnchor
+                      ? (e) => {
+                          e.stopPropagation()
+                          props.onClickTerminal?.(a.componentId, a.terminalId, e.shiftKey)
+                        }
+                      : undefined
+                  }
+                  style={canClickAnchor ? { cursor: 'pointer' } : { cursor: 'not-allowed' }}
+                />
+              )
+            })}
+          </g>
           </svg>
         </div>
       </div>

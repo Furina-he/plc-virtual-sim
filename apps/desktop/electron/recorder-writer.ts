@@ -90,6 +90,7 @@ export function createRecorderSession(
   let streamError: Error | null = null
   let bytesWritten = 0
   let patched = false
+  let finalizedResult: RecorderFinalizeResult | null = null
 
   const ensureStream = (): WriteStream => {
     if (streamError) {
@@ -167,6 +168,9 @@ export function createRecorderSession(
       durationMs: number,
       stoppedReason: 'completed' | 'disk_space_exhausted' = 'completed',
     ): Promise<RecorderFinalizeResult> {
+      if (finalizedResult) {
+        return finalizedResult
+      }
       await closeActiveStream()
 
       let ebmlPatched = false
@@ -189,7 +193,7 @@ export function createRecorderSession(
         }
       }
 
-      return {
+      finalizedResult = {
         sessionId,
         tempFilePath,
         patchedFilePath: patched ? patchedFilePath : tempFilePath,
@@ -201,6 +205,7 @@ export function createRecorderSession(
         suggestedFileName: buildSuggestedRecordingFileName(header.projectName),
         stoppedReason,
       }
+      return finalizedResult
     },
     exportTo(destinationPath: string): void {
       const source = patched ? patchedFilePath : tempFilePath

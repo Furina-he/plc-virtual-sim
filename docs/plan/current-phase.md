@@ -1,40 +1,53 @@
-# 当前阶段工作单：P8 同源精密实训台 3D 重塑与工作台 UI 壳层升级
+# 当前阶段工作单：P9 全链路审查整改、原理匹配模型替换与验收级加固
 
-> 状态：**进行中**（前置依赖：`P7` 已完成并归档，已获用户明确确认参照授权姊妹仓 `Furina-he/virtual` 同步升级 3D 实训台与 2D 工作台壳层）  
-> 关联规格：[ROADMAP.md](./ROADMAP.md)、[DESIGN.md](../../DESIGN.md)、[stack-and-rules.md](../specs/stack-and-rules.md)、[ADR-006](../adr/006-schematic-and-workbench-ux-overhaul.md)、[ADR-008](../adr/008-virtual-family-ui-layout-upgrade.md)、[THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)
-
----
-
-## 1. 阶段目标与 3D 资产多候选对比结论
-
-1. **固化 3D 模型选型铁律：** 已在 `docs/specs/stack-and-rules.md` §2 与 `DESIGN.md` §6.2 写入多候选对比规则——后续每次新增/替换 3D 模型或 PBR 贴图前至少横向对比 3 个宽松协议候选并读图核验质感与几何精度，优先选用质感好、质量高的资产。
-2. **本阶段 3D 实训台与贴面候选对比：**
-   - **台体候选：** 淘汰 Poly Haven `SchoolDesk_01`（单人课桌尺寸不符且桌腿磨损）、`drawer_cabinet`（家居四斗柜）、`tool_cart / industrial_storage_cart`（严重锈蚀做旧）与 `Open-Industry-Project`（无台体资产）；选用授权姊妹仓 `Furina-he/virtual` 同源高校实训台构型（`roundedBox` 倒角台面 + 深板岩灰方钢腿与橡胶脚垫 + 双下挂抽屉/拉手/锁芯 + 顶部丝印门楣铭牌 + 嵌入式表头额眉），按材质 `mergeGeometries` 合批控 Draw Call。
-   - **台面 PBR 木纹候选（6 组 Poly Haven `CC0-1.0` 逐图对比）：** 淘汰 `wood_table_001`（深红高光家具风）、`oak_veneer_01`（高饱和琥珀高光）、`plywood`（偏暗粗糙）、`white_oak_veneer`（竖向深纹噪点重）；保留 `silver_oak_veneer_01` 为备选，胜出选用 **`washed_grey_oak_veneer`**（柔哑水平浅灰暖橡木贴面，低对比不抢国标彩色导线与仪器读数），离线落盘 `assets/env/washed_grey_oak_veneer_diff_1k.jpg` 并登记 `sources-manifest.json` 与 `THIRD_PARTY_NOTICES.md`。
+> 状态：**进行中**（基于 2026-12-08 审查报告逐项整改，已与用户确认全量四批 `P9a → P9b → P9c → P9d`、A-02 确定性工序模型同步活规格、新增可操作实训台总电源开关）  
+> 关联规格：[ROADMAP.md](./ROADMAP.md)、[DESIGN.md](../../DESIGN.md)、[stack-and-rules.md](../specs/stack-and-rules.md)、[feature-circuit-and-faults.md](../specs/feature-circuit-and-faults.md)、[feature-plc-hmi-and-scenes.md](../specs/feature-plc-hmi-and-scenes.md)、[feature-device-pedia.md](../specs/feature-device-pedia.md)
 
 ---
 
-## 2. 交付任务清单
+## 1. 四批整改清单
 
-### P8a · 双工位 3D 精密实训台与洁净影棚舞台
-- [x] 在 `packages/scene-3d/src/visuals/lab-bench-builder.ts` 构建合批静态实训台几何体与高清离线丝印纹理：
-  - 电工/PLC 控制实训台：圆角橡木贴面台面（`Y = 0.851 m` 严格不变）+ 浅色前封边条、深板岩灰钢架桌腿与橡胶脚垫、左右双抽屉（金属拉手与圆锁芯）、圆角侧护柱与散热百叶槽、顶部 `电气控制与 PLC 综合实训台` 丝印门楣、顶部内嵌式活态三相电压表头额眉（`Uab / Ubc / Uca` + `L1/L2/L3` 指示灯，随供电状态实时刷新）、圆角螺栓电机减振底座；
-  - PLC 自动化工艺实训岛台：同源圆角橡木边框台面 + 拉丝阳极氧化铝护角封边 + 中央哑光防静电浅灰工装底板（`Y = 0.860 m` 严格不变）、方钢腿与橡胶脚垫、双下挂抽屉与下层储物托盘、后缘低矮铝型材背栏与 `PLC 自动化工艺实训岛台` 丝印铭牌条；
-  - 洁净影棚底色与地面/台面柔和接触阴影（工位聚焦态采用无缝 `ShadowMaterial` 接影并隐藏刺眼地面瓷砖格线，仅 `fps` 漫游态轻柔显现）；
-  - 双工位默认聚焦视角微调，呈现完整实训台立体厚度与门楣/抽屉质感，同时保持器件与仪器占视觉主角、一步推近 `>= 22 px` 端子间距与防钻桌底限位。
-- [x] 在 `electron.vite.config.ts`、`apps/desktop/electron/main.ts` 与 `assets-pipeline/scripts/reproduce-assets.ts` 补齐离线 `.jpg` 纹理 MIME 与 `texture` 同步支持，确保 dev 与打包态 `app://` 零外网加载。
+### P9a · 高危教学结论、安全与作业保护（10 项）
+- [x] **A1 · 实训台总电源上级隔离与带电进线互锁：** 引入可操作的「实训台总电源开关」（`benchSupplyOn`，接线默认断开全柜 `0 V`）；总电源合闸且 `QF1` 分闸时，明确显示「上游进线带电 (QF1 分闸)」并按端子实时电位严格拦截带电进线拆改（附一键切断总电源恢复）。
+- [x] **A2 · `E-06` 过载保护全链路验机：** 依次校验运行起转 → 过载触发 `FR1` 脱扣 → `M1` 停转 → `HL2` 故障灯亮 → 复位恢复；断电后诚实显示历史验机成绩，不再宣称当前电路正在闭环运行。
+- [x] **A3 · `A-02` / `A-18` 全工序防作弊计分：** `A-02` 必须完整经历底座进料 → A 落料 → B 落料 → 压装到位 → 成品分拣出料才计循环（漏工序/空底座放行记告警不加分）；`A-18` 必须实际移动到位至目标站号并卸料才记运送。
+- [x] **A4 · PLC 不同存储区开关量独立位槽：** `packages/core/src/io/address-parser.ts` 保留存储区（`I/Q/M/X/Y`）映射独立位槽，杜绝 `I0.0` 与 `M0.0` 串线同强同释。
+- [x] **A5 · 顶栏保存工程与切题完整保留梯形图：** 顶栏「保存工程」、另存与切换自动化课题统一合并当前编辑器最新草稿至 `activeProject.plcPrograms`，绝不丢已编译未暂存作业。
+- [x] **A6 · 录屏低空间解死锁与异常保缓存：** 低空间退出分片队列后再异步调度封尾；正常导出目标盘写入失败绝不删缓存；接管系统窗口关闭事件拦截录制中直接退出。
+- [x] **A7 · 原理图防误触与可读性升级：** 端号/标注文字 `pointer-events: none`，端子圆形命中区置于独立顶层确保圆心 100% 精准命中；将「整图适配」与「1:1 / 聚焦当前步骤支路」清晰分开标示。
+- [x] **A8 · `A-01` 原生 3D 数码管段材质驱动：** 直接驱动原 CAD 模型 7 段与小数点材质开关，全灭时彻底暗显无残影红「8.」，逐段点亮与整字显示准确对应 `Q0.0–Q0.7`。
+- [x] **A9 · 教师「参数整定不当」强校验与考卷防重载：** 出题校验故障类别与器件合法组合并强制要求指定具体参数与错误值（传入求解器生效）；加密考卷已解锁后隐藏/禁用重复解锁，禁止再次解锁清零违规、误换与复测记录。
+- [x] **A10 · HMI 诚实控制器状态分离：** 顶栏分离「画面操作态（操控/组态）」「控制器运行态（待命/运行/未连接/断线）」与「通讯通道」，PLC 待命时严禁标绿 `RUN 联调`。
 
-### P8b · 2D 工作台壳层对齐 `virtual` 桌面 EDA 秩序
-- [x] 保持 `shadcn/ui` Nova 锁定栈（`pnpm dlx shadcn add progress` 补齐 `Progress` 原语），零新增原生控件或冲突依赖。
-- [x] **物理分离 3D 工具条与画布：** 将 `stage-top-toolbar` 改为固定贴顶单行工具栏（`h-9 border-b bg-sidebar`），将 `WorkbenchBottomBar` 改为固定贴底紧凑工具条（`border-t bg-sidebar`，布线备线工序条上下文向上展开；PLC 现场操控台贴底一体化呈现），彻底消除悬浮胶囊压盖 3D 台体与仪表。
-- [x] **顶栏强化（严格 `<= 9` 主控钮）：** 增设电工实训轻量进度计数、将 `QF1 上电/断电` 升级为高对比实心主钮（分闸深青蓝 `QF1 上电` / 合闸警示红 `QF1 断电`）、新增紧凑 `PanelLeft / PanelBottom / PanelRight` 独立显隐图标钮，含主题切换全栏严格 `9` 钮，保留 `148px` 系统窗口安全区与空白拖动区。
-- [x] **平衡三栏默认态与细节打磨：** 电工标准实训默认平衡三栏（`左 232px : 中 786px : 右 260px`，严格 `>= 640px`），`plc_coding` 与 `focus_3d` 预设契约不变；左栏栏头补齐 `Progress` 细进度条；修复 `WorkbenchStatusBar` 个别 `11px` 字号至 `12px` 底线与右栏紧凑防折行。
-- [x] **编程专注态（`plc_coding`）专项精修：** 落地 `io-tag-layout.ts` 2D 防重叠浮标排版与低高度（`<= 280px`）紧凑地址芯片 + 极细引导线、低矮视口自动收紧 3D 岛台构图并隐藏右下操控微提示、梯形图底栏 `59%` 兼顾上方 3D 可读性与至少 3 个完整网络，以及 `LadderCanvas` 功能块实例名与在线值徽标单行内嵌至块顶栏彻底消除压字。
+### P9b · PLC 外联协议与发行合规（5 项）
+- [ ] **B1 · 三菱预设 HMI 地址保真：** 区分品牌默认地址与用户显式改绑，三菱模式不再被西门子 `MW20` 覆盖，确保 `A-09 / A-10 / A-14 / A-15` 地址通过三菱驱动校验。
+- [ ] **B2 · 三菱 Modbus TCP RUN 闭环：** 桌面握手与 `.NET` 驱动对齐可验证的 Modbus RUN 反馈判定（覆盖停机 / 运行 / 断线三态单测）。
+- [ ] **B3 · 会话代次隔离 `inFlight` 清理：** `plc-bridge-session.ts` 将进行中请求绑定会话代次，重连/改绑立清旧代次 `inFlight`，不误计丢帧触发看门狗冻结。
+- [ ] **B4 · 西门子 `.scl` 导出可执行示范：** 生成完整可编译 FB + 实例 DB + Main 调用与对应符号表，导入说明补齐过程映像设置指引并增补正文断言测试。
+- [ ] **B5 · 交付许可全文与文档纠偏：** 随包附带 Lucide ISC 完整许可正文，`audit-release-bundle.py` 校验许可正文；更新根目录 `README.md` 移除过时 `P0` 与开发者本机绝对路径。
+
+### P9c · 课件、3D 原理匹配模型、图纸与物理校正（7 项）
+- [ ] **C1 · 4 处原理不匹配 3D 模型多候选优选替换：** 横向对比 ≥3 个宽松协议原厂 CAD / 开源模型并读图选优，替换 `A-16` 平面磨床（含砂轮与电磁吸盘）、`PT100` 工业三线热电阻、圆柱形电容式接近开关与导杆浮球液位开关；无真实内部结构时不虚构拆解标签。
+- [ ] **C2 · 电工原理图交叉索引自动生成与 `E-08` 绕线：** 从图元列坐标自动生成 8 张图全部线圈交叉索引（清零 12 处列号偏差），修正 `E-08` 制动支路从电机外轮廓绕行。
+- [ ] **C3 · 原理图端子排内连等效拓扑：** 原理图连通性复用含器件内部桥接的统一拓扑（`XT1` 转接不再误判缺线），并支持查看/选中新增转接线。
+- [ ] **C4 · 交流接触器 KM 主触头符号与 `E-08` 百科映射：** 补齐 `DeviceSymbolSvg` KM 三极主触头；修正 `E-08` 整流桥/限流电阻百科映射，不再错指 24 V 电源与端子排。
+- [ ] **C5 · 独立变频器台专属步骤文案：** `guidance-engine.ts` 按实际网表生成 `FU1 → UF1 → M1` 主/控回路说明。
+- [ ] **C6 · 柜顶三相表头真测点与 `HL1` 功耗亮灭：** 柜顶三相表头直接由真实 `L1/L2/L3` 三相端子节点线电压驱动（缺相/未接真显零）；`HL1` 亮灭必须同时满足支路导通功耗非零（开路故障不亮灯）。
+- [ ] **C7 · `A-02` 活规格与确定性工序实现同步：** 原地更新 `docs/specs/feature-plc-hmi-and-scenes.md` 反映确定性 100Hz 工序/防偏位验证模型。
+
+### P9d · 工程恢复稳定性与 UI/3D 体验精修（9 项）
+- [ ] **D1 · 手动存档保留模式与 3D 旋钮同步：** `.plcproj` 持久保存 `entryMode`，重开不误切 `demo`；3D 拖 `KT / FR` 旋钮同步写入工程对象；同课题切回引导模式安全保留已有线或明确提示。
+- [ ] **D2 · `--verify-coi` 独立用户目录隔离：** Electron 自检模式写入临时隔离 `userData`，绝不覆盖学生正常 `.autosave.json`。
+- [ ] **D3 · 梯形图在线变量表独立刷新：** 变量表采样不再被梯级能流签名短路，未入梯级输入变化实时刷新。
+- [ ] **D4 · 加密考卷答案运行时隔离：** 锁定态考核下 Worker 严禁向渲染进程回传包含原始故障清单的恢复副本。
+- [ ] **D5 · 离开 PLC 工作台零 `sim_client_disposed` 报错：** 清理切回大厅时冗余异步示范恢复调用与卸载竞态。
+- [ ] **D6 · 电工首次布线机位与连线后悬浮计数刷新：** 新增/优化「全景 / 柜面」布线默认紧致机位；连线完成即刷新原端子悬浮提示 `已接 1/2`。
+- [ ] **D7 · 3D 百科爆炸视图自适应取景与双侧标签避让：** 爆炸滑块变化时跟随当前包围盒取景，部件引线标签分列左右两侧，端号按需展开防拥挤。
+- [ ] **D8 · `A-04` 水塔液位探头锚定视液管与刻度线：** `S1–S4` 锚定至对应水塔/蓄水池视液管高/低液位刻度线，液面越线与输入点高亮直观联动。
 
 ---
 
-## 3. 客观验收门槛
+## 2. 客观验收门槛
 
-1. **文档与合规门禁：** `python scripts/check_docs.py --root . --check-code-refs` 与 `python scripts/check_ui_deps.py --root .` 均 `0 FAIL`；`washed_grey_oak_veneer_diff_1k.jpg` 在 `THIRD_PARTY_NOTICES.md`、`sources-manifest.json` 登记完整。
-2. **自动化测试与云端 CI：** `pnpm typecheck`、相关 Vitest 单测（含既有 `r6/r7/p7a/p7` 回归与 `scene-3d` 相机/构图单测）及 GitHub Actions `.github/workflows/ci.yml` 全量绿灯（`verify:coi` 含 `p95 <= 300 ms` 与 `>= 640px` 舞台宽）。
-3. **本机 `1280×720` 双主题实机截屏读图验收：** 分别截取 Light / Dark 双主题下的 `E-01`（引导三栏 + 标准示范 + 排故仪表）、`A-04`（水塔岛台 + I/O 浮标）、`A-01`（数码管岛台 + 梯形图编程底栏）与 `E-01` 原理图展开态，逐张读图核查：木纹台面清晰自然不过曝、门楣铭牌与活态电压表头可读、双抽屉/脚垫/铝边完整无穿模、工具条不压盖 3D 主体、无横向溢出或文字裁切、无 `toast.success` 与控制台报错。
+- 每批完成均须通过 `python scripts/check_docs.py --root . --check-code-refs`、`python scripts/check_ui_deps.py --root .`、`pnpm typecheck`、对应回归单测（新老全绿）、`1280×720` 双主题实机截屏读图核查，以及 GitHub Actions `ci.yml` 全量绿灯。
+- 涉及 3D 资产变更（`P9c`）须全量通过 `pnpm validate:assets`（显存 `<= 350 MiB`、三角面与 7 预设 PBR 校验）并登记 `THIRD_PARTY_NOTICES.md` 与 `sources-manifest.json`。

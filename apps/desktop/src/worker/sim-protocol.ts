@@ -53,6 +53,8 @@ export interface SerializedCircuitSnapshot {
   readonly solverTimeUs: number
   readonly shortCircuitDetected: boolean
   readonly mainPowerEnergized: boolean
+  readonly benchSupplyOn?: boolean
+  readonly upstreamSupplyLive?: boolean
   readonly constructionMode: ConstructionMode
   readonly energizedNodeIds: readonly string[]
   readonly breakers: Readonly<Record<string, BreakerStateSnapshot>>
@@ -84,6 +86,8 @@ export function serializeCircuitState(params: {
   readonly snap: CircuitStepSnapshot | null
   readonly constructionMode: ConstructionMode
   readonly mainPowerEnergized: boolean
+  readonly benchSupplyOn?: boolean
+  readonly upstreamSupplyLive?: boolean
   readonly devices: readonly CircuitDeviceSpec[]
   readonly wireInstances: readonly WireInstance[]
   readonly switchesPressed: Readonly<Record<string, boolean>>
@@ -99,6 +103,8 @@ export function serializeCircuitState(params: {
     solverTimeUs: snap?.solverTimeUs ?? params.upiHeader.solverTimeUs,
     shortCircuitDetected: snap?.shortCircuitDetected ?? false,
     mainPowerEnergized: params.mainPowerEnergized,
+    benchSupplyOn: params.benchSupplyOn ?? snap?.benchSupplyOn ?? true,
+    upstreamSupplyLive: params.upstreamSupplyLive ?? false,
     constructionMode: params.constructionMode,
     energizedNodeIds: snap?.energizedNodeIds ?? [],
     breakers: snap ? Object.fromEntries(snap.breakers.entries()) : {},
@@ -174,6 +180,7 @@ export type SimRpcPayload =
     }
   | { readonly method: 'addComponent'; readonly spec: CircuitDeviceSpec }
   | { readonly method: 'removeComponent'; readonly componentId: string }
+  | { readonly method: 'setBenchSupplyOn'; readonly on: boolean }
   | { readonly method: 'setBreakerClosed'; readonly breakerId: string; readonly closed: boolean }
   | { readonly method: 'setSwitchPressed'; readonly switchId: string; readonly pressed: boolean }
   | {

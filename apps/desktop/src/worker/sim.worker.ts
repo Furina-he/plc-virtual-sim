@@ -78,6 +78,8 @@ if (isWorkerRuntime) {
       snap: kernel.getLastCircuitSnapshot(),
       constructionMode: engine?.getConstructionMode() ?? 'fast',
       mainPowerEnergized: engine?.isMainPowerEnergized() ?? false,
+      benchSupplyOn: engine?.isBenchSupplyOn() ?? true,
+      upstreamSupplyLive: engine?.isUpstreamSupplyLive() ?? false,
       devices: engine?.getDevices() ?? [],
       wireInstances: engine?.getWires() ?? [],
       switchesPressed: engine?.getSwitchesPressedSnapshot() ?? {},

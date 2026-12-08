@@ -14,6 +14,7 @@ export interface WorkbenchStatusBarProps {
   readonly isAutomationScene: boolean
   readonly isSoftIoAutomationMode: boolean
   readonly mainPowerEnergized: boolean
+  readonly upstreamSupplyLive?: boolean
   readonly qf1Tripped: boolean
   readonly wireCount: number
   readonly unfastenedWireCount: number
@@ -133,7 +134,7 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
                   'size-2 shrink-0 rounded-full',
                   props.qf1Tripped
                     ? 'bg-[var(--signal-err)]'
-                    : props.mainPowerEnergized
+                    : props.mainPowerEnergized || props.upstreamSupplyLive
                       ? 'bg-[var(--signal-warn)]'
                       : 'bg-[var(--signal-ok)]',
                 )}
@@ -143,16 +144,19 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
                   'font-medium',
                   props.qf1Tripped
                     ? 'text-[var(--signal-err-text)]'
-                    : props.mainPowerEnergized
+                    : props.mainPowerEnergized || props.upstreamSupplyLive
                       ? 'text-[var(--signal-warn-text)]'
                       : 'text-foreground',
                 )}
+                data-testid="statusbar-power-label"
               >
                 {props.qf1Tripped
                   ? 'QF1 短路保护脱扣'
                   : props.mainPowerEnergized
                     ? 'QF1 合闸带电 (380/220 V)'
-                    : '已断电安全'}
+                    : props.upstreamSupplyLive
+                      ? '上游进线带电 (QF1 分闸)'
+                      : '已断电安全'}
               </span>
             </span>
 

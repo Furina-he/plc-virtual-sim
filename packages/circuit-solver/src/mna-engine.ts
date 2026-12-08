@@ -246,6 +246,8 @@ export interface CircuitEngineInit {
   readonly wires: readonly WireInstance[]
   readonly faults?: readonly FaultDecorator[]
   readonly constructionMode?: ConstructionMode
+  /** Upstream lab-bench main supply isolator feeding PWR (default true for headless MNA compatibility). */
+  readonly benchSupplyOn?: boolean
 }
 
 export interface CircuitRecoveryState {
@@ -253,6 +255,7 @@ export interface CircuitRecoveryState {
   readonly multimeterFuseBlown: boolean
   readonly liveResistanceViolationCount: number
   readonly circuitRevision: number
+  readonly benchSupplyOn?: boolean
   readonly breakerClosedById: Readonly<Record<string, boolean>>
   readonly motorBridgeById: Readonly<Record<string, MotorBridgeMode>>
 }
@@ -274,6 +277,7 @@ export class CircuitSimulationEngine {
   private wires: WireInstance[] = []
   private faults: FaultDecorator[] = []
   private constructionMode: ConstructionMode = 'fast'
+  private benchSupplyOn = true
 
   // Node indexing (ordered by ascending static degree for fast sparse elimination)
   private terminalToNode = new Map<string, number>()
@@ -336,6 +340,7 @@ export class CircuitSimulationEngine {
     this.wires = init.wires.map((w) => ({ ...w }))
     this.faults = (init.faults ?? []).map((f) => ({ ...f }))
     this.constructionMode = init.constructionMode ?? 'fast'
+    this.benchSupplyOn = init.benchSupplyOn ?? true
 
     this.tick = 0
     this.simTimeSeconds = 0
@@ -613,7 +618,7 @@ export class CircuitSimulationEngine {
       componentId: deviceId,
       existingComponents: this.devices,
       existingWires: this.wires,
-      circuitEnergized: this.isMainPowerEnergized(),
+      circuitEnergized: this.isMainPowerEnergized() || this.isDeviceEnergized(deviceId),
     })
     if (!result.ok) return result
     this.devices = result.value
@@ -724,9 +729,83 @@ export class CircuitSimulationEngine {
     return this.faults
   }
 
+  setBenchSupplyOn(on: boolean): void {
+    const next = Boolean(on)
+    if (this.benchSupplyOn === next) return
+    this.benchSupplyOn = next
+    this.invalidateSnapshot()
+  }
+
+  isBenchSupplyOn(): boolean {
+    return this.benchSupplyOn
+  }
+
+  hasThreePhaseSource(): boolean {
+    return this.devices.some((d) => d.kind === 'THREE_PHASE_SOURCE')
+  }
+
+  /**
+   * True when the lab bench main isolator is closed AND at least one cabinet breaker is closed.
+   * Downstream cabinet circuits are energized at 380/220 V.
+   */
   isMainPowerEnergized(): boolean {
+    if (!this.benchSupplyOn) return false
     for (const b of this.breakers.values()) {
       if (b.closed) return true
+    }
+    return false
+  }
+
+  /**
+   * True when the lab bench main supply is energized while all downstream cabinet breakers (e.g. QF1)
+   * remain open — incoming feeder wires (PWR -> QF1 L1/L2/L3) still carry live 220/380 V!
+   */
+  isUpstreamSupplyLive(): boolean {
+    return this.benchSupplyOn && !this.isMainPowerEnergized() && this.hasThreePhaseSource()
+  }
+
+  /**
+   * Checks whether a specific physical terminal carries hazardous voltage (> 30 V AC/DC)
+   * under the current bench supply and breaker state. Forces an immediate passive solve if needed.
+   */
+  isTerminalEnergized(componentId: string, terminalId: string): boolean {
+    if (!this.benchSupplyOn) return false
+    const dev = this.deviceMap.get(componentId)
+    if (dev?.kind === 'THREE_PHASE_SOURCE' && (terminalId === 'L1' || terminalId === 'L2' || terminalId === 'L3')) {
+      return true
+    }
+    const idx = this.terminalToNode.get(terminalKey(componentId, terminalId))
+    if (idx === undefined || idx < 0) return false
+    if (!this.lastSnapshot) {
+      this.step(0.01)
+    }
+    const vAc = complexAbs(this.getAcVoltageAtNode(idx))
+    const vDc = Math.abs(this.getDcVoltageAtNode(idx))
+    return Math.hypot(vAc, vDc) > LIVE_RESISTANCE_TRIP_VOLTS
+  }
+
+  /**
+   * Checks whether either endpoint of a wire is currently live (> 30 V), catching both
+   * closed-breaker cabinet wires AND live upstream incoming feeders (PWR -> QF1) when QF1 is open.
+   */
+  isWireEnergized(
+    wire: Pick<WireInstance, 'fromComponentId' | 'fromTerminalId' | 'toComponentId' | 'toTerminalId'>,
+  ): boolean {
+    return (
+      this.isTerminalEnergized(wire.fromComponentId, wire.fromTerminalId) ||
+      this.isTerminalEnergized(wire.toComponentId, wire.toTerminalId)
+    )
+  }
+
+  /** Checks whether any terminal on the specified component carries live voltage (> 30 V). */
+  isDeviceEnergized(deviceId: string): boolean {
+    if (!this.benchSupplyOn) return false
+    const dev = this.deviceMap.get(deviceId)
+    if (!dev) return false
+    for (const termId of listDeviceTerminalIds(dev)) {
+      if (this.isTerminalEnergized(deviceId, termId)) {
+        return true
+      }
     }
     return false
   }
@@ -892,6 +971,7 @@ export class CircuitSimulationEngine {
       multimeterFuseBlown: this.multimeterFuseBlown,
       liveResistanceViolationCount: this.liveResistanceViolationCount,
       circuitRevision: this.circuitRevision,
+      benchSupplyOn: this.benchSupplyOn,
       breakerClosedById,
       motorBridgeById,
     }
@@ -905,6 +985,9 @@ export class CircuitSimulationEngine {
     this.faults = state.faults.map((f) => ({ ...f }))
     this.multimeterFuseBlown = Boolean(state.multimeterFuseBlown)
     this.liveResistanceViolationCount = Math.max(0, Math.floor(state.liveResistanceViolationCount))
+    if (state.benchSupplyOn !== undefined) {
+      this.benchSupplyOn = Boolean(state.benchSupplyOn)
+    }
     for (const [id, closed] of Object.entries(state.breakerClosedById)) {
       const br = this.breakers.get(id)
       if (br) {
@@ -1090,12 +1173,12 @@ export class CircuitSimulationEngine {
           const l1 = this.getNode(dev.id, 'L1')
           const l2 = this.getNode(dev.id, 'L2')
           const l3 = this.getNode(dev.id, 'L3')
-          if (includeIndependentSources) {
+          if (includeIndependentSources && this.benchSupplyOn) {
             this.acSolver.stampNortonSource(l1, -1, V_L1.re, V_L1.im, Y_SRC.re, Y_SRC.im)
             this.acSolver.stampNortonSource(l2, -1, V_L2.re, V_L2.im, Y_SRC.re, Y_SRC.im)
             this.acSolver.stampNortonSource(l3, -1, V_L3.re, V_L3.im, Y_SRC.re, Y_SRC.im)
           } else {
-            // De-energized source internal impedance for Thevenin resistance measurement
+            // De-energized source internal impedance for Thevenin resistance measurement or bench isolator OFF
             this.acSolver.stampAdmittance(l1, -1, Y_SRC.re, Y_SRC.im)
             this.acSolver.stampAdmittance(l2, -1, Y_SRC.re, Y_SRC.im)
             this.acSolver.stampAdmittance(l3, -1, Y_SRC.re, Y_SRC.im)
@@ -2128,6 +2211,7 @@ export class CircuitSimulationEngine {
       tick: this.tick,
       simTimeSeconds: this.simTimeSeconds,
       solverTimeUs,
+      benchSupplyOn: this.benchSupplyOn,
       shortCircuitDetected,
       energizedNodeIds,
       acNodeVoltages,

@@ -251,18 +251,20 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                     }
 
                     var kind = rule.Kind.ToUpperInvariant();
-                    if (kind == "DI" && parsed.IsBit)
+                    if (kind == "DI" && parsed.IsBit &&
+                        SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var diSlot))
                     {
-                        var bit = SidecarPlcAddressParser.GetBit(incoming.BitPayload, parsed.FlatBitSlot) ? 1 : 0;
+                        var bit = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot) ? 1 : 0;
                         _comType.InvokeMember("SetDevice", BindingFlags.InvokeMethod, null, _comInstance, [parsed.Canonical, bit]);
                     }
-                    else if (kind == "DO" && parsed.IsBit)
+                    else if (kind == "DO" && parsed.IsBit &&
+                        SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var doSlot))
                     {
                         var args = new object[] { parsed.Canonical, 0 };
                         var mods = new ParameterModifier(2);
                         mods[1] = true;
                         _comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, _comInstance, args, [mods], null, null);
-                        SidecarPlcAddressParser.SetBit(doBits, parsed.FlatBitSlot, Convert.ToInt32(args[1]) != 0);
+                        SidecarPlcAddressParser.SetBit(doBits, doSlot, Convert.ToInt32(args[1]) != 0);
                     }
                     else if (kind == "AI" && !parsed.IsBit &&
                         SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aiSlot))

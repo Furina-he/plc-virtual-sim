@@ -101,6 +101,11 @@ export class AutomationSceneCoordinator {
 
   private readonly diBytes = new Uint8Array(UPI_DI_BYTES)
   private readonly doBytes = new Uint8Array(UPI_DO_BYTES)
+  // Full 256-bit force masks covering both process-image (0..127) and M-area (128..255) bit slots
+  private readonly forceDiMask = new Uint8Array(UPI_DI_BYTES)
+  private readonly forceDiVal = new Uint8Array(UPI_DI_BYTES)
+  private readonly forceDoMask = new Uint8Array(UPI_DO_BYTES)
+  private readonly forceDoVal = new Uint8Array(UPI_DO_BYTES)
   private readonly aiRaw = new Int16Array(UPI_AI_COUNT)
   private readonly aoRaw = new Int16Array(UPI_AO_COUNT)
   private readonly hmiRegs = new Int16Array(UPI_HMI_COUNT)
@@ -157,6 +162,10 @@ export class AutomationSceneCoordinator {
 
     this.diBytes.fill(0)
     this.doBytes.fill(0)
+    this.forceDiMask.fill(0)
+    this.forceDiVal.fill(0)
+    this.forceDoMask.fill(0)
+    this.forceDoVal.fill(0)
     this.aiRaw.fill(0)
     this.aoRaw.fill(0)
     this.hmiRegs.fill(0)
@@ -540,15 +549,26 @@ export class AutomationSceneCoordinator {
 
   setPortForceDigital(portId: string, enabled: boolean, value: boolean): boolean {
     const route = this.routes.find((r) => r.port.portId === portId)
-    if (!route || route.slotIndex === null || route.slotIndex >= 128) return false
+    if (!route || route.slotIndex === null || route.slotIndex < 0 || route.slotIndex >= UPI_DI_BYTES * 8) {
+      return false
+    }
     const slot = route.slotIndex
-    this.upi.writeFrame((w) => {
-      if (route.port.direction === 'DI') {
-        w.setForceDi(slot, enabled, value)
-      } else if (route.port.direction === 'DO') {
-        w.setForceDo(slot, enabled, value)
-      }
-    })
+    if (route.port.direction === 'DI') {
+      setBit(this.forceDiMask, slot, enabled)
+      setBit(this.forceDiVal, slot, enabled ? value : false)
+    } else if (route.port.direction === 'DO') {
+      setBit(this.forceDoMask, slot, enabled)
+      setBit(this.forceDoVal, slot, enabled ? value : false)
+    }
+    if (slot < 128) {
+      this.upi.writeFrame((w) => {
+        if (route.port.direction === 'DI') {
+          w.setForceDi(slot, enabled, value)
+        } else if (route.port.direction === 'DO') {
+          w.setForceDo(slot, enabled, value)
+        }
+      })
+    }
     return true
   }
 
@@ -614,9 +634,33 @@ export class AutomationSceneCoordinator {
     })
   }
 
+  private buildEffectiveForceMasks(upiSnap: ReturnType<UpiSeqLockBuffer['readSnapshot']>): {
+    readonly diMask: Uint8Array
+    readonly diVal: Uint8Array
+    readonly doMask: Uint8Array
+    readonly doVal: Uint8Array
+  } {
+    // Merge external UPI 0..127 force overrides (if written directly to SharedArrayBuffer) with runner 0..255 masks
+    const diMask = new Uint8Array(this.forceDiMask)
+    const diVal = new Uint8Array(this.forceDiVal)
+    const doMask = new Uint8Array(this.forceDoMask)
+    const doVal = new Uint8Array(this.forceDoVal)
+    const lowBytes = Math.min(diMask.length, upiSnap.forceDiMask.length)
+    for (let i = 0; i < lowBytes; i++) {
+      const extDiMask = upiSnap.forceDiMask[i] ?? 0
+      diMask[i] = (diMask[i] ?? 0) | extDiMask
+      diVal[i] = ((diVal[i] ?? 0) & ~extDiMask) | ((upiSnap.forceDiVal[i] ?? 0) & extDiMask)
+      const extDoMask = upiSnap.forceDoMask[i] ?? 0
+      doMask[i] = (doMask[i] ?? 0) | extDoMask
+      doVal[i] = ((doVal[i] ?? 0) & ~extDoMask) | ((upiSnap.forceDoVal[i] ?? 0) & extDoMask)
+    }
+    return { diMask, diVal, doMask, doVal }
+  }
+
   readOutgoingPlcInputs(): { readonly diBytes: Uint8Array; readonly aiValues: Int16Array } {
     const upiSnap = this.upi.readSnapshot()
-    const effectiveDi = applyForceMask(this.diBytes, upiSnap.forceDiMask, upiSnap.forceDiVal)
+    const forces = this.buildEffectiveForceMasks(upiSnap)
+    const effectiveDi = applyForceMask(this.diBytes, forces.diMask, forces.diVal)
     return {
       diBytes: effectiveDi,
       aiValues: new Int16Array(this.aiRaw),
@@ -646,11 +690,12 @@ export class AutomationSceneCoordinator {
     if (!this.def || !this.runtime) return null
 
     const upiSnap = this.upi.readSnapshot()
+    const forces = this.buildEffectiveForceMasks(upiSnap)
     // Emergency freeze invariant (AC-4): while DisconnectedFrozen, suppress ALL digital/analog
     // DO/AO Force overrides and hold every actuator at 0 so forced conveyors/pumps cannot move.
     const effectiveDoBytes = this.emergencyFrozen
       ? new Uint8Array(UPI_DO_BYTES)
-      : applyForceMask(this.doBytes, upiSnap.forceDoMask, upiSnap.forceDoVal)
+      : applyForceMask(this.doBytes, forces.doMask, forces.doVal)
 
     // 1. Read bound PLC outputs for each scene DO/AO port
     const doValues: Record<string, boolean> = {}
@@ -707,7 +752,7 @@ export class AutomationSceneCoordinator {
     }
 
     // Apply DI Force masks for effective sensor observation
-    const effectiveDiBytes = applyForceMask(this.diBytes, upiSnap.forceDiMask, upiSnap.forceDiVal)
+    const effectiveDiBytes = applyForceMask(this.diBytes, forces.diMask, forces.diVal)
     for (const route of this.routes) {
       if (route.port.direction === 'DI' && route.valid && route.slotIndex !== null) {
         this.lastDiByPort[route.port.portId] = getBit(effectiveDiBytes, route.slotIndex)
@@ -790,20 +835,21 @@ export class AutomationSceneCoordinator {
   getStatus(): AutomationRuntimeStatus | null {
     if (!this.def || !this.runtime) return null
     const upiSnap = this.upi.readSnapshot()
+    const forces = this.buildEffectiveForceMasks(upiSnap)
     const forceDiPorts: Record<string, { readonly enabled: boolean; readonly value: boolean }> = {}
     const forceDoPorts: Record<string, { readonly enabled: boolean; readonly value: boolean }> = {}
 
     for (const route of this.routes) {
-      if (route.slotIndex !== null && route.slotIndex < 128) {
+      if (route.slotIndex !== null && route.slotIndex >= 0 && route.slotIndex < UPI_DI_BYTES * 8) {
         if (route.port.direction === 'DI') {
           forceDiPorts[route.port.portId] = {
-            enabled: getBit(upiSnap.forceDiMask, route.slotIndex),
-            value: getBit(upiSnap.forceDiVal, route.slotIndex),
+            enabled: getBit(forces.diMask, route.slotIndex),
+            value: getBit(forces.diVal, route.slotIndex),
           }
         } else if (route.port.direction === 'DO') {
           forceDoPorts[route.port.portId] = {
-            enabled: getBit(upiSnap.forceDoMask, route.slotIndex),
-            value: getBit(upiSnap.forceDoVal, route.slotIndex),
+            enabled: getBit(forces.doMask, route.slotIndex),
+            value: getBit(forces.doVal, route.slotIndex),
           }
         }
       }

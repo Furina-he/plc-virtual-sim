@@ -475,15 +475,22 @@ export function resolveDriverIoProfile(
 }
 
 /**
- * Resolves a parsed PLC bit address to a deterministic 0..255 bit slot inside the 32B UPI
- * DI/DO payload so free rebinding (e.g. Q0.0 -> Q2.5, I0.0 -> I10.0, X000 -> M100) maps
- * 1:1 with the PLC address space without colliding with unrelated addresses.
+ * Resolves a parsed PLC bit address to a deterministic, area-segregated 0..255 bit slot inside
+ * the 32B UPI DI/DO payload so distinct PLC memory areas NEVER alias each other:
+ * - Physical / process-image I/Q (Siemens I0.0..I15.7, Q0.0..Q15.7) & X/Y (Mitsubishi X000..X177, Y000..Y177): slots 0..127
+ * - Internal memory bit area M (Siemens M0.0..M15.7, Mitsubishi M0..M127 incl. physical-safe M100+): slots 128..255
  */
 export function resolvePlcAddressBitSlot(parsed: ParsedPlcAddress): number | null {
   if (parsed.dataType !== 'BIT' || parsed.flatBitOffset === undefined) {
     return null
   }
-  if (parsed.flatBitOffset < 0 || parsed.flatBitOffset >= 256) {
+  if (parsed.area === 'M') {
+    if (parsed.flatBitOffset < 0 || parsed.flatBitOffset >= 128) {
+      return null
+    }
+    return 128 + parsed.flatBitOffset
+  }
+  if (parsed.flatBitOffset < 0 || parsed.flatBitOffset >= 128) {
     return null
   }
   return parsed.flatBitOffset

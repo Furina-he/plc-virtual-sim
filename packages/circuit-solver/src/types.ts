@@ -202,6 +202,7 @@ export interface CircuitStepSnapshot {
   readonly tick: number
   readonly simTimeSeconds: number
   readonly solverTimeUs: number
+  readonly benchSupplyOn?: boolean
   readonly shortCircuitDetected: boolean
   readonly energizedNodeIds: readonly string[]
   readonly acNodeVoltages: ReadonlyMap<string, Complex>

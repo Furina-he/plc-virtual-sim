@@ -98,6 +98,6 @@ describe('Phase P7d — 3D wiring UI flow & contextual micro-hints regressions',
       path.resolve(__dirname, 'components/workbench/WorkbenchBottomDock.tsx'),
       'utf-8',
     )
-    expect(bottomDockSrc).toContain('defaultFitMode="contain"')
+    expect(bottomDockSrc).toContain('defaultFitMode="auto"')
   })
 })

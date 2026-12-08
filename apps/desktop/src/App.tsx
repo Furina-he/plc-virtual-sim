@@ -4,6 +4,10 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { HotkeysProvider, INITIAL_HOTKEY_SCOPES } from '@/lib/hotkeys'
 import { dismissAllNotifications, notify } from '@/lib/notify'
+import {
+  clearLadderSessionDraftsForScope,
+  mergeActiveLadderDraftsIntoProject,
+} from '@/store/ladder-history'
 import { DevicePediaView } from './components/DevicePediaView'
 import { LauncherHall } from './components/LauncherHall'
 import { LadderPopoutView } from './components/workbench/ladder/LadderPopoutView'
@@ -85,12 +89,18 @@ export function App() {
       return
     }
     const st = useWorkbenchStore.getState()
+    const draftScope = `${st.activeProject.projectId}:${st.projectSessionNonce}`
+    const merged = mergeActiveLadderDraftsIntoProject(st.activeProject, draftScope)
     const projectToSave = {
-      ...st.activeProject,
+      ...merged.project,
       benchMeters: serializeBenchMetersToProject(st.benchMeters, st.meterRange),
     }
     const res = await api.save(projectToSave, st.activeFilePath ?? undefined)
     if (res.saved && res.filePath && res.project) {
+      if (merged.mergedCount > 0) {
+        clearLadderSessionDraftsForScope(draftScope)
+        st.setLadderDirty(false)
+      }
       markSaved(res.filePath, res.project)
       notify(`工程已保存至 ${res.filePath}`, {
         id: 'project-saved',

@@ -17,6 +17,7 @@ export interface RecorderFinalizeIpcResult {
   cueCount?: number
   ebmlPatched?: boolean
   stoppedReason?: 'completed' | 'disk_space_exhausted'
+  preservedCachePath?: string
   error?: string
 }
 

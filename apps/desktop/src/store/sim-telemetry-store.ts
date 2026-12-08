@@ -50,6 +50,8 @@ export interface SimTelemetryStoreState {
   readonly topologyWires: readonly WireInstance[]
   readonly topologySignature: string
   readonly mainPowerEnergized: boolean
+  readonly benchSupplyOn: boolean
+  readonly upstreamSupplyLive: boolean
   readonly shortCircuitDetected: boolean
   readonly anyBreakerTripped: boolean
   readonly qf1State: Qf1DiscreteState | null
@@ -432,6 +434,8 @@ function computeDiscreteEdgeSignature(
 
   return [
     snap.mainPowerEnergized ? '1' : '0',
+    snap.benchSupplyOn === false ? '0' : '1',
+    snap.upstreamSupplyLive ? '1' : '0',
     snap.shortCircuitDetected ? '1' : '0',
     snap.constructionMode,
     topologySignature,
@@ -478,6 +482,8 @@ export function createSimTelemetryStore(options: CreateSimTelemetryStoreOptions 
     topologyWires: [],
     topologySignature: '',
     mainPowerEnergized: false,
+    benchSupplyOn: true,
+    upstreamSupplyLive: false,
     shortCircuitDetected: false,
     anyBreakerTripped: false,
     qf1State: null,
@@ -526,6 +532,8 @@ export function createSimTelemetryStore(options: CreateSimTelemetryStoreOptions 
         topologyWires: [],
         topologySignature: '',
         mainPowerEnergized: false,
+        benchSupplyOn: true,
+        upstreamSupplyLive: false,
         shortCircuitDetected: false,
         anyBreakerTripped: false,
         qf1State: null,
@@ -620,6 +628,16 @@ export function createSimTelemetryStore(options: CreateSimTelemetryStoreOptions 
       }
       if (prev.mainPowerEnergized !== snap.mainPowerEnergized) {
         ;(patch as { mainPowerEnergized: boolean }).mainPowerEnergized = snap.mainPowerEnergized
+        hasLowFreqPatch = true
+      }
+      const nextBenchSupplyOn = snap.benchSupplyOn ?? true
+      if (prev.benchSupplyOn !== nextBenchSupplyOn) {
+        ;(patch as { benchSupplyOn: boolean }).benchSupplyOn = nextBenchSupplyOn
+        hasLowFreqPatch = true
+      }
+      const nextUpstreamLive = Boolean(snap.upstreamSupplyLive)
+      if (prev.upstreamSupplyLive !== nextUpstreamLive) {
+        ;(patch as { upstreamSupplyLive: boolean }).upstreamSupplyLive = nextUpstreamLive
         hasLowFreqPatch = true
       }
       if (prev.shortCircuitDetected !== snap.shortCircuitDetected) {

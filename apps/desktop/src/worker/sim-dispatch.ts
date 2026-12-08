@@ -133,6 +133,11 @@ export async function dispatchSimKernelCommand(
       k.stepOnce()
       return { data: res, mutated: true }
     }
+    case 'setBenchSupplyOn': {
+      k.setBenchSupplyOn(cmd.on)
+      k.stepOnce()
+      return { data: cmd.on, mutated: true }
+    }
     case 'setBreakerClosed': {
       k.getCircuitEngine()?.setBreakerClosed(cmd.breakerId, cmd.closed)
       k.stepOnce()

@@ -43,6 +43,7 @@ import {
   useScopedHotkey,
   WORKBENCH_HOTKEY_MAP,
 } from '@/lib/hotkeys'
+import { resolvePlcConnectionPresentation } from '@/lib/plc-status-presentation'
 import { cn } from '@/lib/utils'
 import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 
@@ -95,10 +96,16 @@ function SortableHmiLayerRow({ widget }: { readonly widget: HmiWidgetConfig }) {
 
 export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
   const { open, activeProject } = props
-  const storeAuto = useSimTelemetryStore((s) =>
-    open && props.automation === undefined ? (s.uiSnapshot?.automation ?? null) : null,
-  )
-  const automation = props.automation !== undefined ? props.automation : storeAuto
+  const storeSnap = useSimTelemetryStore((s) => (open ? s.uiSnapshot : null))
+  const automation = props.automation !== undefined ? props.automation : (storeSnap?.automation ?? null)
+  const plcDriver = storeSnap?.plcBridge.driver ?? activeProject.driver
+  const plcPresentation = resolvePlcConnectionPresentation({
+    driver: plcDriver,
+    bridgeState: storeSnap?.plcBridge.state ?? 'Configured',
+    builtinPlcRunning: Boolean(automation?.builtinPlcRunning),
+    rttUs: storeSnap?.plcBridge.lastRttUs ?? storeSnap?.upiHeader.sidecarRttUs ?? 0,
+    diagnosticMessage: storeSnap?.plcBridge.diagnosticMessage ?? null,
+  })
   useModalHotkeyIsolation(open)
 
   useScopedHotkey(
@@ -265,6 +272,16 @@ export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
               brand={brand}
               registers={automation?.hmiRegisters ?? []}
               activeAlarmMessage={activeAlarmMessage}
+              controllerStatus={{
+                label: plcPresentation.label,
+                tone: plcPresentation.tone,
+                channelLabel:
+                  plcDriver === 'BUILTIN_IEC'
+                    ? `内置软 PLC (${brand === 'SIEMENS' ? '西门子语义' : '三菱语义'})`
+                    : brand === 'SIEMENS'
+                      ? 'PROFINET / S7 外部联调'
+                      : 'MC / SLMP 外部联调',
+              }}
               initialMode="runtime"
               onChangeProject={props.onChangeHmiProject}
               onWriteRegister={props.onWriteRegister}

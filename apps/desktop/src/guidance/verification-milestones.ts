@@ -98,6 +98,40 @@ const SCENE_MILESTONE_RULES: Readonly<Record<string, readonly MilestoneRule[]>> 
         (snap.motors['m1']?.rpm ?? 0) < -30,
     },
   ],
+  'E-06': [
+    {
+      id: 'e06_run',
+      label: '启动运行（KM1 吸合 · M1 运转）',
+      check: (snap) =>
+        Boolean(snap.contactors['km1']?.energized) &&
+        Math.abs(snap.motors['m1']?.rpm ?? 0) > 100 &&
+        !snap.thermalRelays['fr1']?.tripped,
+    },
+    {
+      id: 'e06_overload_trip',
+      label: '过载保护脱扣（FR1 动作）',
+      check: (snap, done) =>
+        done.has('e06_run') && Boolean(snap.thermalRelays['fr1']?.tripped),
+    },
+    {
+      id: 'e06_stop_and_fault_lamp',
+      label: '保护停机与报警（M1 停转 · HL2 亮灯）',
+      check: (snap, done) =>
+        done.has('e06_overload_trip') &&
+        Boolean(snap.thermalRelays['fr1']?.tripped) &&
+        !snap.contactors['km1']?.energized &&
+        Math.abs(snap.motors['m1']?.rpm ?? 0) < 30 &&
+        Boolean(snap.lamps['hl2']?.lit),
+    },
+    {
+      id: 'e06_reset',
+      label: '复位恢复待机（FR1 复位 · HL2 熄灭）',
+      check: (snap, done) =>
+        done.has('e06_stop_and_fault_lamp') &&
+        !snap.thermalRelays['fr1']?.tripped &&
+        !snap.lamps['hl2']?.lit,
+    },
+  ],
   'E-07': [
     {
       id: 'e07_star',
