@@ -251,6 +251,7 @@ export interface WorkbenchStoreState {
   bottomDockTab: BottomDockTab
   drawerOpen: boolean
   drawerTab: WorkbenchDrawerTab
+  rightDockWidthPx: number
   commandPaletteOpen: boolean
   selectedWireId: string | null
   activeTool: ActiveWorkbenchTool
@@ -321,6 +322,7 @@ export interface WorkbenchStoreState {
   openBottomDockTab(tab: BottomDockTab): void
   toggleBottomDock(): void
   setDrawerOpen(open: boolean): void
+  setRightDockWidthPx(widthPx: number): void
   toggleDrawer(): void
   openDrawerTab(tab: WorkbenchDrawerTab): void
   setActiveTool(tool: ActiveWorkbenchTool): void
@@ -753,6 +755,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   bottomDockTab: boot.bottomDockTab,
   drawerOpen: boot.drawerOpen,
   drawerTab: boot.drawerTab,
+  rightDockWidthPx: 260,
   commandPaletteOpen: false,
   selectedWireId: null,
   activeTool:
@@ -1219,6 +1222,11 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   toggleBottomDock: () => set((s) => ({ bottomDockOpen: !s.bottomDockOpen })),
 
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
+  setRightDockWidthPx: (widthPx) =>
+    set((s) => {
+      const clamped = Math.max(244, Math.min(480, Math.round(widthPx)))
+      return Math.abs(s.rightDockWidthPx - clamped) >= 2 ? { rightDockWidthPx: clamped } : s
+    }),
   toggleDrawer: () => set((s) => ({ drawerOpen: !s.drawerOpen })),
   openDrawerTab: (drawerTab) =>
     set({

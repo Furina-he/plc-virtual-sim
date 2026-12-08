@@ -33,3 +33,6 @@
    - **现象：** 在 `titleBarStyle: 'hidden'` + `titleBarOverlay` 下，独立原理图对照窗（`SchematicPopoutView.tsx`）及主窗口标题栏看似有大段空白，实际鼠标按住无法拖动整个窗口。
    - **根因：** `apps/desktop/src/components/AppTitleBar.tsx` 将左侧 `flex-1` 伸展容器与右侧容器整块加上了 `.app-no-drag`（`-webkit-app-region: no-drag`），仅剩数像素 `gap` 暴露 `.app-drag-region`。
    - **固定做法：** 仅对实际可交互按钮/输入框/菜单触发器应用 `.app-no-drag`（静态标题与徽章保持可拖动），并在左右槽位之间保留显式 `min-w-6 flex-1 self-stretch` 空白拖动垫片。
+6. **S7-1200 (G1) 仿真误填内部 CPU IP、`S7DOS` 冒充 `102` 就绪及传输断开误报「连续 3 周期无响应」（2026-12-08 现场实测定位）：**
+   - **现象：** 选择 `S7-1200 (G1) · NetToPLCSim` 并填入仿真 CPU 内部 IP `192.168.0.1` 后，后台按普通以太网目标把流量发往有线网卡上的 `192.168.0.1:102`；同时本机 `0.0.0.0:102` 实际由 `s7oiehsx64.exe`（`S7DOS Help Service`）监听而非 `NetToPLCSim`，仅凭 TCP `connect(127.0.0.1:102)` 探测返回 `true` 无法分辨；断线时又统一把 `missedCycles` 置为 `3` 并覆盖原始底层异常。
+   - **固定做法：** ① 前端 G1 通道显式标注「NetToPLCSim 监听地址」并提示仿真 CPU 内部 IP 填在 NetToPLCSim 中，对非本机地址就地告警拦截；② `.NET` Sidecar 通过免管理员 `GetExtendedTcpTable` 读取 `TCP 102` 真实监听进程名与 PID，严格区分 `s7dos`（`s7oiehsx64`）与 `nettoplcsim` 并拦截 G1 非本机目标；③ `PlcBridgeSession` 严格区分 `transport_disconnected` 与真实连续丢帧/墙钟 `watchdog_timeout_frozen`，锁定保留首次底层异常（`firstError`）与失败阶段（`failureStage`），并在 UI 分四步展示本机后台、NetToPLCSim、S7 握手与周期读写状态。

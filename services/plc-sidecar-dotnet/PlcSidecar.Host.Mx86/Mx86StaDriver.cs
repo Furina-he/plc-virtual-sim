@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using PlcSidecar.Protocol;
 
@@ -28,11 +29,22 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
         return _pendingStateEvents.Count > 0 ? _pendingStateEvents.Dequeue() : null;
     }
 
-    private void TransitionLiveState(PlcConnectionState nextState, string code, string? detail = null)
+    private void TransitionLiveState(
+        PlcConnectionState nextState,
+        string code,
+        string? detail = null,
+        string? failureStage = null,
+        string? rawError = null)
     {
         if (State == nextState) return;
         State = nextState;
-        _pendingStateEvents.Enqueue(new SidecarConnectionEvent(SessionEpoch, nextState, code, Detail: detail));
+        _pendingStateEvents.Enqueue(new SidecarConnectionEvent(
+            SessionEpoch,
+            nextState,
+            code,
+            Detail: detail,
+            FailureStage: failureStage,
+            RawError: rawError));
     }
 
     public MxComponentV4StaDriver(bool mockMode)
@@ -117,13 +129,21 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                 Detail: "ActUtlType.ActUtlType (32-bit MX Component v4) is not registered on host");
         }
 
+        var sw = Stopwatch.StartNew();
         try
         {
             var instance = Activator.CreateInstance(comType);
             if (instance is null)
             {
+                sw.Stop();
                 State = PlcConnectionState.Configured;
-                return new SidecarConnectionEvent(SessionEpoch, State, SidecarDiagnosticCodes.MxComponentMissing);
+                return new SidecarConnectionEvent(
+                    SessionEpoch,
+                    State,
+                    SidecarDiagnosticCodes.MxComponentMissing,
+                    FailureStage: SidecarConnectionStages.BridgeCheck,
+                    RawError: "mx86_activator_returned_null",
+                    HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
             }
 
             var station = config.LogicalStationNumber ?? 1;
@@ -138,27 +158,34 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                 comType.InvokeMember("Open", BindingFlags.InvokeMethod, null, instance, null) ?? -1);
             if (openCode != 0)
             {
+                sw.Stop();
                 State = PlcConnectionState.Configured;
                 return new SidecarConnectionEvent(
                     SessionEpoch,
                     State,
                     SidecarDiagnosticCodes.ConnectionFailed,
-                    Detail: $"MX Component v4 Open() returned 0x{openCode:X8} (station {station})");
+                    Detail: $"MX Component v4 Open() returned 0x{openCode:X8} (station {station})",
+                    FailureStage: SidecarConnectionStages.PlcHandshake,
+                    RawError: $"mx_open_error:0x{openCode:X8}(station={station})",
+                    HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
             }
 
             _comInstance = instance;
             _comType = comType;
             _cyclesSinceCpuPoll = 0;
             var cpuRunning = ProbeMxCpuRunning(instance, comType);
+            sw.Stop();
             State = cpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
                 cpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
-                Detail: $"MX Component v4 x86 STA Station #{station}");
+                Detail: $"MX Component v4 x86 STA Station #{station}",
+                HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
         }
         catch (Exception ex)
         {
+            sw.Stop();
             var errText = SidecarDetailFormatter.FormatException(ex);
             Console.Error.WriteLine($"[mx86] sta_connect_error: {errText}");
             State = PlcConnectionState.Configured;
@@ -166,7 +193,10 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                 SessionEpoch,
                 State,
                 SidecarDiagnosticCodes.ConnectionFailed,
-                Detail: $"MX v4 STA activation error ({errText})");
+                Detail: $"MX v4 STA activation error ({errText})",
+                FailureStage: SidecarConnectionStages.PlcHandshake,
+                RawError: errText,
+                HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
         }
     }
 
@@ -227,7 +257,12 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
             {
                 var errText = SidecarDetailFormatter.FormatException(ex);
                 Console.Error.WriteLine($"[mx86] sta_cpu_poll_error: {errText}");
-                TransitionLiveState(PlcConnectionState.DisconnectedFrozen, SidecarDiagnosticCodes.ConnectionFailed, errText);
+                TransitionLiveState(
+                    PlcConnectionState.DisconnectedFrozen,
+                    SidecarDiagnosticCodes.ConnectionFailed,
+                    detail: errText,
+                    failureStage: SidecarConnectionStages.CpuStatusPoll,
+                    rawError: errText);
                 FreezeOnDisconnect();
                 return null;
             }
@@ -291,7 +326,12 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
             {
                 var errText = SidecarDetailFormatter.FormatException(ex);
                 Console.Error.WriteLine($"[mx86] sta_io_cycle_error: {errText}");
-                TransitionLiveState(PlcConnectionState.DisconnectedFrozen, SidecarDiagnosticCodes.ConnectionFailed, errText);
+                TransitionLiveState(
+                    PlcConnectionState.DisconnectedFrozen,
+                    SidecarDiagnosticCodes.ConnectionFailed,
+                    detail: errText,
+                    failureStage: SidecarConnectionStages.IoCycleSync,
+                    rawError: errText);
                 FreezeOnDisconnect();
                 return null;
             }
@@ -367,7 +407,12 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
         {
             var errText = SidecarDetailFormatter.FormatException(ex);
             Console.Error.WriteLine($"[mx86] sta_hmi_delta_error: {errText}");
-            TransitionLiveState(PlcConnectionState.DisconnectedFrozen, SidecarDiagnosticCodes.ConnectionFailed, errText);
+            TransitionLiveState(
+                PlcConnectionState.DisconnectedFrozen,
+                SidecarDiagnosticCodes.ConnectionFailed,
+                detail: errText,
+                failureStage: SidecarConnectionStages.HmiSync,
+                rawError: errText);
             FreezeOnDisconnect();
             return null;
         }

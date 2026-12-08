@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -30,6 +31,7 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
     private object? _mx64ComObject;
     private Type? _mx64ComType;
     private int _cyclesSinceCpuPoll;
+    private string? _lastStatusPollError;
 
     public PlcConnectionState State { get; private set; } = PlcConnectionState.Configured;
     public uint SessionEpoch { get; private set; }
@@ -39,11 +41,29 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         return _pendingStateEvents.Count > 0 ? _pendingStateEvents.Dequeue() : null;
     }
 
-    private void TransitionLiveState(PlcConnectionState nextState, string code, string? detail = null)
+    private void TransitionLiveState(
+        PlcConnectionState nextState,
+        string code,
+        string? detail = null,
+        string? failureStage = null,
+        string? rawError = null)
     {
-        if (State == nextState) return;
+        if (State == nextState)
+        {
+            if (string.IsNullOrEmpty(rawError) || string.Equals(_lastStatusPollError, rawError, StringComparison.Ordinal))
+            {
+                return;
+            }
+        }
         State = nextState;
-        _pendingStateEvents.Enqueue(new SidecarConnectionEvent(SessionEpoch, nextState, code, Detail: detail));
+        _lastStatusPollError = string.IsNullOrEmpty(rawError) ? null : rawError;
+        _pendingStateEvents.Enqueue(new SidecarConnectionEvent(
+            SessionEpoch,
+            nextState,
+            code,
+            Detail: detail,
+            FailureStage: failureStage,
+            RawError: rawError));
     }
 
     public X64PlcBridgeRouter(bool mockMode)
@@ -70,6 +90,7 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         CloseLiveClients();
         SessionEpoch = config.SessionEpoch;
         _activeConfig = config;
+        _lastStatusPollError = null;
 
         if (!PlcDriverKindParser.TryParse(config.Driver, out var parsedDriver))
         {
@@ -136,12 +157,15 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         State = PlcConnectionState.DisconnectedFrozen;
     }
 
-    private SidecarConnectionEvent ConnectSiemensS7Tcp(SidecarHandshakeConfig config)
+    private SidecarConnectionEvent ConnectSiemensS7Tcp(
+        SidecarHandshakeConfig config,
+        Port102ProbeSummary? port102Probe = null)
     {
         var host = string.IsNullOrWhiteSpace(config.Host) ? "192.168.0.1" : config.Host.Trim();
         var rack = (short)(config.Rack ?? 0);
         var slot = (short)(config.Slot ?? 1);
         var cpuType = slot == 2 ? CpuType.S7300 : CpuType.S71200;
+        var sw = Stopwatch.StartNew();
 
         try
         {
@@ -154,34 +178,66 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             if (!plc.IsConnected)
             {
                 plc.Close();
+                sw.Stop();
                 State = PlcConnectionState.Configured;
                 return new SidecarConnectionEvent(
                     SessionEpoch,
                     State,
                     SidecarDiagnosticCodes.PlcNotReachable,
-                    Detail: $"{host}:102 (Rack={rack}, Slot={slot})");
+                    Detail: $"{host}:102 (Rack={rack}, Slot={slot}) 未能建立 S7 连接",
+                    FailureStage: SidecarConnectionStages.PlcHandshake,
+                    RawError: $"s7_open_not_connected:{host}:102(rack={rack},slot={slot})",
+                    HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1),
+                    Port102Probe: port102Probe);
             }
 
             _s7Client = plc;
             _cyclesSinceCpuPoll = 0;
-            var cpuRunning = ProbeSiemensCpuRunning(plc);
+            var (cpuRunning, statusByte, statusError) = ProbeSiemensCpuRunning(plc);
+            sw.Stop();
+            var handshakeMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
+
             State = cpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
+            if (statusError is not null)
+            {
+                _lastStatusPollError = $"s7_read_status_failed: {statusError}";
+                return new SidecarConnectionEvent(
+                    SessionEpoch,
+                    State,
+                    SidecarDiagnosticCodes.PlcCpuStopped,
+                    Detail: $"S7 握手已通 ({host}, Rack={rack}, Slot={slot})，但读取 CPU 运行状态失败（常见原因：博途未勾选允许 PUT/GET 通信访问）",
+                    FailureStage: SidecarConnectionStages.CpuStatusPoll,
+                    RawError: $"s7_read_status_failed: {statusError}",
+                    HandshakeDurationMs: handshakeMs,
+                    Port102Probe: port102Probe);
+            }
+
+            var statusLabel = statusByte.HasValue
+                ? $"0x{statusByte.Value:X2} {(cpuRunning ? "RUN" : "STOP")}"
+                : (cpuRunning ? "RUN" : "STOP");
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
                 cpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
-                Detail: $"S7 TCP {host} (Rack={rack}, Slot={slot})");
+                Detail: $"S7 TCP {host} (Rack={rack}, Slot={slot}, CPU={statusLabel})",
+                HandshakeDurationMs: handshakeMs,
+                Port102Probe: port102Probe);
         }
         catch (Exception ex)
         {
+            sw.Stop();
             var errText = SidecarDetailFormatter.FormatException(ex);
-            Console.Error.WriteLine($"[x64] s7_connect_error host={host} rack={rack} slot={slot}: {errText}");
+            Console.Error.WriteLine($"[x64] s7_connect_error host={host} rack={rack} slot={slot} elapsedMs={sw.Elapsed.TotalMilliseconds:F1}: {errText}");
             State = PlcConnectionState.Configured;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
                 SidecarDiagnosticCodes.PlcNotReachable,
-                Detail: $"{host}:102 ({errText})");
+                Detail: $"{host}:102 ({errText})",
+                FailureStage: SidecarConnectionStages.PlcHandshake,
+                RawError: errText,
+                HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1),
+                Port102Probe: port102Probe);
         }
     }
 
@@ -199,29 +255,42 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                     SessionEpoch,
                     State,
                     SidecarDiagnosticCodes.PlcSimAdvMissing,
-                    Detail: "Siemens.Simatic.Simulation.Runtime.Api.x64.dll not found on host");
+                    Detail: "Siemens.Simatic.Simulation.Runtime.Api.x64.dll not found on host",
+                    FailureStage: SidecarConnectionStages.BridgeCheck,
+                    RawError: "plcsim_adv_api_dll_not_found");
             }
+
+            var advHost = string.IsNullOrWhiteSpace(config.Host) ? "127.0.0.1" : config.Host.Trim();
+            return ConnectSiemensS7Tcp(config with { Host = advHost, Rack = config.Rack ?? 0, Slot = config.Slot ?? 1 });
         }
 
-        // Standard S7-1200 G1 / NetToPLCSim bridges over 127.0.0.1:102; PLCSIM Adv may use virtual NIC IP
+        // Standard S7-1200 (G1) · NetToPLCSim bridges over a local NetToPLCSim listening address (typically 127.0.0.1:102)
         var host = string.IsNullOrWhiteSpace(config.Host) ? "127.0.0.1" : config.Host.Trim();
         var port = config.Port ?? 102;
-        var isLocalLoopback = string.Equals(host, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase);
-        if (port == 102 && isLocalLoopback && !CanReachLocalEndpoint(host, port))
+        var isAdmin = Environment.IsPrivilegedProcess;
+        var localIps = SidecarEnvProbe.GetLocalIpv4Addresses();
+        var probeTarget = SidecarEnvProbe.IsLocalHostAddress(host, localIps) ? host : "127.0.0.1";
+        var port102Probe = SidecarEnvProbe.InspectPort102(probeTarget);
+
+        var precheckFailure = SidecarEnvProbe.EvaluateSiemensG1Precheck(
+            SessionEpoch,
+            host,
+            port,
+            isAdmin,
+            localIps,
+            port102Probe);
+
+        if (precheckFailure is not null)
         {
-            var isAdmin = Environment.IsPrivilegedProcess;
-            Console.Error.WriteLine($"[x64] plcsim_local_port102_unreachable host={host} isAdmin={isAdmin} variant={variant}");
+            Console.Error.WriteLine(
+                $"[x64] plcsim_g1_precheck_failed host={host} port={port} code={precheckFailure.Code} owner={port102Probe.OwnerKind}:{port102Probe.OwnerProcessName}(pid={port102Probe.OwnerPid}) nettoplcsimRunning={port102Probe.NetToPlcSimRunning} isAdmin={isAdmin}");
             State = PlcConnectionState.Configured;
-            return new SidecarConnectionEvent(
-                SessionEpoch,
-                State,
-                SidecarDiagnosticCodes.Port102Occupied,
-                Detail: $"{host}:102 unreachable (NetToPLCSim not listening or S7DOS port conflict)",
-                RequiresAdminForPortRelease: !isAdmin);
+            return precheckFailure;
         }
 
-        return ConnectSiemensS7Tcp(config with { Host = host, Rack = config.Rack ?? 0, Slot = config.Slot ?? 1 });
+        return ConnectSiemensS7Tcp(
+            config with { Host = host, Rack = config.Rack ?? 0, Slot = config.Slot ?? 1 },
+            port102Probe);
     }
 
     private SidecarConnectionEvent ConnectMitsubishiMcTcp(SidecarHandshakeConfig config)
@@ -229,6 +298,7 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         var host = string.IsNullOrWhiteSpace(config.Host) ? "192.168.3.39" : config.Host.Trim();
         var protocol = config.McProtocol?.Trim().ToUpperInvariant() ?? "MC_3E";
         var port = config.Port ?? (protocol == "MODBUS_TCP" ? 502 : 5000);
+        var sw = Stopwatch.StartNew();
 
         try
         {
@@ -239,12 +309,19 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 if (!openRes.IsSucceed)
                 {
                     modbus.Close();
+                    sw.Stop();
+                    var rawErr = SidecarDetailFormatter.Sanitize(openRes.Err) is { Length: > 0 } e
+                        ? e
+                        : $"modbus_open_failed:{host}:{port}";
                     State = PlcConnectionState.Configured;
                     return new SidecarConnectionEvent(
                         SessionEpoch,
                         State,
                         SidecarDiagnosticCodes.PlcNotReachable,
-                        Detail: $"Modbus TCP {host}:{port}");
+                        Detail: $"Modbus TCP {host}:{port} ({rawErr})",
+                        FailureStage: SidecarConnectionStages.PlcHandshake,
+                        RawError: rawErr,
+                        HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
                 }
 
                 _modbusClient = modbus;
@@ -256,12 +333,19 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 if (!openRes.IsSucceed)
                 {
                     mc.Close();
+                    sw.Stop();
+                    var rawErr = SidecarDetailFormatter.Sanitize(openRes.Err) is { Length: > 0 } e
+                        ? e
+                        : $"mc3e_open_failed:{host}:{port}";
                     State = PlcConnectionState.Configured;
                     return new SidecarConnectionEvent(
                         SessionEpoch,
                         State,
                         SidecarDiagnosticCodes.PlcNotReachable,
-                        Detail: $"MC 3E SLMP {host}:{port}");
+                        Detail: $"MC 3E SLMP {host}:{port} ({rawErr})",
+                        FailureStage: SidecarConnectionStages.PlcHandshake,
+                        RawError: rawErr,
+                        HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
                 }
 
                 _mcClient = mc;
@@ -285,37 +369,46 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 {
                     _modbusClient.Close();
                     _modbusClient = null;
+                    sw.Stop();
                     State = PlcConnectionState.Configured;
                     return new SidecarConnectionEvent(
                         SessionEpoch,
                         State,
                         SidecarDiagnosticCodes.PlcNotReachable,
-                        Detail: $"Modbus TCP {host}:{port} mapped read probe failed");
+                        Detail: $"Modbus TCP {host}:{port} mapped read probe failed",
+                        FailureStage: SidecarConnectionStages.CpuStatusPoll,
+                        RawError: $"modbus_mapped_read_probe_failed:{host}:{port}",
+                        HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
                 }
                 var (mbState, mbCode) = ModbusMappedIoSynchronizer.EvaluateSessionState(
                     config.CpuRunning,
                     probeOk);
+                sw.Stop();
                 State = mbState;
                 return new SidecarConnectionEvent(
                     SessionEpoch,
                     State,
                     mbCode,
-                    Detail: $"{protocol} {host}:{port}");
+                    Detail: $"{protocol} {host}:{port}",
+                    HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
             }
             else
             {
                 cpuRunning = false;
             }
 
+            sw.Stop();
             State = cpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
                 cpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
-                Detail: $"{protocol} {host}:{port}");
+                Detail: $"{protocol} {host}:{port}",
+                HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
         }
         catch (Exception ex)
         {
+            sw.Stop();
             var errText = SidecarDetailFormatter.FormatException(ex);
             Console.Error.WriteLine($"[x64] mc_connect_error protocol={protocol} host={host}:{port}: {errText}");
             State = PlcConnectionState.Configured;
@@ -323,7 +416,10 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 SessionEpoch,
                 State,
                 SidecarDiagnosticCodes.PlcNotReachable,
-                Detail: $"{protocol} {host}:{port} ({errText})");
+                Detail: $"{protocol} {host}:{port} ({errText})",
+                FailureStage: SidecarConnectionStages.PlcHandshake,
+                RawError: errText,
+                HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
         }
     }
 
@@ -359,16 +455,21 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                     : "Neither MX Component v5 (x64) nor v4 (x86) detected on host");
         }
 
+        var sw = Stopwatch.StartNew();
         try
         {
             var instance = Activator.CreateInstance(comType64);
             if (instance is null)
             {
+                sw.Stop();
                 State = PlcConnectionState.Configured;
                 return new SidecarConnectionEvent(
                     SessionEpoch,
                     State,
-                    SidecarDiagnosticCodes.MxComponentMissing);
+                    SidecarDiagnosticCodes.MxComponentMissing,
+                    FailureStage: SidecarConnectionStages.BridgeCheck,
+                    RawError: "mx64_activator_returned_null",
+                    HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
             }
 
             var station = config.LogicalStationNumber ?? 1;
@@ -383,27 +484,34 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 comType64.InvokeMember("Open", BindingFlags.InvokeMethod, null, instance, null) ?? -1);
             if (openCode != 0)
             {
+                sw.Stop();
                 State = PlcConnectionState.Configured;
                 return new SidecarConnectionEvent(
                     SessionEpoch,
                     State,
                     SidecarDiagnosticCodes.ConnectionFailed,
-                    Detail: $"MX Component v5 Open() failed with code 0x{openCode:X8} (station {station})");
+                    Detail: $"MX Component v5 Open() failed with code 0x{openCode:X8} (station {station})",
+                    FailureStage: SidecarConnectionStages.PlcHandshake,
+                    RawError: $"mx_open_error:0x{openCode:X8}(station={station})",
+                    HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
             }
 
             _mx64ComObject = instance;
             _mx64ComType = comType64;
             _cyclesSinceCpuPoll = 0;
             var cpuRunning = ProbeMxComCpuRunning(instance, comType64);
+            sw.Stop();
             State = cpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
                 cpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
-                Detail: $"MX Component v5 x64 Station #{station}");
+                Detail: $"MX Component v5 x64 Station #{station}",
+                HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
         }
         catch (Exception ex)
         {
+            sw.Stop();
             var errText = SidecarDetailFormatter.FormatException(ex);
             Console.Error.WriteLine($"[x64] mx64_connect_error: {errText}");
             State = PlcConnectionState.Configured;
@@ -411,7 +519,10 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 SessionEpoch,
                 State,
                 SidecarDiagnosticCodes.ConnectionFailed,
-                Detail: $"MX v5 COM activation failed ({errText})");
+                Detail: $"MX v5 COM activation failed ({errText})",
+                FailureStage: SidecarConnectionStages.PlcHandshake,
+                RawError: errText,
+                HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
         }
     }
 
@@ -431,9 +542,12 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             try
             {
                 bool? liveRunning = null;
+                string? statusPollError = null;
                 if (_s7Client is not null && _s7Client.IsConnected)
                 {
-                    liveRunning = ProbeSiemensCpuRunning(_s7Client);
+                    var (isRun, _, s7StatusErr) = ProbeSiemensCpuRunning(_s7Client);
+                    liveRunning = isRun;
+                    statusPollError = s7StatusErr;
                 }
                 else if (_mcClient is not null)
                 {
@@ -450,7 +564,9 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                         TransitionLiveState(
                             PlcConnectionState.DisconnectedFrozen,
                             SidecarDiagnosticCodes.ConnectionFailed,
-                            "modbus_mapped_probe_failed");
+                            detail: "modbus_mapped_probe_failed",
+                            failureStage: SidecarConnectionStages.CpuStatusPoll,
+                            rawError: "modbus_mapped_probe_failed");
                         FreezeOnDisconnect();
                         return null;
                     }
@@ -469,7 +585,14 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                     }
                     else
                     {
-                        TransitionLiveState(PlcConnectionState.BridgeReady, SidecarDiagnosticCodes.PlcCpuStopped);
+                        TransitionLiveState(
+                            PlcConnectionState.BridgeReady,
+                            SidecarDiagnosticCodes.PlcCpuStopped,
+                            detail: statusPollError is not null
+                                ? "读取西门子 CPU 运行状态失败（常见原因：博途未勾选允许 PUT/GET 通信访问）"
+                                : null,
+                            failureStage: statusPollError is not null ? SidecarConnectionStages.CpuStatusPoll : null,
+                            rawError: statusPollError is not null ? $"s7_read_status_failed: {statusPollError}" : null);
                     }
                 }
             }
@@ -477,7 +600,12 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             {
                 var errText = SidecarDetailFormatter.FormatException(ex);
                 Console.Error.WriteLine($"[x64] cpu_poll_error driver={_activeDriver}: {errText}");
-                TransitionLiveState(PlcConnectionState.DisconnectedFrozen, SidecarDiagnosticCodes.ConnectionFailed, errText);
+                TransitionLiveState(
+                    PlcConnectionState.DisconnectedFrozen,
+                    SidecarDiagnosticCodes.ConnectionFailed,
+                    detail: errText,
+                    failureStage: SidecarConnectionStages.CpuStatusPoll,
+                    rawError: errText);
                 FreezeOnDisconnect();
                 return null;
             }
@@ -514,6 +642,12 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             }
             else
             {
+                TransitionLiveState(
+                    PlcConnectionState.DisconnectedFrozen,
+                    SidecarDiagnosticCodes.TransportDisconnected,
+                    detail: "s7_or_plc_client_not_connected",
+                    failureStage: SidecarConnectionStages.IoCycleSync,
+                    rawError: "plc_client_disconnected_before_io_sync");
                 FreezeOnDisconnect();
                 return null;
             }
@@ -522,7 +656,12 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         {
             var errText = SidecarDetailFormatter.FormatException(ex);
             Console.Error.WriteLine($"[x64] io_cycle_error driver={_activeDriver}: {errText}");
-            TransitionLiveState(PlcConnectionState.DisconnectedFrozen, SidecarDiagnosticCodes.ConnectionFailed, errText);
+            TransitionLiveState(
+                PlcConnectionState.DisconnectedFrozen,
+                SidecarDiagnosticCodes.ConnectionFailed,
+                detail: errText,
+                failureStage: SidecarConnectionStages.IoCycleSync,
+                rawError: errText);
             FreezeOnDisconnect();
             return null;
         }
@@ -564,7 +703,12 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         {
             var errText = SidecarDetailFormatter.FormatException(ex);
             Console.Error.WriteLine($"[x64] hmi_delta_error driver={_activeDriver}: {errText}");
-            TransitionLiveState(PlcConnectionState.DisconnectedFrozen, SidecarDiagnosticCodes.ConnectionFailed, errText);
+            TransitionLiveState(
+                PlcConnectionState.DisconnectedFrozen,
+                SidecarDiagnosticCodes.ConnectionFailed,
+                detail: errText,
+                failureStage: SidecarConnectionStages.HmiSync,
+                rawError: errText);
             FreezeOnDisconnect();
             return null;
         }
@@ -712,18 +856,20 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         }
     }
 
-    private static bool ProbeSiemensCpuRunning(Plc plc)
+    private static (bool IsRunning, byte? StatusByte, string? ErrorText) ProbeSiemensCpuRunning(Plc plc)
     {
         try
         {
             // S7 SZL 0x0424 status byte: 0x08 == RUN, 0x04 == STOP, 0x05 == STARTUP
-            return plc.ReadStatus() == 0x08;
+            var status = plc.ReadStatus();
+            return (status == 0x08, status, null);
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"[x64] s7_read_status_failed (check PUT/GET permission): {SidecarDetailFormatter.FormatException(ex)}");
+            var errText = SidecarDetailFormatter.FormatException(ex);
+            Console.Error.WriteLine($"[x64] s7_read_status_failed (check PUT/GET permission): {errText}");
             // Never assume RUN when status cannot be positively confirmed
-            return false;
+            return (false, null, errText);
         }
     }
 
@@ -920,20 +1066,6 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         catch
         {
             return null;
-        }
-    }
-
-    private static bool CanReachLocalEndpoint(string host, int port)
-    {
-        try
-        {
-            using var tcp = new TcpClient();
-            var task = tcp.ConnectAsync(host, port);
-            return task.Wait(TimeSpan.FromMilliseconds(350)) && tcp.Connected;
-        }
-        catch
-        {
-            return false;
         }
     }
 

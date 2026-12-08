@@ -89,6 +89,15 @@ export interface BlockedNetworkRequestIpcEntry {
   reason: string
 }
 
+export interface Port102ListenerIpcInfo {
+  localAddress: string
+  localPort: number
+  pid: number
+  processName?: string | null
+  kind: 'none' | 'nettoplcsim' | 's7dos' | 'other' | 'unknown'
+  serviceHint?: string | null
+}
+
 export interface SidecarEnvProbeIpcReport {
   arch: string
   processArchitecture: string
@@ -101,6 +110,14 @@ export interface SidecarEnvProbeIpcReport {
   mxComponentV5X64Registered: boolean
   mxComponentV4X86Registered: boolean
   localhostPort102Listening?: boolean | null
+  port102OwnerKind?: 'none' | 'nettoplcsim' | 's7dos' | 'other' | 'unknown' | null
+  port102OwnerProcessName?: string | null
+  port102OwnerPid?: number | null
+  port102ServiceHint?: string | null
+  port102Listeners?: Port102ListenerIpcInfo[] | null
+  netToPlcSimRunning?: boolean | null
+  plcSimProcessRunning?: boolean | null
+  localIpv4Addresses?: string[] | null
   timestampIso: string
 }
 

@@ -153,6 +153,10 @@ import {
   type ElectricalEntryMode,
   type WorkbenchDrawerTab,
 } from '@/store/workbench-store'
+import type {
+  SidecarEnvProbeViewState,
+  SidecarLaunchState,
+} from '@/lib/plc-gateway-diagnostics'
 import { SimWorkerClient } from '@/worker/sim-client'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 import { CommandPalette } from './CommandPalette'
@@ -397,6 +401,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const openBottomDockTab = useWorkbenchStore((s) => s.openBottomDockTab)
   const toggleBottomDock = useWorkbenchStore((s) => s.toggleBottomDock)
   const setDrawerOpen = useWorkbenchStore((s) => s.setDrawerOpen)
+  const setRightDockWidthPx = useWorkbenchStore((s) => s.setRightDockWidthPx)
   const openDrawerTab = useWorkbenchStore((s) => s.openDrawerTab)
   const setElectricalEntryMode = useWorkbenchStore((s) => s.setElectricalEntryMode)
   const plcProgramMode = useWorkbenchStore((s) => s.plcProgramMode)
@@ -443,6 +448,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const effectiveWires = hasSimTopology ? topologyWires : activeProject.wires
   const latestEffectiveWiresRef = useRef<readonly WireInstance[]>(effectiveWires)
   latestEffectiveWiresRef.current = effectiveWires
+
+  const [sidecarLaunchState, setSidecarLaunchState] = useState<SidecarLaunchState>({
+    status: 'idle',
+  })
+  const [envProbeState, setEnvProbeState] = useState<SidecarEnvProbeViewState>({
+    status: 'idle',
+  })
   const framedCabinetSigRef = useRef<string | null>(null)
   const qf1Id = qf1State?.id ?? 'qf1'
   const isRecordingActive = recordingStatus === 'recording' || recordingStatus === 'paused'
@@ -694,6 +706,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       }
     })
     const unsubSidecarExit = window.plcDesktop?.sidecar.onUnexpectedExit?.((evt) => {
+      const lastLog = evt.recentLogs[evt.recentLogs.length - 1]?.line
+      setSidecarLaunchState({
+        status: 'exited',
+        port: evt.port,
+        arch: evt.arch,
+        errorCode: 'sidecar_unexpected_exit',
+        errorMessage: `本地桥接进程 (${evt.arch}) 退出（code=${evt.code ?? evt.signal ?? 'unknown'}${lastLog ? ` · ${lastLog}` : ''}）`,
+        timestampIso: evt.timestampIso,
+      })
       void client.disconnectExternalPlc(false).catch(() => {})
       notify(
         `本地 PLC 桥接服务（${evt.arch}）意外退出（退出码 ${evt.code ?? evt.signal ?? '未知'}），已切换至安全冻结态，请重新连接。`,
@@ -3329,9 +3350,76 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     [effectivePlcConfig, updateActiveProject],
   )
 
+  const handleRefreshEnvProbe = useCallback(async () => {
+    const probeFn = window.plcDesktop?.sidecar.probeEnv
+    if (!probeFn) {
+      setEnvProbeState({
+        status: 'unavailable',
+        unavailableCode: 'desktop_only',
+        unavailableMessage: '需在桌面端检测本机端口与驱动状态',
+        updatedAtIso: new Date().toISOString(),
+      })
+      return
+    }
+    setEnvProbeState((prev) => ({ ...prev, status: 'loading' }))
+    try {
+      const res = await probeFn('x64')
+      if (res.ok && res.report) {
+        setEnvProbeState({
+          status: 'ready',
+          report: res.report,
+          updatedAtIso: new Date().toISOString(),
+        })
+      } else {
+        setEnvProbeState({
+          status: 'unavailable',
+          unavailableCode: res.code,
+          unavailableMessage: res.message,
+          updatedAtIso: new Date().toISOString(),
+        })
+      }
+    } catch (err) {
+      setEnvProbeState({
+        status: 'unavailable',
+        unavailableCode: 'sidecar_probe_failed',
+        unavailableMessage: err instanceof Error ? err.message : String(err),
+        updatedAtIso: new Date().toISOString(),
+      })
+    }
+  }, [])
+
+  useEffect(() => {
+    if (activeProject.driver !== 'BUILTIN_IEC') {
+      void handleRefreshEnvProbe()
+    }
+  }, [activeProject.driver, handleRefreshEnvProbe])
+
   const handleSelectDriver = useCallback(
     (driver: PlcDriverKind) => {
-      updateActiveProject((prev) => ({ ...prev, driver }))
+      updateActiveProject((prev) => {
+        const curCfg = prev.plcConfig ?? effectivePlcConfig
+        const curHost = curCfg.host?.trim() ?? ''
+        let nextHost = curCfg.host
+        if (
+          driver === 'SIEMENS_PLCSIM' &&
+          (curCfg.plcsimVariant ?? 'S7_1200_G1_NETTOPLCSIM') === 'S7_1200_G1_NETTOPLCSIM' &&
+          (curHost === '' || curHost === '192.168.0.1')
+        ) {
+          nextHost = '127.0.0.1'
+        } else if (driver === 'SIEMENS_S7_TCP' && (curHost === '' || curHost === '127.0.0.1')) {
+          nextHost = '192.168.0.1'
+        } else if (
+          driver === 'MITSUBISHI_MC_TCP' &&
+          (curHost === '' || curHost === '127.0.0.1' || curHost === '192.168.0.1')
+        ) {
+          nextHost = '192.168.3.39'
+        }
+        return {
+          ...prev,
+          driver,
+          plcConfig: nextHost !== curCfg.host ? { ...curCfg, host: nextHost } : prev.plcConfig,
+        }
+      })
       const prof = resolveDriverIoProfile(driver)
       void simClientRef.current
         ?.setAutomationBrandProfile({ brand: prof.brand, targetProfile: prof.targetProfile })
@@ -3341,10 +3429,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           }
         })
       if (driver === 'BUILTIN_IEC') {
+        setSidecarLaunchState({ status: 'idle' })
         void simClientRef.current?.disconnectExternalPlc(true)
       }
     },
-    [updateActiveProject],
+    [effectivePlcConfig, updateActiveProject],
   )
 
   const handleApplyRecommendedTemplate = useCallback(
@@ -3383,6 +3472,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         mockPreset,
       })
       if (evt) {
+        setSidecarLaunchState({
+          status: 'mock_loopback',
+          arch: 'mock',
+          timestampIso: new Date().toISOString(),
+        })
         notify(
           evt.state === 'PlcRunSynced'
             ? '本地环回联调已同步运行（20 ms 周期 · 倍速锁定 1.0x）'
@@ -3397,6 +3491,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const handleConnectSidecar = useCallback(async () => {
     const api = window.plcDesktop?.sidecar
     if (!api) {
+      setSidecarLaunchState({
+        status: 'failed',
+        errorCode: 'desktop_only',
+        errorMessage: '本机通讯服务托管需在桌面端运行',
+        timestampIso: new Date().toISOString(),
+      })
       notify('本机通讯服务托管需在桌面端运行，可使用「本地环回测试」验证双向联调。', {
         id: 'plc-sidecar-desktop-only',
         severity: 'info',
@@ -3406,14 +3506,28 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     const driver = activeProject.driver
     const sceneDef = getBenchmarkSceneDefinition(activeProject.sceneId)
     const prof = resolveDriverIoProfile(driver)
+    setSidecarLaunchState({ status: 'starting', timestampIso: new Date().toISOString() })
+    void handleRefreshEnvProbe()
     const startRes = await api.start(driver, false)
     if (!startRes.ok || !startRes.endpoint) {
+      setSidecarLaunchState({
+        status: 'failed',
+        errorCode: startRes.code ?? 'sidecar_start_failed',
+        errorMessage: startRes.message ?? '无法启动本机通讯服务。',
+        timestampIso: new Date().toISOString(),
+      })
       notify(startRes.message ?? '无法启动本机通讯服务。', {
         id: 'plc-sidecar-err',
         severity: 'error',
       })
       return
     }
+    setSidecarLaunchState({
+      status: 'ready',
+      port: startRes.endpoint.port,
+      arch: startRes.endpoint.arch,
+      timestampIso: new Date().toISOString(),
+    })
     const latestSnap = simClientRef.current?.getLatestSnapshot() ?? null
     const ioMappings = (latestSnap?.automation?.ioMappings ?? activeProject.ioMappings).map((m) => {
       const port = sceneDef?.ports.find((p) => p.portId === m.portId)
@@ -3439,7 +3553,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       sceneDef,
       prof.brand,
     )
-    const evt = await simClientRef.current?.connectExternalPlcSidecar({
+    let evt = await simClientRef.current?.connectExternalPlcSidecar({
       port: startRes.endpoint.port,
       sessionTokenHex: startRes.endpoint.sessionTokenHex,
       config: {
@@ -3457,34 +3571,59 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       },
     })
     if (evt?.code === 'mx86_sidecar_required') {
+      setSidecarLaunchState({ status: 'starting', arch: 'mx86', timestampIso: new Date().toISOString() })
       const mxRes = await api.start(driver, true)
-      if (mxRes.ok && mxRes.endpoint) {
-        await simClientRef.current?.connectExternalPlcSidecar({
-          port: mxRes.endpoint.port,
-          sessionTokenHex: mxRes.endpoint.sessionTokenHex,
-          config: {
-            driver,
-            logicalStationNumber: effectivePlcConfig.logicalStationNumber,
-            cycleIntervalMs: effectivePlcConfig.cycleIntervalMs ?? 20,
-            ioMappings,
-            hmiBindings,
-          },
+      if (!mxRes.ok || !mxRes.endpoint) {
+        setSidecarLaunchState({
+          status: 'failed',
+          arch: 'mx86',
+          errorCode: mxRes.code ?? 'sidecar_start_failed',
+          errorMessage: mxRes.message ?? '无法启动 32 位 MX Component 桥接服务。',
+          timestampIso: new Date().toISOString(),
         })
+        notify(mxRes.message ?? '无法启动 32 位 MX Component 桥接服务。', {
+          id: 'plc-sidecar-err',
+          severity: 'error',
+        })
+        return
       }
-      return
+      setSidecarLaunchState({
+        status: 'ready',
+        port: mxRes.endpoint.port,
+        arch: mxRes.endpoint.arch,
+        timestampIso: new Date().toISOString(),
+      })
+      evt = await simClientRef.current?.connectExternalPlcSidecar({
+        port: mxRes.endpoint.port,
+        sessionTokenHex: mxRes.endpoint.sessionTokenHex,
+        config: {
+          driver,
+          logicalStationNumber: effectivePlcConfig.logicalStationNumber,
+          cycleIntervalMs: effectivePlcConfig.cycleIntervalMs ?? 20,
+          ioMappings,
+          hmiBindings,
+        },
+      })
     }
     if (evt) {
       const postSnap = simClientRef.current?.getLatestSnapshot() ?? null
+      const severity =
+        evt.state === 'PlcRunSynced'
+          ? 'info'
+          : evt.state === 'BridgeReady'
+            ? 'warning'
+            : 'error'
       notify(postSnap?.plcBridge.diagnosticMessage ?? '已向本机 PLC 通讯服务发起连接。', {
         id: 'plc-sidecar-conn',
-        severity: 'info',
+        severity,
       })
     }
-  }, [activeProject, effectivePlcConfig])
+  }, [activeProject, effectivePlcConfig, handleRefreshEnvProbe])
 
   const handleDisconnectToBuiltin = useCallback(async () => {
     await window.plcDesktop?.sidecar.stop().catch(() => {})
     await simClientRef.current?.disconnectExternalPlc(true)
+    setSidecarLaunchState({ status: 'idle' })
     updateActiveProject((prev) => ({ ...prev, driver: 'BUILTIN_IEC' }))
     notify('已断开外部 PLC 并切回内置教学软 PLC', { id: 'plc-disconnect', severity: 'info' })
   }, [updateActiveProject])
@@ -4794,7 +4933,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             onResize={(size) => {
               const collapsed = size.inPixels <= 4
               if (collapsed && drawerOpen) setDrawerOpen(false)
-              else if (!collapsed && !drawerOpen) setDrawerOpen(true)
+              else if (!collapsed) {
+                if (!drawerOpen) setDrawerOpen(true)
+                setRightDockWidthPx(size.inPixels)
+              }
             }}
           >
             <aside
@@ -4996,6 +5138,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   onExportEncryptedExam={handleExportEncryptedExam}
                   onOpenPedia={handleSafeOpenPedia}
                   plcConfig={effectivePlcConfig}
+                  sidecarLaunchState={sidecarLaunchState}
+                  envProbeState={envProbeState}
+                  onRefreshEnvProbe={handleRefreshEnvProbe}
                   onUpdatePlcConfig={handleUpdatePlcConfig}
                   onSelectDriver={handleSelectDriver}
                   onSwitchAutomationScene={(id) => void handleSwitchAutomationScene(id)}
@@ -5006,7 +5151,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   }}
                   onSimulateExternalCrash={async () => {
                     await simClientRef.current?.simulateMockPlcCrash()
-                    notify('已触发断线看门狗急停，全部输出已安全清零！', {
+                    notify('已触发外部 PLC 断线安全急停，全部输出已清零！', {
                       id: 'plc-watchdog',
                       severity: 'error',
                     })
@@ -5045,7 +5190,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         wireCount={effectiveWires.length}
         unfastenedWireCount={unfastenedWireCount}
         constructionMode={constructionMode}
-        driver={plcBridgeSummary?.driver ?? activeProject.driver}
+        driver={
+          plcBridgeSummary?.driver && plcBridgeSummary.driver !== 'BUILTIN_IEC'
+            ? plcBridgeSummary.driver
+            : activeProject.driver
+        }
         plcBridgeState={plcBridgeSummary?.state ?? 'Configured'}
         recordingStatus={recordingStatus}
         recordingElapsedMs={recordingElapsedMs}
@@ -5092,7 +5241,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       <IoMappingModal
         open={ioModalOpen}
         activeProject={activeProject}
-        plcBridgeDriver={plcBridgeSummary?.driver ?? activeProject.driver}
+        plcBridgeDriver={
+          plcBridgeSummary?.driver && plcBridgeSummary.driver !== 'BUILTIN_IEC'
+            ? plcBridgeSummary.driver
+            : activeProject.driver
+        }
         plcBridgeState={plcBridgeSummary?.state ?? 'Configured'}
         canUndo={historyCounts.undoCount > 0}
         canRedo={historyCounts.redoCount > 0}

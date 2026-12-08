@@ -203,6 +203,12 @@ export class SimKernel {
         this.automation.setEmergencyFrozen(true)
         this.freezeOutputs()
       },
+      onStateChange: (snap) => {
+        this.connectionState = snap.state
+        if (snap.state === 'DisconnectedFrozen') {
+          this.automation.setEmergencyFrozen(true)
+        }
+      },
     })
   }
 
@@ -1179,7 +1185,7 @@ export class SimKernel {
       return this.getPlcBridgeSnapshot()
     }
     this.driver = driver
-    this.missedExternalCycles = 3
+    this.missedExternalCycles = 0
     this.automation.setBuiltinPlcRunning(false)
     this.plcBridge.enterDisconnectedFrozen(driver, reason)
     this.connectionState = 'DisconnectedFrozen'

@@ -68,10 +68,14 @@ describe('P3 Desktop Workbench Automation, Free I/O, HMI & Mock External Gateway
       await client.setHmiRegister(0, 1)
       await client.setHmiRegister(3, 300)
 
-      // Simulate sudden Sidecar crash -> immediately DisconnectedFrozen
+      // Simulate sudden Sidecar crash -> immediately DisconnectedFrozen (classified as transport disconnect, not fabricated 3 missed cycles)
       const frozen = await client.simulateMockPlcCrash()
       expect(frozen.state).toBe('DisconnectedFrozen')
-      expect(frozen.diagnosticCode).toBe('watchdog_timeout_frozen')
+      expect(frozen.diagnosticCode).toBe('transport_disconnected')
+      expect(frozen.freezeCause).toBe('transport_disconnect')
+      expect(frozen.missedCycles).toBe(0)
+      expect(frozen.firstError?.stage).toBe('transport')
+      expect(frozen.firstError?.rawError).toBe('mock_sidecar_process_killed')
 
       // Disconnect back to Built-in Soft PLC -> restores 5x speed unlock
       await client.disconnectExternalPlc(true)

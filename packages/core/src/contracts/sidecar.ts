@@ -48,12 +48,85 @@ export type SidecarDiagnosticCode =
   | 'mx86_sidecar_required'
   | 'plcsim_adv_missing'
   | 'nettoplcsim_required'
+  | 'nettoplcsim_non_local_host'
   | 'plc_cpu_stopped'
   | 'plc_not_reachable'
   | 'connection_failed'
   | 'driver_not_supported_on_arch'
+  | 'transport_disconnected'
   | 'watchdog_timeout_frozen'
   | 'live_plc_hardware_forbidden_in_test_mode'
+
+export type SidecarConnectionStage =
+  | 'idle'
+  | 'sidecar_start'
+  | 'bridge_check'
+  | 'plc_handshake'
+  | 'cpu_status_poll'
+  | 'io_cycle_sync'
+  | 'hmi_sync'
+  | 'transport'
+
+export type PlcFreezeCause =
+  | 'none'
+  | 'transport_disconnect'
+  | 'consecutive_missed_cycles'
+  | 'wall_clock_watchdog'
+  | 'driver_error'
+  | 'manual_disconnect'
+  | 'worker_restart'
+
+export type Port102OwnerKind = 'none' | 'nettoplcsim' | 's7dos' | 'other' | 'unknown'
+
+export interface Port102ListenerInfo {
+  readonly localAddress: string
+  readonly localPort: number
+  readonly pid: number
+  readonly processName?: string | null
+  readonly kind: Port102OwnerKind
+  readonly serviceHint?: string | null
+}
+
+export interface Port102ProbeSummary {
+  readonly listening: boolean
+  readonly ownerKind: Port102OwnerKind
+  readonly ownerProcessName?: string | null
+  readonly ownerPid?: number | null
+  readonly serviceHint?: string | null
+  readonly netToPlcSimRunning?: boolean
+  readonly plcSimProcessRunning?: boolean
+  readonly listeners?: readonly Port102ListenerInfo[]
+}
+
+export interface SidecarFirstErrorRecord {
+  readonly stage: SidecarConnectionStage
+  readonly code: SidecarDiagnosticCode
+  readonly rawError: string
+  readonly detail?: string
+  readonly timestampIso: string
+  readonly elapsedMs?: number
+}
+
+export function formatSidecarConnectionStage(stage?: SidecarConnectionStage): string {
+  switch (stage) {
+    case 'sidecar_start':
+      return '本机通讯服务启动'
+    case 'bridge_check':
+      return 'NetToPLCSim / 桥接入口检查'
+    case 'plc_handshake':
+      return 'PLC 协议握手'
+    case 'cpu_status_poll':
+      return 'CPU 运行状态读取'
+    case 'io_cycle_sync':
+      return '周期 I/O 读写'
+    case 'hmi_sync':
+      return 'HMI 寄存器同步'
+    case 'transport':
+      return '本地通讯传输链路'
+    default:
+      return '未启动'
+  }
+}
 
 export interface SidecarIoMappingRule {
   readonly portId: string
@@ -90,42 +163,81 @@ export interface SidecarConnectionEvent {
   readonly code: SidecarDiagnosticCode
   readonly detail?: string
   readonly requiresAdminForPortRelease?: boolean
+  readonly failureStage?: SidecarConnectionStage
+  readonly rawError?: string
+  readonly handshakeDurationMs?: number
+  readonly port102Probe?: Port102ProbeSummary
 }
 
 export function formatSidecarDiagnostic(event: {
   readonly code: SidecarDiagnosticCode
   readonly detail?: string
   readonly requiresAdminForPortRelease?: boolean
+  readonly failureStage?: SidecarConnectionStage
+  readonly rawError?: string
+  readonly freezeCause?: PlcFreezeCause
+  readonly port102Probe?: Port102ProbeSummary
+  readonly missedCycles?: number
 }): string {
   switch (event.code) {
     case 'ok':
       return 'PLC 桥接同步正常（RUN 态周期交换中）'
     case 'plc_cpu_stopped':
-      return '桥接已就绪，但外部 PLC CPU 处于 STOP 态——请在博途 / GX Works2 中将 CPU 拨至 RUN。'
-    case 'port_102_occupied':
-      return event.requiresAdminForPortRelease
-        ? 'TCP 102 端口已被西门子 S7DOS 服务占用；当前为普通学生账户无权停服，请联系机房管理员使用预装 NetToPLCSim 桥接服务，或改用内置教学软 PLC。'
-        : 'TCP 102 端口已被占用（常见于 S7DOS 服务），请先以管理员身份在 NetToPLCSim 中释放端口 102 后点击重连。'
+      if (event.rawError?.includes('s7_read_status_failed')) {
+        return `S7 连接已建立，但读取 CPU 状态受限（常见原因：博途未勾选「允许 PUT/GET 通信访问」；底层异常：${event.rawError}）。`
+      }
+      return event.detail
+        ? `桥接已就绪（${event.detail}），但外部 PLC CPU 处于 STOP 态——请在博途 / GX Works2 中将 CPU 拨至 RUN。`
+        : '桥接已就绪，但外部 PLC CPU 处于 STOP 态——请在博途 / GX Works2 中将 CPU 拨至 RUN。'
+    case 'port_102_occupied': {
+      const ownerSummary = event.port102Probe?.ownerProcessName
+        ? `${event.port102Probe.ownerProcessName}${event.port102Probe.ownerPid ? ` (PID ${event.port102Probe.ownerPid})` : ''}${event.port102Probe.serviceHint ? ` · ${event.port102Probe.serviceHint}` : ''}`
+        : event.detail
+      if (event.requiresAdminForPortRelease) {
+        return `TCP 102 端口已被${ownerSummary ? ` ${ownerSummary} ` : '西门子 S7DOS 服务'}占用，非 NetToPLCSim 监听；当前为普通标准账户无权停服，请联系管理员启动 NetToPLCSim 桥接或改用内置教学软 PLC。`
+      }
+      return `TCP 102 端口正被${ownerSummary ? ` ${ownerSummary} ` : '其他服务（常见于 S7DOS）'}占用，非 NetToPLCSim 监听；请以管理员身份运行 NetToPLCSim 停止 S7DOS 服务并开启转发后重连。`
+    }
     case 'mx_component_missing':
       return '未检测到宿主机安装三菱 MX Component（v4 32位 / v5 64位），请先安装官方驱动或切换内置教学软 PLC。'
     case 'mx86_sidecar_required':
       return '检测到宿主机仅安装 32 位 MX Component v4，系统将自动切换至独立 x86 STA 桥接进程（plc-bridge-mx86.exe）。'
     case 'plcsim_adv_missing':
       return '未检测到 PLCSIM Advanced 运行时 API；经典 S7-1200 (G1) 请切换「标准 S7-PLCSIM + NetToPLCSim」通道。'
+    case 'nettoplcsim_non_local_host':
+      return event.detail
+        ? `G1 通道地址配置有误：${event.detail}。若需连接局域网其他主机或实体 PLC，请切换「西门子实体 PLC 以太网」通道。`
+        : 'G1 通道须填写本机 NetToPLCSim 监听地址（通常为 127.0.0.1），仿真 CPU 内部 IP（如 192.168.0.1）应填在 NetToPLCSim 的 Plcsim IP 栏中。'
     case 'nettoplcsim_required':
-      return '请先启动本地 NetToPLCSim 并将仿真器映射至 127.0.0.1:102，并确保博途硬件组态中板载 DI 的 Process image 设为 None。'
+      return event.detail
+        ? `${event.detail}；请启动本机 NetToPLCSim 并将仿真器映射至本机 102 端口，同时确认博途板载 DI 的 Process image 已设为 None。`
+        : '请先启动本地 NetToPLCSim 并将仿真器映射至 127.0.0.1:102，并确保博途硬件组态中板载 DI 的 Process image 设为 None。'
     case 'plc_not_reachable':
-      return `无法连接到目标 PLC 地址${event.detail ? `（${event.detail}）` : ''}，请检查网线、子网掩码、PUT/GET 权限与防火墙设置。`
-    case 'watchdog_timeout_frozen':
-      return '外部 PLC 连续 3 周期（60ms）无响应，已自动进入 DisconnectedFrozen 安全急停态并清零全部 DO/AO 输出。'
+      return `无法连接到目标 PLC 地址${event.detail ? `（${event.detail}）` : ''}，请检查监听地址/网线、机架槽位、PUT/GET 权限与防火墙设置。`
+    case 'transport_disconnected': {
+      const causeText = event.rawError ?? event.detail
+      return `外部 PLC 传输链路已中断${causeText ? `（${causeText}）` : ''}，已立即安全冻结并清零全部 DO/AO 输出（非连续丢帧超时）。`
+    }
+    case 'watchdog_timeout_frozen': {
+      const stagePrefix = event.failureStage ? `[${formatSidecarConnectionStage(event.failureStage)}] ` : ''
+      const causeDetail = event.rawError ?? event.detail
+      if (event.freezeCause === 'wall_clock_watchdog') {
+        return `${stagePrefix}单轮周期响应超过 60 ms 看门狗上限${causeDetail ? `（${causeDetail}）` : ''}，已自动安全冻结并清零全部 DO/AO 输出。`
+      }
+      const missCount = event.missedCycles && event.missedCycles > 0 ? event.missedCycles : 3
+      return `${stagePrefix}外部 PLC 运行中连续 ${missCount} 周期（60 ms）无响应${causeDetail ? `（${causeDetail}）` : ''}，已自动安全冻结并清零全部 DO/AO 输出。`
+    }
     case 'unauthorized_token':
       return '本地 Sidecar 会话令牌校验失败（HTTP 403），请重启桥接会话。'
     case 'driver_not_supported_on_arch':
       return `当前 Sidecar 架构不支持所选驱动${event.detail ? `（${event.detail}）` : ''}。`
     case 'live_plc_hardware_forbidden_in_test_mode':
       return '当前处于自动化测试 / Mock 隔离模式，禁止直连局域网实体 PLC 或宿主机 COM 组件。'
-    case 'connection_failed':
-      return `PLC 桥接连接失败${event.detail ? `：${event.detail}` : ''}，请核对通讯参数后重试或切换内置软 PLC。`
+    case 'connection_failed': {
+      const stagePrefix = event.failureStage ? `[${formatSidecarConnectionStage(event.failureStage)}] ` : ''
+      const reason = event.detail ?? event.rawError
+      return `${stagePrefix}PLC 桥接异常${reason ? `：${reason}` : ''}，请核对通讯参数与原始错误码后重试或切换内置软 PLC。`
+    }
   }
 }
 
@@ -593,16 +705,25 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
         }
       }
 
-      ws.onclose = () => {
+      ws.onclose = (ev: unknown) => {
         cancelTimer(openTimer)
+        const closeObj =
+          typeof ev === 'object' && ev !== null
+            ? (ev as { code?: number; reason?: string })
+            : undefined
+        const closeMeta =
+          closeObj && typeof closeObj.code === 'number'
+            ? `(code=${closeObj.code}${closeObj.reason ? `,reason=${closeObj.reason}` : ''})`
+            : ''
+        const closeReason = `sidecar_ws_closed${closeMeta}`
         const wasCurrent = this.ws === ws
         if (wasCurrent) {
           this.ws = null
           this._state = 'DisconnectedFrozen'
-          this.rejectAllPending('sidecar_ws_closed')
-          this.onDisconnect?.('sidecar_ws_closed')
+          this.rejectAllPending(closeReason)
+          this.onDisconnect?.(closeReason)
         } else if (!opened) {
-          reject(new Error('sidecar_ws_closed_before_open'))
+          reject(new Error(`sidecar_ws_closed_before_open${closeMeta}`))
         }
       }
 
@@ -620,6 +741,13 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
                   this.pendingHandshake = null
                   p.resolve(parsed)
                 }
+              } else if (
+                parsed.sessionEpoch === this._sessionEpoch - 1 &&
+                (parsed.rawError || parsed.detail)
+              ) {
+                // Forward delayed raw driver exception from the immediately preceding frozen epoch
+                // strictly for root-cause diagnostics (never mutating active state or UPI).
+                this.onConnectionEvent?.(parsed)
               }
             }
           } catch {
@@ -684,7 +812,7 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
       }
       const timer = scheduleTimer(() => {
         this.pendingIo = null
-        reject(new Error('sidecar_io_cycle_timeout'))
+        reject(new Error(`sidecar_io_cycle_timeout(${this.requestTimeoutMs}ms)`))
       }, this.requestTimeoutMs)
 
       this.pendingIo = { resolve, reject, timer }
@@ -705,7 +833,7 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
       }
       const timer = scheduleTimer(() => {
         this.pendingHmi = null
-        reject(new Error('sidecar_hmi_sync_timeout'))
+        reject(new Error(`sidecar_hmi_sync_timeout(${this.requestTimeoutMs}ms)`))
       }, this.requestTimeoutMs)
 
       this.pendingHmi = { resolve, reject, timer }

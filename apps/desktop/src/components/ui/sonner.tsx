@@ -2,15 +2,25 @@ import type { CSSProperties } from 'react'
 import { Toaster as Sonner, type ToasterProps } from 'sonner'
 import { InfoIcon, Loader2Icon, OctagonXIcon, TriangleAlertIcon } from 'lucide-react'
 
-const Toaster = ({ theme = 'light', position = 'bottom-right', ...props }: ToasterProps) => {
+type AppToasterProps = ToasterProps & {
+  readonly rightOffsetPx?: number
+}
+
+const Toaster = ({
+  theme = 'light',
+  position = 'bottom-right',
+  rightOffsetPx = 14,
+  style,
+  ...props
+}: AppToasterProps) => {
   return (
     <Sonner
       theme={theme}
       position={position}
       closeButton
       richColors
-      offset={{ bottom: 64, right: 14 }}
-      mobileOffset={{ bottom: 64, right: 14 }}
+      offset={{ bottom: 74, right: rightOffsetPx }}
+      mobileOffset={{ bottom: 74, right: rightOffsetPx }}
       className="toaster group"
       icons={{
         info: <InfoIcon className="size-4" />,
@@ -20,13 +30,14 @@ const Toaster = ({ theme = 'light', position = 'bottom-right', ...props }: Toast
       }}
       style={
         {
-          bottom: '64px',
-          right: '14px',
+          bottom: '74px',
+          right: `${rightOffsetPx}px`,
           zIndex: 40,
           '--normal-bg': 'var(--popover)',
           '--normal-text': 'var(--popover-foreground)',
           '--normal-border': 'var(--border)',
           '--border-radius': 'var(--radius)',
+          ...style,
         } as CSSProperties
       }
       toastOptions={{

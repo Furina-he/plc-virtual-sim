@@ -1,4 +1,7 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Runtime.InteropServices;
@@ -233,13 +236,55 @@ public static class SidecarDiagnosticCodes
     public const string Mx86SidecarRequired = "mx86_sidecar_required";
     public const string PlcSimAdvMissing = "plcsim_adv_missing";
     public const string NetToPlcSimRequired = "nettoplcsim_required";
+    public const string NetToPlcSimNonLocalHost = "nettoplcsim_non_local_host";
     public const string PlcCpuStopped = "plc_cpu_stopped";
     public const string PlcNotReachable = "plc_not_reachable";
     public const string ConnectionFailed = "connection_failed";
     public const string DriverNotSupportedOnArch = "driver_not_supported_on_arch";
+    public const string TransportDisconnected = "transport_disconnected";
     public const string WatchdogTimeoutFrozen = "watchdog_timeout_frozen";
     public const string LivePlcHardwareForbiddenInTestMode = "live_plc_hardware_forbidden_in_test_mode";
 }
+
+public static class SidecarConnectionStages
+{
+    public const string SidecarStart = "sidecar_start";
+    public const string BridgeCheck = "bridge_check";
+    public const string PlcHandshake = "plc_handshake";
+    public const string CpuStatusPoll = "cpu_status_poll";
+    public const string IoCycleSync = "io_cycle_sync";
+    public const string HmiSync = "hmi_sync";
+    public const string Transport = "transport";
+}
+
+public static class Port102OwnerKinds
+{
+    public const string None = "none";
+    public const string NetToPlcSim = "nettoplcsim";
+    public const string S7Dos = "s7dos";
+    public const string Other = "other";
+    public const string Unknown = "unknown";
+}
+
+public sealed record Port102ListenerInfo(
+    string LocalAddress,
+    int LocalPort,
+    int Pid,
+    string? ProcessName,
+    string Kind,
+    string? ServiceHint = null
+);
+
+public sealed record Port102ProbeSummary(
+    bool Listening,
+    string OwnerKind,
+    string? OwnerProcessName = null,
+    int? OwnerPid = null,
+    string? ServiceHint = null,
+    bool NetToPlcSimRunning = false,
+    bool PlcSimProcessRunning = false,
+    IReadOnlyList<Port102ListenerInfo>? Listeners = null
+);
 
 public sealed record SidecarIoMappingRule(
     string PortId,
@@ -310,7 +355,11 @@ public sealed record SidecarConnectionEvent(
     PlcConnectionState State,
     string Code,
     string? Detail = null,
-    bool? RequiresAdminForPortRelease = null
+    bool? RequiresAdminForPortRelease = null,
+    string? FailureStage = null,
+    string? RawError = null,
+    double? HandshakeDurationMs = null,
+    Port102ProbeSummary? Port102Probe = null
 );
 
 public static class SidecarJson
@@ -438,11 +487,33 @@ public sealed record SidecarEnvProbeReport(
     bool MxComponentV5X64Registered,
     bool MxComponentV4X86Registered,
     bool? LocalhostPort102Listening,
-    string TimestampIso
+    string TimestampIso,
+    string? Port102OwnerKind = null,
+    string? Port102OwnerProcessName = null,
+    int? Port102OwnerPid = null,
+    string? Port102ServiceHint = null,
+    IReadOnlyList<Port102ListenerInfo>? Port102Listeners = null,
+    bool? NetToPlcSimRunning = null,
+    bool? PlcSimProcessRunning = null,
+    IReadOnlyList<string>? LocalIpv4Addresses = null
 );
 
 public static class SidecarEnvProbe
 {
+    private const int AfInet = 2;
+    private const int AfInet6 = 23;
+    private const int TcpTableOwnerPidListener = 3;
+    private const uint ErrorInsufficientBuffer = 122;
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern uint GetExtendedTcpTable(
+        IntPtr pTcpTable,
+        ref int dwOutBufLen,
+        bool sort,
+        int ipVersion,
+        int tblClass,
+        uint reserved);
+
     public static string? FindPlcSimAdvancedApiPath()
     {
         if (!OperatingSystem.IsWindows()) return null;
@@ -463,6 +534,475 @@ public static class SidecarEnvProbe
         return null;
     }
 
+    public static (string Kind, string? ServiceHint) ClassifyPort102Process(string? processName)
+    {
+        if (string.IsNullOrWhiteSpace(processName))
+        {
+            return (Port102OwnerKinds.Unknown, null);
+        }
+
+        var normalized = processName.Trim();
+        if (normalized.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = normalized[..^4];
+        }
+        var lower = normalized.ToLowerInvariant();
+
+        if (lower.Contains("nettoplcsim", StringComparison.Ordinal))
+        {
+            return (Port102OwnerKinds.NetToPlcSim, "NetToPLCSim 仿真转发");
+        }
+
+        if (lower.StartsWith("s7oiehs", StringComparison.Ordinal) ||
+            lower.Contains("s7dos", StringComparison.Ordinal))
+        {
+            return (Port102OwnerKinds.S7Dos, "S7DOS Help Service");
+        }
+
+        return (Port102OwnerKinds.Other, null);
+    }
+
+    public static bool IsNetToPlcSimProcessName(string? processName)
+    {
+        return !string.IsNullOrWhiteSpace(processName)
+            && processName.Contains("nettoplcsim", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool IsPlcSimProcessName(string? processName)
+    {
+        if (string.IsNullOrWhiteSpace(processName)) return false;
+        return processName.Contains("plcsim", StringComparison.OrdinalIgnoreCase)
+            && !processName.Contains("nettoplcsim", StringComparison.OrdinalIgnoreCase)
+            || processName.Contains("s7epatsx", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool IsLocalHostAddress(string? host, IEnumerable<string>? localIpv4Addresses = null)
+    {
+        if (string.IsNullOrWhiteSpace(host)) return false;
+        var trimmed = host.Trim();
+        if (string.Equals(trimmed, "localhost", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "127.0.0.1", StringComparison.Ordinal) ||
+            string.Equals(trimmed, "::1", StringComparison.Ordinal) ||
+            string.Equals(trimmed, "0.0.0.0", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (IPAddress.TryParse(trimmed, out var ip))
+        {
+            if (IPAddress.IsLoopback(ip))
+            {
+                return true;
+            }
+            var canonical = ip.ToString();
+            if (localIpv4Addresses is not null)
+            {
+                foreach (var localIp in localIpv4Addresses)
+                {
+                    if (string.Equals(localIp?.Trim(), canonical, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    public static IReadOnlyList<string> GetLocalIpv4Addresses()
+    {
+        var result = new List<string> { "127.0.0.1" };
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up) continue;
+                var props = nic.GetIPProperties();
+                foreach (var uni in props.UnicastAddresses)
+                {
+                    if (uni.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                    var addr = uni.Address.ToString();
+                    if (!result.Contains(addr, StringComparer.Ordinal))
+                    {
+                        result.Add(addr);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // keep loopback fallback
+        }
+        return result;
+    }
+
+    public static Port102ProbeSummary BuildPort102Summary(
+        string targetHost,
+        IReadOnlyList<Port102ListenerInfo> listeners,
+        bool netToPlcSimRunning,
+        bool plcSimProcessRunning,
+        bool? tcpConnectFallback = null)
+    {
+        var normalizedTarget = string.Equals(targetHost.Trim(), "localhost", StringComparison.OrdinalIgnoreCase)
+            ? "127.0.0.1"
+            : targetHost.Trim();
+
+        Port102ListenerInfo? exactMatch = null;
+        Port102ListenerInfo? wildcardMatch = null;
+
+        foreach (var item in listeners)
+        {
+            if (string.Equals(item.LocalAddress, normalizedTarget, StringComparison.OrdinalIgnoreCase))
+            {
+                if (exactMatch is null || item.Kind == Port102OwnerKinds.NetToPlcSim)
+                {
+                    exactMatch = item;
+                }
+            }
+            else if (item.LocalAddress is "0.0.0.0" or "::")
+            {
+                if (wildcardMatch is null || item.Kind == Port102OwnerKinds.NetToPlcSim)
+                {
+                    wildcardMatch = item;
+                }
+            }
+        }
+
+        var matched = exactMatch ?? wildcardMatch;
+        if (matched is not null)
+        {
+            return new Port102ProbeSummary(
+                Listening: true,
+                OwnerKind: matched.Kind,
+                OwnerProcessName: matched.ProcessName,
+                OwnerPid: matched.Pid,
+                ServiceHint: matched.ServiceHint,
+                NetToPlcSimRunning: netToPlcSimRunning,
+                PlcSimProcessRunning: plcSimProcessRunning,
+                Listeners: listeners);
+        }
+
+        if (tcpConnectFallback == true)
+        {
+            return new Port102ProbeSummary(
+                Listening: true,
+                OwnerKind: Port102OwnerKinds.Unknown,
+                OwnerProcessName: null,
+                OwnerPid: null,
+                ServiceHint: null,
+                NetToPlcSimRunning: netToPlcSimRunning,
+                PlcSimProcessRunning: plcSimProcessRunning,
+                Listeners: listeners);
+        }
+
+        return new Port102ProbeSummary(
+            Listening: false,
+            OwnerKind: Port102OwnerKinds.None,
+            OwnerProcessName: null,
+            OwnerPid: null,
+            ServiceHint: null,
+            NetToPlcSimRunning: netToPlcSimRunning,
+            PlcSimProcessRunning: plcSimProcessRunning,
+            Listeners: listeners);
+    }
+
+    /// <summary>
+    /// Pure decision gate for Siemens S7-1200 (G1) · NetToPLCSim pre-handshake verification.
+    /// Returns null when the bridge check passes and S7 TCP handshake may proceed;
+    /// otherwise returns an explicit diagnostic event identifying non-local IP misconfiguration,
+    /// S7DOS port 102 occupation, or missing NetToPLCSim listener.
+    /// </summary>
+    public static SidecarConnectionEvent? EvaluateSiemensG1Precheck(
+        uint sessionEpoch,
+        string host,
+        int port,
+        bool isAdmin,
+        IReadOnlyList<string> localIpv4Addresses,
+        Port102ProbeSummary port102Probe)
+    {
+        var trimmedHost = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
+        var activeNetToListener = port102Probe.Listeners?
+            .FirstOrDefault(l => l.Kind == Port102OwnerKinds.NetToPlcSim);
+
+        if (!IsLocalHostAddress(trimmedHost, localIpv4Addresses))
+        {
+            var extraParts = new List<string>
+            {
+                $"当前填写的 {trimmedHost} 不是本机监听地址（仿真 CPU 内部 IP 应填在 NetToPLCSim 的 Plcsim IP 中，本软件应填 127.0.0.1 或本机监听网卡 IP）",
+            };
+            if (activeNetToListener is not null)
+            {
+                extraParts.Add($"检测到本机 NetToPLCSim 正在监听 {activeNetToListener.LocalAddress}:{activeNetToListener.LocalPort}");
+            }
+            else if (port102Probe.OwnerKind == Port102OwnerKinds.S7Dos)
+            {
+                extraParts.Add(
+                    $"且本机 102 端口正由 {port102Probe.OwnerProcessName ?? "s7oiehsx64"} (PID {port102Probe.OwnerPid}, S7DOS Help Service) 占用，未发现 NetToPLCSim 监听");
+            }
+            else if (!port102Probe.NetToPlcSimRunning)
+            {
+                extraParts.Add("且当前未发现 NetToPLCSim 进程在运行");
+            }
+
+            return new SidecarConnectionEvent(
+                SessionEpoch: sessionEpoch,
+                State: PlcConnectionState.Configured,
+                Code: SidecarDiagnosticCodes.NetToPlcSimNonLocalHost,
+                Detail: string.Join("；", extraParts),
+                RequiresAdminForPortRelease: port102Probe.OwnerKind == Port102OwnerKinds.S7Dos && !isAdmin,
+                FailureStage: SidecarConnectionStages.BridgeCheck,
+                RawError: $"non_local_g1_host:{trimmedHost}",
+                Port102Probe: port102Probe);
+        }
+
+        if (port == 102)
+        {
+            if (port102Probe.OwnerKind == Port102OwnerKinds.S7Dos)
+            {
+                var procLabel = port102Probe.OwnerProcessName ?? "s7oiehsx64";
+                var pidText = port102Probe.OwnerPid.HasValue ? $"PID {port102Probe.OwnerPid.Value}" : "未知 PID";
+                return new SidecarConnectionEvent(
+                    SessionEpoch: sessionEpoch,
+                    State: PlcConnectionState.Configured,
+                    Code: SidecarDiagnosticCodes.Port102Occupied,
+                    Detail: $"本机 {trimmedHost}:102 正由 {procLabel}（{pidText}，S7DOS Help Service）监听，而非 NetToPLCSim",
+                    RequiresAdminForPortRelease: !isAdmin,
+                    FailureStage: SidecarConnectionStages.BridgeCheck,
+                    RawError: $"port_102_owned_by_s7dos:{procLabel}(pid={port102Probe.OwnerPid?.ToString() ?? "unknown"})",
+                    Port102Probe: port102Probe);
+            }
+
+            if (port102Probe.OwnerKind == Port102OwnerKinds.Other)
+            {
+                var procLabel = port102Probe.OwnerProcessName ?? "unknown";
+                var pidText = port102Probe.OwnerPid.HasValue ? $"PID {port102Probe.OwnerPid.Value}" : "未知 PID";
+                return new SidecarConnectionEvent(
+                    SessionEpoch: sessionEpoch,
+                    State: PlcConnectionState.Configured,
+                    Code: SidecarDiagnosticCodes.Port102Occupied,
+                    Detail: $"本机 {trimmedHost}:102 正被其他进程 {procLabel}（{pidText}）占用，而非 NetToPLCSim",
+                    RequiresAdminForPortRelease: !isAdmin,
+                    FailureStage: SidecarConnectionStages.BridgeCheck,
+                    RawError: $"port_102_owned_by_other:{procLabel}(pid={port102Probe.OwnerPid?.ToString() ?? "unknown"})",
+                    Port102Probe: port102Probe);
+            }
+
+            if (!port102Probe.Listening)
+            {
+                string detail;
+                if (activeNetToListener is not null)
+                {
+                    detail = $"未在 {trimmedHost}:102 检测到监听，但 NetToPLCSim 正在监听 {activeNetToListener.LocalAddress}:102，请将本软件监听地址改为 {activeNetToListener.LocalAddress} 或在 NetToPLCSim 中改绑 {trimmedHost}";
+                }
+                else if (port102Probe.NetToPlcSimRunning)
+                {
+                    detail = $"已检测到 NetToPLCSim 进程，但 {trimmedHost}:102 尚未开始监听，请在 NetToPLCSim 中点击 Start Server 后重试";
+                }
+                else
+                {
+                    var plcsimNote = port102Probe.PlcSimProcessRunning
+                        ? "（已检测到 S7-PLCSIM 运行中，仍需启动 NetToPLCSim 转发至 102 端口）"
+                        : "（未检测到 NetToPLCSim 进程在运行）";
+                    detail = $"未在 {trimmedHost}:102 检测到 NetToPLCSim 监听{plcsimNote}";
+                }
+
+                return new SidecarConnectionEvent(
+                    SessionEpoch: sessionEpoch,
+                    State: PlcConnectionState.Configured,
+                    Code: SidecarDiagnosticCodes.NetToPlcSimRequired,
+                    Detail: detail,
+                    RequiresAdminForPortRelease: false,
+                    FailureStage: SidecarConnectionStages.BridgeCheck,
+                    RawError: $"port_102_not_listening:{trimmedHost}:102",
+                    Port102Probe: port102Probe);
+            }
+        }
+
+        return null;
+    }
+
+    public static Port102ProbeSummary InspectPort102(string targetHost = "127.0.0.1")
+    {
+        var pidToName = new Dictionary<int, string>();
+        var netToPlcSimRunning = false;
+        var plcSimProcessRunning = false;
+
+        try
+        {
+            var procs = Process.GetProcesses();
+            foreach (var proc in procs)
+            {
+                try
+                {
+                    var name = proc.ProcessName;
+                    if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        pidToName[proc.Id] = name;
+                        if (IsNetToPlcSimProcessName(name)) netToPlcSimRunning = true;
+                        if (IsPlcSimProcessName(name)) plcSimProcessRunning = true;
+                    }
+                }
+                catch
+                {
+                    // ignore inaccessible or exited process
+                }
+                finally
+                {
+                    proc.Dispose();
+                }
+            }
+        }
+        catch
+        {
+            // ignore process enumeration errors
+        }
+
+        var listeners = new List<Port102ListenerInfo>();
+        var tableQueried = false;
+        if (OperatingSystem.IsWindows())
+        {
+            var v4Ok = CollectWindowsPort102Listeners(AfInet, pidToName, listeners);
+            var v6Ok = CollectWindowsPort102Listeners(AfInet6, pidToName, listeners);
+            tableQueried = v4Ok || v6Ok;
+        }
+
+        bool? tcpFallback = null;
+        if (!tableQueried && IsLocalHostAddress(targetHost))
+        {
+            tcpFallback = ProbeTcpPort102Reachable(targetHost);
+        }
+
+        return BuildPort102Summary(
+            targetHost,
+            listeners,
+            netToPlcSimRunning,
+            plcSimProcessRunning,
+            tcpFallback);
+    }
+
+    private static bool ProbeTcpPort102Reachable(string host)
+    {
+        try
+        {
+            var connectHost = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
+            using var tcp = new TcpClient();
+            var connectTask = tcp.ConnectAsync(connectHost, 102);
+            return connectTask.Wait(TimeSpan.FromMilliseconds(200)) && tcp.Connected;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool CollectWindowsPort102Listeners(
+        int ipVersion,
+        Dictionary<int, string> pidToName,
+        List<Port102ListenerInfo> output)
+    {
+        try
+        {
+            var bufferSize = 0;
+            var res = GetExtendedTcpTable(IntPtr.Zero, ref bufferSize, true, ipVersion, TcpTableOwnerPidListener, 0);
+            if (res != ErrorInsufficientBuffer || bufferSize <= 0)
+            {
+                return false;
+            }
+
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var buffer = Marshal.AllocHGlobal(bufferSize);
+                try
+                {
+                    res = GetExtendedTcpTable(buffer, ref bufferSize, true, ipVersion, TcpTableOwnerPidListener, 0);
+                    if (res == ErrorInsufficientBuffer)
+                    {
+                        continue;
+                    }
+                    if (res != 0)
+                    {
+                        return false;
+                    }
+
+                    var rowCount = Marshal.ReadInt32(buffer, 0);
+                    var offset = 4;
+
+                    if (ipVersion == AfInet)
+                    {
+                        const int rowSize = 24;
+                        for (var i = 0; i < rowCount && offset + rowSize <= bufferSize; i++, offset += rowSize)
+                        {
+                            var localAddrRaw = (uint)Marshal.ReadInt32(buffer, offset + 4);
+                            var localPortRaw = (uint)Marshal.ReadInt32(buffer, offset + 8);
+                            var owningPid = Marshal.ReadInt32(buffer, offset + 20);
+                            var localPort = (int)(((localPortRaw & 0xFF) << 8) | ((localPortRaw >> 8) & 0xFF));
+                            if (localPort != 102) continue;
+
+                            var localAddr = new IPAddress(BitConverter.GetBytes(localAddrRaw)).ToString();
+                            var procName = ResolveProcessName(owningPid, pidToName);
+                            var (kind, serviceHint) = ClassifyPort102Process(procName);
+                            output.Add(new Port102ListenerInfo(localAddr, localPort, owningPid, procName, kind, serviceHint));
+                        }
+                    }
+                    else if (ipVersion == AfInet6)
+                    {
+                        const int rowSize = 56;
+                        var addrBytes = new byte[16];
+                        for (var i = 0; i < rowCount && offset + rowSize <= bufferSize; i++, offset += rowSize)
+                        {
+                            Marshal.Copy(IntPtr.Add(buffer, offset), addrBytes, 0, 16);
+                            var localPortRaw = (uint)Marshal.ReadInt32(buffer, offset + 20);
+                            var owningPid = Marshal.ReadInt32(buffer, offset + 52);
+                            var localPort = (int)(((localPortRaw & 0xFF) << 8) | ((localPortRaw >> 8) & 0xFF));
+                            if (localPort != 102) continue;
+
+                            var localAddr = new IPAddress(addrBytes).ToString();
+                            var procName = ResolveProcessName(owningPid, pidToName);
+                            var (kind, serviceHint) = ClassifyPort102Process(procName);
+                            output.Add(new Port102ListenerInfo(localAddr, localPort, owningPid, procName, kind, serviceHint));
+                        }
+                    }
+                    return true;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }
+            return false;
+        }
+        catch
+        {
+            // non-fatal; caller falls back gracefully
+            return false;
+        }
+    }
+
+    private static string? ResolveProcessName(int pid, Dictionary<int, string> pidToName)
+    {
+        if (pid <= 0) return null;
+        if (pidToName.TryGetValue(pid, out var cached))
+        {
+            return cached;
+        }
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            var name = proc.ProcessName;
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                pidToName[pid] = name;
+                return name;
+            }
+        }
+        catch
+        {
+            // ignore exited or protected process
+        }
+        return null;
+    }
+
     public static SidecarEnvProbeReport Collect(string arch, bool isMockEnv)
     {
         var plcsimPath = FindPlcSimAdvancedApiPath();
@@ -477,18 +1017,14 @@ public static class SidecarEnvProbe
         }
 
         bool? port102Listening = null;
+        Port102ProbeSummary? port102Summary = null;
+        IReadOnlyList<string>? localIpv4 = null;
+
         if (!isMockEnv)
         {
-            try
-            {
-                using var tcp = new TcpClient();
-                var connectTask = tcp.ConnectAsync("127.0.0.1", 102);
-                port102Listening = connectTask.Wait(TimeSpan.FromMilliseconds(200)) && tcp.Connected;
-            }
-            catch
-            {
-                port102Listening = false;
-            }
+            localIpv4 = GetLocalIpv4Addresses();
+            port102Summary = InspectPort102("127.0.0.1");
+            port102Listening = port102Summary.Listening;
         }
 
         return new SidecarEnvProbeReport(
@@ -503,6 +1039,14 @@ public static class SidecarEnvProbe
             MxComponentV5X64Registered: mx5,
             MxComponentV4X86Registered: mx4,
             LocalhostPort102Listening: port102Listening,
-            TimestampIso: DateTimeOffset.UtcNow.ToString("O"));
+            TimestampIso: DateTimeOffset.UtcNow.ToString("O"),
+            Port102OwnerKind: port102Summary?.OwnerKind,
+            Port102OwnerProcessName: port102Summary?.OwnerProcessName,
+            Port102OwnerPid: port102Summary?.OwnerPid,
+            Port102ServiceHint: port102Summary?.ServiceHint,
+            Port102Listeners: port102Summary?.Listeners,
+            NetToPlcSimRunning: port102Summary?.NetToPlcSimRunning,
+            PlcSimProcessRunning: port102Summary?.PlcSimProcessRunning,
+            LocalIpv4Addresses: localIpv4);
     }
 }

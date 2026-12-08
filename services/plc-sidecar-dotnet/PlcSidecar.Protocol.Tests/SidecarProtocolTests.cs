@@ -370,11 +370,127 @@ public sealed class SidecarProtocolTests
         Assert.Equal("x64", report.Arch);
         Assert.True(report.IsMockEnv);
         Assert.Null(report.LocalhostPort102Listening);
+        Assert.Null(report.Port102OwnerKind);
+        Assert.Null(report.NetToPlcSimRunning);
         Assert.False(string.IsNullOrWhiteSpace(report.DotnetVersion));
 
         var json = JsonSerializer.Serialize(report, SidecarJson.Options);
         Assert.Contains("\"arch\":\"x64\"", json);
         Assert.Contains("\"isMockEnv\":true", json);
+    }
+
+    [Fact]
+    public void SidecarEnvProbe_ClassifiesPort102ListenersAndDistinguishesS7DosFromNetToPlcSim()
+    {
+        Assert.Equal((Port102OwnerKinds.S7Dos, "S7DOS Help Service"), SidecarEnvProbe.ClassifyPort102Process("s7oiehsx64"));
+        Assert.Equal((Port102OwnerKinds.S7Dos, "S7DOS Help Service"), SidecarEnvProbe.ClassifyPort102Process("s7oiehsx64.exe"));
+        Assert.Equal((Port102OwnerKinds.NetToPlcSim, "NetToPLCSim 仿真转发"), SidecarEnvProbe.ClassifyPort102Process("NetToPLCSim"));
+        Assert.Equal((Port102OwnerKinds.Other, (string?)null), SidecarEnvProbe.ClassifyPort102Process("custom-proxy"));
+        Assert.Equal((Port102OwnerKinds.Unknown, (string?)null), SidecarEnvProbe.ClassifyPort102Process(null));
+
+        Assert.True(SidecarEnvProbe.IsPlcSimProcessName("Siemens.Simatic.PlcSim.Compact"));
+        Assert.True(SidecarEnvProbe.IsPlcSimProcessName("Siemens.Simatic.PlcSim.VplcHost"));
+        Assert.False(SidecarEnvProbe.IsPlcSimProcessName("NetToPLCSim"));
+        Assert.True(SidecarEnvProbe.IsNetToPlcSimProcessName("NetToPLCSim"));
+
+        // Wildcard 0.0.0.0:102 held by s7oiehsx64 (exact field scenario)
+        var s7dosListeners = new List<Port102ListenerInfo>
+        {
+            new("0.0.0.0", 102, 7080, "s7oiehsx64", Port102OwnerKinds.S7Dos, "S7DOS Help Service"),
+        };
+        var s7dosSummary = SidecarEnvProbe.BuildPort102Summary("127.0.0.1", s7dosListeners, netToPlcSimRunning: false, plcSimProcessRunning: true);
+        Assert.True(s7dosSummary.Listening);
+        Assert.Equal(Port102OwnerKinds.S7Dos, s7dosSummary.OwnerKind);
+        Assert.Equal("s7oiehsx64", s7dosSummary.OwnerProcessName);
+        Assert.Equal(7080, s7dosSummary.OwnerPid);
+        Assert.True(s7dosSummary.PlcSimProcessRunning);
+
+        // NetToPLCSim listening on local NIC 192.168.0.3:102 while target is 127.0.0.1 -> not listening on 127.0.0.1, but preserved in Listeners
+        var nicNetToListeners = new List<Port102ListenerInfo>
+        {
+            new("192.168.0.3", 102, 4321, "NetToPLCSim", Port102OwnerKinds.NetToPlcSim, "NetToPLCSim 仿真转发"),
+        };
+        var mismatchSummary = SidecarEnvProbe.BuildPort102Summary("127.0.0.1", nicNetToListeners, netToPlcSimRunning: true, plcSimProcessRunning: true);
+        Assert.False(mismatchSummary.Listening);
+        Assert.Equal(Port102OwnerKinds.None, mismatchSummary.OwnerKind);
+        Assert.NotNull(mismatchSummary.Listeners);
+        Assert.Single(mismatchSummary.Listeners!);
+
+        var matchedNicSummary = SidecarEnvProbe.BuildPort102Summary("192.168.0.3", nicNetToListeners, netToPlcSimRunning: true, plcSimProcessRunning: true);
+        Assert.True(matchedNicSummary.Listening);
+        Assert.Equal(Port102OwnerKinds.NetToPlcSim, matchedNicSummary.OwnerKind);
+        Assert.Equal(4321, matchedNicSummary.OwnerPid);
+    }
+
+    [Fact]
+    public void SidecarEnvProbe_EvaluateSiemensG1Precheck_BlocksNonLocalIpAndS7DosOccupationAndAllowsNetToPlcSim()
+    {
+        var localIps = new[] { "127.0.0.1", "192.168.0.3" };
+        var s7dosProbe = SidecarEnvProbe.BuildPort102Summary(
+            "127.0.0.1",
+            [new Port102ListenerInfo("0.0.0.0", 102, 7080, "s7oiehsx64", Port102OwnerKinds.S7Dos, "S7DOS Help Service")],
+            netToPlcSimRunning: false,
+            plcSimProcessRunning: true);
+
+        // 1. User mistakenly enters PLCSIM internal CPU IP 192.168.0.1 in G1 channel -> blocked before any LAN TCP connect!
+        var nonLocalEvt = SidecarEnvProbe.EvaluateSiemensG1Precheck(
+            sessionEpoch: 2,
+            host: "192.168.0.1",
+            port: 102,
+            isAdmin: false,
+            localIpv4Addresses: localIps,
+            port102Probe: s7dosProbe);
+        Assert.NotNull(nonLocalEvt);
+        Assert.Equal(PlcConnectionState.Configured, nonLocalEvt!.State);
+        Assert.Equal(SidecarDiagnosticCodes.NetToPlcSimNonLocalHost, nonLocalEvt.Code);
+        Assert.Equal(SidecarConnectionStages.BridgeCheck, nonLocalEvt.FailureStage);
+        Assert.Equal("non_local_g1_host:192.168.0.1", nonLocalEvt.RawError);
+        Assert.True(nonLocalEvt.RequiresAdminForPortRelease);
+        Assert.Contains("s7oiehsx64", nonLocalEvt.Detail!);
+
+        // 2. User enters 127.0.0.1 while port 102 is held by S7DOS -> returns Port102Occupied naming s7oiehsx64 & PID 7080
+        var s7dosEvt = SidecarEnvProbe.EvaluateSiemensG1Precheck(
+            sessionEpoch: 3,
+            host: "127.0.0.1",
+            port: 102,
+            isAdmin: false,
+            localIpv4Addresses: localIps,
+            port102Probe: s7dosProbe);
+        Assert.NotNull(s7dosEvt);
+        Assert.Equal(SidecarDiagnosticCodes.Port102Occupied, s7dosEvt!.Code);
+        Assert.Equal(SidecarConnectionStages.BridgeCheck, s7dosEvt.FailureStage);
+        Assert.Contains("s7oiehsx64", s7dosEvt.Detail!);
+        Assert.Contains("7080", s7dosEvt.Detail!);
+        Assert.Equal("port_102_owned_by_s7dos:s7oiehsx64(pid=7080)", s7dosEvt.RawError);
+        Assert.True(s7dosEvt.RequiresAdminForPortRelease);
+
+        // 3. Port 102 not listening on 127.0.0.1, but NetToPLCSim listens on local NIC 192.168.0.3 -> actionable hint
+        var otherNicProbe = SidecarEnvProbe.BuildPort102Summary(
+            "127.0.0.1",
+            [new Port102ListenerInfo("192.168.0.3", 102, 5120, "NetToPLCSim", Port102OwnerKinds.NetToPlcSim, "NetToPLCSim 仿真转发")],
+            netToPlcSimRunning: true,
+            plcSimProcessRunning: true);
+        var mismatchEvt = SidecarEnvProbe.EvaluateSiemensG1Precheck(4, "127.0.0.1", 102, true, localIps, otherNicProbe);
+        Assert.NotNull(mismatchEvt);
+        Assert.Equal(SidecarDiagnosticCodes.NetToPlcSimRequired, mismatchEvt!.Code);
+        Assert.Contains("192.168.0.3", mismatchEvt.Detail!);
+
+        // 4. NetToPLCSim listening on 127.0.0.1:102 -> precheck passes (returns null)
+        var readyProbe = SidecarEnvProbe.BuildPort102Summary(
+            "127.0.0.1",
+            [new Port102ListenerInfo("127.0.0.1", 102, 5120, "NetToPLCSim", Port102OwnerKinds.NetToPlcSim, "NetToPLCSim 仿真转发")],
+            netToPlcSimRunning: true,
+            plcSimProcessRunning: true);
+        var okResult = SidecarEnvProbe.EvaluateSiemensG1Precheck(5, "127.0.0.1", 102, true, localIps, readyProbe);
+        Assert.Null(okResult);
+
+        // 5. NetToPLCSim listening on local NIC 192.168.0.3:102 and user configured 192.168.0.3 -> precheck passes
+        var readyNicProbe = SidecarEnvProbe.BuildPort102Summary(
+            "192.168.0.3",
+            [new Port102ListenerInfo("192.168.0.3", 102, 5120, "NetToPLCSim", Port102OwnerKinds.NetToPlcSim, "NetToPLCSim 仿真转发")],
+            netToPlcSimRunning: true,
+            plcSimProcessRunning: true);
+        Assert.Null(SidecarEnvProbe.EvaluateSiemensG1Precheck(6, "192.168.0.3", 102, true, localIps, readyNicProbe));
     }
 
     [Fact]

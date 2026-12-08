@@ -19,6 +19,8 @@ export function App() {
   const [runtimeMode, setRuntimeMode] = useState<string>('loading')
   const surface = useWorkbenchStore((s) => s.surface)
   const theme = useWorkbenchStore((s) => s.theme)
+  const drawerOpen = useWorkbenchStore((s) => s.drawerOpen)
+  const rightDockWidthPx = useWorkbenchStore((s) => s.rightDockWidthPx)
   const activeProject = useWorkbenchStore((s) => s.activeProject)
   const activeFilePath = useWorkbenchStore((s) => s.activeFilePath)
   const loadProject = useWorkbenchStore((s) => s.loadProject)
@@ -119,7 +121,11 @@ export function App() {
     <MotionConfig reducedMotion="user">
       <HotkeysProvider initiallyActiveScopes={[...INITIAL_HOTKEY_SCOPES]}>
         <TooltipProvider delayDuration={250}>
-          <Toaster theme={theme} position="bottom-right" />
+          <Toaster
+            theme={theme}
+            position="bottom-right"
+            rightOffsetPx={surface === 'workbench' && drawerOpen ? rightDockWidthPx + 14 : 14}
+          />
           {surface === 'schematic-popout' ? (
             <SchematicPopoutView />
           ) : surface === 'ladder-popout' ? (

@@ -93,6 +93,10 @@ import type {
   WorkbenchDrawerTab,
 } from '@/store/workbench-store'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
+import type {
+  SidecarEnvProbeViewState,
+  SidecarLaunchState,
+} from '@/lib/plc-gateway-diagnostics'
 import { PlcGatewayTab } from './PlcGatewayTab'
 
 export const FAULT_KIND_LABELS: Readonly<Record<FaultDecoratorKind, string>> = {
@@ -303,6 +307,9 @@ export interface WorkbenchInspectorTabsProps {
   readonly onOpenPedia: (pediaId?: string) => void
   // PLC Gateway, Free I/O & Built-in HMI callbacks
   readonly plcConfig: PlcConnectionConfig
+  readonly sidecarLaunchState?: SidecarLaunchState
+  readonly envProbeState?: SidecarEnvProbeViewState
+  readonly onRefreshEnvProbe?: () => Promise<void>
   readonly onUpdatePlcConfig: (patch: Partial<PlcConnectionConfig>) => void
   readonly onSelectDriver: (driver: PlcDriverKind) => void
   readonly onSwitchAutomationScene: (sceneId: BenchmarkAutomationSceneId) => void
@@ -1864,6 +1871,9 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
       simSnap={simSnap}
       plcConfig={props.plcConfig}
       isSoftIoTopbarActive={props.isSoftIoTopbarActive}
+      sidecarLaunchState={props.sidecarLaunchState}
+      envProbeState={props.envProbeState}
+      onRefreshEnvProbe={props.onRefreshEnvProbe}
       onUpdatePlcConfig={props.onUpdatePlcConfig}
       onSelectDriver={props.onSelectDriver}
       onSwitchAutomationScene={props.onSwitchAutomationScene}

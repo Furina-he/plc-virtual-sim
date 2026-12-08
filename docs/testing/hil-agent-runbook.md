@@ -61,7 +61,7 @@ Write-Host "VERIFY_COI_EXIT_CODE=$($p.ExitCode)"
 
 - `plc-bridge-x64.exe --probe-env` 返回退出码 `0` 与单行 JSON，其中：
   - `arch == "x64"`，`processArchitecture == "X64"`；
-  - 读取 `plcSimAdvancedApiFound`、`mxComponentV5X64Registered`、`mxComponentV4X86Registered`、`localhostPort102Listening` 与 `isElevated`，自动确定本机可执行的后续 Suite。
+  - 读取 `plcSimAdvancedApiFound`、`mxComponentV5X64Registered`、`mxComponentV4X86Registered`、`localhostPort102Listening`、`port102OwnerKind`（区分 `s7dos` / `nettoplcsim` / `other` / `none`）、`port102OwnerProcessName`、`port102OwnerPid`、`netToPlcSimRunning`、`plcSimProcessRunning`、`localIpv4Addresses` 与 `isElevated`，自动确定本机可执行的后续 Suite。
 - `plc-bridge-mx86.exe --probe-env` 返回退出码 `0` 且 `arch == "mx86"`、`processArchitecture == "X86"`。
 - `plc-virtual-sim.exe --verify-coi` 退出码为 `0`，输出中 `crossOriginIsolated: true`、`assetsOk: true`、`isPackaged: true`、`sidecarX64Found: true`、`sidecarMx86Found: true`、`p95ClickToFirstFrameMs <= 300`。
 - **无硬件 UI 环回冒烟（可选 1 分钟）：** 双击启动 `plc-virtual-sim.exe` → 进入 `A-01 数码显示控制实训` → 展开底部/右侧「PLC 通讯」→ 通道切至 `西门子实体 PLC 以太网` → 点击 **「本地环回测试」** → 验证状态灯绿灯 `已同步 RUN`、倍速锁定 `1x` → 点 **「模拟断线急停」** 立即切红灯 `断线急停冻结（输出已清零）` → 点 **「导出联调日志」** 确认可正常下载 JSON。
@@ -99,7 +99,7 @@ Write-Host "VERIFY_COI_EXIT_CODE=$($p.ExitCode)"
 ```
 
 - **执行步骤与 Pass/Fail 断言：**
-  1. 软件打开 `A-01` → 通道选 `西门子博途仿真（PLCSIM / NetToPLCSim）` → 选对应机型子通道 → 填目标 IP（NetToPLCSim 填 `127.0.0.1`，PLCSIM Adv 填虚拟网卡 IP）与机架/槽位 `0/1` → 点 **「连接本机服务」**；
+  1. 软件打开 `A-01` → 通道选 `西门子博途仿真（PLCSIM / NetToPLCSim）` → 选对应机型子通道 → 填写监听/目标地址（`S7-1200 G1` 在「NetToPLCSim 监听地址」填本机 `127.0.0.1` 或本机网卡 IP，**切勿将仿真 CPU 内部 IP 如 `192.168.0.1` 填入此处，该地址应填在 NetToPLCSim 的 `Plcsim IP` 栏**；PLCSIM Adv 填虚拟网卡 IP）与机架/槽位 `0/1` → 查看「连接链路诊断」确认 `102` 监听程序为 `NetToPLCSim`（非 `S7DOS`）→ 点 **「连接本机服务」**；
   2. **断言 S1-1（诚实 STOP 态）：** 外部 CPU 在 `STOP` 时，状态栏显示琥珀色 **`已连接 · 等待外部 CPU 切至 RUN`**（`BridgeReady`），3D 数码管全灭；
   3. **断言 S1-2（RUN 闭环与倍速锁）：** 外部仿真器拨至 `RUN` 后，`<= 500ms` 内自动转绿色 **`已同步 RUN · <RTT> ms`**（`PlcRunSynced`），仿真倍速自动锁定 `1x`（`2x/5x` 禁用）；
   4. **断言 S1-3（双向 I/O 联动）：** 在 3D 视口或底栏切换「启动计数 SB1」/「清零复位 SB3」，博途在线监控表可见 `%I0.0` / `%I0.2` 实时翻转，同时 3D 数码管 `a..g` 与小数点 `dp` 实时亮灭；
@@ -204,19 +204,22 @@ Y007 := X002;
 
 ## 5. 故障码（`diagnosticCode`）快速排障决策表
 
-导出 `plc-hil-diagnostic-*.json` 后，先检查 `plcBridge.diagnosticCode`、`plcBridge.diagnosticDetail` 与 `sidecarLogs.logs`：
+导出 `plc-hil-diagnostic-*.json` 后，先检查 `plcBridge.diagnosticCode`、`plcBridge.failureStage`、`plcBridge.freezeCause`、`plcBridge.firstError`、`plcBridge.port102Probe` 与 `sidecarLogs.logs`：
 
 | `diagnosticCode` | 根因定位 | 测试方 / Agent 优先排查动作 |
 | :--- | :--- | :--- |
 | `ok` | 已处于 `PlcRunSynced` 同步态 | 若 3D 无动作，检查 I/O 映射表地址与 PLC 程序是否一致、以及 PLC 程序是否真的置位输出 |
-| `plc_cpu_stopped` | 网络/COM 已通，但 CPU 为 `STOP` 或状态读取受限 | ① 确认外部 PLC 已拨至 `RUN`；② 西门子查看 `sidecarLogs` 是否有 `s7_read_status_failed`（通常是未勾选 **PUT/GET**）；③ 三菱确认 `SM400`（FX5U）或 `M8000`（FX3U）可读 |
-| `port_102_occupied` | 本机 `127.0.0.1:102` 未监听或被 `S7DOS` 占用 | 启动 `NetToPLCSim` 释放端口 `102` 并启动桥接服务；若用 `PLCSIM Advanced` 虚拟网卡，将目标 IP 改为仿真网卡 IP（勿填 `127.0.0.1`） |
+| `plc_cpu_stopped` | 网络/COM 已通，但 CPU 为 `STOP` 或状态读取受限 | ① 确认外部 PLC 已拨至 `RUN`；② 查看 `plcBridge.firstError.rawError` 是否有 `s7_read_status_failed`（通常是未勾选 **PUT/GET**）；③ 三菱确认 `SM400`（FX5U）或 `M8000`（FX3U）可读 |
+| `nettoplcsim_non_local_host` | `S7-1200 (G1)` 通道误填了非本机 IP（如仿真 CPU 内部 IP `192.168.0.1`） | 仿真 CPU 内部 IP 须填在 NetToPLCSim 的 `Plcsim IP` 栏，本软件「NetToPLCSim 监听地址」改为 `127.0.0.1`（或本机网卡监听 IP）；若需连局域网实体 PLC 请切至 `SIEMENS_S7_TCP` |
+| `nettoplcsim_required` | 本机 `102` 端口未监听，未启动 NetToPLCSim 或监听在另一网卡 IP | 查看 `port102Probe.listeners`：若 NetToPLCSim 监听在本机其他网卡 IP，改填该 IP 或在 NetToPLCSim 改绑 `127.0.0.1`；否则启动 NetToPLCSim 并点击 `Start Server` |
+| `port_102_occupied` | 本机 `102` 端口被 `s7oiehsx64`（`S7DOS Help Service`）或其他程序占用 | 核对 `port102Probe.ownerProcessName / ownerPid`；以管理员身份在 NetToPLCSim 中停止 `S7DOS` 服务并开启端口 `102` 转发后重连；非管理员机房请联系管理员或切内置软 PLC |
 | `plcsim_adv_missing` | 未在标准路径找到 `Siemens.Simatic.Simulation.Runtime.Api.x64.dll` | 经典 S7-1200 (G1) 改选 `S7-1200 (G1) · NetToPLCSim` 子通道；如已装 PLCSIM Adv 但位于自定义目录，请将实际路径写入反馈报告 |
 | `mx86_sidecar_required` | 宿主机仅装 32 位 MX Component v4 | 正常分流事件，软件会自动拉起 `plc-bridge-mx86.exe`；若随后报 `sidecar_binary_missing`，核查 `resources\sidecar\plc-bridge-mx86.exe` 是否被杀毒软件误删 |
 | `mx_component_missing` | 注册表未检出 `ActUtlType64` 或 `ActUtlType` | 确认已安装三菱官方 MX Component 并完成逻辑站号测试（在 MX Communication Setup Utility 内自带测试先跑通） |
-| `plc_not_reachable` | TCP 建链失败 / 超时 | 检查 `diagnosticDetail` 具体异常：`ping` 目标 IP、核对端口（S7=`102` / MC 3E=`5000` / Modbus=`502`）、Windows 防火墙、机架/槽位（1200/1500=`0/1`，300=`0/2`） |
-| `watchdog_timeout_frozen` | 连续 3 周期（`60ms`）无响应触发安全急停 | 检查网线/交换机抖动、PLC 扫描周期是否过重、或读取点位过多导致单轮同步超 `60ms`（导出日志中的 `p95RttUs` 可直接确认！） |
-| `connection_failed` | 驱动层执行期异常（如 COM `Open()` 返回非零错误码） | 直接读取 `plcBridge.diagnosticDetail` 与 `sidecarLogs.logs` 末 20 行即可定位具体错误码（如 MX Component `0x0180xxxx`） |
+| `plc_not_reachable` | TCP 建链失败 / 超时 | 检查 `firstError.rawError`、`handshakeDurationMs` 与 `diagnosticDetail`：`ping` 目标 IP、核对端口（S7=`102` / MC 3E=`5000` / Modbus=`502`）、Windows 防火墙、机架/槽位（1200/1500=`0/1`，300=`0/2`） |
+| `transport_disconnected` | 本机 Sidecar WebSocket 断开或进程退出触发即时安全急停（非连续丢帧） | 检查 `firstError.rawError`（如 `sidecar_ws_closed(code=1006)`）与 `sidecarLogs.logs`，确认 NetToPLCSim / Sidecar 未被关闭或杀软拦截 |
+| `watchdog_timeout_frozen` | 运行中实际连续 3 周期（`60ms`）无响应或单轮周期超 `60ms` 触发安全急停 | 查看 `freezeCause`（`consecutive_missed_cycles` vs `wall_clock_watchdog`）、`firstError`、`missedCycles` 与 `p95RttUs`，定位是网络抖动、PLC 扫描过重还是单轮读写耗时偏高 |
+| `connection_failed` | 驱动层执行期异常（如 S7 读写被拒或 COM `Open()` 返回非零错误码） | 直接读取 `plcBridge.failureStage`、`plcBridge.firstError.rawError` 与 `sidecarLogs.logs` 末 20 行定位原始错误码 |
 | `live_plc_hardware_forbidden_in_test_mode` | 进程环境变量带 `PLC_SIM_MODE=mock` 或 `NODE_ENV=test` | 清除上述环境变量后重新启动 `plc-virtual-sim.exe` |
 
 ---

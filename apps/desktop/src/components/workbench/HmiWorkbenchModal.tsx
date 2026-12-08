@@ -98,7 +98,10 @@ export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
   const { open, activeProject } = props
   const storeSnap = useSimTelemetryStore((s) => (open ? s.uiSnapshot : null))
   const automation = props.automation !== undefined ? props.automation : (storeSnap?.automation ?? null)
-  const plcDriver = storeSnap?.plcBridge.driver ?? activeProject.driver
+  const plcDriver =
+    storeSnap?.plcBridge.driver && storeSnap.plcBridge.driver !== 'BUILTIN_IEC'
+      ? storeSnap.plcBridge.driver
+      : activeProject.driver
   const plcPresentation = resolvePlcConnectionPresentation({
     driver: plcDriver,
     bridgeState: storeSnap?.plcBridge.state ?? 'Configured',

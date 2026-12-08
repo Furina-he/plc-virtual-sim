@@ -23,6 +23,7 @@ import {
   FileDown,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
 } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -45,6 +46,15 @@ import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { notify } from '@/lib/notify'
+import {
+  buildPlcConnectionStepDiagnostics,
+  isLikelyLocalAddress,
+  isSiemensG1NetToPlcSim,
+  resolveEffectivePort102Probe,
+  resolveFirstErrorDisplay,
+  type SidecarEnvProbeViewState,
+  type SidecarLaunchState,
+} from '@/lib/plc-gateway-diagnostics'
 import { resolvePlcConnectionPresentation } from '@/lib/plc-status-presentation'
 import { cn } from '@/lib/utils'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
@@ -65,6 +75,9 @@ export interface PlcGatewayTabProps {
   readonly simSnap: SerializedCircuitSnapshot | null
   readonly plcConfig: PlcConnectionConfig
   readonly isSoftIoTopbarActive?: boolean
+  readonly sidecarLaunchState?: SidecarLaunchState
+  readonly envProbeState?: SidecarEnvProbeViewState
+  readonly onRefreshEnvProbe?: () => Promise<void>
   readonly onUpdatePlcConfig: (patch: Partial<PlcConnectionConfig>) => void
   readonly onSelectDriver: (driver: PlcDriverKind) => void
   readonly onSwitchAutomationScene: (sceneId: BenchmarkAutomationSceneId) => void
@@ -99,7 +112,53 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
   const section = props.section ?? 'plc'
   const [showSource, setShowSource] = useState(false)
   const [showWatch, setShowWatch] = useState(true)
+  const [externalExtrasOpen, setExternalExtrasOpen] = useState(false)
   const [exportingDiag, setExportingDiag] = useState(false)
+
+  const automation = simSnap?.automation ?? null
+  const bridge = simSnap?.plcBridge
+  const activeDriver = activeProject.driver
+  const profile = useMemo(() => resolveDriverIoProfile(activeDriver), [activeDriver])
+  const isExternal = activeDriver !== 'BUILTIN_IEC'
+  const isG1NetToPlcSim = isSiemensG1NetToPlcSim(activeDriver, plcConfig)
+  const effectiveSpeed = Math.round((simSnap?.upiHeader.simSpeedPermille ?? 1000) / 1000)
+  const effectiveSiemensHost =
+    plcConfig.host ?? (activeDriver === 'SIEMENS_PLCSIM' ? '127.0.0.1' : '192.168.0.1')
+  const g1HostIsLocal =
+    !isG1NetToPlcSim ||
+    isLikelyLocalAddress(effectiveSiemensHost, props.envProbeState?.report?.localIpv4Addresses)
+  const effectivePort102Probe = useMemo(
+    () => resolveEffectivePort102Probe(bridge, props.envProbeState?.report ?? null),
+    [bridge, props.envProbeState?.report],
+  )
+  const detectedNetToListenerIp = useMemo(
+    () =>
+      effectivePort102Probe?.listeners?.find((l) => l.kind === 'nettoplcsim')?.localAddress ?? null,
+    [effectivePort102Probe],
+  )
+  const connectionSteps = useMemo(
+    () =>
+      isExternal
+        ? buildPlcConnectionStepDiagnostics({
+            driver: activeDriver,
+            plcConfig,
+            bridge,
+            sidecarLaunch: props.sidecarLaunchState,
+            envProbe: props.envProbeState,
+          })
+        : [],
+    [activeDriver, bridge, isExternal, plcConfig, props.envProbeState, props.sidecarLaunchState],
+  )
+  const firstError = useMemo(
+    () =>
+      isExternal
+        ? resolveFirstErrorDisplay({
+            bridge,
+            sidecarLaunch: props.sidecarLaunchState,
+          })
+        : null,
+    [bridge, isExternal, props.sidecarLaunchState],
+  )
 
   const handleExportHilDiagnostic = async () => {
     if (exportingDiag) return
@@ -113,7 +172,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
       ])
       const sceneId = automation?.sceneId ?? activeProject.sceneId
       const payload = {
-        schemaVersion: 1,
+        schemaVersion: 2,
         generatedAtIso: new Date().toISOString(),
         sceneId,
         driver: activeProject.driver,
@@ -122,6 +181,9 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
         ioMappingCount: activeProject.ioMappings.length,
         ioMappings: activeProject.ioMappings,
         plcBridge: simSnap?.plcBridge ?? null,
+        sidecarLaunchState: props.sidecarLaunchState ?? null,
+        connectionSteps,
+        firstError,
         upiHeader: simSnap?.upiHeader ?? null,
         runtimeInfo,
         envProbe,
@@ -142,16 +204,11 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
     }
   }
 
-  const automation = simSnap?.automation ?? null
-  const bridge = simSnap?.plcBridge
-  const activeDriver = activeProject.driver
-  const profile = useMemo(() => resolveDriverIoProfile(activeDriver), [activeDriver])
-  const isExternal = activeDriver !== 'BUILTIN_IEC'
-  const effectiveSpeed = Math.round((simSnap?.upiHeader.simSpeedPermille ?? 1000) / 1000)
-
   const sceneDef = automation ? getBenchmarkSceneDefinition(automation.sceneId) : null
+  const effectiveDisplayDriver =
+    bridge?.driver && bridge.driver !== 'BUILTIN_IEC' ? bridge.driver : activeDriver
   const badge = resolvePlcConnectionPresentation({
-    driver: bridge?.driver ?? activeDriver,
+    driver: effectiveDisplayDriver,
     bridgeState: bridge?.state ?? 'Configured',
     builtinPlcRunning: Boolean(automation?.builtinPlcRunning),
     rttUs: bridge?.lastRttUs ?? simSnap?.upiHeader.sidecarRttUs ?? 0,
@@ -486,12 +543,172 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
   }
 
   // Default section === 'plc': 联调
+  const templateExportButtons =
+    automation && sceneDef ? (
+      <div className="grid grid-cols-2 gap-1.5">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="gap-1"
+              onClick={() => {
+                const pkg = buildPlcOfflineTemplatePackage({
+                  sceneId: sceneDef.id,
+                  title: sceneDef.title,
+                  brand: 'SIEMENS',
+                  targetProfile:
+                    profile.brand === 'SIEMENS' ? profile.targetProfile : 'SIMULATOR',
+                  ports: sceneDef.ports,
+                  hmiBindings: sceneDef.hmiBindings,
+                  demoStSource: getOfflineTemplateStSource(sceneDef.id),
+                })
+                downloadTemplateArtifact(
+                  pkg.tagTableCsvFile.filename,
+                  pkg.tagTableCsvFile.content,
+                  pkg.tagTableCsvFile.mime,
+                )
+                downloadTemplateArtifact(
+                  pkg.programFile.filename,
+                  pkg.programFile.content,
+                  pkg.programFile.mime,
+                )
+                downloadTemplateArtifact(
+                  pkg.setupChecklistFile.filename,
+                  pkg.setupChecklistFile.content,
+                  pkg.setupChecklistFile.mime,
+                )
+                notify(`已导出 ${sceneDef.id} 西门子博途 TIA 离线模板包`, {
+                  id: 'export-tia-tpl',
+                  severity: 'info',
+                })
+              }}
+            >
+              <Download className="size-3" />
+              <span>博途模板</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">导出西门子博途 TIA Portal 变量表与程序模板</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="gap-1"
+              onClick={() => {
+                const pkg = buildPlcOfflineTemplatePackage({
+                  sceneId: sceneDef.id,
+                  title: sceneDef.title,
+                  brand: 'MITSUBISHI',
+                  targetProfile:
+                    profile.brand === 'MITSUBISHI' ? profile.targetProfile : 'SIMULATOR',
+                  ports: sceneDef.ports,
+                  hmiBindings: sceneDef.hmiBindings,
+                  demoStSource: getOfflineTemplateStSource(sceneDef.id),
+                })
+                downloadTemplateArtifact(
+                  pkg.tagTableCsvFile.filename,
+                  pkg.tagTableCsvFile.content,
+                  pkg.tagTableCsvFile.mime,
+                )
+                downloadTemplateArtifact(
+                  pkg.programFile.filename,
+                  pkg.programFile.content,
+                  pkg.programFile.mime,
+                )
+                downloadTemplateArtifact(
+                  pkg.setupChecklistFile.filename,
+                  pkg.setupChecklistFile.content,
+                  pkg.setupChecklistFile.mime,
+                )
+                notify(`已导出 ${sceneDef.id} 三菱 GX Works2/3 离线模板包`, {
+                  id: 'export-gx-tpl',
+                  severity: 'info',
+                })
+              }}
+            >
+              <Download className="size-3" />
+              <span>三菱模板</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">导出三菱 GX Works2/3 程序模板与软元件注释</TooltipContent>
+        </Tooltip>
+      </div>
+    ) : null
+
+  const simRateAndModeContent = (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-muted-foreground">仿真倍速</span>
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          spacing={0}
+          value={String(effectiveSpeed)}
+          onValueChange={(v) => {
+            const num = Number(v)
+            if (num === 1 || num === 2 || num === 5) props.onSetSimSpeed(num)
+          }}
+          aria-label="仿真倍速选择"
+        >
+          {([1, 2, 5] as const).map((sp) => {
+            const blocked = isExternal && sp !== 1
+            return (
+              <Tooltip key={sp}>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex">
+                    <ToggleGroupItem
+                      value={String(sp)}
+                      disabled={blocked}
+                      className="mono h-7 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                    >
+                      {sp}x
+                    </ToggleGroupItem>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="top">
+                  {blocked ? '外联 PLC 期间强制锁定 1.0x 实时速率' : `${sp}.0x 仿真速率`}
+                </TooltipContent>
+              </Tooltip>
+            )
+          })}
+        </ToggleGroup>
+      </div>
+
+      {isExternal && (
+        <p className="text-xs text-muted-foreground">
+          外联 PLC 期间自动锁定 1.0x 实时速率，防止定时器偏差。
+        </p>
+      )}
+
+      <dl className="grid grid-cols-[84px_minmax(0,1fr)] gap-y-1 rounded-sm border border-border bg-card p-2 text-xs">
+        <dt className="text-muted-foreground">控制信号方式</dt>
+        <dd className="text-foreground">
+          {activeProject.wiringMode === 'FULL_CABINET_WIRING'
+            ? '3D 控制柜硬接线'
+            : '2D 自由 I/O 映射'}
+        </dd>
+        <dt className="text-muted-foreground">通信往返</dt>
+        <dd className="mono tabular text-foreground">
+          {bridge?.lastRttUs ? `${(bridge.lastRttUs / 1000).toFixed(1)} ms` : '本地直驱'}
+        </dd>
+      </dl>
+    </>
+  )
+
   return (
-    <div className="flex flex-col gap-3 p-3">
-      <section className="flex flex-col gap-2">
-        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
-          自动化实训场景（20 项）
-        </h3>
+    <div className={cn('flex flex-col', isExternal ? 'gap-2 p-2.5' : 'gap-3 p-3')}>
+      <section className="flex flex-col gap-1.5">
+        {!isExternal && (
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
+            自动化实训场景（20 项）
+          </h3>
+        )}
 
         <Select
           value={isBenchmarkAutomationSceneId(activeProject.sceneId) ? activeProject.sceneId : ''}
@@ -503,7 +720,10 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
         >
           <SelectTrigger
             aria-label="切换自动化实训场景"
-            className="h-8 w-full min-w-0 text-xs [&_[data-slot=select-value]]:truncate"
+            className={cn(
+              'w-full min-w-0 text-xs [&_[data-slot=select-value]]:truncate',
+              isExternal ? 'h-7.5' : 'h-8',
+            )}
           >
             <SelectValue placeholder="选择自动化场景..." />
           </SelectTrigger>
@@ -533,109 +753,17 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
           </div>
         )}
 
-        {automation && sceneDef && (
-          <div className="grid grid-cols-2 gap-1.5">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="gap-1"
-                  onClick={() => {
-                    const pkg = buildPlcOfflineTemplatePackage({
-                      sceneId: sceneDef.id,
-                      title: sceneDef.title,
-                      brand: 'SIEMENS',
-                      targetProfile:
-                        profile.brand === 'SIEMENS' ? profile.targetProfile : 'SIMULATOR',
-                      ports: sceneDef.ports,
-                      hmiBindings: sceneDef.hmiBindings,
-                      demoStSource: getOfflineTemplateStSource(sceneDef.id),
-                    })
-                    downloadTemplateArtifact(
-                      pkg.tagTableCsvFile.filename,
-                      pkg.tagTableCsvFile.content,
-                      pkg.tagTableCsvFile.mime,
-                    )
-                    downloadTemplateArtifact(
-                      pkg.programFile.filename,
-                      pkg.programFile.content,
-                      pkg.programFile.mime,
-                    )
-                    downloadTemplateArtifact(
-                      pkg.setupChecklistFile.filename,
-                      pkg.setupChecklistFile.content,
-                      pkg.setupChecklistFile.mime,
-                    )
-                    notify(`已导出 ${sceneDef.id} 西门子博途 TIA 离线模板包`, {
-                      id: 'export-tia-tpl',
-                      severity: 'info',
-                    })
-                  }}
-                >
-                  <Download className="size-3" />
-                  <span>博途模板</span>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top">导出西门子博途 TIA Portal 变量表与程序模板</TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="gap-1"
-                  onClick={() => {
-                    const pkg = buildPlcOfflineTemplatePackage({
-                      sceneId: sceneDef.id,
-                      title: sceneDef.title,
-                      brand: 'MITSUBISHI',
-                      targetProfile:
-                        profile.brand === 'MITSUBISHI' ? profile.targetProfile : 'SIMULATOR',
-                      ports: sceneDef.ports,
-                      hmiBindings: sceneDef.hmiBindings,
-                      demoStSource: getOfflineTemplateStSource(sceneDef.id),
-                    })
-                    downloadTemplateArtifact(
-                      pkg.tagTableCsvFile.filename,
-                      pkg.tagTableCsvFile.content,
-                      pkg.tagTableCsvFile.mime,
-                    )
-                    downloadTemplateArtifact(
-                      pkg.programFile.filename,
-                      pkg.programFile.content,
-                      pkg.programFile.mime,
-                    )
-                    downloadTemplateArtifact(
-                      pkg.setupChecklistFile.filename,
-                      pkg.setupChecklistFile.content,
-                      pkg.setupChecklistFile.mime,
-                    )
-                    notify(`已导出 ${sceneDef.id} 三菱 GX Works2/3 离线模板包`, {
-                      id: 'export-gx-tpl',
-                      severity: 'info',
-                    })
-                  }}
-                >
-                  <Download className="size-3" />
-                  <span>三菱模板</span>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top">导出三菱 GX Works2/3 程序模板与软元件注释</TooltipContent>
-            </Tooltip>
-          </div>
-        )}
+        {!isExternal && templateExportButtons}
       </section>
 
-      <Separator />
+      {!isExternal && <Separator />}
 
-      <section className="flex flex-col gap-2">
-        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
-          虚实 PLC 通讯连接
-        </h3>
+      <section className={cn('flex flex-col', isExternal ? 'gap-1.5' : 'gap-2')}>
+        {!isExternal && (
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
+            虚实 PLC 通讯连接
+          </h3>
+        )}
 
         <div
           className={cn(
@@ -662,7 +790,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                   size="xs"
                   variant="ghost"
                   data-testid="gateway-plc-reason-btn"
-                  className="h-5 shrink-0 px-1.5 text-[11px] text-[var(--signal-err-text)] underline underline-offset-2"
+                  className="h-5 shrink-0 px-1.5 text-xs text-[var(--signal-err-text)] underline underline-offset-2"
                 >
                   查看原因
                 </Button>
@@ -676,7 +804,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
         </div>
 
         <div className="flex flex-col gap-1">
-          <span className="text-xs text-muted-foreground">通讯通道</span>
+          {!isExternal && <span className="text-xs text-muted-foreground">通讯通道</span>}
           <Select
             value={activeDriver}
             onValueChange={(val) => props.onSelectDriver(val as PlcDriverKind)}
@@ -733,18 +861,25 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
         )}
 
         {(activeDriver === 'SIEMENS_PLCSIM' || activeDriver === 'SIEMENS_S7_TCP') && (
-          <Card className="gap-2 py-2.5 shadow-none">
-            <CardContent className="flex flex-col gap-2 px-2.5 py-0">
+          <Card className="gap-1.5 py-2 shadow-none">
+            <CardContent className="flex flex-col gap-1.5 px-2.5 py-0">
               {activeDriver === 'SIEMENS_PLCSIM' && (
                 <div className="flex flex-col gap-1">
                   <span className="text-xs text-muted-foreground">博途仿真机型通道</span>
                   <Select
                     value={plcConfig.plcsimVariant ?? 'S7_1200_G1_NETTOPLCSIM'}
-                    onValueChange={(v) =>
+                    onValueChange={(v) => {
+                      const nextVariant = v as 'S7_1500_ADV' | 'S7_1200_G1_NETTOPLCSIM'
+                      const hostPatch =
+                        nextVariant === 'S7_1200_G1_NETTOPLCSIM' &&
+                        (plcConfig.host?.trim() ?? '') === '192.168.0.1'
+                          ? { host: '127.0.0.1' }
+                          : {}
                       props.onUpdatePlcConfig({
-                        plcsimVariant: v as 'S7_1500_ADV' | 'S7_1200_G1_NETTOPLCSIM',
+                        plcsimVariant: nextVariant,
+                        ...hostPatch,
                       })
-                    }
+                    }}
                   >
                     <SelectTrigger className="h-7 w-full text-xs">
                       <SelectValue />
@@ -760,41 +895,127 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                   </Select>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-1.5">
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs text-muted-foreground">目标 IP</span>
-                  <Input
-                    type="text"
-                    className="mono h-7 px-2 text-xs"
-                    value={
-                      plcConfig.host ??
-                      (activeDriver === 'SIEMENS_PLCSIM' ? '127.0.0.1' : '192.168.0.1')
-                    }
-                    onChange={(e) => props.onUpdatePlcConfig({ host: e.target.value })}
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-xs text-muted-foreground">机架 / 槽位</span>
-                  <Input
-                    type="text"
-                    className="mono h-7 px-2 text-xs"
-                    value={`${plcConfig.rack ?? 0}/${plcConfig.slot ?? 1}`}
-                    onChange={(e) => {
-                      const [r, s] = e.target.value.split('/')
-                      props.onUpdatePlcConfig({
-                        rack: Number(r) || 0,
-                        slot: Number(s) || 1,
-                      })
-                    }}
-                  />
-                </label>
-              </div>
+
+              {isG1NetToPlcSim ? (
+                <div className="flex flex-col gap-1.5">
+                  <div className="grid grid-cols-[minmax(0,1fr)_68px] gap-1.5">
+                    <label className="flex flex-col gap-1">
+                      <span
+                        className="truncate text-xs text-muted-foreground"
+                        data-testid="siemens-host-label"
+                      >
+                        NetToPLCSim 监听地址
+                      </span>
+                      <Input
+                        type="text"
+                        aria-label="NetToPLCSim 监听地址"
+                        placeholder="127.0.0.1"
+                        className="mono h-7 px-2 text-xs"
+                        value={effectiveSiemensHost}
+                        onChange={(e) => props.onUpdatePlcConfig({ host: e.target.value })}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="truncate text-xs text-muted-foreground">机架/槽位</span>
+                      <Input
+                        type="text"
+                        aria-label="机架 / 槽位"
+                        className="mono h-7 px-2 text-xs"
+                        value={`${plcConfig.rack ?? 0}/${plcConfig.slot ?? 1}`}
+                        onChange={(e) => {
+                          const [r, s] = e.target.value.split('/')
+                          props.onUpdatePlcConfig({
+                            rack: Number(r) || 0,
+                            slot: Number(s) || 1,
+                          })
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <p className="text-xs leading-snug text-muted-foreground">
+                    填本机监听地址（常为 <span className="mono text-foreground">127.0.0.1</span>
+                    ）；仿真 CPU 内部 IP（如 <span className="mono text-foreground">192.168.0.1</span>
+                    ）填在 NetToPLCSim 中。
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-[minmax(0,1fr)_68px] gap-1.5">
+                  <label className="flex flex-col gap-1">
+                    <span
+                      className="truncate text-xs text-muted-foreground"
+                      data-testid="siemens-host-label"
+                    >
+                      {activeDriver === 'SIEMENS_PLCSIM' ? '虚拟网卡 IP' : '实体 PLC IP'}
+                    </span>
+                    <Input
+                      type="text"
+                      className="mono h-7 px-2 text-xs"
+                      value={effectiveSiemensHost}
+                      onChange={(e) => props.onUpdatePlcConfig({ host: e.target.value })}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="truncate text-xs text-muted-foreground">机架/槽位</span>
+                    <Input
+                      type="text"
+                      aria-label="机架 / 槽位"
+                      className="mono h-7 px-2 text-xs"
+                      value={`${plcConfig.rack ?? 0}/${plcConfig.slot ?? 1}`}
+                      onChange={(e) => {
+                        const [r, s] = e.target.value.split('/')
+                        props.onUpdatePlcConfig({
+                          rack: Number(r) || 0,
+                          slot: Number(s) || 1,
+                        })
+                      }}
+                    />
+                  </label>
+                </div>
+              )}
             </CardContent>
           </Card>
         )}
 
+        {isG1NetToPlcSim && !g1HostIsLocal && (
+          <Alert
+            className="border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)]/50 px-2.5 py-2"
+            data-testid="g1-non-local-host-alert"
+          >
+            <AlertTriangle className="size-3.5 text-[var(--signal-warn)]" />
+            <AlertDescription className="flex flex-col gap-1.5 text-xs leading-snug text-[var(--signal-warn-text)]">
+              <p>
+                <span className="mono font-medium">{effectiveSiemensHost}</span>{' '}
+                非本机监听地址（疑似仿真 CPU 内部 IP）；为避免误连局域网设备，请改为本机
+                NetToPLCSim 监听地址。
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="default"
+                  onClick={() => props.onUpdatePlcConfig({ host: '127.0.0.1' })}
+                >
+                  改为 127.0.0.1
+                </Button>
+                {detectedNetToListenerIp &&
+                  detectedNetToListenerIp !== '127.0.0.1' &&
+                  detectedNetToListenerIp !== '0.0.0.0' && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => props.onUpdatePlcConfig({ host: detectedNetToListenerIp })}
+                    >
+                      改用 {detectedNetToListenerIp}
+                    </Button>
+                  )}
+              </div>
+            </AlertDescription>
+          </Alert>
+        )}
+
         {activeDriver === 'MITSUBISHI_GX_SIM2' && (
-          <Card className="py-2.5 shadow-none">
+          <Card className="py-2 shadow-none">
             <CardContent className="px-2.5 py-0">
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-muted-foreground">MX Component 逻辑站号</span>
@@ -814,8 +1035,8 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
         )}
 
         {activeDriver === 'MITSUBISHI_MC_TCP' && (
-          <Card className="gap-2 py-2.5 shadow-none">
-            <CardContent className="flex flex-col gap-2 px-2.5 py-0">
+          <Card className="gap-1.5 py-2 shadow-none">
+            <CardContent className="flex flex-col gap-1.5 px-2.5 py-0">
               <div className="flex flex-col gap-1">
                 <span className="text-xs text-muted-foreground">以太网协议</span>
                 <Select
@@ -837,7 +1058,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-[minmax(0,1fr)_68px] gap-1.5">
                 <label className="flex flex-col gap-1">
                   <span className="text-xs text-muted-foreground">PLC IP</span>
                   <Input
@@ -862,7 +1083,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
         )}
 
         {isExternal && (
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1">
             <div className="grid grid-cols-2 gap-1.5">
               <Button
                 type="button"
@@ -940,77 +1161,145 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
           </div>
         )}
 
+        {isExternal && connectionSteps.length > 0 && (
+          <Card className="gap-1.5 py-2 shadow-none" data-testid="plc-connection-steps">
+            <CardContent className="flex flex-col gap-1.5 px-2.5 py-0">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-xs font-semibold text-muted-foreground">连接链路诊断</span>
+                {props.onRefreshEnvProbe && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    className="h-5 gap-1 px-1.5 text-xs text-muted-foreground"
+                    disabled={props.envProbeState?.status === 'loading'}
+                    data-testid="refresh-env-probe-btn"
+                    onClick={() => void props.onRefreshEnvProbe?.()}
+                  >
+                    <RefreshCw className="size-3" />
+                    <span>{props.envProbeState?.status === 'loading' ? '检测中…' : '检测端口'}</span>
+                  </Button>
+                )}
+              </div>
+
+              <div className="flex flex-col divide-y divide-border/70">
+                {connectionSteps.map((step) => {
+                  const stepDotClass =
+                    step.tone === 'ok'
+                      ? 'bg-[var(--signal-ok)]'
+                      : step.tone === 'warn'
+                        ? 'bg-[var(--signal-warn)]'
+                        : step.tone === 'err'
+                          ? 'bg-[var(--signal-err)]'
+                          : step.tone === 'active'
+                            ? 'bg-primary'
+                            : 'bg-muted-foreground/50'
+                  const summaryToneClass =
+                    step.tone === 'ok'
+                      ? 'text-[var(--signal-ok-text)]'
+                      : step.tone === 'warn'
+                        ? 'text-[var(--signal-warn-text)]'
+                        : step.tone === 'err'
+                          ? 'text-[var(--signal-err-text)]'
+                          : 'text-foreground'
+                  return (
+                    <div
+                      key={step.id}
+                      data-testid={`plc-step-${step.id}`}
+                      className="flex flex-col gap-0.5 py-1 first:pt-0 last:pb-0 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                          <span className={cn('size-2 shrink-0 rounded-full', stepDotClass)} />
+                          <span>{step.label}</span>
+                        </span>
+                        <span className={cn('min-w-0 text-right font-medium break-words', summaryToneClass)}>
+                          {step.summary}
+                        </span>
+                      </div>
+                      {step.detail && (
+                        <p className="pl-3.5 text-xs leading-snug text-muted-foreground break-words">
+                          {step.detail}
+                        </p>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+
+              {firstError && (
+                <div
+                  className="flex flex-col gap-1 border-t border-border pt-1.5 text-xs"
+                  data-testid="plc-first-error-box"
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="truncate font-semibold text-[var(--signal-err-text)]">
+                      首次异常 · {firstError.stageLabel}
+                    </span>
+                    {firstError.elapsedMs !== undefined && (
+                      <span className="mono tabular shrink-0 text-muted-foreground">
+                        {firstError.elapsedMs.toFixed(0)} ms
+                      </span>
+                    )}
+                  </div>
+                  <p className="mono rounded-sm border border-border bg-muted/50 px-2 py-1 text-xs leading-snug text-foreground break-all">
+                    {firstError.rawError}
+                  </p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
         {bridge && bridge.diagnosticCode !== 'ok' && (
-          <p className="text-xs leading-relaxed text-[var(--signal-warn-text)]">
+          <p
+            className="text-xs leading-snug text-[var(--signal-warn-text)] break-words"
+            data-testid="plc-diagnostic-message"
+          >
             {bridge.diagnosticMessage}
           </p>
         )}
       </section>
 
-      <Separator />
-
-      <section className="flex flex-col gap-2">
-        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
-          仿真速率与控制方式
-        </h3>
-
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-muted-foreground">仿真倍速</span>
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            spacing={0}
-            value={String(effectiveSpeed)}
-            onValueChange={(v) => {
-              const num = Number(v)
-              if (num === 1 || num === 2 || num === 5) props.onSetSimSpeed(num)
-            }}
-            aria-label="仿真倍速选择"
-          >
-            {([1, 2, 5] as const).map((sp) => {
-              const blocked = isExternal && sp !== 1
-              return (
-                <Tooltip key={sp}>
-                  <TooltipTrigger asChild>
-                    <span className="inline-flex">
-                      <ToggleGroupItem
-                        value={String(sp)}
-                        disabled={blocked}
-                        className="mono h-7 px-2 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-                      >
-                        {sp}x
-                      </ToggleGroupItem>
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent side="top">
-                    {blocked ? '外联 PLC 期间强制锁定 1.0x 实时速率' : `${sp}.0x 仿真速率`}
-                  </TooltipContent>
-                </Tooltip>
-              )
-            })}
-          </ToggleGroup>
-        </div>
-
-        {isExternal && (
-          <p className="text-xs text-muted-foreground">
-            外联 PLC 期间自动锁定 1.0x 实时速率，防止定时器偏差。
-          </p>
-        )}
-
-        <dl className="grid grid-cols-[84px_minmax(0,1fr)] gap-y-1 rounded-sm border border-border bg-card p-2 text-xs">
-          <dt className="text-muted-foreground">控制信号方式</dt>
-          <dd className="text-foreground">
-            {activeProject.wiringMode === 'FULL_CABINET_WIRING'
-              ? '3D 控制柜硬接线'
-              : '2D 自由 I/O 映射'}
-          </dd>
-          <dt className="text-muted-foreground">通信往返</dt>
-          <dd className="mono tabular text-foreground">
-            {bridge?.lastRttUs ? `${(bridge.lastRttUs / 1000).toFixed(1)} ms` : '本地直驱'}
-          </dd>
-        </dl>
-      </section>
+      {isExternal ? (
+        <Collapsible open={externalExtrasOpen} onOpenChange={setExternalExtrasOpen}>
+          <CollapsibleTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              data-testid="external-settings-collapsible"
+              className="h-7 w-full justify-between px-1.5 text-xs text-muted-foreground"
+            >
+              <span className="flex items-center gap-1">
+                {externalExtrasOpen ? (
+                  <ChevronDown className="size-3.5" />
+                ) : (
+                  <ChevronRight className="size-3.5" />
+                )}
+                <span>模板导出与仿真设置</span>
+              </span>
+              <Badge variant="secondary" className="mono h-4.5 px-1.5 text-xs">
+                1.0x 锁定
+              </Badge>
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="flex flex-col gap-2 pt-1.5">
+            {templateExportButtons}
+            {simRateAndModeContent}
+          </CollapsibleContent>
+        </Collapsible>
+      ) : (
+        <>
+          <Separator />
+          <section className="flex flex-col gap-2">
+            <h3 className="text-xs font-semibold tracking-wide text-muted-foreground">
+              仿真速率与控制方式
+            </h3>
+            {simRateAndModeContent}
+          </section>
+        </>
+      )}
     </div>
   )
 }

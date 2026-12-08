@@ -13,8 +13,12 @@ import {
   type IPlcBridgeAdapter,
   type PlcConnectionState,
   type PlcDriverKind,
+  type PlcFreezeCause,
+  type Port102ProbeSummary,
   type SidecarConnectionEvent,
+  type SidecarConnectionStage,
   type SidecarDiagnosticCode,
+  type SidecarFirstErrorRecord,
   type SidecarHandshakeConfig,
 } from '@plc-sim/core'
 
@@ -31,6 +35,12 @@ export interface PlcBridgeSessionSnapshot {
   readonly p95RttUs: number
   readonly lastExchangeTick: number
   readonly syncedCycleCount: number
+  readonly currentStage?: SidecarConnectionStage
+  readonly failureStage?: SidecarConnectionStage
+  readonly freezeCause?: PlcFreezeCause
+  readonly firstError?: SidecarFirstErrorRecord
+  readonly handshakeDurationMs?: number
+  readonly port102Probe?: Port102ProbeSummary
 }
 
 export interface PlcBridgeSessionHooks {
@@ -64,6 +74,13 @@ export class PlcBridgeSession {
   private lastRttUs = 0
   private lastExchangeTick = 0
   private syncedCycleCount = 0
+  private currentStage: SidecarConnectionStage = 'idle'
+  private failureStage?: SidecarConnectionStage
+  private freezeCause: PlcFreezeCause = 'none'
+  private firstError?: SidecarFirstErrorRecord
+  private handshakeDurationMs?: number
+  private port102Probe?: Port102ProbeSummary
+  private connectStartedAtMs = 0
   private readonly rttSamplesUs: number[] = []
   private inFlightEpoch: number | null = null
   private cycleTimer: ReturnType<typeof setInterval> | null = null
@@ -86,6 +103,11 @@ export class PlcBridgeSession {
         code: this.diagnosticCode,
         detail: this.diagnosticDetail,
         requiresAdminForPortRelease: this.requiresAdminForPortRelease,
+        failureStage: this.failureStage,
+        rawError: this.firstError?.rawError,
+        freezeCause: this.freezeCause,
+        port102Probe: this.port102Probe,
+        missedCycles: this.missedCycles,
       }),
       requiresAdminForPortRelease: this.requiresAdminForPortRelease,
       missedCycles: this.missedCycles,
@@ -93,6 +115,32 @@ export class PlcBridgeSession {
       p95RttUs: this.computeP95RttUs(),
       lastExchangeTick: this.lastExchangeTick,
       syncedCycleCount: this.syncedCycleCount,
+      currentStage: this.currentStage,
+      ...(this.failureStage ? { failureStage: this.failureStage } : {}),
+      freezeCause: this.freezeCause,
+      ...(this.firstError ? { firstError: this.firstError } : {}),
+      ...(this.handshakeDurationMs !== undefined
+        ? { handshakeDurationMs: this.handshakeDurationMs }
+        : {}),
+      ...(this.port102Probe ? { port102Probe: this.port102Probe } : {}),
+    }
+  }
+
+  private recordFirstErrorIfUnset(
+    stage: SidecarConnectionStage,
+    code: SidecarDiagnosticCode,
+    rawError: string,
+    detail?: string,
+    elapsedMs?: number,
+  ): void {
+    if (this.firstError !== undefined) return
+    this.firstError = {
+      stage,
+      code,
+      rawError,
+      ...(detail ? { detail } : {}),
+      timestampIso: new Date().toISOString(),
+      ...(elapsedMs !== undefined ? { elapsedMs } : {}),
     }
   }
 
@@ -164,6 +212,13 @@ export class PlcBridgeSession {
     this.rttSamplesUs.length = 0
     this.lastRttUs = 0
     this.syncedCycleCount = 0
+    this.currentStage = 'plc_handshake'
+    this.failureStage = undefined
+    this.freezeCause = 'none'
+    this.firstError = undefined
+    this.handshakeDurationMs = undefined
+    this.port102Probe = undefined
+    this.connectStartedAtMs = performance.now()
 
     const fullConfig: SidecarHandshakeConfig = {
       ...config,
@@ -175,18 +230,33 @@ export class PlcBridgeSession {
       if (evt.sessionEpoch !== this.sessionEpoch) {
         return evt
       }
-      this.applyConnectionEvent(evt)
+      const measuredMs =
+        evt.handshakeDurationMs ??
+        Math.round((performance.now() - this.connectStartedAtMs) * 10) / 10
+      const enrichedEvt: SidecarConnectionEvent = {
+        ...evt,
+        handshakeDurationMs: measuredMs,
+      }
+      this.applyConnectionEvent(enrichedEvt)
       if (this.lastAutoStartLoop && (this.state === 'BridgeReady' || this.state === 'PlcRunSynced')) {
+        this.currentStage = 'io_cycle_sync'
         this.startCycleLoop(Math.max(10, config.cycleIntervalMs || 20))
       }
-      return evt
+      return enrichedEvt
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err)
+      const measuredMs = Math.round((performance.now() - this.connectStartedAtMs) * 10) / 10
+      const inferredStage: SidecarConnectionStage = detail.startsWith('sidecar_ws_')
+        ? 'transport'
+        : 'plc_handshake'
       const failEvt: SidecarConnectionEvent = {
         sessionEpoch: epoch,
         state: 'Configured',
         code: detail === 'unauthorized_token' ? 'unauthorized_token' : 'connection_failed',
         detail,
+        failureStage: inferredStage,
+        rawError: detail,
+        handshakeDurationMs: measuredMs,
       }
       this.applyConnectionEvent(failEvt)
       return failEvt
@@ -231,6 +301,12 @@ export class PlcBridgeSession {
     this.diagnosticCode = 'ok'
     this.diagnosticDetail = undefined
     this.missedCycles = 0
+    this.currentStage = 'idle'
+    this.failureStage = undefined
+    this.freezeCause = 'none'
+    this.firstError = undefined
+    this.handshakeDurationMs = undefined
+    this.port102Probe = undefined
     if (prev) {
       void prev.disconnect().catch(() => {})
     }
@@ -238,21 +314,89 @@ export class PlcBridgeSession {
   }
 
   applyConnectionEvent(evt: SidecarConnectionEvent): void {
+    // Allow delayed raw driver exception from the immediately preceding frozen epoch to enrich
+    // root-cause diagnostics without mutating state, epoch, or outputs.
     if (evt.sessionEpoch !== this.sessionEpoch) {
+      if (
+        this.state === 'DisconnectedFrozen' &&
+        evt.sessionEpoch === this.sessionEpoch - 1 &&
+        evt.rawError &&
+        this.firstError &&
+        !this.diagnosticDetail?.includes(evt.rawError)
+      ) {
+        this.diagnosticDetail = this.diagnosticDetail
+          ? `${this.diagnosticDetail}；底层驱动回传：${evt.rawError}`
+          : evt.rawError
+        this.notify()
+      }
       return // Stale epoch event dropped
     }
+    if (evt.port102Probe) {
+      this.port102Probe = evt.port102Probe
+    }
+    if (evt.handshakeDurationMs !== undefined) {
+      this.handshakeDurationMs = evt.handshakeDurationMs
+    }
+    if (evt.state === 'DisconnectedFrozen') {
+      const stage = evt.failureStage ?? 'io_cycle_sync'
+      const raw = evt.rawError ?? evt.detail ?? evt.code
+      const cause: PlcFreezeCause =
+        evt.code === 'transport_disconnected'
+          ? 'transport_disconnect'
+          : evt.code === 'watchdog_timeout_frozen'
+            ? 'consecutive_missed_cycles'
+            : 'driver_error'
+      this.enterEmergencyFreeze(evt.code, evt.detail ?? raw, {
+        stage,
+        freezeCause: cause,
+        rawError: raw,
+      })
+      return
+    }
+
     this.state = evt.state
     this.diagnosticCode = evt.code
     this.diagnosticDetail = evt.detail
     this.requiresAdminForPortRelease = Boolean(evt.requiresAdminForPortRelease)
-    if (evt.state === 'DisconnectedFrozen') {
-      this.enterEmergencyFreeze(evt.code, evt.detail)
-      return
+
+    if (evt.state === 'PlcRunSynced') {
+      this.currentStage = 'io_cycle_sync'
+      this.failureStage = undefined
+      this.freezeCause = 'none'
+    } else if (evt.state === 'BridgeReady') {
+      this.currentStage = 'cpu_status_poll'
+      this.freezeCause = 'none'
+      if (evt.rawError) {
+        const stage = evt.failureStage ?? 'cpu_status_poll'
+        this.failureStage = stage
+        this.recordFirstErrorIfUnset(
+          stage,
+          evt.code,
+          evt.rawError,
+          evt.detail,
+          evt.handshakeDurationMs,
+        )
+      }
+    } else if (evt.state === 'Configured' && evt.code !== 'ok') {
+      const stage = evt.failureStage ?? 'plc_handshake'
+      this.currentStage = stage
+      this.failureStage = stage
+      const raw = evt.rawError ?? evt.detail ?? evt.code
+      this.recordFirstErrorIfUnset(stage, evt.code, raw, evt.detail, evt.handshakeDurationMs)
     }
+
     this.notify()
   }
 
-  private enterEmergencyFreeze(code: SidecarDiagnosticCode, detail?: string): void {
+  private enterEmergencyFreeze(
+    code: SidecarDiagnosticCode,
+    detail?: string,
+    meta?: {
+      readonly stage?: SidecarConnectionStage
+      readonly freezeCause?: PlcFreezeCause
+      readonly rawError?: string
+    },
+  ): void {
     this.stopCycleLoop()
     // Bump epoch immediately so ANY in-flight or late-arriving IO/HMI promise is discarded
     // and can NEVER write stale DO/AO or revert DisconnectedFrozen back to PlcRunSynced.
@@ -263,18 +407,38 @@ export class PlcBridgeSession {
     if (detail !== undefined) {
       this.diagnosticDetail = detail
     }
+    const stage = meta?.stage ?? this.failureStage ?? 'io_cycle_sync'
+    this.currentStage = stage
+    this.failureStage = stage
+    this.freezeCause = meta?.freezeCause ?? 'driver_error'
+    const raw = meta?.rawError ?? detail ?? code
+    const elapsedMs =
+      this.connectStartedAtMs > 0
+        ? Math.round((performance.now() - this.connectStartedAtMs) * 10) / 10
+        : undefined
+    this.recordFirstErrorIfUnset(stage, code, raw, detail, elapsedMs)
     this.hooks.onFreezeOutputs(code)
     this.notify()
   }
 
   /**
    * Called immediately when underlying WebSocket / Sidecar process terminates unexpectedly.
-   * Transitions to DisconnectedFrozen and zeros all DO/AO within < 1ms (well under 60ms AC-4 gate).
+   * Transitions to DisconnectedFrozen and zeros all DO/AO within < 1ms (well under 60ms AC-4 gate),
+   * while faithfully classifying the cause as `transport_disconnected` without fabricating
+   * `missedCycles = 3` or overwriting an earlier root-cause driver exception.
    */
-  handleTransportDisconnect(reason = 'watchdog_timeout_frozen'): void {
+  handleTransportDisconnect(reason = 'sidecar_ws_closed'): void {
     if (this.driver === 'BUILTIN_IEC') return
-    this.missedCycles = 3
-    this.enterEmergencyFreeze('watchdog_timeout_frozen', reason)
+    if (this.state === 'DisconnectedFrozen') {
+      // Already frozen with an earlier root cause (e.g. S7 driver exception or watchdog timeout);
+      // never clobber the first root-cause diagnostic with a cascading socket close.
+      return
+    }
+    this.enterEmergencyFreeze('transport_disconnected', reason, {
+      stage: 'transport',
+      freezeCause: 'transport_disconnect',
+      rawError: reason,
+    })
   }
 
   /**
@@ -290,8 +454,12 @@ export class PlcBridgeSession {
     this.adapter = null
     this.lastHandshakeConfig = null
     this.driver = driver
-    this.missedCycles = 3
-    this.enterEmergencyFreeze('watchdog_timeout_frozen', detail)
+    this.missedCycles = 0
+    this.enterEmergencyFreeze('transport_disconnected', detail, {
+      stage: 'transport',
+      freezeCause: 'worker_restart',
+      rawError: detail,
+    })
   }
 
   private isEpochActiveAndNotFrozen(expectedEpoch: number): boolean {
@@ -315,6 +483,7 @@ export class PlcBridgeSession {
     const epoch = this.sessionEpoch
     this.inFlightEpoch = epoch
     const t0 = performance.now()
+    let currentOpStage: SidecarConnectionStage = 'io_cycle_sync'
 
     try {
       const outgoing = this.hooks.readOutgoingIo()
@@ -330,7 +499,7 @@ export class PlcBridgeSession {
         return false // Epoch invalidated or watchdog froze while awaiting -> discard late reply
       }
       if (!ioRespBytes) {
-        this.recordMissedCycle('null_io_cycle_response')
+        this.recordMissedCycle('null_io_cycle_response', 'io_cycle_sync')
         return false
       }
 
@@ -343,11 +512,16 @@ export class PlcBridgeSession {
       if (adapter.state === 'BridgeReady' || adapter.state === 'PlcRunSynced') {
         this.state = adapter.state
         this.diagnosticCode = adapter.state === 'PlcRunSynced' ? 'ok' : 'plc_cpu_stopped'
+        if (adapter.state === 'PlcRunSynced') {
+          this.currentStage = 'io_cycle_sync'
+          this.failureStage = undefined
+        }
       }
 
       const plcRunning = this.state === 'PlcRunSynced'
       const hmiDeltas = this.hooks.drainOutgoingHmiDeltas()
       if (hmiDeltas.length > 0 || forceHmiPoll) {
+        currentOpStage = 'hmi_sync'
         const hmiReq = encodeHmiRegDeltaFrame({
           sessionEpoch: epoch,
           entries: hmiDeltas,
@@ -396,7 +570,7 @@ export class PlcBridgeSession {
         if (msg.includes('sidecar_ws_closed') || msg.includes('sidecar_ws_not_open')) {
           this.handleTransportDisconnect(msg)
         } else {
-          this.recordMissedCycle(msg)
+          this.recordMissedCycle(msg, currentOpStage)
         }
       }
       return false
@@ -407,11 +581,20 @@ export class PlcBridgeSession {
     }
   }
 
-  private recordMissedCycle(detail: string): void {
+  private recordMissedCycle(detail: string, stage: SidecarConnectionStage = 'io_cycle_sync'): void {
     this.missedCycles += 1
     this.diagnosticDetail = detail
+    const elapsedMs =
+      this.connectStartedAtMs > 0
+        ? Math.round((performance.now() - this.connectStartedAtMs) * 10) / 10
+        : undefined
+    this.recordFirstErrorIfUnset(stage, 'watchdog_timeout_frozen', detail, detail, elapsedMs)
     if (this.missedCycles >= 3) {
-      this.enterEmergencyFreeze('watchdog_timeout_frozen', detail)
+      this.enterEmergencyFreeze('watchdog_timeout_frozen', detail, {
+        stage,
+        freezeCause: 'consecutive_missed_cycles',
+        rawError: detail,
+      })
       return
     }
     this.notify()
@@ -425,13 +608,15 @@ export class PlcBridgeSession {
         this.stopCycleLoop()
         return
       }
-      // Wall-clock safety net: if no successful response in >= 60ms, freeze immediately
-      if (
-        this.lastSyncTimeMs > 0 &&
-        performance.now() - this.lastSyncTimeMs >= 60 &&
-        this.inFlightEpoch === this.sessionEpoch
-      ) {
-        this.handleTransportDisconnect('wall_clock_60ms_watchdog_exceeded')
+      // Wall-clock safety net: if no successful response in >= 60ms while a cycle is in flight, freeze immediately
+      const stallMs = this.lastSyncTimeMs > 0 ? performance.now() - this.lastSyncTimeMs : 0
+      if (stallMs >= 60 && this.inFlightEpoch === this.sessionEpoch) {
+        const detail = `wall_clock_60ms_watchdog_exceeded(stall=${Math.round(stallMs)}ms,missed=${this.missedCycles},synced=${this.syncedCycleCount})`
+        this.enterEmergencyFreeze('watchdog_timeout_frozen', detail, {
+          stage: 'io_cycle_sync',
+          freezeCause: 'wall_clock_watchdog',
+          rawError: detail,
+        })
         return
       }
       void this.exchangeCycleOnce(true)
@@ -460,10 +645,21 @@ export class PlcBridgeSession {
       this.diagnosticCode = 'ok'
       this.diagnosticDetail = undefined
       this.missedCycles = 0
-    } else {
+      this.currentStage = 'idle'
+      this.failureStage = undefined
+      this.freezeCause = 'none'
+      this.firstError = undefined
+      this.handshakeDurationMs = undefined
+      this.port102Probe = undefined
+    } else if (this.state !== 'DisconnectedFrozen') {
       this.state = 'DisconnectedFrozen'
-      this.diagnosticCode = 'watchdog_timeout_frozen'
-      this.hooks.onFreezeOutputs('watchdog_timeout_frozen')
+      this.diagnosticCode = 'transport_disconnected'
+      this.diagnosticDetail = 'manual_disconnect'
+      this.currentStage = 'transport'
+      this.failureStage = 'transport'
+      this.freezeCause = 'manual_disconnect'
+      this.recordFirstErrorIfUnset('transport', 'transport_disconnected', 'manual_disconnect')
+      this.hooks.onFreezeOutputs('transport_disconnected')
     }
     this.notify()
   }
