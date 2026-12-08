@@ -2,6 +2,7 @@ import {
   CURRENT_PLCPROJ_SCHEMA_VERSION,
   DEFAULT_CABINET_DIN35_RAILS,
   generateDefaultIoTemplate,
+  parsePlcAddress,
   snapXToDin35Grid,
   type HmiProjectData,
   type MountedComponent,
@@ -480,11 +481,16 @@ export function buildEffectiveSidecarHmiBindings(
   sceneDef: ReturnType<typeof getBenchmarkSceneDefinition>,
   brand: PlcBrand,
 ): { readonly regIndex: number; readonly plcAddress: string }[] {
+  const presetByReg = new Map<number, string>()
   const byReg = new Map<number, string>()
+  const explicitOverrideRegs = new Set<number>()
   for (const preset of sceneDef?.hmiBindings ?? []) {
     const addr = brand === 'MITSUBISHI' ? preset.mitsubishiAddress : preset.siemensAddress
     if (addr.trim()) {
-      byReg.set(preset.regIndex, addr.trim())
+      const parsedPreset = parsePlcAddress(brand, addr.trim())
+      const canonical = parsedPreset.ok ? parsedPreset.address.canonical : addr.trim()
+      presetByReg.set(preset.regIndex, canonical)
+      byReg.set(preset.regIndex, canonical)
     }
   }
   if (hmiProject) {
@@ -496,7 +502,21 @@ export function buildEffectiveSidecarHmiBindings(
           typeof w.targetPlcAddress === 'string' &&
           w.targetPlcAddress.trim().length > 0
         ) {
-          byReg.set(w.hmiRegisterIndex, w.targetPlcAddress.trim())
+          const rawAddr = w.targetPlcAddress.trim()
+          // Only apply widget targetPlcAddress when it is syntactically valid for the active brand;
+          // prevents Siemens preset defaults (e.g. MW20) from overwriting Mitsubishi defaults (D100/D300).
+          const parsed = parsePlcAddress(brand, rawAddr)
+          if (!parsed.ok) continue
+          const canonical = parsed.address.canonical
+          const presetAddr = presetByReg.get(w.hmiRegisterIndex)
+          const isExplicitOverride = presetAddr !== undefined && canonical !== presetAddr
+          // Explicit user override on a register always beats untouched sibling widgets sharing the same regIndex
+          if (isExplicitOverride || !explicitOverrideRegs.has(w.hmiRegisterIndex)) {
+            byReg.set(w.hmiRegisterIndex, canonical)
+            if (isExplicitOverride) {
+              explicitOverrideRegs.add(w.hmiRegisterIndex)
+            }
+          }
         }
       }
     }
@@ -537,6 +557,7 @@ export function buildProjectFromStandardLab(
         devices,
         wires: [],
         faults: [],
+        benchSupplyOn: false,
       },
     }
   }
@@ -583,6 +604,7 @@ export function buildProjectFromStandardLab(
       devices: effectiveDevices,
       wires,
       faults: [],
+      benchSupplyOn: includeWires,
     },
   }
 }

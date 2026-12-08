@@ -3,6 +3,7 @@ import {
   type HmiProjectData,
   type HmiWidgetConfig,
   type HmiWidgetKindModel,
+  type PlcBrand,
 } from '@plc-sim/core'
 
 export const HMI_CANVAS_WIDTH = 800
@@ -225,7 +226,37 @@ export function createDefaultWidget(
   return base
 }
 
-export function createDefaultHmiProjectForScene(sceneId: string): HmiProjectData {
+function adaptPresetProjectForBrand(
+  sceneId: string,
+  project: HmiProjectData,
+  brand: PlcBrand,
+): HmiProjectData {
+  if (brand !== 'MITSUBISHI') return project
+  // A-14 / A-15 allocate D100+/D200+ to AI/AO, so their HMI registers use D300+
+  const baseD = sceneId === 'A-14' || sceneId === 'A-15' ? 300 : 100
+  return {
+    ...project,
+    screens: project.screens.map((screen) => ({
+      ...screen,
+      widgets: screen.widgets.map((w) => {
+        if (!w.targetPlcAddress) return w
+        return {
+          ...w,
+          targetPlcAddress: `D${baseD + w.hmiRegisterIndex}`,
+        }
+      }),
+    })),
+  }
+}
+
+export function createDefaultHmiProjectForScene(
+  sceneId: string,
+  brand: PlcBrand = 'SIEMENS',
+): HmiProjectData {
+  return adaptPresetProjectForBrand(sceneId, buildBaseHmiProjectForScene(sceneId), brand)
+}
+
+function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {
   if (sceneId === 'A-09') {
     return {
       canvasWidth: HMI_CANVAS_WIDTH,

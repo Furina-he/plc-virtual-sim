@@ -275,9 +275,32 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             }
             else if (_modbusClient is not null)
             {
-                // Standard Modbus TCP has no universal unmapped CPU RUN register; never fabricate RUN
-                // if caller explicitly marked STOP, and avoid touching unassigned coils/registers.
-                cpuRunning = config.CpuRunning == true;
+                // Verify live Modbus TCP responsiveness on an explicitly mapped address (read-only)
+                // without touching unassigned coils/registers.
+                var probeOk = ModbusMappedIoSynchronizer.TryProbeConnection(
+                    new IoTModbusTransport(_modbusClient),
+                    config.IoMappings,
+                    config.HmiBindings);
+                if (!probeOk)
+                {
+                    _modbusClient.Close();
+                    _modbusClient = null;
+                    State = PlcConnectionState.Configured;
+                    return new SidecarConnectionEvent(
+                        SessionEpoch,
+                        State,
+                        SidecarDiagnosticCodes.PlcNotReachable,
+                        Detail: $"Modbus TCP {host}:{port} mapped read probe failed");
+                }
+                var (mbState, mbCode) = ModbusMappedIoSynchronizer.EvaluateSessionState(
+                    config.CpuRunning,
+                    probeOk);
+                State = mbState;
+                return new SidecarConnectionEvent(
+                    SessionEpoch,
+                    State,
+                    mbCode,
+                    Detail: $"{protocol} {host}:{port}");
             }
             else
             {
@@ -415,6 +438,23 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 else if (_mcClient is not null)
                 {
                     liveRunning = ProbeMitsubishiMcCpuRunning(_mcClient);
+                }
+                else if (_modbusClient is not null)
+                {
+                    var probeOk = ModbusMappedIoSynchronizer.TryProbeConnection(
+                        new IoTModbusTransport(_modbusClient),
+                        _activeConfig?.IoMappings,
+                        _activeConfig?.HmiBindings);
+                    if (!probeOk)
+                    {
+                        TransitionLiveState(
+                            PlcConnectionState.DisconnectedFrozen,
+                            SidecarDiagnosticCodes.ConnectionFailed,
+                            "modbus_mapped_probe_failed");
+                        FreezeOnDisconnect();
+                        return null;
+                    }
+                    liveRunning = _activeConfig?.CpuRunning != false;
                 }
                 else if (_mx64ComObject is not null && _mx64ComType is not null)
                 {

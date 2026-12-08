@@ -29,6 +29,71 @@ public interface IModbusIoTransport
 /// </summary>
 public static class ModbusMappedIoSynchronizer
 {
+    /// <summary>
+    /// Verifies live Modbus TCP link responsiveness via a strictly read-only probe against
+    /// the first explicitly mapped coil/register (never writing or touching unassigned addresses).
+    /// </summary>
+    public static bool TryProbeConnection(
+        IModbusIoTransport transport,
+        IReadOnlyList<SidecarIoMappingRule>? mappings,
+        IReadOnlyList<SidecarHmiBindingRule>? hmiBindings = null)
+    {
+        if (mappings is not null)
+        {
+            foreach (var rule in mappings)
+            {
+                if (!SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, rule.PlcAddress, out var parsed) ||
+                    parsed is null ||
+                    !SidecarPlcAddressParser.TryResolveModbusAddress(parsed, out var isCoil, out var modbusOffset))
+                {
+                    continue;
+                }
+                return isCoil
+                    ? transport.TryReadCoil(modbusOffset, out _)
+                    : transport.TryReadHoldingRegister(modbusOffset, out _);
+            }
+        }
+
+        if (hmiBindings is not null)
+        {
+            foreach (var hmi in hmiBindings)
+            {
+                if (!SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, hmi.PlcAddress, out var parsed) ||
+                    parsed is null ||
+                    !SidecarPlcAddressParser.TryResolveModbusAddress(parsed, out var isCoil, out var modbusOffset))
+                {
+                    continue;
+                }
+                return isCoil
+                    ? transport.TryReadCoil(modbusOffset, out _)
+                    : transport.TryReadHoldingRegister(modbusOffset, out _);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Deterministic Modbus TCP connection state evaluator (Stop / Run / Disconnect):
+    /// - Probe fails or transport offline -> DisconnectedFrozen (ConnectionFailed)
+    /// - Caller explicitly requested CpuRunning == false -> BridgeReady (PlcCpuStopped)
+    /// - Live mapped read probe succeeded -> PlcRunSynced (Ok)
+    /// </summary>
+    public static (PlcConnectionState State, string Code) EvaluateSessionState(
+        bool? requestedCpuRunning,
+        bool probeSucceeded)
+    {
+        if (!probeSucceeded)
+        {
+            return (PlcConnectionState.DisconnectedFrozen, SidecarDiagnosticCodes.ConnectionFailed);
+        }
+        if (requestedCpuRunning == false)
+        {
+            return (PlcConnectionState.BridgeReady, SidecarDiagnosticCodes.PlcCpuStopped);
+        }
+        return (PlcConnectionState.PlcRunSynced, SidecarDiagnosticCodes.Ok);
+    }
+
     public static void Sync(
         IModbusIoTransport transport,
         IoCycleFrame incoming,

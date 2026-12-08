@@ -4131,7 +4131,14 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         }}
         onToggleRightDock={(open) => setDrawerOpen(open)}
         onOpenPopoutSchematic={() => void handleOpenPopoutSchematic()}
-        onToggleQf1={(id, closed) => void simClientRef.current?.setBreakerClosed(id, closed)}
+        onToggleQf1={(id, closed) => {
+          void (async () => {
+            if (closed) {
+              await simClientRef.current?.setBenchSupplyOn(true)
+            }
+            await simClientRef.current?.setBreakerClosed(id, closed)
+          })()
+        }}
         onToggleBuiltinRun={(run) => void simClientRef.current?.setBuiltinPlcRunning(run)}
         onToggle3dIoTags={() => setShow3dIoTags((v) => !v)}
         onToggle3dControlHint={() => setShow3dControlHint(!show3dControlHint)}

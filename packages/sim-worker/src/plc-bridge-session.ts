@@ -65,7 +65,7 @@ export class PlcBridgeSession {
   private lastExchangeTick = 0
   private syncedCycleCount = 0
   private readonly rttSamplesUs: number[] = []
-  private inFlight = false
+  private inFlightEpoch: number | null = null
   private cycleTimer: ReturnType<typeof setInterval> | null = null
   private lastSyncTimeMs = 0
   private lastHandshakeConfig: Omit<SidecarHandshakeConfig, 'sessionEpoch'> | null = null
@@ -155,6 +155,7 @@ export class PlcBridgeSession {
     }
 
     const epoch = this.bumpEpoch()
+    this.inFlightEpoch = null
     this.adapter = adapter
     this.driver = config.driver
     this.lastHandshakeConfig = { ...config }
@@ -221,7 +222,7 @@ export class PlcBridgeSession {
   abortAndResetToBuiltin(): void {
     this.stopCycleLoop()
     this.bumpEpoch()
-    this.inFlight = false
+    this.inFlightEpoch = null
     const prev = this.adapter
     this.adapter = null
     this.lastHandshakeConfig = null
@@ -256,7 +257,7 @@ export class PlcBridgeSession {
     // Bump epoch immediately so ANY in-flight or late-arriving IO/HMI promise is discarded
     // and can NEVER write stale DO/AO or revert DisconnectedFrozen back to PlcRunSynced.
     this.bumpEpoch()
-    this.inFlight = false
+    this.inFlightEpoch = null
     this.state = 'DisconnectedFrozen'
     this.diagnosticCode = code
     if (detail !== undefined) {
@@ -305,14 +306,14 @@ export class PlcBridgeSession {
     const adapter = this.adapter
     if (!adapter || this.driver === 'BUILTIN_IEC') return false
     if (this.state === 'DisconnectedFrozen' || this.state === 'Configured') return false
-    if (this.inFlight) {
-      // Previous cycle still stalled -> count as missed 20ms cycle
+    if (this.inFlightEpoch === this.sessionEpoch) {
+      // Previous cycle from the CURRENT epoch still stalled -> count as missed 20ms cycle
       this.recordMissedCycle('previous_cycle_still_in_flight')
       return false
     }
 
     const epoch = this.sessionEpoch
-    this.inFlight = true
+    this.inFlightEpoch = epoch
     const t0 = performance.now()
 
     try {
@@ -400,8 +401,8 @@ export class PlcBridgeSession {
       }
       return false
     } finally {
-      if (epoch === this.sessionEpoch) {
-        this.inFlight = false
+      if (this.inFlightEpoch === epoch) {
+        this.inFlightEpoch = null
       }
     }
   }
@@ -425,7 +426,11 @@ export class PlcBridgeSession {
         return
       }
       // Wall-clock safety net: if no successful response in >= 60ms, freeze immediately
-      if (this.lastSyncTimeMs > 0 && performance.now() - this.lastSyncTimeMs >= 60 && this.inFlight) {
+      if (
+        this.lastSyncTimeMs > 0 &&
+        performance.now() - this.lastSyncTimeMs >= 60 &&
+        this.inFlightEpoch === this.sessionEpoch
+      ) {
         this.handleTransportDisconnect('wall_clock_60ms_watchdog_exceeded')
         return
       }
@@ -443,6 +448,7 @@ export class PlcBridgeSession {
   async disconnect(switchToBuiltin = false): Promise<void> {
     this.stopCycleLoop()
     this.bumpEpoch()
+    this.inFlightEpoch = null
     const prev = this.adapter
     this.adapter = null
     if (prev) {

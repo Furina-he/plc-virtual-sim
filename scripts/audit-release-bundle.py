@@ -163,11 +163,27 @@ def main() -> int:
         if missing_assets:
             failures.append(f"Missing {len(missing_assets)} offline assets in resources/assets: {missing_assets[:8]}")
 
-        # 4. Mandatory extra resources
+        # 4. Mandatory extra resources + embedded full license body verification
         for rel_req in ("THIRD_PARTY_NOTICES.md", "HIL-AGENT-RUNBOOK.md", "app-icon.png", "app.asar"):
             req_path = resources_dir / rel_req
             if not req_path.is_file() or req_path.stat().st_size == 0:
                 failures.append(f"Missing required packaged resource: resources/{rel_req}")
+
+        notices_path = resources_dir / "THIRD_PARTY_NOTICES.md"
+        if notices_path.is_file():
+            notices_text = notices_path.read_text(encoding="utf-8", errors="ignore")
+            required_license_markers = (
+                "The MIT License (MIT)",
+                "ISC License",
+                "Permission to use, copy, modify, and/or distribute this software",
+                "SIL Open Font License 1.1",
+            )
+            missing_markers = [m for m in required_license_markers if m not in notices_text]
+            checks["noticesLicenseMarkersOk"] = len(missing_markers) == 0
+            if missing_markers:
+                failures.append(
+                    f"resources/THIRD_PARTY_NOTICES.md missing required full license text markers: {missing_markers}"
+                )
 
     # 5. Release installer + portable ZIP check
     if not args.dir_only:

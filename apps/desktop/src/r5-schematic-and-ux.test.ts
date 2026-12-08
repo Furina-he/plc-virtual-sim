@@ -131,7 +131,8 @@ describe('Phase R5 — GB/T 4728 Schematics, P&IDs, Safe Undo/Redo & Direct URL 
         expect(updOff.value.labelTube).toBe('L1-01')
       }
 
-      // Energize QF1 -> live wiring & wire updates must be blocked with live_wiring_forbidden
+      // Energize Bench Supply + QF1 -> live wiring & wire updates must be blocked with live_wiring_forbidden
+      await client.setBenchSupplyOn(true)
       await client.setBreakerClosed('qf1', true)
       expect(client.getLatestSnapshot()?.mainPowerEnergized).toBe(true)
 
@@ -206,6 +207,7 @@ describe('Phase R5 — GB/T 4728 Schematics, P&IDs, Safe Undo/Redo & Direct URL 
       }
 
       // 1. Live power blocks undo with live_wiring_forbidden AND leaves stack & circuit unchanged
+      await client.setBenchSupplyOn(true)
       await client.setBreakerClosed('qf1', true)
       const liveUndo = await executeTopologyUndoRedo({
         direction: 'undo',

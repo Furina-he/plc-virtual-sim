@@ -21,15 +21,12 @@ plc-virtual-sim/
 │   │   ├── feature-circuit-and-faults.md  # [3.2.2 ▲2/3/5/8 & 3.3(1)] 三维布线、工频 MNA 求解、仪表排故与 8 项电工实训
 │   │   └── feature-plc-hmi-and-scenes.md  # [3.2.2 ▲6/7 & 3.3(2)] 虚实 PLC 网关、自由 I/O 映射、内置 HMI 与 20 项自动化场景
 │   ├── plan/
-│   │   ├── ROADMAP.md                     # P0~P5 里程碑规划与跨会话开场提示词
-│   │   ├── current-phase.md               # 当前阶段工作单（P0 混合工程脚手架与核心契约初始化）
+│   │   ├── ROADMAP.md                     # 阶段里程碑规划与跨会话开场提示词
+│   │   ├── current-phase.md               # 当前阶段工作单（实时进度与客观验收门槛）
 │   │   └── archive/                       # 已完成阶段工作单归档目录
 │   ├── adr/                  # 架构评审与选型决策溯源（状态与历史物理分离）
 │   │   ├── README.md
-│   │   ├── 000-spec-review.md
-│   │   ├── 001-tech-stack-and-oss-reuse.md
-│   │   ├── 002-plc-bridge-and-dual-track-teaching.md
-│   │   └── 003-phasor-dc-mna-circuit-solver.md
+│   │   └── 000..010-*.md
 │   └── lessons/
 │       └── pitfalls.md                    # 机房环境与 PLC 软硬件客观约束及实测暗坑记录
 └── 电气控制与PLC应用技术虚拟仿真教学软件-需求文档.md  # 客户原始采购技术参数基线（只读留存）
@@ -39,9 +36,10 @@ plc-virtual-sim/
 
 ## 🚀 开发介入与文档自检
 
-1. **AI 协同推进阶段任务**：新开会话直接复用 [docs/plan/ROADMAP.md](./docs/plan/ROADMAP.md) 第 3 节开场提示词，按 [AGENTS.md](./AGENTS.md) 路由表加载 [docs/plan/current-phase.md](./docs/plan/current-phase.md)。
+1. **AI 协同推进阶段任务**：新开会话直接复用 [docs/plan/ROADMAP.md](./docs/plan/ROADMAP.md) 开场提示词，按 [AGENTS.md](./AGENTS.md) 路由表加载 [docs/plan/current-phase.md](./docs/plan/current-phase.md)。
 2. **查阅竞品对标与底层选型决策**：见 [docs/adr/README.md](./docs/adr/README.md)。
-3. **运行文档机械化自检**：
+3. **运行文档与前端依赖机械化自检**：
    ```bash
-   python C:/Users/34683/.gemini/config/skills/docs-spec/scripts/check_docs.py --root .
+   python scripts/check_docs.py --root . --check-code-refs
+   python scripts/check_ui_deps.py --root .
    ```

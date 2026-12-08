@@ -79,21 +79,39 @@ describe('P4 Full 20-Scene Templates, 38/38 Pedia Coverage & HMI Presets', () =>
           // Program & checklist artifacts must be non-empty, brand-specific, and free of internal LADDER dialect
           expect(isInternalLadderDialect(pkg.programFile.content)).toBe(false)
           expect(pkg.programFile.content).not.toMatch(/\bEND_LADDER\b/)
-          expect(pkg.programFile.content).toContain('PROGRAM Main')
-          expect(pkg.programFile.content).toContain('END_PROGRAM')
-          expect(pkg.programFile.content).toContain(':=')
           if (brand === 'SIEMENS') {
+            const safeScene = def.id.replace(/[^A-Za-z0-9_]/g, '_')
             expect(pkg.programFile.filename.endsWith('.scl')).toBe(true)
+            expect(pkg.programFile.content).toContain(`FUNCTION_BLOCK "FB_${safeScene}"`)
+            expect(pkg.programFile.content).toContain(`DATA_BLOCK "DB_${safeScene}"`)
             expect(pkg.programFile.content).toContain('ORGANIZATION_BLOCK "Main"')
+            expect(pkg.programFile.content).toContain(`"DB_${safeScene}"(`)
+            // Verify real UNCOMMENTED executable SCL statements inside FUNCTION_BLOCK BEGIN..END_FUNCTION_BLOCK
+            const fbMatch = /FUNCTION_BLOCK[\s\S]*?BEGIN([\s\S]*?)END_FUNCTION_BLOCK/.exec(
+              pkg.programFile.content,
+            )
+            expect(fbMatch).not.toBeNull()
+            const executableSclLines = (fbMatch?.[1] ?? '')
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter((l) => l.length > 0 && !l.startsWith('//'))
+            expect(executableSclLines.some((l) => l.includes(':='))).toBe(true)
+            expect(executableSclLines.length).toBeGreaterThanOrEqual(4)
             expect(pkg.setupChecklistFile.content).toContain('PUT/GET')
-            if (targetProfile === 'SIMULATOR') {
-              expect(pkg.setupChecklistFile.content).toContain('Process image')
-            } else {
+            expect(pkg.setupChecklistFile.content).toContain('Process image')
+            if (targetProfile === 'PHYSICAL_PLC') {
               expect(pkg.setupChecklistFile.content).toContain('%I10.0+')
             }
           } else {
             expect(pkg.programFile.filename.endsWith('.st')).toBe(true)
             expect(pkg.programFile.content).not.toMatch(/(^|\r?\n)\s*LADDER\b/)
+            expect(pkg.programFile.content).toContain('PROGRAM Main')
+            expect(pkg.programFile.content).toContain('END_PROGRAM')
+            const executableStLines = pkg.programFile.content
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter((l) => l.length > 0 && !l.startsWith('(*'))
+            expect(executableStLines.some((l) => l.includes(':='))).toBe(true)
             expect(pkg.setupChecklistFile.content).toContain('八进制')
             if (targetProfile === 'PHYSICAL_PLC') {
               expect(pkg.setupChecklistFile.content).toContain('SLMP')

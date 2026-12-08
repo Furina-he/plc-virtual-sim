@@ -133,14 +133,14 @@ export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
   const [showLayerSorter, setShowLayerSorter] = useState(false)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
 
-  const project: HmiProjectData =
-    activeProject.hmiProject ?? createDefaultHmiProjectForScene(activeProject.sceneId)
-  const activeScreen =
-    project.screens.find((s) => s.id === project.activeScreenId) ?? project.screens[0]!
   const brand =
     activeProject.driver === 'BUILTIN_IEC'
       ? (automation?.brand ?? 'SIEMENS')
       : resolveDriverIoProfile(activeProject.driver).brand
+  const project: HmiProjectData =
+    activeProject.hmiProject ?? createDefaultHmiProjectForScene(activeProject.sceneId, brand)
+  const activeScreen =
+    project.screens.find((s) => s.id === project.activeScreenId) ?? project.screens[0]!
   const activeAlarmMessage = automation?.sceneSnapshot.safety.activeAlarms[0]?.message ?? null
 
   const handleReorderLayers = (evt: DragEndEvent): void => {
@@ -286,7 +286,7 @@ export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
               onChangeProject={props.onChangeHmiProject}
               onWriteRegister={props.onWriteRegister}
               onResetToPreset={() =>
-                props.onChangeHmiProject(createDefaultHmiProjectForScene(activeProject.sceneId))
+                props.onChangeHmiProject(createDefaultHmiProjectForScene(activeProject.sceneId, brand))
               }
             />
           </div>

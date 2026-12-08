@@ -86,6 +86,116 @@ function resolveSafeTemplateStSource(
   return trimmed
 }
 
+interface ParsedIecStSections {
+  readonly inputs: readonly { readonly name: string; readonly type: string }[]
+  readonly outputs: readonly { readonly name: string; readonly type: string }[]
+  readonly statics: readonly { readonly name: string; readonly type: string }[]
+  readonly bodyLines: readonly string[]
+}
+
+const SCL_KEYWORDS = new Set([
+  'IF', 'THEN', 'ELSIF', 'ELSE', 'END_IF',
+  'CASE', 'OF', 'END_CASE',
+  'FOR', 'TO', 'BY', 'DO', 'END_FOR',
+  'WHILE', 'END_WHILE', 'REPEAT', 'UNTIL', 'END_REPEAT',
+  'AND', 'OR', 'XOR', 'NOT', 'MOD',
+  'TRUE', 'FALSE', 'IN', 'PT', 'Q', 'ET', 'CU', 'R', 'PV', 'CV',
+  'BOOL', 'INT', 'DINT', 'REAL', 'TIME', 'TON', 'TOF', 'CTU',
+])
+
+function mapIecTypeToSiemensScl(rawType: string): string {
+  const upper = rawType.trim().toUpperCase()
+  if (upper === 'TON') return 'TON_TIME'
+  if (upper === 'TOF') return 'TOF_TIME'
+  if (upper === 'CTU') return 'CTU_INT'
+  if (upper === 'BOOL') return 'Bool'
+  if (upper === 'INT') return 'Int'
+  if (upper === 'DINT') return 'DInt'
+  if (upper === 'REAL') return 'Real'
+  if (upper === 'TIME') return 'Time'
+  return rawType.trim()
+}
+
+function parseIecStProgramSections(stSource: string): ParsedIecStSections {
+  const inputs: { name: string; type: string }[] = []
+  const outputs: { name: string; type: string }[] = []
+  const statics: { name: string; type: string }[] = []
+  const bodyLines: string[] = []
+
+  type Section = 'NONE' | 'VAR_INPUT' | 'VAR_OUTPUT' | 'VAR' | 'BODY'
+  let section: Section = 'NONE'
+
+  for (const rawLine of stSource.split(/\r?\n/)) {
+    const trimmed = rawLine.trim()
+    if (/^PROGRAM\b/i.test(trimmed)) {
+      section = 'NONE'
+      continue
+    }
+    if (/^END_PROGRAM\b/i.test(trimmed)) {
+      break
+    }
+    if (/^VAR_INPUT\b/i.test(trimmed)) {
+      section = 'VAR_INPUT'
+      continue
+    }
+    if (/^VAR_OUTPUT\b/i.test(trimmed)) {
+      section = 'VAR_OUTPUT'
+      continue
+    }
+    if (/^VAR\b/i.test(trimmed)) {
+      section = 'VAR'
+      continue
+    }
+    if (/^END_VAR\b/i.test(trimmed)) {
+      section = 'BODY'
+      continue
+    }
+
+    if (section === 'VAR_INPUT' || section === 'VAR_OUTPUT' || section === 'VAR') {
+      const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*;?/.exec(trimmed)
+      if (m) {
+        const entry = { name: m[1]!, type: m[2]! }
+        if (section === 'VAR_INPUT') inputs.push(entry)
+        else if (section === 'VAR_OUTPUT') outputs.push(entry)
+        else statics.push(entry)
+      }
+      continue
+    }
+
+    if (section === 'BODY') {
+      bodyLines.push(rawLine)
+    }
+  }
+
+  return { inputs, outputs, statics, bodyLines }
+}
+
+function prefixLocalSclIdentifiers(line: string, localNames: ReadonlySet<string>): string {
+  // Convert IEC (* ... *) inline comments to SCL // comments first
+  const commentConverted = line.replace(/\(\*([\s\S]*?)\*\)/g, '//$1')
+  const commentIdx = commentConverted.indexOf('//')
+  const codePart = commentIdx >= 0 ? commentConverted.slice(0, commentIdx) : commentConverted
+  const commentPart = commentIdx >= 0 ? commentConverted.slice(commentIdx) : ''
+
+  // Prefix declared FB parameter/static identifiers with `#`, skipping member pins (`.Q`), time literals (`T#300ms`), and named call pins (`IN :=`)
+  const rewritten = codePart.replace(
+    /(?<![A-Za-z0-9_#.])([A-Za-z_][A-Za-z0-9_]*)(?!\s*#)(?!\s*:=|\s*=>)/g,
+    (match, ident: string) => {
+      if (SCL_KEYWORDS.has(ident.toUpperCase())) return match
+      return localNames.has(ident) ? `#${ident}` : match
+    },
+  )
+  // Also prefix LHS targets of assignments (`foo := ...` -> `#foo := ...`) when `foo` is a local var and NOT a named call pin inside `(...)`
+  const withLhs = rewritten.replace(
+    /(^|[\s;])([A-Za-z_][A-Za-z0-9_]*)(\s*:=)/g,
+    (full, lead: string, ident: string, op: string) => {
+      if (SCL_KEYWORDS.has(ident.toUpperCase())) return full
+      return localNames.has(ident) ? `${lead}#${ident}${op}` : full
+    },
+  )
+  return `${withLhs}${commentPart}`
+}
+
 function buildSiemensSclProgram(
   sceneId: string,
   title: string,
@@ -96,54 +206,122 @@ function buildSiemensSclProgram(
   const safeScene = sanitizeIdentifier(sceneId)
   const ioRows = rows.filter((r) => r.kind !== 'HMI_REG')
   const hmiRows = rows.filter((r) => r.kind === 'HMI_REG')
+  const safeSt = resolveSafeTemplateStSource(sceneId, 'SIEMENS', demoStSource)
+  const parsed = safeSt ? parseIecStProgramSections(safeSt) : null
 
-  const headerLines = [
+  const rowSymbolSet = new Set(rows.map((r) => r.symbol))
+  const hmiInputSymbols = rows.filter((r) => r.kind === 'HMI_REG').map((r) => r.symbol)
+  const localNames = new Set<string>()
+  if (parsed) {
+    for (const d of [...parsed.inputs, ...parsed.outputs, ...parsed.statics]) {
+      localNames.add(d.name)
+    }
+  }
+
+  const lines: string[] = [
     `// ============================================================================`,
-    `// PLC Virtual Simulation — Siemens TIA Portal SCL Offline Template`,
+    `// PLC Virtual Simulation — Siemens TIA Portal Executable SCL Offline Template`,
     `// Scene   : ${sceneId} (${title})`,
     `// Profile : ${targetProfile === 'PHYSICAL_PLC' ? 'PHYSICAL_PLC (Onboard Overwrite-Safe I10.0+ / IW96+)' : 'SIMULATOR (S7-PLCSIM / NetToPLCSim I0.0+ / IW64+)'}`,
-    `// Usage   : Import Tag CSV first, then External Source Files -> Generate blocks`,
+    `// Usage   : 1) Import *_tags.csv into PLC Tags  2) Add External Source -> Generate Blocks`,
     `// ============================================================================`,
+    ``,
+    `FUNCTION_BLOCK "FB_${safeScene}"`,
+    `{ S7_Optimized_Access := 'FALSE' }`,
+    `VERSION : 0.1`,
+  ]
+
+  if (parsed && parsed.inputs.length > 0) {
+    lines.push(`   VAR_INPUT`)
+    for (const d of parsed.inputs) {
+      lines.push(`      ${d.name} : ${mapIecTypeToSiemensScl(d.type)};`)
+    }
+    lines.push(`   END_VAR`)
+  }
+  if (parsed && parsed.outputs.length > 0) {
+    lines.push(`   VAR_OUTPUT`)
+    for (const d of parsed.outputs) {
+      lines.push(`      ${d.name} : ${mapIecTypeToSiemensScl(d.type)};`)
+    }
+    lines.push(`   END_VAR`)
+  }
+  if (parsed && parsed.statics.length > 0) {
+    lines.push(`   VAR`)
+    for (const d of parsed.statics) {
+      lines.push(`      ${d.name} : ${mapIecTypeToSiemensScl(d.type)};`)
+    }
+    lines.push(`   END_VAR`)
+  }
+
+  lines.push(`BEGIN`)
+  if (parsed && parsed.bodyLines.some((l) => l.trim().length > 0)) {
+    for (const rawLine of parsed.bodyLines) {
+      const trimmed = rawLine.trim()
+      if (!trimmed) {
+        lines.push(``)
+        continue
+      }
+      lines.push(`   ${prefixLocalSclIdentifiers(rawLine, localNames)}`)
+    }
+  } else {
+    lines.push(`   ; // Add custom SCL control logic here`)
+  }
+  lines.push(`END_FUNCTION_BLOCK`, ``)
+
+  // Instance Data Block matching FB_<safeScene>
+  lines.push(
+    `DATA_BLOCK "DB_${safeScene}"`,
+    `{ S7_Optimized_Access := 'FALSE' }`,
+    `VERSION : 0.1`,
+    `NON_RETAIN`,
+    `"FB_${safeScene}"`,
+    `BEGIN`,
+    `END_DATA_BLOCK`,
     ``,
     `ORGANIZATION_BLOCK "Main"`,
     `{ S7_Optimized_Access := 'FALSE' }`,
     `VERSION : 0.1`,
     `BEGIN`,
-    `    // 1. Symbolic I/O Tag Bindings (${ioRows.length} scene ports, ${hmiRows.length} HMI registers)`,
-  ]
+    `   // Symbolic I/O Tag Bindings (${ioRows.length} scene ports, ${hmiRows.length} HMI registers)`,
+  )
 
   for (const row of rows) {
-    headerLines.push(
-      `    //    "${row.symbol}"  <=>  ${row.plcAddress}  [${row.kind}/${row.dataType}]  ${row.comment}`,
+    lines.push(
+      `   //   "${row.symbol}"  <=>  ${row.plcAddress}  [${row.kind}/${row.dataType}]  ${row.comment}`,
     )
   }
 
-  headerLines.push(
-    ``,
-    `    // 2. Call Scene Control Function Block (uncomment after importing FB_${safeScene})`,
-    `    "DB_${safeScene}"();`,
-    `END_ORGANIZATION_BLOCK`,
-    ``,
-    `FUNCTION_BLOCK "FB_${safeScene}"`,
-    `{ S7_Optimized_Access := 'FALSE' }`,
-    `VERSION : 0.1`,
-    `BEGIN`,
-    `    // Reference IEC 61131-3 ST / SCL control logic for ${sceneId}:`,
-  )
-
-  const safeSt = resolveSafeTemplateStSource(sceneId, 'SIEMENS', demoStSource)
-  const stLines = (safeSt ?? '// Add custom student ladder / SCL logic here.').split(/\r?\n/)
-  for (const line of stLines) {
-    headerLines.push(`    // ${line}`)
+  // Bind FB inputs & outputs cleanly to exported CSV PLC tags inside Main OB1
+  const callArgs: string[] = []
+  if (parsed) {
+    let hmiCursor = 0
+    for (const inp of parsed.inputs) {
+      if (rowSymbolSet.has(inp.name)) {
+        callArgs.push(`      ${inp.name} := "${inp.name}"`)
+      } else if (inp.name.startsWith('hmi_') && hmiCursor < hmiInputSymbols.length) {
+        callArgs.push(`      ${inp.name} := "${hmiInputSymbols[hmiCursor++]!}"`)
+      }
+    }
+    for (const outp of parsed.outputs) {
+      if (rowSymbolSet.has(outp.name)) {
+        callArgs.push(`      ${outp.name} => "${outp.name}"`)
+      }
+    }
   }
 
-  headerLines.push(
-    `    ;`,
-    `END_FUNCTION_BLOCK`,
-    ``,
-  )
+  lines.push(``)
+  if (callArgs.length > 0) {
+    lines.push(`   "DB_${safeScene}"(`)
+    callArgs.forEach((arg, idx) => {
+      lines.push(`${arg}${idx < callArgs.length - 1 ? ',' : ''}`)
+    })
+    lines.push(`   );`)
+  } else {
+    lines.push(`   "DB_${safeScene}"();`)
+  }
+  lines.push(`END_ORGANIZATION_BLOCK`, ``)
 
-  return headerLines.join('\r\n')
+  return lines.join('\r\n')
 }
 
 function buildSiemensTagTableCsv(sceneId: string, rows: readonly PlcTemplateTagRow[]): string {
@@ -185,8 +363,9 @@ function buildSiemensChecklistMd(
     `- **I/O 端口总数**：${rows.length} 项（已全部通过 \`parsePlcAddress('SIEMENS')\` 规范校验）`,
     ``,
     `## 1. 导入步骤`,
-    `1. 在 TIA Portal 左侧项目树打开 **PLC 变量 → 显示所有变量**，点击工具栏「导入」选择本包的 \`*_tags.csv\` 文件。`,
-    `2. 在 **外部源文件 → 添加新外部文件** 中导入本包的 \`*.scl\` 模板文件，右键选择「从源生成块」。`,
+    `1. 在 TIA Portal 左侧项目树打开 **PLC 变量 → 显示所有变量**，点击工具栏「导入」选择本包的 \`*_tags.csv\` 文件（确保先建立全部符号与绝对地址）。`,
+    `2. 在 **外部源文件 → 添加新外部文件** 中导入本包的 \`*.scl\` 模板文件，右键选择「**从源生成块**」，系统将自动生成可执行的 \`FB_${sanitizeIdentifier(sceneId)}\`、实例背景数据块 \`DB_${sanitizeIdentifier(sceneId)}\` 以及调用它的 \`Main [OB1]\`。`,
+    `3. 如为 \`SIMULATOR\` 模式，请先按下方第 2 节将 DI / AI 模块的 **过程映像（Process image）设为 \`None\`**，再编译下载并切换 CPU 至 **RUN**。`,
     ``,
     `## 2. 必查硬件与通讯设置`,
     isPhys

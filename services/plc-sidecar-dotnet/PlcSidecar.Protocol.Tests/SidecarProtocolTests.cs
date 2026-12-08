@@ -337,6 +337,33 @@ public sealed class SidecarProtocolTests
     }
 
     [Fact]
+    public void ModbusSessionStateEvaluator_CoversStopRunAndDisconnectWithReadOnlyMappedProbe()
+    {
+        var mappings = new List<SidecarIoMappingRule>
+        {
+            new("pump_motor", "DO", 0, "Y000"),
+        };
+
+        // 1. Live transport responds on mapped coil -> Probe OK, RUN synced, zero writes
+        var liveSpy = new SpyModbusTransport();
+        liveSpy.CoilsToRead[0] = false;
+        Assert.True(ModbusMappedIoSynchronizer.TryProbeConnection(liveSpy, mappings));
+        Assert.Empty(liveSpy.WrittenCoils);
+        Assert.Equal((PlcConnectionState.PlcRunSynced, SidecarDiagnosticCodes.Ok),
+            ModbusMappedIoSynchronizer.EvaluateSessionState(requestedCpuRunning: null, probeSucceeded: true));
+
+        // 2. Caller explicitly marks CPU STOP -> BridgeReady (PlcCpuStopped)
+        Assert.Equal((PlcConnectionState.BridgeReady, SidecarDiagnosticCodes.PlcCpuStopped),
+            ModbusMappedIoSynchronizer.EvaluateSessionState(requestedCpuRunning: false, probeSucceeded: true));
+
+        // 3. Disconnected / unmapped probe failure -> DisconnectedFrozen (ConnectionFailed)
+        var offlineSpy = new SpyModbusTransport(); // CoilsToRead empty -> TryReadCoil returns false
+        Assert.False(ModbusMappedIoSynchronizer.TryProbeConnection(offlineSpy, mappings));
+        Assert.Equal((PlcConnectionState.DisconnectedFrozen, SidecarDiagnosticCodes.ConnectionFailed),
+            ModbusMappedIoSynchronizer.EvaluateSessionState(requestedCpuRunning: true, probeSucceeded: false));
+    }
+
+    [Fact]
     public void SidecarEnvProbe_MockEnv_SkipsLocalPort102AndSerializesCleanJson()
     {
         var report = SidecarEnvProbe.Collect("x64", isMockEnv: true);
