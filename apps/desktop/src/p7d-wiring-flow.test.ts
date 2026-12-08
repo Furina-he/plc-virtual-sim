@@ -91,7 +91,10 @@ describe('Phase P7d — 3D wiring UI flow & contextual micro-hints regressions',
     expect(pediaSrc).toContain('左拖旋转 · 右拖平移 · 滚轮缩放')
 
     const sonnerSrc = fs.readFileSync(path.resolve(__dirname, 'components/ui/sonner.tsx'), 'utf-8')
-    expect(sonnerSrc).toContain('bottom: 64')
+    const bottomOffsetMatch = sonnerSrc.match(/offset=\{\{\s*bottom:\s*(\d+)/)
+    expect(bottomOffsetMatch).not.toBeNull()
+    expect(Number(bottomOffsetMatch![1])).toBeGreaterThanOrEqual(64)
+    expect(sonnerSrc).toContain('right: rightOffsetPx')
     expect(sonnerSrc).toContain('zIndex: 40')
 
     const bottomDockSrc = fs.readFileSync(
