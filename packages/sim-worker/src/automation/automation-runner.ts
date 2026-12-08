@@ -135,6 +135,7 @@ export class AutomationSceneCoordinator {
       readonly targetProfile?: PlcTargetProfile
       readonly wiringMode?: WiringMode
       readonly ioMappings?: readonly IoMappingEntry[]
+      readonly preserveEmptyIoMappings?: boolean
       readonly cabinetWires?: readonly CabinetWireEndpointLike[]
       readonly cabinetComponents?: readonly CabinetComponentLike[]
       readonly autoStartBuiltinDemo?: boolean
@@ -216,7 +217,8 @@ export class AutomationSceneCoordinator {
     }
 
     const initialSoftMappings: IoMappingEntry[] =
-      options.ioMappings && options.ioMappings.length > 0
+      options.ioMappings !== undefined &&
+      (options.ioMappings.length > 0 || options.preserveEmptyIoMappings === true)
         ? options.ioMappings.map((m) => ({ portId: m.portId, plcAddress: m.plcAddress }))
         : defaultTemplate.map((t) => ({ portId: t.portId, plcAddress: t.plcAddress }))
 
@@ -230,6 +232,26 @@ export class AutomationSceneCoordinator {
     this.builtinWatch = this.builtinPlc.watch()
 
     return def
+  }
+
+  getSelfCheckContext(): {
+    readonly sceneId: BenchmarkAutomationSceneId | null
+    readonly brand: PlcBrand
+    readonly targetProfile: PlcTargetProfile
+    readonly wiringMode: WiringMode
+    readonly ioMappings: readonly IoMappingEntry[]
+    readonly cabinetWires: readonly CabinetWireEndpointLike[]
+    readonly cabinetComponents: readonly CabinetComponentLike[]
+  } {
+    return {
+      sceneId: this.def?.id ?? null,
+      brand: this.brand,
+      targetProfile: this.targetProfile,
+      wiringMode: this.wiringMode,
+      ioMappings: this.softIoMappings.map((e) => ({ portId: e.portId, plcAddress: e.plcAddress })),
+      cabinetWires: this.cabinetWires,
+      cabinetComponents: this.cabinetComponents,
+    }
   }
 
   unload(): void {

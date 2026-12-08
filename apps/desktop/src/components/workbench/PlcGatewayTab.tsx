@@ -9,6 +9,7 @@ import {
 import {
   BENCHMARK_AUTOMATION_SCENE_IDS,
   getBenchmarkSceneDefinition,
+  getOfflineTemplateStSource,
   isBenchmarkAutomationSceneId,
   type BenchmarkAutomationSceneId,
   type SimSpeedMultiplier,
@@ -550,7 +551,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                         profile.brand === 'SIEMENS' ? profile.targetProfile : 'SIMULATOR',
                       ports: sceneDef.ports,
                       hmiBindings: sceneDef.hmiBindings,
-                      demoStSource: sceneDef.demoStSource,
+                      demoStSource: getOfflineTemplateStSource(sceneDef.id),
                     })
                     downloadTemplateArtifact(
                       pkg.tagTableCsvFile.filename,
@@ -596,7 +597,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                         profile.brand === 'MITSUBISHI' ? profile.targetProfile : 'SIMULATOR',
                       ports: sceneDef.ports,
                       hmiBindings: sceneDef.hmiBindings,
-                      demoStSource: sceneDef.demoStSource,
+                      demoStSource: getOfflineTemplateStSource(sceneDef.id),
                     })
                     downloadTemplateArtifact(
                       pkg.tagTableCsvFile.filename,

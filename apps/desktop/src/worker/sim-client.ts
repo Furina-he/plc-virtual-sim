@@ -901,6 +901,11 @@ export class SimWorkerClient {
     readonly sceneId: BenchmarkAutomationSceneId
     readonly source: string
     readonly brand?: PlcBrand
+    readonly targetProfile?: PlcTargetProfile
+    readonly wiringMode?: WiringMode
+    readonly ioMappings?: readonly IoMappingEntry[]
+    readonly cabinetWires?: readonly CabinetWireEndpointLike[]
+    readonly cabinetComponents?: readonly CabinetComponentLike[]
   }): Promise<LadderSelfCheckResult> {
     return this.rpc({ method: 'runLadderSelfCheck', ...params })
   }

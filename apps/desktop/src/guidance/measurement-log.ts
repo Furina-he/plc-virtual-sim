@@ -13,6 +13,8 @@ export interface TroubleshootingMeasurementEntry {
   readonly displayText: string
   readonly recordedAtIso: string
   readonly verdict: MeasurementVerdict
+  /** Optional topology/power snapshot tag so post-repair re-measurements append as distinct rows. */
+  readonly topologySignature?: string
   /** Human-readable target hint resolved for pre-filling the troubleshooting ticket (never reveals fault answer). */
   readonly suggestedTargetId: string | null
   readonly suggestedTargetLabel: string | null
@@ -84,11 +86,19 @@ export function resolveNeutralTargetFromPair(
   }
 }
 
+const UNMARKED_SETTLE_WINDOW_MS = 1200
+
 /**
  * Appends or refreshes an automatic multimeter measurement entry for troubleshooting mode.
  * Ignores OFF mode, missing probes, or fuse-blown error states.
- * Deduplicates consecutive identical `(redKey, blackKey, mode)` probes by updating the top
- * entry when the reading settles instead of spamming rows at 10 Hz.
+ *
+ * Anti-confusion guarantees:
+ *  - Identical consecutive `(redKey, blackKey, mode, displayText, topologySignature)` polls
+ *    at 10 Hz are deduplicated without spamming rows.
+ *  - Once an entry is labeled (`normal` / `abnormal`), OR the circuit topology/power state
+ *    changes, OR the reading changes after the initial settle window (1200 ms), a NEW
+ *    `unmarked` row is prepended so pre-repair and post-repair readings never overwrite
+ *    each other or inherit stale verdicts.
  */
 export function appendMeasurementLog(
   prev: readonly TroubleshootingMeasurementEntry[],
@@ -98,6 +108,7 @@ export function appendMeasurementLog(
     readonly reading: MultimeterReading | null
     readonly components: readonly MountedComponent[]
     readonly wires: readonly WireInstance[]
+    readonly topologySignature?: string
     readonly nowIso?: string
   },
 ): readonly TroubleshootingMeasurementEntry[] {
@@ -108,6 +119,8 @@ export function appendMeasurementLog(
   const displayText = reading.displayText.trim()
   if (!displayText || displayText === '---' || displayText === 'OFF') return prev
 
+  const nowIso = sample.nowIso ?? new Date().toISOString()
+  const nowMs = Date.parse(nowIso)
   const head = prev[0]
   if (
     head &&
@@ -115,30 +128,42 @@ export function appendMeasurementLog(
     head.blackTerminalKey === blackKey &&
     head.mode === reading.mode
   ) {
-    if (head.displayText === displayText) {
+    const sameTopology =
+      (head.topologySignature ?? '') === (sample.topologySignature ?? '')
+    if (head.displayText === displayText && sameTopology) {
       return prev
     }
-    const updated: TroubleshootingMeasurementEntry = {
-      ...head,
-      displayText,
-      recordedAtIso: sample.nowIso ?? new Date().toISOString(),
+    const headMs = Date.parse(head.recordedAtIso)
+    const withinSettleWindow =
+      Number.isFinite(nowMs) &&
+      Number.isFinite(headMs) &&
+      Math.abs(nowMs - headMs) <= UNMARKED_SETTLE_WINDOW_MS
+    if (head.verdict === 'unmarked' && sameTopology && withinSettleWindow) {
+      const updated: TroubleshootingMeasurementEntry = {
+        ...head,
+        displayText,
+        recordedAtIso: nowIso,
+      }
+      return [updated, ...prev.slice(1)]
     }
-    return [updated, ...prev.slice(1)]
   }
 
   const redHuman = formatTerminalKeyHuman(redKey, components)
   const blackHuman = formatTerminalKeyHuman(blackKey, components)
   const suggested = resolveNeutralTargetFromPair(redKey, blackKey, components, wires)
   const next: TroubleshootingMeasurementEntry = {
-    id: `meas-${Date.now()}-${prev.length + 1}`,
+    id: `meas-${Number.isFinite(nowMs) ? nowMs : Date.now()}-${prev.length + 1}`,
     redTerminalKey: redKey,
     blackTerminalKey: blackKey,
     pairLabel: `${redHuman} ↔ ${blackHuman}`,
     mode: reading.mode,
     modeLabel: MODE_LABELS[reading.mode] ?? reading.mode,
     displayText,
-    recordedAtIso: sample.nowIso ?? new Date().toISOString(),
+    recordedAtIso: nowIso,
     verdict: 'unmarked',
+    ...(sample.topologySignature !== undefined
+      ? { topologySignature: sample.topologySignature }
+      : {}),
     suggestedTargetId: suggested.targetId,
     suggestedTargetLabel: suggested.targetLabel,
   }

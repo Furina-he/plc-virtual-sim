@@ -493,23 +493,58 @@ export interface ElementPowerFlowState {
 
 export interface LadderPowerFlowSnapshot {
   readonly running: boolean
+  readonly outOfSync?: boolean
   readonly signature: string
   readonly byElementKey: ReadonlyMap<string, ElementPowerFlowState>
   readonly rungOutputFlow: readonly boolean[]
 }
 
 /**
+ * Checks whether the ladder editor canvas matches the exact program currently running
+ * inside the built-in SoftPlc (ignoring trailing whitespace and CRLF vs LF differences).
+ */
+export function isLadderSourceSyncedWithRunning(
+  editorSource: string,
+  runningSource: string | null | undefined,
+): boolean {
+  if (typeof runningSource !== 'string' || runningSource.trim().length === 0) {
+    return false
+  }
+  return (
+    editorSource.replace(/\r\n/g, '\n').trim() === runningSource.replace(/\r\n/g, '\n').trim()
+  )
+}
+
+/**
  * Evaluates live left-to-right power flow, energized coils, timer `ET` progress arcs,
  * and counter `CV` badges across every rung from `SimWorker`'s `builtinWatch`.
+ *
+ * Pedagogical invariants:
+ *  - When `synced === false` (draft edited locally, not yet downloaded), power flow is
+ *    paused (`outOfSync: true`) so undownloaded edits never falsely display as energized.
+ *  - Rising (`|P x|`) and falling (`|N x|`) edge contacts strictly reflect single-scan
+ *    transition state via SoftPlc's lowered `LD_E*` variable (`el.edge`) or edge history,
+ *    never falling back to steady-state input level.
  */
 export function evaluateLadderPowerFlow(params: {
   readonly rungs: readonly Rung[]
   readonly watch: Readonly<Record<string, TagValue>> | null | undefined
   readonly running: boolean
+  readonly synced?: boolean
   readonly varTypes?: ReadonlyMap<string, string>
+  readonly prevEdgeLevels?: Map<string, boolean>
 }): LadderPowerFlowSnapshot {
   const byElementKey = new Map<string, ElementPowerFlowState>()
   const rungOutputFlow: boolean[] = []
+  if (params.running && params.synced === false) {
+    return {
+      running: false,
+      outOfSync: true,
+      signature: 'out_of_sync',
+      byElementKey,
+      rungOutputFlow,
+    }
+  }
   if (!params.running || !params.watch) {
     return { running: false, signature: 'off', byElementKey, rungOutputFlow }
   }
@@ -542,7 +577,29 @@ export function evaluateLadderPowerFlow(params: {
       if (el.type === 'contact') {
         const rawVal = lookupWatchValue(watch, el.operand)
         const bit = Boolean(rawVal)
-        const closed = el.mode === 'closed' ? !bit : bit
+        let closed: boolean
+        if (el.mode === 'closed') {
+          closed = !bit
+        } else if (el.mode === 'rising' || el.mode === 'falling') {
+          const edgeRaw = el.edge ? lookupWatchValue(watch, el.edge) : undefined
+          if (typeof edgeRaw === 'boolean') {
+            closed = edgeRaw
+          } else if (params.prevEdgeLevels) {
+            const prev = params.prevEdgeLevels.get(key)
+            params.prevEdgeLevels.set(key, bit)
+            if (prev === undefined) {
+              // Never pretend an already-steady signal is a fresh transition edge on first sample
+              closed = false
+            } else {
+              closed = el.mode === 'rising' ? !prev && bit : prev && !bit
+            }
+          } else {
+            // Without authoritative LD_E* or transition history, steady level is NOT an edge pulse
+            closed = false
+          }
+        } else {
+          closed = bit
+        }
         const outFlow = flow && closed
         byElementKey.set(key, {
           inFlow: flow,
@@ -558,11 +615,13 @@ export function evaluateLadderPowerFlow(params: {
       if (el.type === 'coil') {
         const rawVal = lookupWatchValue(watch, el.operand)
         const energized =
-          el.mode === 'normal'
-            ? Boolean(rawVal) || flow
-            : el.mode === 'negated'
-              ? Boolean(rawVal) || !flow
-              : Boolean(rawVal)
+          rawVal !== undefined
+            ? Boolean(rawVal)
+            : el.mode === 'normal'
+              ? flow
+              : el.mode === 'negated'
+                ? !flow
+                : false
         byElementKey.set(key, {
           inFlow: flow,
           outFlow: flow,

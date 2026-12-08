@@ -1,14 +1,17 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { Document } from '@gltf-transform/core'
 import { KHRMaterialsTransmission } from '@gltf-transform/extensions'
 import { describe, expect, it } from 'vitest'
+import { runAtomicRecalibrationBatch } from './process-assets'
 import {
   countDocumentTriangles,
   inferAssetModeFromPath,
   REQUIRED_BENCHMARK_SCENE_ASSETS,
   validateGlbDocument,
   validateGlbFile,
+  type AssetManifest,
 } from './validate-assets'
 
 function buildSyntheticDoc(triangleCount: number, nodeNames: string[]): Document {
@@ -291,5 +294,100 @@ describe('.glb asset validator', () => {
     })
     const repValid = validateGlbDocument(docValid, 'assets/cabinet/test.glb', { mode: 'cabinet' })
     expect(repValid.ok).toBe(true)
+  })
+
+  it('keeps production .glb files and asset-manifest.json byte-identical if --recalibrate-presets fails mid-batch', async () => {
+    const sandbox = resolve(tmpdir(), `plc-recal-atomic-${process.pid}-${Date.now()}`)
+    const assetsDir = resolve(sandbox, 'assets/cabinet')
+    const manifestPath = resolve(sandbox, 'assets-pipeline/asset-manifest.json')
+    mkdirSync(assetsDir, { recursive: true })
+    mkdirSync(resolve(sandbox, 'assets-pipeline'), { recursive: true })
+
+    const fileA = resolve(assetsDir, 'a.glb')
+    const fileB = resolve(assetsDir, 'b.glb')
+    writeFileSync(fileA, 'ORIG_A')
+    writeFileSync(fileB, 'ORIG_B')
+
+    const initialManifest: AssetManifest = {
+      schemaVersion: 1,
+      generatedAt: '2026-12-08T00:00:00.000Z',
+      materialPipelineVersion: 'old-v0',
+      assets: [
+        {
+          outputPath: 'assets/cabinet/a.glb',
+          mode: 'cabinet',
+          sourceVendor: 'Test',
+          sourceModel: 'A',
+          license: 'MIT',
+          sourceUrl: 'https://example.com/a',
+          sourceSha256: 'a'.repeat(64),
+          outputSha256: '1'.repeat(64),
+          triangleCount: 10,
+        },
+        {
+          outputPath: 'assets/cabinet/b.glb',
+          mode: 'cabinet',
+          sourceVendor: 'Test',
+          sourceModel: 'B',
+          license: 'MIT',
+          sourceUrl: 'https://example.com/b',
+          sourceSha256: 'b'.repeat(64),
+          outputSha256: '2'.repeat(64),
+          triangleCount: 20,
+        },
+      ],
+    }
+    const origManifestText = `${JSON.stringify(initialManifest, null, 2)}\n`
+    writeFileSync(manifestPath, origManifestText, 'utf-8')
+
+    try {
+      await expect(
+        runAtomicRecalibrationBatch({
+          repoRoot: sandbox,
+          manifestPath,
+          existingManifest: initialManifest,
+          onlySet: null,
+          pipelineVersion: 'p7c-v1',
+          stageRoot: resolve(sandbox, 'stage-fail'),
+          processOne: async (_rec, stem, _absIn, absStagedOut) => {
+            if (stem === 'a') {
+              writeFileSync(absStagedOut, 'NEW_A')
+              return { totalMats: 1, strippedTransmission: 0, triangleCount: 12 }
+            }
+            throw new Error('simulated_validation_error_on_b')
+          },
+        }),
+      ).rejects.toThrow('simulated_validation_error_on_b')
+
+      // Neither a.glb nor b.glb nor asset-manifest.json may be touched!
+      expect(readFileSync(fileA, 'utf-8')).toBe('ORIG_A')
+      expect(readFileSync(fileB, 'utf-8')).toBe('ORIG_B')
+      expect(readFileSync(manifestPath, 'utf-8')).toBe(origManifestText)
+      expect(existsSync(resolve(sandbox, 'stage-fail'))).toBe(false)
+
+      // Full success updates all files & manifest SHA-256 atomically
+      const ok = await runAtomicRecalibrationBatch({
+        repoRoot: sandbox,
+        manifestPath,
+        existingManifest: initialManifest,
+        onlySet: null,
+        pipelineVersion: 'p7c-v1',
+        stageRoot: resolve(sandbox, 'stage-ok'),
+        processOne: async (_rec, stem, _absIn, absStagedOut) => {
+          writeFileSync(absStagedOut, `NEW_${stem.toUpperCase()}`)
+          return { totalMats: 2, strippedTransmission: 0, triangleCount: 15 }
+        },
+      })
+      expect(ok.updatedCount).toBe(2)
+      expect(readFileSync(fileA, 'utf-8')).toBe('NEW_A')
+      expect(readFileSync(fileB, 'utf-8')).toBe('NEW_B')
+      const savedManifest = JSON.parse(readFileSync(manifestPath, 'utf-8')) as AssetManifest
+      expect(savedManifest.materialPipelineVersion).toBe('p7c-v1')
+      expect(savedManifest.assets[0]!.outputSha256).not.toBe('1'.repeat(64))
+      expect(savedManifest.assets[1]!.outputSha256).not.toBe('2'.repeat(64))
+      expect(existsSync(resolve(sandbox, 'stage-ok'))).toBe(false)
+    } finally {
+      rmSync(sandbox, { recursive: true, force: true })
+    }
   })
 })

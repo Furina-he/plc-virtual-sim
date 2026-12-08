@@ -15,8 +15,10 @@ import {
   resolveDriverIoProfile,
   resolvePlcAddressAnalogSlot,
   resolvePlcAddressBitSlot,
+  resolveSavedLadderSourceForMode,
   terminalKey,
   tryPlaceOnDin35Rail,
+  upsertScenePlcProgram,
   type BenchMeterId,
   type Din35MountedSpan,
   type HmiProjectData,
@@ -33,6 +35,7 @@ import {
   type WiringMode,
 } from '@plc-sim/core'
 import type {
+  MultimeterMode,
   MultimeterReading,
   TroubleshootingDiagnosisItem,
   TroubleshootingScoreReport,
@@ -115,11 +118,16 @@ import {
   type SchematicPopoutSyncState,
 } from '@/schematics/popout-bridge'
 import {
+  publishLadderDownloadAck,
   publishLadderState,
   subscribeLadderActions,
   type LadderPopoutAction,
   type LadderPopoutSyncState,
 } from './workbench/ladder/ladder-popout-bridge'
+import {
+  clearLadderSessionDraft,
+  getLadderSessionDraft,
+} from '@/store/ladder-history'
 import {
   areMultimeterReadingsEqual,
   pushSnapshotToViewport,
@@ -271,6 +279,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const guidedWireHintTimerRef = useRef<number | null>(null)
   const [onboardingNonce, setOnboardingNonce] = useState(0)
   const [measurementLog, setMeasurementLog] = useState<readonly TroubleshootingMeasurementEntry[]>([])
+  const [verifiedForcedPortIds, setVerifiedForcedPortIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
 
   // Wire creation & re-routing states
   const [wireStartTerm, setWireStartTerm] = useState<{
@@ -297,6 +308,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const [blackProbeKey, setBlackProbeKey] = useState<string | null>(null)
   const [probePinned, setProbePinned] = useState(false)
   const [meterReading, setMeterReading] = useState<MultimeterReading | null>(null)
+  const [sampledMeter, setSampledMeter] = useState<{
+    readonly redKey: string
+    readonly blackKey: string
+    readonly mode: MultimeterMode
+    readonly topologySig: string
+    readonly reading: MultimeterReading
+  } | null>(null)
   const [voltageProbeKey, setVoltageProbeKey] = useState<string | null>(null)
   const [voltageProbeLit, setVoltageProbeLit] = useState(false)
   const [clampWireId, setClampWireId] = useState('')
@@ -866,7 +884,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     setRewireMode(null)
     setTuningDeviceId(null)
     setMeterReading(null)
+    setSampledMeter(null)
     setMeasurementLog([])
+    setVerifiedForcedPortIds(new Set())
 
     saveRecentSession({
       sceneId: currentProject.sceneId,
@@ -889,10 +909,14 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       viewportRef.current?.enterWorkstationFocus(presetInfo.target)
       setActiveCameraPreset(presetInfo.preset)
 
+      const initialPlcMode = useWorkbenchStore.getState().plcProgramMode
       const autoStartDemoOnLoad =
-        useWorkbenchStore.getState().plcProgramMode === 'demo' &&
+        initialPlcMode === 'demo' &&
         useWorkbenchStore.getState().bottomDockTab === 'ladder'
-      const savedProgramForScene = currentProject.plcPrograms?.[sceneId]
+      const savedProgramForMode = resolveSavedLadderSourceForMode(
+        currentProject.plcPrograms?.[sceneId],
+        initialPlcMode,
+      )
 
       if (currentProject.components.length === 0) {
         const built = buildProjectFromAutomationScene(sceneId)
@@ -923,8 +947,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             autoStartBuiltinDemo: autoStartDemoOnLoad,
           })
           .then(() => {
-            if (savedProgramForScene && savedProgramForScene.mode !== 'demo') {
-              return client.downloadLadderProgram(savedProgramForScene.source, false)
+            if (savedProgramForMode && initialPlcMode !== 'demo') {
+              return client.downloadLadderProgram(savedProgramForMode, false)
             }
             return undefined
           })
@@ -955,8 +979,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             autoStartBuiltinDemo: autoStartDemoOnLoad,
           })
           .then(() => {
-            if (savedProgramForScene && savedProgramForScene.mode !== 'demo') {
-              return client.downloadLadderProgram(savedProgramForScene.source, false)
+            if (savedProgramForMode && initialPlcMode !== 'demo') {
+              return client.downloadLadderProgram(savedProgramForMode, false)
             }
             return undefined
           })
@@ -1181,17 +1205,42 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
     if (!redProbeKey || !blackProbeKey) {
       setMeterReading((prev) => (prev === null ? prev : null))
+      setSampledMeter((prev) => (prev === null ? prev : null))
       return
     }
 
+    // Clear stale reading from the previous probe pair / range synchronously before polling
+    // so troubleshooting measurement logs never pair a new terminal key with an old reading.
+    setSampledMeter(null)
+    const capturedRed = redProbeKey
+    const capturedBlack = blackProbeKey
+    const capturedMode = meterRange
+    const capturedTopoSig = `${topologySignature}|pwr:${mainPowerEnergized ? 1 : 0}|qf1:${qf1State ? 1 : 0}`
+
     const poller = startMultimeterPollLoop({
-      mode: meterRange,
-      redProbeKey,
-      blackProbeKey,
+      mode: capturedMode,
+      redProbeKey: capturedRed,
+      blackProbeKey: capturedBlack,
       intervalMs: 100,
       measure: (mode, red, black) => client.measureMultimeter(mode, red, black),
       onReading: (reading) => {
         setMeterReading((prev) => (areMultimeterReadingsEqual(prev, reading) ? prev : reading))
+        setSampledMeter((prev) =>
+          prev &&
+          prev.redKey === capturedRed &&
+          prev.blackKey === capturedBlack &&
+          prev.mode === capturedMode &&
+          prev.topologySig === capturedTopoSig &&
+          areMultimeterReadingsEqual(prev.reading, reading)
+            ? prev
+            : {
+                redKey: capturedRed,
+                blackKey: capturedBlack,
+                mode: capturedMode,
+                topologySig: capturedTopoSig,
+                reading,
+              },
+        )
         setMeterMeasuredOnce((prev) => (prev ? prev : true))
       },
     })
@@ -1205,6 +1254,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     redProbeKey,
     blackProbeKey,
     mainPowerEnergized,
+    qf1State,
     topologySignature,
     isResistanceRange,
     isFuseBlownInKernel,
@@ -1508,21 +1558,30 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   )
 
   useEffect(() => {
-    if (!isTroubleshootingMode || !redProbeKey || !blackProbeKey || !meterReading) return
+    if (!isTroubleshootingMode || !sampledMeter) return
+    if (
+      sampledMeter.redKey !== redProbeKey ||
+      sampledMeter.blackKey !== blackProbeKey ||
+      sampledMeter.mode !== meterRange
+    ) {
+      return
+    }
     setMeasurementLog((prev) =>
       appendMeasurementLog(prev, {
-        redKey: redProbeKey,
-        blackKey: blackProbeKey,
-        reading: meterReading,
+        redKey: sampledMeter.redKey,
+        blackKey: sampledMeter.blackKey,
+        reading: sampledMeter.reading,
+        topologySignature: sampledMeter.topologySig,
         components: activeProject.components,
         wires: effectiveWires,
       }),
     )
   }, [
     isTroubleshootingMode,
+    sampledMeter,
     redProbeKey,
     blackProbeKey,
-    meterReading,
+    meterRange,
     activeProject.components,
     effectiveWires,
   ])
@@ -3305,10 +3364,27 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         return
       }
       let nextProj: PlcProject | null = null
+      const changedPortIds: string[] = []
       updateActiveProject((prev) => {
+        const oldByPort = new Map(prev.ioMappings.map((m) => [m.portId, m.plcAddress.trim()]))
+        for (const e of entries) {
+          if (oldByPort.get(e.portId) !== e.plcAddress.trim()) {
+            changedPortIds.push(e.portId)
+          }
+        }
         nextProj = { ...prev, ioMappings: [...entries] }
         return nextProj
       })
+      if (changedPortIds.length > 0) {
+        setVerifiedForcedPortIds((prev) => {
+          let mutated = false
+          const next = new Set(prev)
+          for (const pid of changedPortIds) {
+            if (next.delete(pid)) mutated = true
+          }
+          return mutated ? next : prev
+        })
+      }
       if (nextProj) commitTopologySnapshot(nextProj)
     },
     [updateActiveProject, commitTopologySnapshot],
@@ -3523,6 +3599,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     handleActivateBenchDmm,
   ])
 
+  const markPortForceVerified = useCallback((portId: string) => {
+    setVerifiedForcedPortIds((prev) => {
+      if (prev.has(portId)) return prev
+      const next = new Set(prev)
+      next.add(portId)
+      return next
+    })
+  }, [])
+
   const handleToggle3dIoTagForce = useCallback(
     (
       portId: string,
@@ -3533,12 +3618,35 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       currentVal: boolean,
     ) => {
       if (!forced) {
-        void simClientRef.current?.setPortForceDigital(portId, true, !currentVal)
+        void simClientRef.current?.setPortForceDigital(portId, true, !currentVal).then((ok) => {
+          if (ok) markPortForceVerified(portId)
+        })
       } else {
         void simClientRef.current?.setPortForceDigital(portId, false, false)
       }
     },
-    [],
+    [markPortForceVerified],
+  )
+
+  const handleToggle3dIoAnalogForce = useCallback(
+    (
+      portId: string,
+      _label: string,
+      _address: string,
+      _dir: 'AI' | 'AO',
+      forced: boolean,
+    ) => {
+      if (!forced) {
+        const snap = simClientRef.current?.getLatestSnapshot()
+        const raw = snap?.automation?.brand === 'MITSUBISHI' ? 2000 : 13824
+        void simClientRef.current?.setPortForceAnalog(portId, true, raw).then((ok) => {
+          if (ok) markPortForceVerified(portId)
+        })
+      } else {
+        void simClientRef.current?.setPortForceAnalog(portId, false, 0)
+      }
+    },
+    [markPortForceVerified],
   )
 
   const activeAutomationDef = useMemo(
@@ -3574,11 +3682,40 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       setPendingAlert({ kind: 'ladder_leave', destination: 'launcher' })
       return
     }
-    if (isAutomationScene) {
-      void simClientRef.current?.restoreAutomationDemoProgram(false)
-    }
-    returnToLauncher()
-  }, [isRecordingActive, isFinalizing, isAutomationScene, ladderDirty, returnToLauncher])
+    const latestProj = useWorkbenchStore.getState().activeProject
+    const flush =
+      latestProj.components.length > 0
+        ? saveRecentSession({
+            sceneId: latestProj.sceneId,
+            title: latestProj.name,
+            wiringMode: latestProj.wiringMode,
+            entryMode: electricalEntryMode,
+            wireCount: latestProj.wires.length,
+            completedSteps: guidanceEval.completedCount,
+            totalSteps: guidanceEval.steps.length,
+            updatedAtIso: new Date().toISOString(),
+            filePath: activeFilePath,
+            projectSnapshot: latestProj,
+          })
+        : Promise.resolve(true)
+    void flush.finally(() => {
+      if (isAutomationScene) {
+        void simClientRef.current?.restoreAutomationDemoProgram(false)
+      }
+      returnToLauncher()
+    })
+  }, [
+    isRecordingActive,
+    isFinalizing,
+    isAutomationScene,
+    ladderDirty,
+    saveRecentSession,
+    electricalEntryMode,
+    guidanceEval.completedCount,
+    guidanceEval.steps.length,
+    activeFilePath,
+    returnToLauncher,
+  ])
 
   const handleSafeOpenPedia = useCallback(
     (deviceId?: string) => {
@@ -3595,45 +3732,101 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     [isRecordingActive, isFinalizing, isAutomationScene, ladderDirty, openPedia],
   )
 
+  const ladderDraftScopeKey = `${activeProject.projectId}:${projectSessionNonce}`
+
   const handleSaveLadderProgram = useCallback(
-    (mode: PlcProgramMode, source: string) => {
+    (mode: PlcProgramMode, source: string): PlcProject => {
       const sceneId = activeProject.sceneId
+      const nowIso = new Date().toISOString()
       latestLadderDraftRef.current = { sceneId, mode, source }
-      updateActiveProject((prev) => ({
-        ...prev,
-        plcPrograms: {
-          ...(prev.plcPrograms ?? {}),
-          [sceneId]: {
+      clearLadderSessionDraft(`${ladderDraftScopeKey}::${sceneId}:${mode}`)
+      let savedSnapshot: PlcProject | null = null
+      updateActiveProject((prev) => {
+        savedSnapshot = {
+          ...prev,
+          plcPrograms: upsertScenePlcProgram(prev.plcPrograms, sceneId, mode, source, nowIso),
+        }
+        return savedSnapshot
+      })
+      setLadderDirty(false)
+      return (
+        savedSnapshot ?? {
+          ...useWorkbenchStore.getState().activeProject,
+          plcPrograms: upsertScenePlcProgram(
+            useWorkbenchStore.getState().activeProject.plcPrograms,
+            sceneId,
             mode,
             source,
-            updatedAtIso: new Date().toISOString(),
-          },
-        },
-      }))
-      setLadderDirty(false)
+            nowIso,
+          ),
+        }
+      )
     },
-    [activeProject.sceneId, updateActiveProject, setLadderDirty],
+    [activeProject.sceneId, ladderDraftScopeKey, updateActiveProject, setLadderDirty],
   )
 
   const handleSaveLadderAndLeave = useCallback(
     (destination: 'launcher' | 'pedia', pediaDeviceId?: string) => {
-      const draft = latestLadderDraftRef.current
-      if (draft && draft.sceneId === activeProject.sceneId && draft.mode !== 'demo') {
-        handleSaveLadderProgram(draft.mode, draft.source)
+      const sceneId = activeProject.sceneId
+      const cached =
+        plcProgramMode !== 'demo'
+          ? getLadderSessionDraft(`${ladderDraftScopeKey}::${sceneId}:${plcProgramMode}`)
+          : undefined
+      const draft =
+        cached
+          ? { sceneId, mode: plcProgramMode, source: cached.source }
+          : latestLadderDraftRef.current
+      let nextProject = useWorkbenchStore.getState().activeProject
+      if (draft && draft.sceneId === sceneId && draft.mode !== 'demo') {
+        nextProject = handleSaveLadderProgram(draft.mode, draft.source)
       }
       setLadderDirty(false)
-      if (destination === 'pedia') {
-        openPedia(pediaDeviceId)
-      } else {
-        void simClientRef.current?.restoreAutomationDemoProgram(false)
-        returnToLauncher()
-      }
+
+      // Flush recentSession immediately BEFORE unmounting WorkbenchShell so the 350ms debounced
+      // autosave effect cleanup cannot cancel writing the freshly saved ladder program.
+      const flushPromise = saveRecentSession({
+        sceneId: nextProject.sceneId,
+        title: nextProject.name,
+        wiringMode: nextProject.wiringMode,
+        entryMode: electricalEntryMode,
+        wireCount: nextProject.wires.length,
+        completedSteps: guidanceEval.completedCount,
+        totalSteps: guidanceEval.steps.length,
+        updatedAtIso: new Date().toISOString(),
+        filePath: activeFilePath,
+        projectSnapshot: nextProject,
+      })
+
+      void flushPromise.finally(() => {
+        if (destination === 'pedia') {
+          openPedia(pediaDeviceId)
+        } else {
+          void simClientRef.current?.restoreAutomationDemoProgram(false)
+          returnToLauncher()
+        }
+      })
     },
-    [activeProject.sceneId, handleSaveLadderProgram, setLadderDirty, openPedia, returnToLauncher],
+    [
+      activeProject.sceneId,
+      plcProgramMode,
+      ladderDraftScopeKey,
+      handleSaveLadderProgram,
+      setLadderDirty,
+      saveRecentSession,
+      electricalEntryMode,
+      guidanceEval.completedCount,
+      guidanceEval.steps.length,
+      activeFilePath,
+      openPedia,
+      returnToLauncher,
+    ],
   )
 
   const handleDiscardLadderAndLeave = useCallback(
     (destination: 'launcher' | 'pedia', pediaDeviceId?: string) => {
+      clearLadderSessionDraft(
+        `${ladderDraftScopeKey}::${activeProject.sceneId}:${plcProgramMode}`,
+      )
       setLadderDirty(false)
       if (destination === 'pedia') {
         openPedia(pediaDeviceId)
@@ -3642,7 +3835,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         returnToLauncher()
       }
     },
-    [setLadderDirty, openPedia, returnToLauncher],
+    [ladderDraftScopeKey, activeProject.sceneId, plcProgramMode, setLadderDirty, openPedia, returnToLauncher],
   )
 
   const buildLadderPopoutPayload = useCallback((): LadderPopoutSyncState | null => {
@@ -3651,19 +3844,27 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     const auto = snap?.automation
     if (!auto) return null
     const draft = latestLadderDraftRef.current
+    const savedForMode = resolveSavedLadderSourceForMode(
+      activeProject.plcPrograms?.[activeProject.sceneId],
+      plcProgramMode,
+    )
     const src =
-      draft && draft.sceneId === activeProject.sceneId
+      draft && draft.sceneId === activeProject.sceneId && draft.mode === plcProgramMode
         ? draft.source
-        : activeProject.plcPrograms?.[activeProject.sceneId]?.source ?? auto.builtinPlcSource
+        : (savedForMode ?? auto.builtinPlcSource)
     return {
       sceneId: activeProject.sceneId,
       theme,
       mode: plcProgramMode,
       brand: auto.brand,
       targetProfile: auto.targetProfile,
+      wiringMode: activeProject.wiringMode,
       ports: auto.ports,
       ioMappings: auto.ioMappings,
+      cabinetWires: activeProject.wires,
+      cabinetComponents: activeProject.components,
       source: src,
+      runningSource: auto.builtinPlcSource,
       externalPlcActive: (plcBridgeSummary?.driver ?? activeProject.driver) !== 'BUILTIN_IEC',
       builtinPlcRunning: auto.builtinPlcRunning,
       watch: auto.builtinWatch,
@@ -3704,9 +3905,32 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         case 'save_program':
           handleSaveLadderProgram(action.mode, action.source)
           break
-        case 'download_and_run':
-          void simClientRef.current?.downloadLadderProgram(action.source, true)
+        case 'download_and_run': {
+          const client = simClientRef.current
+          const reqId = action.requestId
+          if (!client) {
+            if (reqId) {
+              publishLadderDownloadAck(reqId, { ok: false, error: '主窗口仿真引擎未就绪' })
+            }
+            break
+          }
+          void client
+            .downloadLadderProgram(action.source, true)
+            .then((res) => {
+              if (reqId) {
+                publishLadderDownloadAck(reqId, res)
+              }
+            })
+            .catch((err: unknown) => {
+              if (reqId) {
+                publishLadderDownloadAck(reqId, {
+                  ok: false,
+                  error: err instanceof Error ? err.message : String(err),
+                })
+              }
+            })
           break
+        }
         case 'stop_builtin':
           void simClientRef.current?.setBuiltinPlcRunning(false)
           break
@@ -4093,6 +4317,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     onSelectWire={(wid) => setSelectedWireId(wid)}
                     onToggle3dIoTags={() => setShow3dIoTags((v) => !v)}
                     onToggle3dIoTagForce={handleToggle3dIoTagForce}
+                    onToggle3dIoAnalogForce={handleToggle3dIoAnalogForce}
                     onCloseTuning={() => {
                       setTuningDeviceId(null)
                       setTuningAnchor(null)
@@ -4240,6 +4465,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     wrongWireIds={guidanceEval.wrongWireIds}
                     popoutOpen={popoutOpen}
                     ladderPopoutOpen={ladderPopoutOpen}
+                    ladderDraftScopeKey={ladderDraftScopeKey}
                     plcProgramMode={plcProgramMode}
                     externalPlcActive={
                       (plcBridgeSummary?.driver ?? activeProject.driver) !== 'BUILTIN_IEC'
@@ -4321,6 +4547,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                         sceneId: activeProject.sceneId,
                         source: src,
                         brand,
+                        targetProfile: snap?.automation?.targetProfile,
+                        wiringMode: activeProject.wiringMode,
+                        ioMappings: snap?.automation?.ioMappings ?? activeProject.ioMappings,
+                        cabinetWires: activeProject.wires,
+                        cabinetComponents: activeProject.components,
                       })
                     }}
                     onSwitchToBuiltinPlc={() => void handleDisconnectToBuiltin()}
@@ -4637,6 +4868,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         canRedo={historyCounts.redoCount > 0}
         onUndo={() => void handleUndoRedo('undo')}
         onRedo={() => void handleUndoRedo('redo')}
+        verifiedForcedPortIds={verifiedForcedPortIds}
         onClose={() => setIoModalOpen(false)}
         onVerifyWith3dIoTags={() => {
           setShow3dIoTags(true)
@@ -4645,12 +4877,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         onChangeWiringMode={(m) => void handleChangeWiringMode(m)}
         onUpdateMappings={(entries) => void handleUpdateIoMappings(entries)}
         onApplyTemplate={(b, p, area) => void handleApplyRecommendedTemplate(b, p, area)}
-        onSetForceDigital={(pid, en, val) =>
-          void simClientRef.current?.setPortForceDigital(pid, en, val)
-        }
-        onSetForceAnalog={(pid, en, raw) =>
-          void simClientRef.current?.setPortForceAnalog(pid, en, raw)
-        }
+        onSetForceDigital={async (pid, en, val) => {
+          const ok = await simClientRef.current?.setPortForceDigital(pid, en, val)
+          if (en && ok) markPortForceVerified(pid)
+          return Boolean(ok)
+        }}
+        onSetForceAnalog={async (pid, en, raw) => {
+          const ok = await simClientRef.current?.setPortForceAnalog(pid, en, raw)
+          if (en && ok) markPortForceVerified(pid)
+          return Boolean(ok)
+        }}
         onNotice={(msg, severity = 'ok') => {
           notify(msg, {
             id: 'io-modal-notice',

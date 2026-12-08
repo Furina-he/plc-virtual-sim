@@ -1,6 +1,11 @@
 import {
   UpiSeqLockBuffer,
+  type CabinetComponentLike,
+  type CabinetWireEndpointLike,
+  type IoMappingEntry,
   type PlcBrand,
+  type PlcTargetProfile,
+  type WiringMode,
 } from '@plc-sim/core'
 import {
   diagnostics as checkLadderDiagnostics,
@@ -445,6 +450,11 @@ export function runLadderSelfCheck(params: {
   readonly sceneId: BenchmarkAutomationSceneId
   readonly source: string
   readonly brand?: PlcBrand
+  readonly targetProfile?: PlcTargetProfile
+  readonly wiringMode?: WiringMode
+  readonly ioMappings?: readonly IoMappingEntry[]
+  readonly cabinetWires?: readonly CabinetWireEndpointLike[]
+  readonly cabinetComponents?: readonly CabinetComponentLike[]
   readonly maxSteps?: number
 }): LadderSelfCheckResult {
   const compile = compileAndDiagnoseLadder(params.source)
@@ -463,8 +473,12 @@ export function runLadderSelfCheck(params: {
   const coord = new AutomationSceneCoordinator(upi)
   coord.loadScene(params.sceneId, {
     brand: params.brand ?? 'SIEMENS',
-    targetProfile: 'SIMULATOR',
-    wiringMode: 'SOFT_IO_MAPPING',
+    targetProfile: params.targetProfile ?? 'SIMULATOR',
+    wiringMode: params.wiringMode ?? 'SOFT_IO_MAPPING',
+    ioMappings: params.ioMappings,
+    preserveEmptyIoMappings: params.ioMappings !== undefined,
+    cabinetWires: params.cabinetWires,
+    cabinetComponents: params.cabinetComponents,
     autoStartBuiltinDemo: false,
   })
   const loaded = coord.loadCustomStSource(params.source)

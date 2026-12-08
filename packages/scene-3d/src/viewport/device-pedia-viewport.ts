@@ -343,16 +343,24 @@ export function mountDevicePediaViewport(
     }
   }
 
-  // Detect CPU software WebGL rasterizers (e.g. SwiftShader / llvmpipe / headless VMs) so
-  // interactive switching stays responsive (<= 300ms p95) without degrading hardware GPU quality.
+  // Detect CPU software WebGL rasterizers (e.g. SwiftShader / llvmpipe / WARP / headless VMs) via
+  // WEBGL_debug_renderer_info so Chromium's masked "WebKit WebGL" RENDERER string never bypasses
+  // the software fast-path (keeps hardware GPUs untouched at full shadow quality).
   const glCtx = typeof renderer.getContext === 'function' ? renderer.getContext() : null
+  const dbgRendererInfo =
+    glCtx && typeof glCtx.getExtension === 'function'
+      ? glCtx.getExtension('WEBGL_debug_renderer_info')
+      : null
   const glRendererName =
     glCtx && typeof glCtx.getParameter === 'function'
-      ? String(glCtx.getParameter(glCtx.RENDERER) ?? '')
+      ? String(
+          (dbgRendererInfo ? glCtx.getParameter(dbgRendererInfo.UNMASKED_RENDERER_WEBGL) : null) ??
+            glCtx.getParameter(glCtx.RENDERER) ??
+            '',
+        )
       : ''
-  const isSoftwareRasterizer = /swiftshader|llvmpipe|software|microsoft basic render/i.test(
-    glRendererName,
-  )
+  const isSoftwareRasterizer =
+    /swiftshader|llvmpipe|software|microsoft basic render|warp/i.test(glRendererName)
 
   // Calibrated industrial PBR renderer setup (ADR-005 / DESIGN.md)
   renderer.setPixelRatio(
@@ -391,7 +399,7 @@ export function mountDevicePediaViewport(
 
   const keyLight = new THREE.DirectionalLight('#fffdf8', 1.72)
   keyLight.position.set(1.25, 2.05, 1.55)
-  keyLight.castShadow = true
+  keyLight.castShadow = !isSoftwareRasterizer
   // 1024x1024 on GPU (~1.0mm/texel); 512x512 on CPU software WebGL avoids 4x raster stall
   const shadowSize = isSoftwareRasterizer ? 512 : 1024
   keyLight.shadow.mapSize.width = shadowSize

@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { useWorkbenchStore } from '@/store/workbench-store'
 import { LadderEditorView } from './LadderEditorView'
 import {
+  requestPopoutDownloadAndRun,
   sendLadderPopoutAction,
   subscribeLadderState,
   type LadderPopoutSyncState,
@@ -57,6 +58,8 @@ export function LadderPopoutView() {
             ports={synced.ports}
             ioMappings={synced.ioMappings}
             savedProgramSource={synced.source}
+            savedProgramMode={synced.mode}
+            downloadedSourceOverride={synced.runningSource ?? null}
             externalPlcActive={synced.externalPlcActive}
             builtinPlcRunning={synced.builtinPlcRunning}
             watchOverride={synced.watch}
@@ -67,15 +70,21 @@ export function LadderPopoutView() {
               sendLadderPopoutAction({ type: 'save_program', mode, source })
             }
             onCompileSource={async (src) => compileAndDiagnoseLadder(src)}
-            onDownloadAndRun={async (source) => {
-              sendLadderPopoutAction({ type: 'download_and_run', source })
-              return { ok: true }
-            }}
+            onDownloadAndRun={(source) => requestPopoutDownloadAndRun(source)}
             onStopBuiltinPlc={() => sendLadderPopoutAction({ type: 'stop_builtin' })}
             onResetScene={() => sendLadderPopoutAction({ type: 'reset_scene' })}
             onRestoreDemoProgram={() => sendLadderPopoutAction({ type: 'restore_demo' })}
             onRunSelfCheck={async (source) =>
-              runLadderSelfCheck({ sceneId: synced.sceneId, source, brand: synced.brand })
+              runLadderSelfCheck({
+                sceneId: synced.sceneId,
+                source,
+                brand: synced.brand,
+                targetProfile: synced.targetProfile,
+                wiringMode: synced.wiringMode,
+                ioMappings: synced.ioMappings,
+                cabinetWires: synced.cabinetWires,
+                cabinetComponents: synced.cabinetComponents,
+              })
             }
             onSwitchToBuiltinPlc={() => sendLadderPopoutAction({ type: 'switch_to_builtin' })}
           />

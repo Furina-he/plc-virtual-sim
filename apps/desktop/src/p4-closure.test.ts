@@ -4,12 +4,14 @@ import { createDefaultHmiProjectForScene } from '@plc-sim/hmi-studio'
 import {
   BENCHMARK_AUTOMATION_SCENE_IDS,
   getBenchmarkSceneDefinition,
+  getOfflineTemplateStSource,
 } from '@plc-sim/sim-worker'
 import {
   buildPlcOfflineTemplatePackage,
   DEVICE_PEDIA_CATALOG,
   extractAddressesFromTemplateCsv,
   INSTALLED_PEDIA_ASSET_IDS,
+  isInternalLadderDialect,
 } from '@plc-sim/training-packs'
 import {
   buildProjectFromAutomationScene,
@@ -41,7 +43,7 @@ describe('P4 Full 20-Scene Templates, 38/38 Pedia Coverage & HMI Presets', () =>
             targetProfile,
             ports: def.ports,
             hmiBindings: def.hmiBindings,
-            demoStSource: def.demoStSource,
+            demoStSource: getOfflineTemplateStSource(def.id),
           })
 
           // Extract every logical/device address from exported CSV and validate round-trip through parsePlcAddress()
@@ -74,7 +76,12 @@ describe('P4 Full 20-Scene Templates, 38/38 Pedia Coverage & HMI Presets', () =>
             }
           }
 
-          // Program & checklist artifacts must be non-empty and brand-specific
+          // Program & checklist artifacts must be non-empty, brand-specific, and free of internal LADDER dialect
+          expect(isInternalLadderDialect(pkg.programFile.content)).toBe(false)
+          expect(pkg.programFile.content).not.toMatch(/\bEND_LADDER\b/)
+          expect(pkg.programFile.content).toContain('PROGRAM Main')
+          expect(pkg.programFile.content).toContain('END_PROGRAM')
+          expect(pkg.programFile.content).toContain(':=')
           if (brand === 'SIEMENS') {
             expect(pkg.programFile.filename.endsWith('.scl')).toBe(true)
             expect(pkg.programFile.content).toContain('ORGANIZATION_BLOCK "Main"')
@@ -86,6 +93,7 @@ describe('P4 Full 20-Scene Templates, 38/38 Pedia Coverage & HMI Presets', () =>
             }
           } else {
             expect(pkg.programFile.filename.endsWith('.st')).toBe(true)
+            expect(pkg.programFile.content).not.toMatch(/(^|\r?\n)\s*LADDER\b/)
             expect(pkg.setupChecklistFile.content).toContain('八进制')
             if (targetProfile === 'PHYSICAL_PLC') {
               expect(pkg.setupChecklistFile.content).toContain('SLMP')

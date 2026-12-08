@@ -105,10 +105,14 @@ import {
 import { notify } from '@/lib/notify'
 import { cn } from '@/lib/utils'
 import {
+  clearLadderSessionDraft,
+  ensureLadderHistorySession,
   getLadderHistoryCounts,
+  getLadderSessionDraft,
   pushLadderHistorySource,
   redoLadderHistory,
   resetLadderHistory,
+  setLadderSessionDraft,
   undoLadderHistory,
 } from '@/store/ladder-history'
 import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
@@ -119,6 +123,7 @@ import {
   buildLadderVariableTable,
   closeParallelBranchOnSelection,
   evaluateLadderPowerFlow,
+  isLadderSourceSyncedWithRunning,
   openParallelBranchOnSelection,
   type LadderDisplayFormat,
   type LadderPaletteItemSpec,
@@ -130,11 +135,15 @@ export type LadderEditorStatus = 'empty' | 'editing' | 'compiled' | 'error'
 export interface LadderEditorViewProps {
   readonly sceneId: BenchmarkAutomationSceneId
   readonly mode: PlcProgramMode
+  /** Stable session scope key (e.g. `${projectId}:${sessionNonce}`) so drafts survive dock collapse without leaking across projects. */
+  readonly draftScopeKey?: string
   readonly brand: PlcBrand
   readonly targetProfile: PlcTargetProfile
   readonly ports: readonly SceneSignalPort[]
   readonly ioMappings: readonly IoMappingEntry[]
   readonly savedProgramSource?: string | null
+  /** Mode tag of `savedProgramSource` when known; mismatched saved sources are ignored. */
+  readonly savedProgramMode?: PlcProgramMode | null
   readonly externalPlcActive: boolean
   readonly builtinPlcRunning: boolean
   readonly popoutOpen?: boolean
@@ -145,6 +154,8 @@ export interface LadderEditorViewProps {
   readonly watchOverride?: Readonly<Record<string, TagValue>> | null
   /** Optional explicit running state override for popout view. */
   readonly runningOverride?: boolean
+  /** Optional downloaded PLC source override (used by popout view & tests to detect undownloaded edits). */
+  readonly downloadedSourceOverride?: string | null
   // Callbacks
   readonly onChangeMode: (nextMode: PlcProgramMode) => void
   readonly onDirtyChange?: (dirty: boolean) => void
@@ -203,18 +214,32 @@ function PaletteDraggableButton(props: {
   )
 }
 
-function buildInitialSourceForMode(params: {
+export function buildInitialSourceForMode(params: {
   readonly sceneId: BenchmarkAutomationSceneId
   readonly mode: PlcProgramMode
   readonly ports: readonly SceneSignalPort[]
   readonly savedProgramSource?: string | null
+  readonly savedProgramMode?: PlcProgramMode | null
 }): string {
   const demo = DEMO_LADDER_PROGRAMS[params.sceneId]
   if (params.mode === 'demo') {
     return demo
   }
-  if (params.savedProgramSource && params.savedProgramSource.includes('LADDER')) {
-    return params.savedProgramSource
+  const modeMatches =
+    params.savedProgramMode === undefined ||
+    params.savedProgramMode === null ||
+    params.savedProgramMode === params.mode
+  if (modeMatches && params.savedProgramSource && params.savedProgramSource.includes('LADDER')) {
+    if (params.mode === 'guided' && isPlcEditorOpenScene(params.sceneId)) {
+      // Structure is locked in guided mode; reject any structurally mismatched source (e.g. a legacy autonomous save)
+      const demoRungCount = readLadder(demo)[0]?.rungs.length ?? 0
+      const savedRungCount = readLadder(params.savedProgramSource)[0]?.rungs.length ?? -1
+      if (savedRungCount === demoRungCount && demoRungCount > 0) {
+        return params.savedProgramSource
+      }
+    } else {
+      return params.savedProgramSource
+    }
   }
   if (params.mode === 'guided' && isPlcEditorOpenScene(params.sceneId)) {
     const blanks = getGuidedLadderBlanks(params.sceneId)
@@ -248,20 +273,24 @@ export function LadderEditorView(props: LadderEditorViewProps) {
   const isReadOnly = externalPlcActive || effectiveMode === 'demo'
   const isStructureEditable = !isReadOnly && effectiveMode === 'autonomous'
 
-  // Draft preservation across external-PLC lock/unlock & scene sessions
-  const draftByKeyRef = useRef<Map<string, string>>(new Map())
-  const sessionKey = `${sceneId}:${effectiveMode}`
+  // Draft preservation across bottom-dock collapse/expand, tab switches & external-PLC lock/unlock
+  const draftScope = props.draftScopeKey ?? 'default'
+  const sessionKey = `${draftScope}::${sceneId}:${effectiveMode}`
 
-  const [source, setSource] = useState<string>(() =>
-    buildInitialSourceForMode({
-      sceneId,
-      mode: effectiveMode,
-      ports,
-      savedProgramSource: props.savedProgramSource,
-    }),
+  const initialDraft = effectiveMode === 'demo' ? undefined : getLadderSessionDraft(sessionKey)
+  const [source, setSource] = useState<string>(
+    () =>
+      initialDraft?.source ??
+      buildInitialSourceForMode({
+        sceneId,
+        mode: effectiveMode,
+        ports,
+        savedProgramSource: props.savedProgramSource,
+        savedProgramMode: props.savedProgramMode,
+      }),
   )
   const [sel, setSel] = useState<LadderSel | null>({ rung: 0, trail: [] })
-  const [dirty, setDirty] = useState(false)
+  const [dirty, setDirty] = useState<boolean>(() => Boolean(initialDraft?.dirty))
   const [varTableCollapsed, setVarTableCollapsed] = useState(false)
   const [displayFormat, setDisplayFormat] = useState<LadderDisplayFormat>('name_addr')
   const [zoomPct, setZoomPct] = useState(100)
@@ -312,34 +341,39 @@ export function LadderEditorView(props: LadderEditorViewProps) {
     prevSessionKeyRef.current = sessionKey
     prevSavedSourceRef.current = props.savedProgramSource
 
-    const cachedDraft = sessionChanged ? draftByKeyRef.current.get(sessionKey) : undefined
+    const cachedDraft =
+      effectiveMode === 'demo' ? undefined : getLadderSessionDraft(sessionKey)
     const nextSource =
-      cachedDraft ??
-      buildInitialSourceForMode({
-        sceneId,
-        mode: effectiveMode,
-        ports,
-        savedProgramSource: props.savedProgramSource,
-      })
+      cachedDraft && (sessionChanged || cachedDraft.dirty)
+        ? cachedDraft.source
+        : buildInitialSourceForMode({
+            sceneId,
+            mode: effectiveMode,
+            ports,
+            savedProgramSource: props.savedProgramSource,
+            savedProgramMode: props.savedProgramMode,
+          })
+    const nextDirty = Boolean(cachedDraft && (sessionChanged || cachedDraft.dirty) && cachedDraft.dirty)
 
     setSource(nextSource)
     setSel({ rung: 0, trail: [] })
-    setDirty(false)
-    props.onDirtyChange?.(false)
+    setDirty(nextDirty)
+    props.onDirtyChange?.(nextDirty)
     setSelfCheckResult(null)
-    resetLadderHistory(sessionKey, nextSource)
+    ensureLadderHistorySession(sessionKey, nextSource)
     setHistoryCounts(getLadderHistoryCounts())
 
     const res = compileAndDiagnoseLadder(nextSource)
     setCompileResult(res)
     setCompileStatus(res.rungCount === 0 ? 'empty' : res.ok ? 'compiled' : 'error')
     props.onDraftSourceChange?.(nextSource, effectiveMode)
-  }, [sessionKey, sceneId, effectiveMode, ports, props.savedProgramSource])
+  }, [sessionKey, sceneId, effectiveMode, ports, props.savedProgramSource, props.savedProgramMode])
 
-  // Initialize zundo history on first mount
+  // Preserve or initialize zundo history on mount & sync dirty/draft back to parent shell
   useEffect(() => {
-    resetLadderHistory(sessionKey, source)
+    ensureLadderHistorySession(sessionKey, source)
     setHistoryCounts(getLadderHistoryCounts())
+    props.onDirtyChange?.(dirty)
     props.onDraftSourceChange?.(source, effectiveMode)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -380,7 +414,10 @@ export function LadderEditorView(props: LadderEditorViewProps) {
   const varTypesRef = useRef(varTypes)
   varTypesRef.current = varTypes
 
+  const prevEdgeLevelsRef = useRef<Map<string, boolean>>(new Map())
+
   useEffect(() => {
+    prevEdgeLevelsRef.current.clear()
     if (!onlineMonitorEnabled) {
       if (lastPowerSigRef.current !== 'off') {
         lastPowerSigRef.current = 'off'
@@ -396,12 +433,21 @@ export function LadderEditorView(props: LadderEditorViewProps) {
         props.runningOverride !== undefined
           ? props.runningOverride
           : !externalPlcActive && Boolean(rawSnap?.automation?.builtinPlcRunning ?? builtinPlcRunning)
+      const runningSource =
+        props.downloadedSourceOverride !== undefined
+          ? props.downloadedSourceOverride
+          : props.watchOverride !== undefined
+            ? source
+            : (rawSnap?.automation?.builtinPlcSource ?? null)
+      const isSynced = isLadderSourceSyncedWithRunning(source, runningSource)
 
       const nextFlow = evaluateLadderPowerFlow({
         rungs: rungsRef.current,
         watch,
         running: isRun,
+        synced: isSynced,
         varTypes: varTypesRef.current,
+        prevEdgeLevels: prevEdgeLevelsRef.current,
       })
 
       if (nextFlow.signature !== lastPowerSigRef.current) {
@@ -413,7 +459,15 @@ export function LadderEditorView(props: LadderEditorViewProps) {
     sampleOnce()
     const timer = setInterval(sampleOnce, 50) // <= 20 Hz ceiling (`feature-plc-editor.md` §8)
     return () => clearInterval(timer)
-  }, [onlineMonitorEnabled, externalPlcActive, builtinPlcRunning, props.watchOverride, props.runningOverride, source])
+  }, [
+    onlineMonitorEnabled,
+    externalPlcActive,
+    builtinPlcRunning,
+    props.watchOverride,
+    props.runningOverride,
+    props.downloadedSourceOverride,
+    source,
+  ])
 
   // Cleanup debounce timer on unmount
   useEffect(() => {
@@ -460,7 +514,9 @@ export function LadderEditorView(props: LadderEditorViewProps) {
     (nextSource: string, recordUndo = true) => {
       if (nextSource === source) return
       setSource(nextSource)
-      draftByKeyRef.current.set(sessionKey, nextSource)
+      if (effectiveMode !== 'demo') {
+        setLadderSessionDraft(sessionKey, { source: nextSource, dirty: true })
+      }
       if (!dirty) {
         setDirty(true)
         props.onDirtyChange?.(true)
@@ -757,6 +813,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
     }
     if (effectiveMode !== 'demo') {
       props.onSaveProgramToProject(effectiveMode, source)
+      clearLadderSessionDraft(sessionKey)
       setDirty(false)
       props.onDirtyChange?.(false)
     }
@@ -786,6 +843,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
   const handleSaveToProject = () => {
     if (effectiveMode === 'demo') return
     props.onSaveProgramToProject(effectiveMode, source)
+    clearLadderSessionDraft(sessionKey)
     setDirty(false)
     props.onDirtyChange?.(false)
     notify('当前梯形图程序已写入工程档案', { id: 'ladder-program-saved', severity: 'info' })
@@ -956,13 +1014,35 @@ export function LadderEditorView(props: LadderEditorViewProps) {
                 'gap-1 text-xs',
                 onlineMonitorEnabled &&
                   !externalPlcActive &&
+                  liveState.powerFlow.outOfSync &&
+                  'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]',
+                onlineMonitorEnabled &&
+                  !externalPlcActive &&
+                  !liveState.powerFlow.outOfSync &&
                   builtinPlcRunning &&
                   'border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)] text-[var(--signal-ok-text)]',
               )}
             >
               <Activity className="size-3.5" />
-              <span>在线监控</span>
+              <span>{liveState.powerFlow.outOfSync ? '监控已暂停' : '在线监控'}</span>
             </Button>
+
+            {onlineMonitorEnabled && !externalPlcActive && liveState.powerFlow.outOfSync && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Badge
+                    variant="outline"
+                    data-testid="ladder-monitor-out-of-sync-badge"
+                    className="h-6 border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-1.5 text-[11px] text-[var(--signal-warn-text)]"
+                  >
+                    未下载 · 暂停能流
+                  </Badge>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="max-w-64 text-xs">
+                  当前画布与软 PLC 正在运行的程序不一致，已暂停梯级通电着色以免误导；点击「下载并运行」后恢复实时能流。
+                </TooltipContent>
+              </Tooltip>
+            )}
 
             {/* Run Self-Check */}
             <Button
@@ -1412,7 +1492,8 @@ export function LadderEditorView(props: LadderEditorViewProps) {
                   const next = pendingModeSwitch
                   setPendingModeSwitch(null)
                   if (!next) return
-                  draftByKeyRef.current.delete(sessionKey)
+                  clearLadderSessionDraft(sessionKey)
+                  resetLadderHistory(sessionKey, '')
                   setDirty(false)
                   props.onDirtyChange?.(false)
                   if (next === 'demo') props.onRestoreDemoProgram()
@@ -1427,6 +1508,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
                   setPendingModeSwitch(null)
                   if (!next) return
                   props.onSaveProgramToProject(effectiveMode, source)
+                  clearLadderSessionDraft(sessionKey)
                   setDirty(false)
                   props.onDirtyChange?.(false)
                   if (next === 'demo') props.onRestoreDemoProgram()

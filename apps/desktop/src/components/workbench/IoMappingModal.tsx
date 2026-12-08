@@ -27,8 +27,15 @@ import {
   type SignalKind,
   type WiringMode,
 } from '@plc-sim/core'
-import type { AutomationRuntimeStatus } from '@plc-sim/sim-worker'
-import { buildPlcOfflineTemplatePackage } from '@plc-sim/training-packs'
+import {
+  getOfflineTemplateStSource,
+  isBenchmarkAutomationSceneId,
+  type AutomationRuntimeStatus,
+} from '@plc-sim/sim-worker'
+import {
+  buildPlcOfflineTemplatePackage,
+  isInternalLadderDialect,
+} from '@plc-sim/training-packs'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -86,6 +93,7 @@ export interface IoWizardState {
   readonly selectedPortId: string | null
   readonly boundAddress: string | null
   readonly verified: boolean
+  readonly pending3dVerify?: boolean
 }
 
 export function createInitialIoWizardState(enabled = false): IoWizardState {
@@ -95,6 +103,7 @@ export function createInitialIoWizardState(enabled = false): IoWizardState {
     selectedPortId: null,
     boundAddress: null,
     verified: false,
+    pending3dVerify: false,
   }
 }
 
@@ -109,6 +118,7 @@ export function advanceIoWizardOnPortSelect(
     selectedPortId: portId,
     boundAddress: null,
     verified: false,
+    pending3dVerify: false,
   }
 }
 
@@ -124,6 +134,16 @@ export function advanceIoWizardOnAddressBind(
     selectedPortId: portId,
     boundAddress: address,
     verified: false,
+    pending3dVerify: false,
+  }
+}
+
+export function markIoWizardPending3dVerify(prev: IoWizardState): IoWizardState {
+  if (!prev.enabled || prev.step !== 3) return prev
+  return {
+    ...prev,
+    pending3dVerify: true,
+    verified: false,
   }
 }
 
@@ -133,6 +153,7 @@ export function advanceIoWizardOnForceVerify(prev: IoWizardState): IoWizardState
     ...prev,
     step: 3,
     verified: true,
+    pending3dVerify: false,
   }
 }
 
@@ -168,6 +189,7 @@ export interface IoMappingModalProps {
   readonly canRedo?: boolean
   readonly onUndo?: () => void
   readonly onRedo?: () => void
+  readonly verifiedForcedPortIds?: ReadonlySet<string>
   readonly onClose: () => void
   readonly onVerifyWith3dIoTags?: () => void
   readonly onChangeWiringMode: (mode: WiringMode) => void
@@ -177,8 +199,16 @@ export interface IoMappingModalProps {
     targetProfile: PlcTargetProfile,
     mitsuArea?: 'M' | 'X_EXT',
   ) => void
-  readonly onSetForceDigital: (portId: string, enabled: boolean, value: boolean) => void
-  readonly onSetForceAnalog: (portId: string, enabled: boolean, rawValue: number) => void
+  readonly onSetForceDigital: (
+    portId: string,
+    enabled: boolean,
+    value: boolean,
+  ) => void | boolean | Promise<boolean | void>
+  readonly onSetForceAnalog: (
+    portId: string,
+    enabled: boolean,
+    rawValue: number,
+  ) => void | boolean | Promise<boolean | void>
   readonly onNotice: (msg: string, severity?: 'ok' | 'partial' | 'error') => void
 }
 
@@ -850,6 +880,13 @@ export function IoMappingModal(props: IoMappingModalProps) {
       props.onNotice('当前场景无自动化 I/O 端口可导出。', 'partial')
       return
     }
+    const rawSource = automation.builtinPlcSource
+    const templateStSource =
+      rawSource && !isInternalLadderDialect(rawSource)
+        ? rawSource
+        : isBenchmarkAutomationSceneId(automation.sceneId)
+          ? getOfflineTemplateStSource(automation.sceneId)
+          : undefined
     const pkg = buildPlcOfflineTemplatePackage({
       sceneId: automation.sceneId,
       title: activeProject.name,
@@ -857,7 +894,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
       targetProfile,
       ports,
       hmiBindings: automation.hmiBindings,
-      demoStSource: automation.builtinPlcSource,
+      demoStSource: templateStSource,
     })
     downloadText(pkg.tagTableCsvFile.filename, pkg.tagTableCsvFile.content, pkg.tagTableCsvFile.mime)
     downloadText(pkg.programFile.filename, pkg.programFile.content, pkg.programFile.mime)
@@ -1143,56 +1180,121 @@ export function IoMappingModal(props: IoMappingModalProps) {
                       : wizardState.step === 2 && wizardSelectedPort
                         ? `已选「${wizardSelectedPort.label} (${wizardSelectedPort.direction})」，请点击中央高亮的兼容 PLC 端子完成绑定`
                         : wizardSelectedPort && wizardState.boundAddress
-                          ? `已绑定「${wizardSelectedPort.label}」↔ ${wizardState.boundAddress}，请点击右侧按钮强制验证`
+                          ? (() => {
+                              const liveForced = Boolean(
+                                wizardSelectedPort.direction === 'DI'
+                                  ? automation?.forceDiPorts[wizardSelectedPort.portId]?.enabled
+                                  : wizardSelectedPort.direction === 'DO'
+                                    ? automation?.forceDoPorts[wizardSelectedPort.portId]?.enabled
+                                    : automation?.forceAnalogPorts[wizardSelectedPort.portId]?.enabled,
+                              )
+                              const reallyVerified =
+                                wizardState.verified ||
+                                liveForced ||
+                                Boolean(props.verifiedForcedPortIds?.has(wizardSelectedPort.portId))
+                              if (reallyVerified) {
+                                return `已完成「${wizardSelectedPort.label}」↔ ${wizardState.boundAddress} 的在线强制验证`
+                              }
+                              if (wizardState.pending3dVerify) {
+                                return `待验证：请在 3D 场景点击「${wizardSelectedPort.label}」浮标（或在此直接强制）完成验证`
+                              }
+                              return `已绑定「${wizardSelectedPort.label}」↔ ${wizardState.boundAddress}，请点击右侧按钮执行强制验证`
+                            })()
                           : '请继续完成绑定验证'}
                   </span>
                 </div>
 
-                {wizardState.step === 3 && wizardSelectedPort && (
-                  <div className="flex items-center gap-1.5">
-                    {(wizardSelectedPort.direction === 'DI' ||
-                      wizardSelectedPort.direction === 'DO') && (
+                {wizardState.step === 3 && wizardSelectedPort && (() => {
+                  const isDigital =
+                    wizardSelectedPort.direction === 'DI' ||
+                    wizardSelectedPort.direction === 'DO'
+                  const liveForced = Boolean(
+                    wizardSelectedPort.direction === 'DI'
+                      ? automation?.forceDiPorts[wizardSelectedPort.portId]?.enabled
+                      : wizardSelectedPort.direction === 'DO'
+                        ? automation?.forceDoPorts[wizardSelectedPort.portId]?.enabled
+                        : automation?.forceAnalogPorts[wizardSelectedPort.portId]?.enabled,
+                  )
+                  const isVerified =
+                    wizardState.verified ||
+                    liveForced ||
+                    Boolean(props.verifiedForcedPortIds?.has(wizardSelectedPort.portId))
+                  const analogTestRaw = brand === 'MITSUBISHI' ? 2000 : 13824
+                  return (
+                    <div className="flex items-center gap-1.5">
+                      {isDigital ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant={isVerified ? 'secondary' : 'default'}
+                          data-testid="io-wizard-force-btn"
+                          className="h-6 gap-1 px-2 text-xs"
+                          onClick={() => {
+                            void Promise.resolve(
+                              props.onSetForceDigital(wizardSelectedPort.portId, true, true),
+                            ).then((res) => {
+                              if (res !== false) {
+                                setWizardState((prev) => advanceIoWizardOnForceVerify(prev))
+                              }
+                            })
+                          }}
+                        >
+                          <CheckCircle2 className="size-3" />
+                          <span>{isVerified ? '已强制置 1' : '强制置 1 验证'}</span>
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant={isVerified ? 'secondary' : 'default'}
+                          data-testid="io-wizard-force-analog-btn"
+                          className="h-6 gap-1 px-2 text-xs"
+                          onClick={() => {
+                            void Promise.resolve(
+                              props.onSetForceAnalog(wizardSelectedPort.portId, true, analogTestRaw),
+                            ).then((res) => {
+                              if (res !== false) {
+                                setWizardState((prev) => advanceIoWizardOnForceVerify(prev))
+                              }
+                            })
+                          }}
+                        >
+                          <CheckCircle2 className="size-3" />
+                          <span>
+                            {isVerified ? '已强制模拟量' : `强制 50% (${analogTestRaw})`}
+                          </span>
+                        </Button>
+                      )}
+                      {props.onVerifyWith3dIoTags && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          data-testid="io-wizard-3dio-btn"
+                          className="h-6 px-2 text-xs"
+                          onClick={() => {
+                            // Never mark verified on navigation alone — await an actual force action
+                            if (!isVerified) {
+                              setWizardState((prev) => markIoWizardPending3dVerify(prev))
+                            }
+                            props.onVerifyWith3dIoTags?.()
+                          }}
+                        >
+                          前往 3D I/O 浮标验证
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         size="xs"
-                        variant={wizardState.verified ? 'secondary' : 'default'}
-                        data-testid="io-wizard-force-btn"
-                        className="h-6 gap-1 px-2 text-xs"
-                        onClick={() => {
-                          props.onSetForceDigital(wizardSelectedPort.portId, true, true)
-                          setWizardState((prev) => advanceIoWizardOnForceVerify(prev))
-                        }}
-                      >
-                        <CheckCircle2 className="size-3" />
-                        <span>{wizardState.verified ? '已强制置 1' : '强制置 1 验证'}</span>
-                      </Button>
-                    )}
-                    {props.onVerifyWith3dIoTags && (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        data-testid="io-wizard-3dio-btn"
+                        variant="ghost"
                         className="h-6 px-2 text-xs"
-                        onClick={() => {
-                          setWizardState((prev) => advanceIoWizardOnForceVerify(prev))
-                          props.onVerifyWith3dIoTags?.()
-                        }}
+                        onClick={() => setWizardState(createInitialIoWizardState(true))}
                       >
-                        前往 3D I/O 浮标验证
+                        映射下一项
                       </Button>
-                    )}
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      className="h-6 px-2 text-xs"
-                      onClick={() => setWizardState(createInitialIoWizardState(true))}
-                    >
-                      映射下一项
-                    </Button>
-                  </div>
-                )}
+                    </div>
+                  )
+                })()}
               </div>
             )}
 

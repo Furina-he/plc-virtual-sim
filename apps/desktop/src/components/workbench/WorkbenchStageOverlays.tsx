@@ -186,6 +186,13 @@ export interface WorkbenchStageOverlaysProps {
     forced: boolean,
     currentVal: boolean,
   ) => void
+  readonly onToggle3dIoAnalogForce?: (
+    portId: string,
+    label: string,
+    address: string,
+    dir: 'AI' | 'AO',
+    forced: boolean,
+  ) => void
   readonly onCloseTuning: () => void
   readonly onSetTimerConfig: (
     id: string,
@@ -235,6 +242,7 @@ function Stage3dIoTagsOverlay(props: {
   readonly maxX: number
   readonly maxY: number
   readonly onToggle3dIoTagForce: WorkbenchStageOverlaysProps['onToggle3dIoTagForce']
+  readonly onToggle3dIoAnalogForce?: WorkbenchStageOverlaysProps['onToggle3dIoAnalogForce']
 }) {
   const needsStoreAuto =
     props.resolved3dIoTagsProp === undefined && props.simSnapProp === undefined
@@ -273,6 +281,10 @@ function Stage3dIoTagsOverlay(props: {
           : matched.direction === 'DO'
             ? auto.forceDoPorts[matched.portId]
             : undefined
+      const forceAnalog =
+        matched.direction === 'AI' || matched.direction === 'AO'
+          ? auto.forceAnalogPorts[matched.portId]
+          : undefined
       const analogRaw =
         matched.direction === 'AI'
           ? (auto.aiPortRaw[matched.portId] ?? 0)
@@ -286,7 +298,7 @@ function Stage3dIoTagsOverlay(props: {
         address: addrMap.get(matched.portId) || matched.label,
         direction: matched.direction,
         active,
-        forced: Boolean(forceDig?.enabled),
+        forced: isDig ? Boolean(forceDig?.enabled) : Boolean(forceAnalog?.enabled),
         analogText: isDig ? undefined : `${analogRaw}`,
         screenX: anchor.screenX,
         screenY: anchor.screenY,
@@ -331,6 +343,14 @@ function Stage3dIoTagsOverlay(props: {
                       tag.forced,
                       tag.active,
                     )
+                  } else if (props.onToggle3dIoAnalogForce) {
+                    props.onToggle3dIoAnalogForce(
+                      tag.portId,
+                      tag.label,
+                      tag.address,
+                      tag.direction,
+                      tag.forced,
+                    )
                   }
                 }}
               >
@@ -353,7 +373,9 @@ function Stage3dIoTagsOverlay(props: {
             <TooltipContent side="top">
               {tag.direction === 'DI' || tag.direction === 'DO'
                 ? `${tag.address} · ${tag.label} — 单击切换在线强制`
-                : `${tag.address} · ${tag.label} = ${tag.analogText}`}
+                : props.onToggle3dIoAnalogForce
+                  ? `${tag.address} · ${tag.label} = ${tag.analogText} — 单击切换模拟量在线强制 (50% 测试值)`
+                  : `${tag.address} · ${tag.label} = ${tag.analogText}`}
             </TooltipContent>
           </Tooltip>
         )
@@ -987,6 +1009,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             maxX={maxX}
             maxY={maxY}
             onToggle3dIoTagForce={props.onToggle3dIoTagForce}
+            onToggle3dIoAnalogForce={props.onToggle3dIoAnalogForce}
           />
         )}
 

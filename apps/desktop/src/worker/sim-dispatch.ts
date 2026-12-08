@@ -330,10 +330,17 @@ export async function dispatchSimKernelCommand(
       return { data: true, mutated: true }
     }
     case 'runLadderSelfCheck': {
+      const ctx = k.automation.getSelfCheckContext()
+      const liveAuto = ctx.sceneId === cmd.sceneId ? ctx : null
       const res = runLadderSelfCheck({
         sceneId: cmd.sceneId,
         source: cmd.source,
-        brand: cmd.brand,
+        brand: cmd.brand ?? liveAuto?.brand,
+        targetProfile: cmd.targetProfile ?? liveAuto?.targetProfile,
+        wiringMode: cmd.wiringMode ?? liveAuto?.wiringMode,
+        ioMappings: cmd.ioMappings ?? liveAuto?.ioMappings,
+        cabinetWires: cmd.cabinetWires ?? liveAuto?.cabinetWires,
+        cabinetComponents: cmd.cabinetComponents ?? liveAuto?.cabinetComponents,
       })
       return { data: res, mutated: false }
     }

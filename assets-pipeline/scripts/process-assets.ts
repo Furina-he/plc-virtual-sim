@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Document, NodeIO, type Mesh, type Node as GltfNode, type Texture } from '@gltf-transform/core'
@@ -3065,6 +3074,135 @@ async function buildSingleOutput(params: {
   }
 }
 
+export interface AtomicRecalibrationEntry {
+  readonly outputPath: string
+  readonly absOut: string
+  readonly absStaged: string
+  readonly absBackup: string
+}
+
+/**
+ * Two-phase atomic recalibration executor (`--recalibrate-presets`):
+ *  1. Recalibrates, writes, reads back, validates, and hashes EVERY selected `.glb` into an
+ *     isolated staging directory before touching any production asset or `asset-manifest.json`.
+ *  2. If ANY single asset fails or throws, production `.glb` files and `asset-manifest.json`
+ *     remain byte-for-byte untouched and the staging directory is cleaned up.
+ *  3. On commit, backs up each original `.glb` before replacing, rolls back all replaced files
+ *     if any swap fails, and swaps `asset-manifest.json` via a temp file rename.
+ */
+export async function runAtomicRecalibrationBatch(params: {
+  readonly repoRoot: string
+  readonly manifestPath: string
+  readonly existingManifest: AssetManifest
+  readonly onlySet: ReadonlySet<string> | null
+  readonly pipelineVersion: string
+  readonly stageRoot: string
+  readonly processOne: (
+    rec: AssetProvenanceRecord,
+    stem: string,
+    absInput: string,
+    absStagedOut: string,
+  ) => Promise<{
+    readonly totalMats: number
+    readonly strippedTransmission: number
+    readonly triangleCount: number
+  }>
+}): Promise<{
+  readonly assetsCount: number
+  readonly updatedCount: number
+  readonly totalMats: number
+  readonly totalStrippedTrans: number
+}> {
+  const { repoRoot, manifestPath, existingManifest, onlySet, pipelineVersion, stageRoot } = params
+  const stagedFilesDir = resolve(stageRoot, 'staged')
+  const backupFilesDir = resolve(stageRoot, 'backup')
+  mkdirSync(stagedFilesDir, { recursive: true })
+  mkdirSync(backupFilesDir, { recursive: true })
+
+  const updatedAssets: AssetProvenanceRecord[] = []
+  const stagedEntries: AtomicRecalibrationEntry[] = []
+  let totalMats = 0
+  let totalStrippedTrans = 0
+
+  try {
+    // Phase 1: stage & validate every selected asset without mutating production files
+    for (let i = 0; i < existingManifest.assets.length; i += 1) {
+      const rec = existingManifest.assets[i]!
+      const absOut = resolve(repoRoot, rec.outputPath)
+      const stem = rec.outputPath
+        .split('/')
+        .pop()!
+        .replace(/\.pedia\.glb$/i, '')
+        .replace(/\.scene\.glb$/i, '')
+        .replace(/\.glb$/i, '')
+      if (onlySet && !onlySet.has(stem)) {
+        updatedAssets.push(rec)
+        continue
+      }
+      const safeName = `${String(i).padStart(4, '0')}_${rec.outputPath.replace(/[\\/]+/g, '__')}`
+      const absStaged = resolve(stagedFilesDir, safeName)
+      const absBackup = resolve(backupFilesDir, safeName)
+      const res = await params.processOne(rec, stem, absOut, absStaged)
+      totalMats += res.totalMats
+      totalStrippedTrans += res.strippedTransmission
+      const outSha = createHash('sha256').update(readFileSync(absStaged)).digest('hex')
+      updatedAssets.push({ ...rec, outputSha256: outSha, triangleCount: res.triangleCount })
+      stagedEntries.push({ outputPath: rec.outputPath, absOut, absStaged, absBackup })
+    }
+
+    // Prepare temp manifest alongside target manifest before replacing any production file
+    const nextManifest: AssetManifest = {
+      ...existingManifest,
+      materialPipelineVersion: pipelineVersion,
+      generatedAt: new Date().toISOString(),
+      assets: updatedAssets,
+    }
+    const manifestTmpPath = `${manifestPath}.tmp-${process.pid}-${Date.now()}`
+    writeFileSync(manifestTmpPath, `${JSON.stringify(nextManifest, null, 2)}\n`, 'utf-8')
+
+    // Phase 2: commit with full rollback protection
+    const committed: AtomicRecalibrationEntry[] = []
+    try {
+      for (const entry of stagedEntries) {
+        if (existsSync(entry.absOut)) {
+          copyFileSync(entry.absOut, entry.absBackup)
+        }
+        mkdirSync(dirname(entry.absOut), { recursive: true })
+        renameSync(entry.absStaged, entry.absOut)
+        committed.push(entry)
+      }
+      renameSync(manifestTmpPath, manifestPath)
+    } catch (commitErr) {
+      // Roll back every replaced GLB so disk stays 100% consistent with previous manifest
+      for (let j = committed.length - 1; j >= 0; j -= 1) {
+        const entry = committed[j]!
+        try {
+          if (existsSync(entry.absBackup)) {
+            copyFileSync(entry.absBackup, entry.absOut)
+          }
+        } catch {
+          // Best-effort rollback of remaining entries
+        }
+      }
+      try {
+        if (existsSync(manifestTmpPath)) rmSync(manifestTmpPath, { force: true })
+      } catch {
+        // Ignore temp manifest cleanup failure
+      }
+      throw commitErr
+    }
+
+    return {
+      assetsCount: updatedAssets.length,
+      updatedCount: stagedEntries.length,
+      totalMats,
+      totalStrippedTrans,
+    }
+  } finally {
+    rmSync(stageRoot, { recursive: true, force: true })
+  }
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const rawDirArgIdx = args.indexOf('--raw-dir')
@@ -3122,52 +3260,44 @@ async function main(): Promise<void> {
     if (!existingManifest) {
       throw new Error(`--recalibrate-presets requires existing ${manifestPath}`)
     }
-    const updatedAssets: AssetProvenanceRecord[] = []
-    let totalMats = 0
-    let totalStrippedTrans = 0
-    for (const rec of existingManifest.assets) {
-      const absOut = resolve(repoRoot, rec.outputPath)
-      const stem = rec.outputPath
-        .split('/')
-        .pop()!
-        .replace(/\.pedia\.glb$/i, '')
-        .replace(/\.scene\.glb$/i, '')
-        .replace(/\.glb$/i, '')
-      if (onlySet && !onlySet.has(stem)) {
-        updatedAssets.push(rec)
-        continue
-      }
-      const doc = await io.read(absOut)
-      const res = applyMaterialPresetsToDocument(doc, stem)
-      purgeTransmissionDocumentExtension(doc)
-      totalMats += res.total
-      totalStrippedTrans += res.strippedTransmission
-      await io.write(absOut, doc)
+    const stageRoot = resolve(
+      repoRoot,
+      `assets-pipeline/.cache/recalibrate-stage-${process.pid}-${Date.now()}`,
+    )
+    const summary = await runAtomicRecalibrationBatch({
+      repoRoot,
+      manifestPath,
+      existingManifest,
+      onlySet,
+      pipelineVersion: MATERIAL_PIPELINE_VERSION,
+      stageRoot,
+      processOne: async (rec, stem, absInput, absStagedOut) => {
+        const doc = await io.read(absInput)
+        const res = applyMaterialPresetsToDocument(doc, stem)
+        purgeTransmissionDocumentExtension(doc)
+        await io.write(absStagedOut, doc)
 
-      const verifyDoc = await io.read(absOut)
-      const derived = deriveContractExpectationsForAsset(absOut, rec.mode)
-      const report = validateGlbDocument(verifyDoc, absOut, {
-        ...derived,
-        mode: rec.mode,
-        validateMaterialPresets: true,
-      })
-      if (!report.ok) {
-        throw new Error(
-          `Preset validation failed for ${rec.outputPath}:\n${report.issues.map((i) => `  - ${i.code}: ${i.message}`).join('\n')}`,
-        )
-      }
-      const outSha = createHash('sha256').update(readFileSync(absOut)).digest('hex')
-      updatedAssets.push({ ...rec, outputSha256: outSha, triangleCount: report.triangleCount })
-    }
-    const nextManifest: AssetManifest = {
-      ...existingManifest,
-      materialPipelineVersion: MATERIAL_PIPELINE_VERSION,
-      generatedAt: new Date().toISOString(),
-      assets: updatedAssets,
-    }
-    writeFileSync(manifestPath, `${JSON.stringify(nextManifest, null, 2)}\n`, 'utf-8')
+        const verifyDoc = await io.read(absStagedOut)
+        const derived = deriveContractExpectationsForAsset(absInput, rec.mode)
+        const report = validateGlbDocument(verifyDoc, absInput, {
+          ...derived,
+          mode: rec.mode,
+          validateMaterialPresets: true,
+        })
+        if (!report.ok) {
+          throw new Error(
+            `Preset validation failed for ${rec.outputPath}:\n${report.issues.map((i) => `  - ${i.code}: ${i.message}`).join('\n')}`,
+          )
+        }
+        return {
+          totalMats: res.total,
+          strippedTransmission: res.strippedTransmission,
+          triangleCount: report.triangleCount,
+        }
+      },
+    })
     console.log(
-      `[RECALIBRATE OK] version=${MATERIAL_PIPELINE_VERSION} assets=${updatedAssets.length} materials=${totalMats} strippedTransmission=${totalStrippedTrans}`,
+      `[RECALIBRATE OK] version=${MATERIAL_PIPELINE_VERSION} assets=${summary.assetsCount} updated=${summary.updatedCount} materials=${summary.totalMats} strippedTransmission=${summary.totalStrippedTrans}`,
     )
     return
   }
@@ -3293,7 +3423,13 @@ async function main(): Promise<void> {
   )
 }
 
-void main().catch((err) => {
-  console.error('[process-assets] ERROR:', err)
-  process.exitCode = 1
-})
+const isDirectCliExecution =
+  typeof process.argv[1] === 'string' &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+
+if (isDirectCliExecution) {
+  void main().catch((err) => {
+    console.error('[process-assets] ERROR:', err)
+    process.exitCode = 1
+  })
+}

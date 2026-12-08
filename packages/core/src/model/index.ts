@@ -11,12 +11,78 @@ export const CURRENT_PLCPROJ_SCHEMA_VERSION = 2 as const
 export const PlcProgramModeSchema = z.enum(['demo', 'guided', 'autonomous'])
 export type PlcProgramMode = z.infer<typeof PlcProgramModeSchema>
 
+export const PlcSceneProgramByModeSchema = z.object({
+  guided: z.string().optional(),
+  autonomous: z.string().optional(),
+})
+export type PlcSceneProgramByMode = z.infer<typeof PlcSceneProgramByModeSchema>
+
 export const PlcSceneProgramSchema = z.object({
   mode: PlcProgramModeSchema,
   source: z.string(),
   updatedAtIso: z.string(),
+  /**
+   * Optional per-mode source slots so saving an `autonomous` program never overwrites
+   * or masquerades as a `guided` fill-in-the-blank template (and vice versa).
+   * Backward compatible with existing v2 `.plcproj` archives lacking `byMode`.
+   */
+  byMode: PlcSceneProgramByModeSchema.optional(),
 })
 export type PlcSceneProgram = z.infer<typeof PlcSceneProgramSchema>
+
+/**
+ * Resolves the saved ladder program source strictly matching `targetMode`.
+ * Returns `null` for `demo` mode or when only a different mode was saved so an
+ * `autonomous` program is never mistaken for a `guided` blank template.
+ */
+export function resolveSavedLadderSourceForMode(
+  record: PlcSceneProgram | null | undefined,
+  targetMode: PlcProgramMode,
+): string | null {
+  if (!record || targetMode === 'demo') return null
+  const scoped = record.byMode?.[targetMode]
+  if (typeof scoped === 'string' && scoped.length > 0) {
+    return scoped
+  }
+  return record.mode === targetMode && record.source.length > 0 ? record.source : null
+}
+
+/**
+ * Upserts a scene's saved ladder program while keeping top-level `{ mode, source, updatedAtIso }`
+ * backward-compatible and isolating `guided` vs `autonomous` sources inside `byMode`.
+ */
+export function upsertScenePlcProgram(
+  existingMap: Readonly<Record<string, PlcSceneProgram>> | undefined,
+  sceneId: string,
+  mode: PlcProgramMode,
+  source: string,
+  updatedAtIso: string,
+): Record<string, PlcSceneProgram> {
+  const prev = existingMap?.[sceneId]
+  const nextByMode: { guided?: string; autonomous?: string } = {
+    ...(prev?.byMode ?? {}),
+  }
+  // Preserve legacy single-slot source under its original mode before updating the new mode
+  if (prev && prev.mode === 'guided' && nextByMode.guided === undefined) {
+    nextByMode.guided = prev.source
+  } else if (prev && prev.mode === 'autonomous' && nextByMode.autonomous === undefined) {
+    nextByMode.autonomous = prev.source
+  }
+  if (mode === 'guided') {
+    nextByMode.guided = source
+  } else if (mode === 'autonomous') {
+    nextByMode.autonomous = source
+  }
+  return {
+    ...(existingMap ?? {}),
+    [sceneId]: {
+      mode,
+      source,
+      updatedAtIso,
+      byMode: nextByMode,
+    },
+  }
+}
 
 export const WiringModeSchema = z.enum(['SOFT_IO_MAPPING', 'FULL_CABINET_WIRING'])
 export type WiringMode = z.infer<typeof WiringModeSchema>

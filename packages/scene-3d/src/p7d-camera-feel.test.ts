@@ -312,4 +312,24 @@ describe('Phase P7d — 3D camera feel & interaction gates (AC-7)', () => {
     expect(vpSrc).toContain("window.addEventListener('pointercancel', cancelActiveDragAndInertia)")
     expect(vpSrc).toContain('const onWindowBlur = (): void => {\n    cancelActiveDragAndInertia()')
   })
+
+  it('F9: prevents panning or dollying camera below the 0.86m automation island or 0.851m motor bench tabletop', () => {
+    const cam = new DualCameraController()
+    cam.enterFocus(AUTOMATION_ISLAND_FOCUS_TARGET, { reducedMotion: true })
+    // Lower elevation straight onto minElevation floor (+0.06 rad), then pan downward aggressively
+    cam.orbitFocus(0, -10)
+    const afterIslandPan = cam.panFocus(0, -10)
+    expect(afterIslandPan.lookAt[1]).toBeGreaterThanOrEqual(ISLAND_ORBIT_BOUNDS.lookAtMin[1] - 1e-6)
+    expect(afterIslandPan.position[1]).toBeGreaterThanOrEqual(0.92 - 1e-6)
+    // Zoom all the way in targeting a low floor point — eye height still cannot dive beneath Y = 0.86m deck
+    const afterIslandDolly = cam.dollyFocusToPoint(-5, [2.35, 0.1, -1.59])
+    expect(afterIslandDolly.position[1]).toBeGreaterThanOrEqual(0.92 - 1e-6)
+
+    // Repeat for ESD motor bench (top surface Y = 0.851m)
+    cam.enterFocus(MOTOR_BENCH_FOCUS_TARGET, { reducedMotion: true })
+    cam.orbitFocus(0, -10)
+    const afterBenchPan = cam.panFocus(0, -10)
+    expect(afterBenchPan.lookAt[1]).toBeGreaterThanOrEqual(0.86 - 1e-6)
+    expect(afterBenchPan.position[1]).toBeGreaterThanOrEqual(0.90 - 1e-6)
+  })
 })

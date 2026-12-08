@@ -62,6 +62,30 @@ function sanitizeIdentifier(raw: string): string {
   return raw.replace(/[^A-Za-z0-9_]/g, '_')
 }
 
+/**
+ * Detects the built-in soft PLC's internal `LADDER ... END_LADDER` text dialect so it is
+ * never emitted verbatim as IEC 61131-3 ST / Siemens SCL in external vendor template files.
+ */
+export function isInternalLadderDialect(source: string | undefined): boolean {
+  if (!source) return false
+  return /(^|\r?\n)\s*LADDER\b/i.test(source) && /(^|\r?\n)\s*END_LADDER\b/i.test(source)
+}
+
+function resolveSafeTemplateStSource(
+  sceneId: string,
+  brand: PlcBrand,
+  rawSource: string | undefined,
+): string | null {
+  const trimmed = rawSource?.trim()
+  if (!trimmed) return null
+  if (isInternalLadderDialect(trimmed)) {
+    throw new Error(
+      `invalid_offline_template_st:${sceneId}:${brand}:internal_ladder_dialect_forbidden`,
+    )
+  }
+  return trimmed
+}
+
 function buildSiemensSclProgram(
   sceneId: string,
   title: string,
@@ -107,9 +131,8 @@ function buildSiemensSclProgram(
     `    // Reference IEC 61131-3 ST / SCL control logic for ${sceneId}:`,
   )
 
-  const stLines = (demoStSource ?? '// Add custom student ladder / SCL logic here.')
-    .trim()
-    .split(/\r?\n/)
+  const safeSt = resolveSafeTemplateStSource(sceneId, 'SIEMENS', demoStSource)
+  const stLines = (safeSt ?? '// Add custom student ladder / SCL logic here.').split(/\r?\n/)
   for (const line of stLines) {
     headerLines.push(`    // ${line}`)
   }
@@ -206,10 +229,11 @@ function buildMitsubishiStProgram(
       `(*   ${row.plcAddress.padEnd(8)}  [${row.kind}/${row.dataType}]  ${row.symbol} — ${row.comment} *)`,
     )
   }
+  const safeSt = resolveSafeTemplateStSource(sceneId, 'MITSUBISHI', demoStSource)
   lines.push(
     ``,
     `(* Reference IEC 61131-3 ST Program Body *)`,
-    ...(demoStSource ?? '(* Paste or adapt student FX3U/FX5U ST logic here *)').trim().split(/\r?\n/),
+    ...(safeSt ?? '(* Paste or adapt student FX3U/FX5U ST logic here *)').split(/\r?\n/),
     ``,
   )
   return lines.join('\r\n')

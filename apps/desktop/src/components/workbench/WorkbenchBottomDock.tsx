@@ -1,5 +1,10 @@
 import { useMemo } from 'react'
-import type { PlcProgramMode, PlcProject, WireInstance } from '@plc-sim/core'
+import {
+  resolveSavedLadderSourceForMode,
+  type PlcProgramMode,
+  type PlcProject,
+  type WireInstance,
+} from '@plc-sim/core'
 import {
   isBenchmarkAutomationSceneId,
   type AutomationRuntimeStatus,
@@ -41,6 +46,7 @@ export interface WorkbenchBottomDockProps {
   readonly wrongWireIds: readonly string[]
   readonly popoutOpen: boolean
   readonly ladderPopoutOpen?: boolean
+  readonly ladderDraftScopeKey?: string
   readonly plcProgramMode?: PlcProgramMode
   readonly externalPlcActive?: boolean
   // Callbacks
@@ -254,11 +260,16 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
             <LadderEditorView
               sceneId={activeProject.sceneId}
               mode={props.plcProgramMode ?? 'demo'}
+              draftScopeKey={props.ladderDraftScopeKey ?? activeProject.projectId}
               brand={automation.brand}
               targetProfile={automation.targetProfile}
               ports={automation.ports}
               ioMappings={automation.ioMappings}
-              savedProgramSource={activeProject.plcPrograms?.[activeProject.sceneId]?.source ?? null}
+              savedProgramSource={resolveSavedLadderSourceForMode(
+                activeProject.plcPrograms?.[activeProject.sceneId],
+                props.plcProgramMode ?? 'demo',
+              )}
+              savedProgramMode={props.plcProgramMode ?? 'demo'}
               externalPlcActive={Boolean(props.externalPlcActive)}
               builtinPlcRunning={automation.builtinPlcRunning}
               popoutOpen={props.ladderPopoutOpen}

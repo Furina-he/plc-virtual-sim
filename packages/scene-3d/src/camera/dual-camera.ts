@@ -39,10 +39,16 @@ export interface OrbitAngleBounds {
   readonly maxDistance: number
   readonly lookAtMin: Vec3Tuple
   readonly lookAtMax: Vec3Tuple
+  /** Optional physical eye-height floor (e.g. above 0.86m tabletop) enforced across orbit, pan & dolly. */
+  readonly minCameraY?: number
 }
 
 const DEFAULT_LOOKAT_MIN: Vec3Tuple = [-1.45, 0.45, -2.25]
 const DEFAULT_LOOKAT_MAX: Vec3Tuple = [4.1, 2.25, 0.55]
+/** ESD motor bench top sits at Y = 0.851m; clamp POI & eye height strictly above tabletop. */
+const MOTOR_BENCH_LOOKAT_MIN: Vec3Tuple = [-1.45, 0.86, -2.25]
+/** Automation process island deck top sits strictly at Y = 0.860m; clamp POI & eye height strictly above deck. */
+const ISLAND_LOOKAT_MIN: Vec3Tuple = [-1.45, 0.88, -2.25]
 
 /**
  * Unified physical workstation orbit bounds (P7d / AC-7):
@@ -70,8 +76,9 @@ export const MOTOR_BENCH_ORBIT_BOUNDS: OrbitAngleBounds = {
   maxElevation: 1.35,
   minDistance: MIN_ORBIT_DISTANCE_M,
   maxDistance: 3.8,
-  lookAtMin: DEFAULT_LOOKAT_MIN,
+  lookAtMin: MOTOR_BENCH_LOOKAT_MIN,
   lookAtMax: DEFAULT_LOOKAT_MAX,
+  minCameraY: 0.90,
 }
 
 export const ISLAND_ORBIT_BOUNDS: OrbitAngleBounds = {
@@ -81,8 +88,9 @@ export const ISLAND_ORBIT_BOUNDS: OrbitAngleBounds = {
   maxElevation: 1.35,
   minDistance: MIN_ORBIT_DISTANCE_M,
   maxDistance: MAX_ORBIT_DISTANCE_M,
-  lookAtMin: DEFAULT_LOOKAT_MIN,
+  lookAtMin: ISLAND_LOOKAT_MIN,
   lookAtMax: DEFAULT_LOOKAT_MAX,
+  minCameraY: 0.92,
 }
 
 export const OVERVIEW_ORBIT_BOUNDS: OrbitAngleBounds = {
@@ -763,9 +771,15 @@ export class DualCameraController {
   }
 
   private recomputeOrbitPose(): CameraFrameState {
+    const bounds = this.getOrbitBounds()
     const cosE = Math.cos(this.orbitElevation)
     const cx = this.focusLookAt[0] + Math.sin(this.orbitAzimuth) * cosE * this.orbitDistance
-    const cy = this.focusLookAt[1] + Math.sin(this.orbitElevation) * this.orbitDistance
+    let cy = this.focusLookAt[1] + Math.sin(this.orbitElevation) * this.orbitDistance
+    if (bounds.minCameraY !== undefined && cy < bounds.minCameraY) {
+      const lift = bounds.minCameraY - cy
+      this.focusLookAt[1] = Math.min(bounds.lookAtMax[1], this.focusLookAt[1] + lift)
+      cy = Math.max(bounds.minCameraY, this.focusLookAt[1] + Math.sin(this.orbitElevation) * this.orbitDistance)
+    }
     const cz = this.focusLookAt[2] + Math.cos(this.orbitAzimuth) * cosE * this.orbitDistance
 
     this.position = [cx, cy, cz]
@@ -779,7 +793,12 @@ export class DualCameraController {
   private clampFocusLookAt(): void {
     const bounds = this.getOrbitBounds()
     this.focusLookAt[0] = clamp(this.focusLookAt[0], bounds.lookAtMin[0], bounds.lookAtMax[0])
-    this.focusLookAt[1] = clamp(this.focusLookAt[1], bounds.lookAtMin[1], bounds.lookAtMax[1])
+    const minYForCamera =
+      bounds.minCameraY !== undefined
+        ? bounds.minCameraY - Math.sin(this.orbitElevation) * this.orbitDistance
+        : -Infinity
+    const effMinY = Math.max(bounds.lookAtMin[1], minYForCamera)
+    this.focusLookAt[1] = clamp(this.focusLookAt[1], Math.min(effMinY, bounds.lookAtMax[1]), bounds.lookAtMax[1])
     this.focusLookAt[2] = clamp(this.focusLookAt[2], bounds.lookAtMin[2], bounds.lookAtMax[2])
   }
 

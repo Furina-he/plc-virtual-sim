@@ -32,12 +32,56 @@ export const useLadderHistoryStore = create<LadderHistoryState>()(
   ),
 )
 
+export interface LadderSessionDraft {
+  readonly source: string
+  readonly dirty: boolean
+}
+
+const sessionDrafts = new Map<string, LadderSessionDraft>()
+
+export function getLadderSessionDraft(sessionKey: string): LadderSessionDraft | undefined {
+  return sessionDrafts.get(sessionKey)
+}
+
+export function setLadderSessionDraft(sessionKey: string, draft: LadderSessionDraft): void {
+  sessionDrafts.set(sessionKey, draft)
+}
+
+export function clearLadderSessionDraft(sessionKey: string): void {
+  sessionDrafts.delete(sessionKey)
+}
+
+export function clearLadderSessionDraftsForScope(scopePrefix: string): void {
+  const prefix = `${scopePrefix}::`
+  for (const key of Array.from(sessionDrafts.keys())) {
+    if (key.startsWith(prefix)) {
+      sessionDrafts.delete(key)
+    }
+  }
+}
+
+export function clearAllLadderSessionDrafts(): void {
+  sessionDrafts.clear()
+}
+
 export function resetLadderHistory(sessionKey: string, initialSource: string): void {
   const temporalApi = useLadderHistoryStore.temporal.getState()
   temporalApi.pause()
   useLadderHistoryStore.getState().resetSession(sessionKey, initialSource)
   temporalApi.clear()
   temporalApi.resume()
+}
+
+/**
+ * Preserves existing undo/redo stacks when `LadderEditorView` remounts for the exact same
+ * session & source (e.g. after collapsing and re-expanding the bottom dock).
+ */
+export function ensureLadderHistorySession(sessionKey: string, currentSource: string): void {
+  const cur = useLadderHistoryStore.getState()
+  if (cur.sessionKey === sessionKey && cur.source === currentSource) {
+    return
+  }
+  resetLadderHistory(sessionKey, currentSource)
 }
 
 export function pushLadderHistorySource(nextSource: string): void {
