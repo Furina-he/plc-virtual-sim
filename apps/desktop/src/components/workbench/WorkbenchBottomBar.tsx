@@ -38,7 +38,14 @@ import { cn } from '@/lib/utils'
 import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 import type { ActiveWorkbenchTool, WirePhaseCode } from '@/store/workbench-store'
 
-export type CameraPresetId = 'cabinet' | 'motor' | 'island' | 'top' | 'overview' | 'fps'
+export type CameraPresetId =
+  | 'cabinet'
+  | 'bench_overview'
+  | 'motor'
+  | 'island'
+  | 'top'
+  | 'overview'
+  | 'fps'
 
 export interface WorkbenchBottomBarProps {
   readonly activeProject: PlcProject

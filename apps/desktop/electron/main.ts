@@ -11,6 +11,10 @@ import {
   savePlcProjectFile,
   type AutosaveDraftRecord,
 } from './project-storage'
+import {
+  cleanupVerifyCoiUserDataDir,
+  resolveVerifyCoiUserDataDir,
+} from './verify-coi-isolation'
 import { BlockedNetworkLogBuffer, isOfflineAllowedRequestUrl } from './network-policy'
 import {
   buildSuggestedRecordingFileName,
@@ -76,6 +80,14 @@ protocol.registerSchemesAsPrivileged([
 // when users switch focus to TIA Portal / GX Works2 during hardware-in-the-loop co-simulation.
 app.commandLine.appendSwitch('disable-renderer-backgrounding')
 app.commandLine.appendSwitch('disable-background-timer-throttling')
+
+// Isolate userData BEFORE app.whenReady() during `--verify-coi` so self-checks never
+// read or overwrite real student `.autosave.json` drafts.
+const isVerifyCoi = process.argv.includes('--verify-coi')
+const isolatedVerifyUserDataDir = resolveVerifyCoiUserDataDir(process.argv)
+if (isolatedVerifyUserDataDir) {
+  app.setPath('userData', isolatedVerifyUserDataDir)
+}
 
 let mainWindow: BrowserWindow | null = null
 let schematicWindow: BrowserWindow | null = null
@@ -823,8 +835,6 @@ function createMainWindow(verifyCoi: boolean): BrowserWindow {
   return win
 }
 
-const isVerifyCoi = process.argv.includes('--verify-coi')
-
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   const rendererDir = resolve(__dirname, '../renderer')
@@ -1069,13 +1079,19 @@ app.whenReady().then(async () => {
           combined.pediaSwitchCount >= 8 &&
           combined.p95ClickToFirstFrameMs <= 300 &&
           (!app.isPackaged || (sidecarX64Found && sidecarMx86Found))
+        cleanupVerifyCoiUserDataDir(isolatedVerifyUserDataDir)
         app.exit(ok ? 0 : 1)
       } catch (err) {
         process.stderr.write(`VERIFY_COI_ERROR=${String(err)}\n`)
+        cleanupVerifyCoiUserDataDir(isolatedVerifyUserDataDir)
         app.exit(1)
       }
     })
   }
+})
+
+app.on('will-quit', () => {
+  cleanupVerifyCoiUserDataDir(isolatedVerifyUserDataDir)
 })
 
 app.on('before-quit', () => {

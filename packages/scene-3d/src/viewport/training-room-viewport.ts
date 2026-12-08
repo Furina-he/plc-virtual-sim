@@ -659,6 +659,7 @@ export interface TrainingRoomViewportHandle {
   focusComponentById?(componentId: string): void
   focusTerminalPair?(fromKey: string, toKey: string): void
   focusCabinetContent?(): void
+  focusBenchOverview?(): void
   focusBenchMeter?(meterId: BenchMeterId): void
   setStageBayMode?(mode: StageBayMode): void
   syncSceneLayout(
@@ -1255,6 +1256,7 @@ export function mountTrainingRoomViewport(
       focusComponentById: () => {},
       focusTerminalPair: () => {},
       focusCabinetContent: () => {},
+      focusBenchOverview: () => {},
       focusBenchMeter: () => {},
       setStageBayMode: () => {},
       syncSceneLayout: async () => {},
@@ -3305,10 +3307,54 @@ export function mountTrainingRoomViewport(
 
   const focusCabinetContent = (): void => {
     workstationGroup.updateWorldMatrix(true, true)
-    // Frame the signature precision training bench (header nameplate, live 3-phase voltmeters,
-    // all mounted DIN35 devices, motor, benchtop DMM, bevelled oak top & twin drawers) with slight
-    // 3/4 depth angle matching sister repo `virtual`'s confident operational view.
-    // Users click / double-click any device to step-zoom into >= 26px terminal spacing.
+    // Tight wiring-first cabinet framing centered on mounted DIN35 devices (excluding oak table
+    // drawers/legs & lower motor bench) so screw terminals are immediately legible for first-click wiring.
+    const railBox = new THREE.Box3()
+    const tmpBox = new THREE.Box3()
+    let panelDeviceCount = 0
+    for (const rt of mountedDevices.values()) {
+      if (rt.spec.engineKind === 'MOTOR_3P') continue
+      rt.container.updateWorldMatrix(true, true)
+      tmpBox.setFromObject(rt.container)
+      if (!tmpBox.isEmpty()) {
+        railBox.union(tmpBox)
+        panelDeviceCount += 1
+      }
+    }
+    if (panelDeviceCount === 0 || railBox.isEmpty()) {
+      railBox.set(
+        new THREE.Vector3(-0.62, 1.12, -2.06),
+        new THREE.Vector3(0.62, 1.88, -1.78),
+      )
+    } else {
+      railBox.expandByVector(new THREE.Vector3(0.08, 0.08, 0.04))
+    }
+    const center = railBox.getCenter(new THREE.Vector3())
+    const azimuth = 0.03
+    const elevation = 0.04
+    const dist = Math.max(
+      0.88,
+      Math.min(1.42, computeTightFramingDistance(railBox, azimuth, elevation, 0.88, 0.14)),
+    )
+    const cosE = Math.cos(elevation)
+    const lookY = center.y
+    enterWorkstationFocus({
+      id: 'cabinet-content-fit',
+      label: '柜面布线特写视角',
+      orbitKind: 'cabinet',
+      cameraPosition: [
+        center.x + Math.sin(azimuth) * cosE * dist,
+        lookY + Math.sin(elevation) * dist,
+        center.z + Math.cos(azimuth) * cosE * dist,
+      ],
+      lookAt: [center.x, lookY, center.z],
+    })
+  }
+
+  const focusBenchOverview = (): void => {
+    workstationGroup.updateWorldMatrix(true, true)
+    // Full precision training bench overview (header nameplate, live 3-phase voltmeters,
+    // all mounted DIN35 devices, motor, benchtop DMM, bevelled oak top & twin drawers).
     const benchHeroBox = new THREE.Box3(
       new THREE.Vector3(-0.84, 0.56, -2.08),
       new THREE.Vector3(0.84, 2.24, -1.42),
@@ -3329,8 +3375,8 @@ export function mountTrainingRoomViewport(
     const cosE = Math.cos(elevation)
     const lookY = center.y - 0.01
     enterWorkstationFocus({
-      id: 'cabinet-content-fit',
-      label: '实训台操作视角',
+      id: 'bench-overview-fit',
+      label: '实训台全景视角',
       orbitKind: 'cabinet',
       cameraPosition: [
         center.x + Math.sin(azimuth) * cosE * dist,
@@ -5353,12 +5399,27 @@ export function mountTrainingRoomViewport(
     focusComponentById,
     focusTerminalPair,
     focusCabinetContent,
+    focusBenchOverview,
     focusBenchMeter,
     setStageBayMode: applyStageBayMode,
     syncSceneLayout,
     syncWires: (wires) => {
       currentWires = wires
       wireSyncGuard.sync(wires)
+      if (hoveredTerminal) {
+        const counts = countTerminalWires(hoveredTerminal.key)
+        if (
+          counts.wireCount !== hoveredTerminal.wireCount ||
+          counts.hasUnfastenedWire !== hoveredTerminal.hasUnfastenedWire
+        ) {
+          hoveredTerminal = {
+            ...hoveredTerminal,
+            wireCount: counts.wireCount,
+            hasUnfastenedWire: counts.hasUnfastenedWire,
+          }
+          terminalHoverEmitter.emit(hoveredTerminal)
+        }
+      }
     },
     forceRebuildWires: (wires) => {
       activeBendWireId = null

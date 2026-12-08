@@ -258,6 +258,15 @@ export class SimWorkerClient {
       const msg = evt.data
       if (!msg) return
       if (msg.type === 'snapshot') {
+        // Ignore empty pre-replay `init` snapshots emitted while Worker crash recovery is still replaying session state
+        if (
+          this.recovering &&
+          this.lastSession !== null &&
+          msg.snapshot.devices.length === 0 &&
+          msg.snapshot.automation === null
+        ) {
+          return
+        }
         this.latestSnapshot = msg.snapshot
         if (!this.recovering) {
           if (msg.recoveryCheckpoint !== undefined) {
@@ -396,17 +405,7 @@ export class SimWorkerClient {
         wires: snap ? snap.wireInstances : session.init.wires,
         constructionMode: this.lastConstructionMode ?? session.init.constructionMode,
       }
-      if (this.lastTroubleshootingRecovery) {
-        await this.rpc({
-          method: 'loadCircuit',
-          init: { ...hydratedInit, faults: [] },
-          encryptedExamLocked: false,
-        })
-        await this.rpc({
-          method: 'restoreTroubleshootingRecoveryState',
-          state: this.lastTroubleshootingRecovery,
-        })
-      } else if (this.lastUnlockedExamArgs) {
+      if (this.lastUnlockedExamArgs) {
         const { init: examInit, bundle, passphrase } = this.lastUnlockedExamArgs
         await this.rpc({
           method: 'loadEncryptedExamBundle',
@@ -418,6 +417,22 @@ export class SimWorkerClient {
           },
           bundle,
           passphrase,
+        })
+        if (this.lastTroubleshootingRecovery?.redactedForExam) {
+          await this.rpc({
+            method: 'restoreTroubleshootingRecoveryState',
+            state: this.lastTroubleshootingRecovery,
+          })
+        }
+      } else if (this.lastTroubleshootingRecovery && !this.lastTroubleshootingRecovery.redactedForExam) {
+        await this.rpc({
+          method: 'loadCircuit',
+          init: { ...hydratedInit, faults: [] },
+          encryptedExamLocked: false,
+        })
+        await this.rpc({
+          method: 'restoreTroubleshootingRecoveryState',
+          state: this.lastTroubleshootingRecovery,
         })
       } else {
         await this.rpc({

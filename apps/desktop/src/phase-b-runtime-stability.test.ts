@@ -707,8 +707,17 @@ describe('R8 Review P1 regressions — External PLC freeze, troubleshooting/exam
     expect(client.getLatestSnapshot()?.audit.examMode).toBe('active_teacher_exam')
     expect(client.getLatestSnapshot()?.audit.remainingFaultCount).toBe(1)
 
+    const recoveredPromise = new Promise<void>((resolve) => {
+      const unsub = client.subscribeLifecycle((evt) => {
+        if (evt.state === 'recovered') {
+          unsub()
+          resolve()
+        }
+      })
+    })
     workers[2]!.crash('unlocked_exam_crash')
     await vi.advanceTimersByTimeAsync(60)
+    await recoveredPromise
     expect(workers).toHaveLength(4)
 
     expect(client.getLatestSnapshot()?.audit.examMode).toBe('active_teacher_exam')

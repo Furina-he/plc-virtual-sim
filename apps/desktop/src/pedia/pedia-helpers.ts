@@ -74,4 +74,15 @@ export function findRelatedElectricalLabs(entry: DevicePediaEntry) {
   return matched.slice(0, 4)
 }
 
+/**
+ * Dense multi-terminal industrial devices (e.g., 16-terminal contactors, 13-terminal VFDs,
+ * PLCs) hide 3D terminal pills by default so the inspection viewport stays clean and
+ * unobstructed; students toggle `[端子]` on demand to reveal terminal pins.
+ */
+export function shouldDefaultShowPediaTerminals(
+  entry: Pick<DevicePediaEntry, 'terminals'>,
+): boolean {
+  return entry.terminals.length > 0 && entry.terminals.length <= 6
+}
+
 export const DEFAULT_PEDIA_DEVICE_ID = 'contactor-ac'

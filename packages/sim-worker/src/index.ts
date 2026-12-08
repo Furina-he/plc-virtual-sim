@@ -121,6 +121,10 @@ export interface RepairTargetResult {
 
 export interface SimKernelTroubleshootingRecoveryState {
   readonly examMode: ExamSessionMode
+  /** True when exported during an active encrypted teacher exam so plaintext fault targets/kinds are scrubbed. */
+  readonly redactedForExam?: boolean
+  /** Opaque IDs of exam faults already cleared prior to Worker crash (never contains targetId or kind). */
+  readonly clearedFaultIds?: readonly string[]
   readonly assessmentFaults: readonly FaultDecorator[]
   readonly assessmentDevices: readonly CircuitDeviceSpec[]
   readonly assessmentReferenceWires: readonly WireInstance[]
@@ -770,6 +774,39 @@ export class SimKernel {
     if (!this.circuitEngine) {
       return null
     }
+    // Never emit any troubleshooting recovery payload across the Worker boundary while an encrypted exam is locked.
+    if (this.examMode === 'locked_encrypted_pack') {
+      return null
+    }
+    const rawCircuitState = this.circuitEngine.exportRecoveryState()
+    // During an active encrypted teacher exam, strictly scrub plaintext fault answers (`assessmentFaults`
+    // and `circuitState.faults`) so the renderer thread cannot inspect exam answers from snapshot messages.
+    if (this.examMode === 'active_teacher_exam') {
+      const activeIds = new Set(this.circuitEngine.getFaults().map((f) => f.id))
+      const clearedFaultIds = this.assessmentFaults
+        .filter((f) => !activeIds.has(f.id))
+        .map((f) => f.id)
+      return {
+        examMode: this.examMode,
+        redactedForExam: true,
+        clearedFaultIds,
+        assessmentFaults: [],
+        assessmentDevices: this.assessmentDevices.map((d) => ({ ...d })),
+        assessmentReferenceWires: this.assessmentReferenceWires.map((w) => ({
+          ...w,
+          waypoints: w.waypoints.map((pt) => [pt[0], pt[1], pt[2]]),
+        })),
+        liveWiringViolationCount: this.liveWiringViolationCount,
+        removedHealthyComponentIds: [...this.removedHealthyComponentIds],
+        measuredCircuitRevision: this.measuredCircuitRevision,
+        hasValidRepairAction: this.hasValidRepairAction,
+        measuredPostRepairRevision: this.measuredPostRepairRevision,
+        circuitState: {
+          ...rawCircuitState,
+          faults: [],
+        },
+      }
+    }
     return {
       examMode: this.examMode,
       assessmentFaults: this.assessmentFaults.map((f) => ({ ...f })),
@@ -783,7 +820,7 @@ export class SimKernel {
       measuredCircuitRevision: this.measuredCircuitRevision,
       hasValidRepairAction: this.hasValidRepairAction,
       measuredPostRepairRevision: this.measuredPostRepairRevision,
-      circuitState: this.circuitEngine.exportRecoveryState(),
+      circuitState: rawCircuitState,
     }
   }
 
@@ -794,6 +831,21 @@ export class SimKernel {
   restoreTroubleshootingRecoveryState(state: SimKernelTroubleshootingRecoveryState): boolean {
     if (!this.circuitEngine) {
       return false
+    }
+    if (state.redactedForExam) {
+      // Exam faults were already re-decrypted inside the Worker via `loadEncryptedExamBundle`;
+      // only restore non-secret audit evidence, cleared fault IDs, and circuit states.
+      this.liveWiringViolationCount = Math.max(0, Math.floor(state.liveWiringViolationCount))
+      this.removedHealthyComponentIds = [...state.removedHealthyComponentIds]
+      this.measuredCircuitRevision = state.measuredCircuitRevision
+      this.hasValidRepairAction = Boolean(state.hasValidRepairAction)
+      this.measuredPostRepairRevision = state.measuredPostRepairRevision
+      this.circuitEngine.restoreRecoveryState(state.circuitState, {
+        preserveExistingFaults: true,
+        clearedFaultIds: state.clearedFaultIds,
+      })
+      this.lastCircuitSnapshot = null
+      return true
     }
     this.examMode = state.examMode
     this.assessmentFaults = state.assessmentFaults.map((f) => ({ ...f }))

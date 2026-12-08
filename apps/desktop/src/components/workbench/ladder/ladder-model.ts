@@ -869,3 +869,24 @@ export function getDisplayBoxTitle(typeName: string): string {
   if (typeName === 'MOVE') return 'MOV'
   return typeName
 }
+
+/**
+ * Deterministic signature over the full runtime variable watch table so online
+ * monitoring updates the variable table even when inputs/registers change that
+ * are not currently referenced inside any ladder rung.
+ */
+export function computeLadderWatchSignature(
+  watch: Readonly<Record<string, unknown>> | null | undefined,
+): string {
+  if (!watch) return 'null'
+  const keys = Object.keys(watch).sort()
+  if (keys.length === 0) return 'empty'
+  let sig = ''
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]!
+    const v = watch[k]
+    const formatted = typeof v === 'boolean' ? (v ? '1' : '0') : String(v)
+    sig += i === 0 ? `${k}=${formatted}` : `|${k}=${formatted}`
+  }
+  return sig
+}

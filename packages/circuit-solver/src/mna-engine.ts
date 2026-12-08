@@ -981,8 +981,21 @@ export class CircuitSimulationEngine {
    * Restores captured fault decorators, audit counters, breaker/motor states, and
    * exact `circuitRevision` after a Worker rebuild without resetting measurement proofs.
    */
-  restoreRecoveryState(state: CircuitRecoveryState): void {
-    this.faults = state.faults.map((f) => ({ ...f }))
+  restoreRecoveryState(
+    state: CircuitRecoveryState,
+    options?: {
+      readonly preserveExistingFaults?: boolean
+      readonly clearedFaultIds?: readonly string[]
+    },
+  ): void {
+    if (options?.preserveExistingFaults) {
+      if (options.clearedFaultIds && options.clearedFaultIds.length > 0) {
+        const clearedSet = new Set(options.clearedFaultIds)
+        this.faults = this.faults.filter((f) => !clearedSet.has(f.id))
+      }
+    } else {
+      this.faults = state.faults.map((f) => ({ ...f }))
+    }
     this.multimeterFuseBlown = Boolean(state.multimeterFuseBlown)
     this.liveResistanceViolationCount = Math.max(0, Math.floor(state.liveResistanceViolationCount))
     if (state.benchSupplyOn !== undefined) {

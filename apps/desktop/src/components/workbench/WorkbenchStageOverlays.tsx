@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import {
+  isWireEndpointTightened,
   isWireFullyTightened,
   type BenchMeterId,
   type ConstructionMode,
@@ -756,6 +757,12 @@ export function WorkbenchStageTopBar(props: WorkbenchStageTopBarProps) {
             ) : (
               <>
                 <ToggleGroupItem
+                  value="bench_overview"
+                  className="h-6 px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                >
+                  全景
+                </ToggleGroupItem>
+                <ToggleGroupItem
                   value="cabinet"
                   className="h-6 px-2.5 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
                 >
@@ -1080,6 +1087,19 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             props.hoverTerm.componentId === props.wireStartTerm.componentId &&
             props.hoverTerm.terminalId === props.wireStartTerm.terminalId,
         )
+        const liveWireCount =
+          props.wireCountByTerminal.get(props.hoverTerm.key) ?? props.hoverTerm.wireCount
+        const liveHasUnfastened = props.wires
+          ? props.wires.some(
+              (w) =>
+                (w.fromComponentId === props.hoverTerm!.componentId &&
+                  w.fromTerminalId === props.hoverTerm!.terminalId &&
+                  !isWireEndpointTightened(w, 'from')) ||
+                (w.toComponentId === props.hoverTerm!.componentId &&
+                  w.toTerminalId === props.hoverTerm!.terminalId &&
+                  !isWireEndpointTightened(w, 'to')),
+            )
+          : props.hoverTerm.hasUnfastenedWire
         const tooltipTop =
           props.hoverTerm.screenY >= 108
             ? props.hoverTerm.screenY - 56
@@ -1090,7 +1110,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             data-testid="terminal-hover-tooltip"
             className={cn(
               'pointer-events-none absolute z-20 flex flex-col gap-0.5 rounded-md border px-2.5 py-1.5 text-xs shadow-md',
-              props.hoverTerm.hasUnfastenedWire
+              liveHasUnfastened
                 ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]'
                 : 'border-border bg-popover/95 text-popover-foreground',
             )}
@@ -1104,9 +1124,9 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
               <strong>
                 {props.hoverTerm.designator} · {props.hoverTerm.terminalId}
               </strong>
-              <span className="text-muted-foreground">已接 {props.hoverTerm.wireCount}/2</span>
+              <span className="text-muted-foreground">已接 {liveWireCount}/2</span>
             </div>
-            {props.hoverTerm.hasUnfastenedWire ? (
+            {liveHasUnfastened ? (
               <span className="text-xs font-semibold">未紧固 · 按 E 键快捷拧紧</span>
             ) : props.activeTool === 'wire' ? (
               <span className="text-xs text-muted-foreground">

@@ -317,11 +317,20 @@ export const BenchMeterLayoutSchema = z.object({
 })
 export type BenchMeterLayout = z.infer<typeof BenchMeterLayoutSchema>
 
+export const ProjectEntryModeSchema = z.enum([
+  'guided',
+  'autonomous',
+  'demo',
+  'troubleshoot',
+])
+export type ProjectEntryMode = z.infer<typeof ProjectEntryModeSchema>
+
 export const PlcProjectSchema = z.object({
   schemaVersion: z.literal(CURRENT_PLCPROJ_SCHEMA_VERSION),
   projectId: z.string().min(1),
   name: z.string().min(1),
   sceneId: z.string().min(1),
+  entryMode: ProjectEntryModeSchema.optional(),
   wiringMode: WiringModeSchema,
   driver: PlcDriverSchema,
   components: z.array(MountedComponentSchema),

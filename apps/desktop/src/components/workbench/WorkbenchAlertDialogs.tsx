@@ -28,6 +28,12 @@ export type PendingWorkbenchAlert =
       readonly wireCount: number
     }
   | {
+      readonly kind: 'same_scene_mode_wires'
+      readonly sceneId: string
+      readonly mode: ElectricalEntryMode
+      readonly wireCount: number
+    }
+  | {
       readonly kind: 'recording_leave'
       readonly destination: 'launcher' | 'pedia'
       readonly pediaDeviceId?: string
@@ -44,6 +50,11 @@ export interface WorkbenchAlertDialogsProps {
   readonly onPowerOffAndSwitch: (sceneId: string, mode: ElectricalEntryMode) => void
   readonly onPowerOffAndClearWires: () => void
   readonly onConfirmCrossSceneSwitch: (sceneId: string, mode: ElectricalEntryMode) => void
+  readonly onConfirmSameSceneSwitch?: (
+    sceneId: string,
+    mode: ElectricalEntryMode,
+    preserveWires: boolean,
+  ) => void
   readonly onStopRecordingAndLeave: (destination: 'launcher' | 'pedia', pediaDeviceId?: string) => void
   readonly onSaveLadderAndLeave?: (destination: 'launcher' | 'pedia', pediaDeviceId?: string) => void
   readonly onDiscardLadderAndLeave?: (destination: 'launcher' | 'pedia', pediaDeviceId?: string) => void
@@ -130,6 +141,42 @@ export function WorkbenchAlertDialogs(props: WorkbenchAlertDialogsProps) {
                 }}
               >
                 确认切换实训
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </>
+        )}
+
+        {pendingAlert?.kind === 'same_scene_mode_wires' && (
+          <>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                切至{pendingAlert.mode === 'guided' ? '引导接线' : '自主接线'}前如何处理已有导线？
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                当前配电柜已有 {pendingAlert.wireCount} 根导线。您可以保留已有接线继续
+                {pendingAlert.mode === 'guided' ? '按步骤核对/补线' : '自主调整'}
+                ，或清空导线从空白配电柜重新开始（清空后仍可按 Ctrl+Z 撤销）。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>取消</AlertDialogCancel>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  props.onDismiss()
+                  props.onConfirmSameSceneSwitch?.(pendingAlert.sceneId, pendingAlert.mode, false)
+                }}
+              >
+                清空导线重来
+              </Button>
+              <AlertDialogAction
+                onClick={() => {
+                  props.onDismiss()
+                  props.onConfirmSameSceneSwitch?.(pendingAlert.sceneId, pendingAlert.mode, true)
+                }}
+              >
+                保留已有导线切换
               </AlertDialogAction>
             </AlertDialogFooter>
           </>

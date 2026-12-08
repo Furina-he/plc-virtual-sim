@@ -887,7 +887,9 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
       const isExam = Boolean(project.encryptedFaults)
       const nextEntryMode: ElectricalEntryMode =
         options?.entryMode ??
-        (isExam ? 'troubleshoot' : project.wires.length > 0 ? 'demo' : 'guided')
+        (isExam
+          ? 'troubleshoot'
+          : (project.entryMode ?? (project.wires.length > 0 ? 'demo' : 'guided')))
       const isTroubleshoot = isExam || nextEntryMode === 'troubleshoot'
       const reconciledProject =
         isBenchmarkAutomationSceneId(project.sceneId) && project.components.length > 0

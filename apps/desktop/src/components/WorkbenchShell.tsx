@@ -934,7 +934,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       totalSteps: 5,
       updatedAtIso: new Date().toISOString(),
       filePath: currentFilePath,
-      projectSnapshot: currentProject,
+      projectSnapshot: { ...currentProject, entryMode: electricalEntryMode },
     })
 
     if (isBenchmarkAutomationSceneId(currentProject.sceneId)) {
@@ -1032,7 +1032,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
 
     // Electrical labs & VFD-BENCH & FREE-CABINET
-    viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+    if (viewportRef.current?.focusCabinetContent) {
+      viewportRef.current.focusCabinetContent()
+    } else {
+      viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+    }
     setActiveCameraPreset('cabinet')
 
     const injectPracticeFaultIfNeeded = (): void => {
@@ -1759,6 +1763,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         if (vp.focusCabinetContent) vp.focusCabinetContent()
         else vp.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
         return
+      case 'bench_overview':
+        if (vp.focusBenchOverview) vp.focusBenchOverview()
+        else vp.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+        return
       case 'motor':
         vp.enterWorkstationFocus(MOTOR_BENCH_FOCUS_TARGET)
         return
@@ -2406,6 +2414,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         if (next !== baseCommitted) {
           benchAudio.playDialClick()
           void simClientRef.current?.setTimerConfig(componentId, { delaySeconds: next })
+          useWorkbenchStore.getState().updateActiveProject((prev) => ({
+            ...prev,
+            components: syncComponentBridgeAndParams(prev.components, componentId, {
+              paramsPatch: { timerDelaySeconds: next },
+            }),
+          }))
         }
         return
       }
@@ -2420,6 +2434,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         if (next !== baseCommitted) {
           benchAudio.playDialClick()
           void simClientRef.current?.setThermalRelayConfig(componentId, { ratedCurrentAmps: next })
+          useWorkbenchStore.getState().updateActiveProject((prev) => ({
+            ...prev,
+            components: syncComponentBridgeAndParams(prev.components, componentId, {
+              paramsPatch: { ratedCurrentAmps: next },
+            }),
+          }))
         }
         return
       }
@@ -3034,7 +3054,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         totalSteps: guidanceEval.steps.length,
         updatedAtIso: new Date().toISOString(),
         filePath: activeFilePath,
-        projectSnapshot: activeProject,
+        projectSnapshot: { ...activeProject, entryMode: electricalEntryMode },
       })
     }, 350)
     return () => window.clearTimeout(timer)
@@ -3047,9 +3067,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     saveRecentSession,
   ])
 
-  // Switch electrical lab or mode (Principle 2 & 6: offline same-scene = direct + Undo toast; live = AlertDialog)
+  // Switch electrical lab or mode (Principle 2 & 6: preserve student wires across guided<->autonomous; prompt before wiping)
   const executeSwitchElectrical = useCallback(
-    async (sceneId: string, mode: ElectricalEntryMode) => {
+    async (
+      sceneId: string,
+      mode: ElectricalEntryMode,
+      options?: { readonly preserveWires?: boolean },
+    ) => {
       const includeWires = mode === 'demo' || mode === 'troubleshoot'
       const built = buildProjectFromStandardLab(sceneId, {
         includeReferenceWires: includeWires,
@@ -3067,20 +3091,33 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           })
           return
         }
-        const nextDevices = mountedComponentsToDeviceSpecs(built.project.components)
-        const syncRes = await client.syncEditableTopology({
-          devices: nextDevices,
-          wires: built.project.wires,
-        })
-        if (!syncRes.ok) {
-          handleRuleError(syncRes.code, syncRes.message)
-          return
-        }
+        const preserveExistingWires =
+          Boolean(options?.preserveWires) &&
+          (mode === 'guided' || mode === 'autonomous') &&
+          activeProject.wires.length > 0
 
-        const nextProj: PlcProject = {
-          ...activeProject,
-          components: built.project.components,
-          wires: syncRes.value.wires.map((w) => ({ ...w })),
+        let nextProj: PlcProject
+        if (preserveExistingWires) {
+          nextProj = {
+            ...activeProject,
+            entryMode: mode,
+          }
+        } else {
+          const nextDevices = mountedComponentsToDeviceSpecs(built.project.components)
+          const syncRes = await client.syncEditableTopology({
+            devices: nextDevices,
+            wires: built.project.wires,
+          })
+          if (!syncRes.ok) {
+            handleRuleError(syncRes.code, syncRes.message)
+            return
+          }
+          nextProj = {
+            ...activeProject,
+            entryMode: mode,
+            components: built.project.components,
+            wires: syncRes.value.wires.map((w) => ({ ...w })),
+          }
         }
         const curNonce = useWorkbenchStore.getState().projectSessionNonce
         loadedProjectSignatureRef.current = `${simClientGenRef.current}:${curNonce}:${nextProj.projectId}:${nextProj.sceneId}:${mode}`
@@ -3108,12 +3145,17 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           if (client.getLatestSnapshot()?.audit.canInjectPracticeFault) {
             await client.injectPracticeFaults([])
           }
-          notify(`已切至 ${formatEntryModeLabel(mode)}`, {
-            id: 'mode-switched',
-            severity: 'info',
-            duration: 4500,
-            action: { label: '撤销', onClick: () => void handleUndoRedo('undo') },
-          })
+          notify(
+            preserveExistingWires
+              ? `已切至 ${formatEntryModeLabel(mode)}（已保留当前 ${nextProj.wires.length} 根导线）`
+              : `已切至 ${formatEntryModeLabel(mode)}`,
+            {
+              id: 'mode-switched',
+              severity: 'info',
+              duration: 4500,
+              action: { label: '撤销', onClick: () => void handleUndoRedo('undo') },
+            },
+          )
         }
         return
       }
@@ -3121,8 +3163,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       const nextNonce = useWorkbenchStore.getState().projectSessionNonce + 1
       const nextSig = `${simClientGenRef.current}:${nextNonce}:${built.project.projectId}:${built.project.sceneId}:${mode}`
       loadedProjectSignatureRef.current = nextSig
-      loadProject(built.project, null, { entryMode: mode })
-      resetTopologyHistory(nextSig, built.project, mode)
+      loadProject({ ...built.project, entryMode: mode }, null, { entryMode: mode })
+      resetTopologyHistory(nextSig, { ...built.project, entryMode: mode }, mode)
       useSimTelemetryStore.getState().reset(built.project.sceneId, mode)
       setWireStartTerm(null)
       setSelectedWireId(null)
@@ -3133,7 +3175,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       setRedProbeKey(null)
       setBlackProbeKey(null)
       setVoltageProbeKey(null)
-      viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+      if (viewportRef.current?.focusCabinetContent) {
+        viewportRef.current.focusCabinetContent()
+      } else {
+        viewportRef.current?.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
+      }
       setActiveCameraPreset('cabinet')
       await client?.loadCircuit({
         ...built.circuitInit,
@@ -3180,9 +3226,35 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         })
         return
       }
+      if (
+        isSameScene &&
+        effectiveWires.length > 0 &&
+        (mode === 'guided' || mode === 'autonomous')
+      ) {
+        // Switching between student wiring modes preserves existing wires immediately
+        if (electricalEntryMode === 'guided' || electricalEntryMode === 'autonomous') {
+          void executeSwitchElectrical(sceneId, mode, { preserveWires: true })
+          return
+        }
+        // Switching from demo/troubleshoot to guided/autonomous asks whether to keep or clear wires
+        setPendingAlert({
+          kind: 'same_scene_mode_wires',
+          sceneId,
+          mode,
+          wireCount: effectiveWires.length,
+        })
+        return
+      }
       void executeSwitchElectrical(sceneId, mode)
     },
-    [activeProject.sceneId, isAutomationScene, mainPowerEnergized, effectiveWires.length, executeSwitchElectrical],
+    [
+      activeProject.sceneId,
+      isAutomationScene,
+      mainPowerEnergized,
+      effectiveWires.length,
+      electricalEntryMode,
+      executeSwitchElectrical,
+    ],
   )
 
   const handleSwitchAutomationScene = useCallback(
@@ -3762,13 +3834,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             totalSteps: guidanceEval.steps.length,
             updatedAtIso: new Date().toISOString(),
             filePath: activeFilePath,
-            projectSnapshot: latestProj,
+            projectSnapshot: { ...latestProj, entryMode: electricalEntryMode },
           })
         : Promise.resolve(true)
     void flush.finally(() => {
-      if (isAutomationScene) {
-        void simClientRef.current?.restoreAutomationDemoProgram(false)
-      }
       returnToLauncher()
     })
   }, [
@@ -3861,14 +3930,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         totalSteps: guidanceEval.steps.length,
         updatedAtIso: new Date().toISOString(),
         filePath: activeFilePath,
-        projectSnapshot: nextProject,
+        projectSnapshot: { ...nextProject, entryMode: electricalEntryMode },
       })
 
       void flushPromise.finally(() => {
         if (destination === 'pedia') {
           openPedia(pediaDeviceId)
         } else {
-          void simClientRef.current?.restoreAutomationDemoProgram(false)
           returnToLauncher()
         }
       })
@@ -3898,7 +3966,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       if (destination === 'pedia') {
         openPedia(pediaDeviceId)
       } else {
-        void simClientRef.current?.restoreAutomationDemoProgram(false)
         returnToLauncher()
       }
     },
@@ -5003,9 +5070,20 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       <WorkbenchAlertDialogs
         pendingAlert={pendingAlert}
         onDismiss={() => setPendingAlert(null)}
-        onPowerOffAndSwitch={(sceneId, mode) => void executeSwitchElectrical(sceneId, mode)}
+        onPowerOffAndSwitch={(sceneId, mode) =>
+          void executeSwitchElectrical(sceneId, mode, {
+            preserveWires:
+              sceneId === activeProject.sceneId &&
+              !isAutomationScene &&
+              (mode === 'guided' || mode === 'autonomous') &&
+              (electricalEntryMode === 'guided' || electricalEntryMode === 'autonomous'),
+          })
+        }
         onPowerOffAndClearWires={() => void executeClearAllWires()}
         onConfirmCrossSceneSwitch={(sceneId, mode) => void executeSwitchElectrical(sceneId, mode)}
+        onConfirmSameSceneSwitch={(sceneId, mode, preserveWires) =>
+          void executeSwitchElectrical(sceneId, mode, { preserveWires })
+        }
         onStopRecordingAndLeave={(dest, pediaId) => void handleStopRecordingAndLeave(dest, pediaId)}
         onSaveLadderAndLeave={handleSaveLadderAndLeave}
         onDiscardLadderAndLeave={handleDiscardLadderAndLeave}

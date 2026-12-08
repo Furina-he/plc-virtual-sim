@@ -57,6 +57,7 @@ import {
   findRelatedElectricalLabs,
   resolvePediaModelUrl,
   resolvePediaViewMode,
+  shouldDefaultShowPediaTerminals,
   type PediaFamilyFilter,
 } from '../pedia/pedia-helpers'
 import { useWorkbenchStore } from '../store/workbench-store'
@@ -88,7 +89,8 @@ export function DevicePediaView() {
   const [explosionPct, setExplosionPct] = useState(0)
   const [xrayEnabled, setXrayEnabled] = useState(false)
   const [clipping, setClipping] = useState<PediaClippingConfig>(DEFAULT_PEDIA_CLIPPING)
-  const [showTerminals, setShowTerminals] = useState(true)
+  const [showTerminals, setShowTerminals] = useState(false)
+  const [showTerminalsWhileExploded, setShowTerminalsWhileExploded] = useState(false)
   const [actionPreview, setActionPreview] = useState(false)
   const [highlightedPartNode, setHighlightedPartNode] = useState<string | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
@@ -185,9 +187,13 @@ export function DevicePediaView() {
 
     setExplosionPct(0)
     setActionPreview(false)
+    const defaultShowTerms = shouldDefaultShowPediaTerminals(activeEntry)
+    setShowTerminals(defaultShowTerms)
+    setShowTerminalsWhileExploded(false)
     setClipping((prev) => (isAnyPediaClippingActive(prev) ? DEFAULT_PEDIA_CLIPPING : prev))
     vp.setExplosion(0)
     vp.setActionPreview(false)
+    vp.setShowTerminals(defaultShowTerms)
     vp.setClipping(DEFAULT_PEDIA_CLIPPING)
     vp.resetView()
 
@@ -229,9 +235,12 @@ export function DevicePediaView() {
     }))
   }
 
+  const isExplodedView = activeEntry.supportsExplosion && explosionPct > 6
+  const effectiveShowTerminals = isExplodedView ? showTerminalsWhileExploded : showTerminals
+
   useEffect(() => {
-    viewportRef.current?.setShowTerminals(showTerminals)
-  }, [showTerminals])
+    viewportRef.current?.setShowTerminals(effectiveShowTerminals)
+  }, [effectiveShowTerminals])
 
   useEffect(() => {
     viewportRef.current?.setActionPreview(actionPreview)
@@ -624,13 +633,22 @@ export function DevicePediaView() {
 
                 <Button
                   type="button"
-                  variant={showTerminals ? 'default' : 'outline'}
+                  variant={effectiveShowTerminals ? 'default' : 'outline'}
                   size="xs"
                   className="h-7 gap-1 px-2 text-xs"
-                  onClick={() => setShowTerminals((v) => !v)}
+                  data-testid="pedia-terminals-toggle"
+                  onClick={() => {
+                    if (isExplodedView) {
+                      setShowTerminalsWhileExploded((v) => !v)
+                    } else {
+                      setShowTerminals((v) => !v)
+                    }
+                  }}
                 >
                   <Tag className="size-3.5" />
-                  <span>端子</span>
+                  <span>
+                    端子{activeEntry.terminals.length > 0 ? ` (${activeEntry.terminals.length})` : ''}
+                  </span>
                 </Button>
 
                 {activeEntry.supportsActionPreview && (
@@ -692,16 +710,36 @@ export function DevicePediaView() {
                     .filter((o) => o.visible && o.kind === 'part')
                     .map((o) => (
                       <g key={o.id}>
-                        <line
-                          x1={o.anchorX}
-                          y1={o.anchorY}
-                          x2={o.labelX}
-                          y2={o.labelY}
-                          stroke="var(--primary)"
-                          strokeWidth={1.25}
-                          strokeDasharray="3 2"
-                        />
+                        {o.kneeX !== undefined ? (
+                          <polyline
+                            points={`${o.anchorX},${o.anchorY} ${o.kneeX},${o.labelY} ${o.labelX},${o.labelY}`}
+                            fill="none"
+                            stroke="var(--primary)"
+                            strokeWidth={1.25}
+                            strokeLinejoin="round"
+                            strokeOpacity={0.85}
+                          />
+                        ) : (
+                          <line
+                            x1={o.anchorX}
+                            y1={o.anchorY}
+                            x2={o.labelX}
+                            y2={o.labelY}
+                            stroke="var(--primary)"
+                            strokeWidth={1.25}
+                            strokeDasharray="3 2"
+                          />
+                        )}
                         <circle cx={o.anchorX} cy={o.anchorY} r={3} fill="var(--primary)" />
+                        <circle
+                          cx={o.anchorX}
+                          cy={o.anchorY}
+                          r={5.5}
+                          fill="none"
+                          stroke="var(--primary)"
+                          strokeOpacity={0.35}
+                          strokeWidth={1}
+                        />
                       </g>
                     ))}
                 </svg>
@@ -711,11 +749,23 @@ export function DevicePediaView() {
                     o.kind === 'part' ? (
                       <div
                         key={o.id}
-                        className="absolute flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-sm border border-primary/40 bg-popover/95 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-popover-foreground shadow-sm"
-                        style={{ left: `${o.labelX}px`, top: `${o.labelY}px` }}
+                        data-callout-side={o.align ?? 'center'}
+                        className={cn(
+                          'absolute flex -translate-y-1/2 items-center gap-1 rounded-sm border border-primary/40 bg-popover/95 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-popover-foreground shadow-sm',
+                          o.align === 'left'
+                            ? '-translate-x-full'
+                            : o.align === 'right'
+                              ? 'translate-x-0'
+                              : '-translate-x-1/2',
+                        )}
+                        style={{
+                          left: `${o.labelX}px`,
+                          top: `${o.labelY}px`,
+                          ...(o.maxWidthPx ? { maxWidth: `${o.maxWidthPx}px` } : {}),
+                        }}
                       >
-                        <span className="mono font-bold text-primary">{o.subtext}</span>
-                        <span>{o.text}</span>
+                        <span className="mono shrink-0 font-bold text-primary">{o.subtext}</span>
+                        <span className="truncate">{o.text}</span>
                       </div>
                     ) : (
                       <div

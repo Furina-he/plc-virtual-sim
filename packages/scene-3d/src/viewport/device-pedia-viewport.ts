@@ -64,7 +64,118 @@ export interface ProjectedPediaLabel {
   readonly anchorY: number
   readonly labelX: number
   readonly labelY: number
+  /** Horizontal alignment of the callout pill relative to `labelX` (`left` grows leftward ending at `labelX`; `right` grows rightward starting at `labelX`). */
+  readonly align?: 'left' | 'right' | 'center'
+  /** Optional horizontal elbow knee coordinate for crisp orthogonal CAD leader lines. */
+  readonly kneeX?: number
+  /** Safe outer-edge max width in pixels so long callouts never clip outside the viewport. */
+  readonly maxWidthPx?: number
   readonly visible: boolean
+}
+
+export interface ExplodedCalloutAnchor {
+  readonly id: string
+  readonly text: string
+  readonly subtext?: string
+  readonly anchorX: number
+  readonly anchorY: number
+  readonly visible: boolean
+}
+
+/**
+ * Pure left/right column callout layout for 3D Device Pedia exploded sub-parts.
+ * Partitions visible anchors cleanly across left and right viewport margins, sorts
+ * top-to-bottom per side, enforces strict vertical pitch separation to eliminate
+ * overlaps, and computes orthogonal elbow knee coordinates so labels never occlude
+ * the central exploded 3D geometry.
+ */
+export function layoutExplodedPartCallouts(
+  anchors: readonly ExplodedCalloutAnchor[],
+  width: number,
+  height: number,
+): ProjectedPediaLabel[] {
+  const safeW = Math.max(320, width)
+  const safeH = Math.max(200, height)
+  const visible = anchors.filter((a) => a.visible)
+  if (visible.length === 0) return []
+
+  const midX = safeW * 0.5
+  let leftItems = visible.filter((a) => a.anchorX < midX)
+  let rightItems = visible.filter((a) => a.anchorX >= midX)
+
+  // Rebalance if all anchors project to one side (e.g. rotated view) so labels still split cleanly left/right
+  if (visible.length >= 2 && (leftItems.length === 0 || rightItems.length === 0)) {
+    const byX = [...visible].sort((a, b) => a.anchorX - b.anchorX || a.anchorY - b.anchorY)
+    const split = Math.ceil(byX.length / 2)
+    leftItems = byX.slice(0, split)
+    rightItems = byX.slice(split)
+  }
+
+  leftItems.sort((a, b) => a.anchorY - b.anchorY)
+  rightItems.sort((a, b) => a.anchorY - b.anchorY)
+
+  const colMargin = clamp(Math.round(safeW * 0.28), 152, 206)
+  const safeOuterPad = 12
+  const maxWidthPx = Math.max(120, colMargin - safeOuterPad)
+  const leftLabelX = colMargin
+  const rightLabelX = safeW - colMargin
+  const topBound = 36
+  const bottomBound = Math.max(topBound + 40, safeH - 64)
+
+  const distributeColumn = (
+    items: readonly ExplodedCalloutAnchor[],
+    side: 'left' | 'right',
+  ): ProjectedPediaLabel[] => {
+    if (items.length === 0) return []
+    const availH = Math.max(24, bottomBound - topBound)
+    const minPitch = items.length > 1 ? Math.min(32, availH / (items.length - 1)) : 32
+    const ys = items.map((it) => clamp(it.anchorY, topBound, bottomBound))
+
+    // Forward pass: push overlapping neighbors downward
+    for (let i = 1; i < ys.length; i++) {
+      if (ys[i]! < ys[i - 1]! + minPitch) {
+        ys[i] = ys[i - 1]! + minPitch
+      }
+    }
+    // Backward pass: clamp to bottomBound and pull upward without violating pitch
+    if (ys[ys.length - 1]! > bottomBound) {
+      ys[ys.length - 1] = bottomBound
+      for (let i = ys.length - 2; i >= 0; i--) {
+        if (ys[i]! > ys[i + 1]! - minPitch) {
+          ys[i] = ys[i + 1]! - minPitch
+        }
+      }
+    }
+    // Final safety clamp inside bounds
+    for (let i = 0; i < ys.length; i++) {
+      ys[i] = clamp(ys[i]!, topBound, bottomBound)
+    }
+
+    const labelX = side === 'left' ? leftLabelX : rightLabelX
+    return items.map((it, idx) => {
+      const ly = ys[idx]!
+      const kneeX =
+        side === 'left'
+          ? clamp(Math.min(it.anchorX - 14, labelX + 20), labelX + 12, Math.max(labelX + 12, midX - 10))
+          : clamp(Math.max(it.anchorX + 14, labelX - 20), Math.min(labelX - 12, midX + 10), labelX - 12)
+      return {
+        id: it.id,
+        kind: 'part',
+        text: it.text,
+        subtext: it.subtext,
+        anchorX: it.anchorX,
+        anchorY: it.anchorY,
+        labelX,
+        labelY: ly,
+        align: side,
+        kneeX,
+        maxWidthPx,
+        visible: true,
+      }
+    })
+  }
+
+  return [...distributeColumn(leftItems, 'left'), ...distributeColumn(rightItems, 'right')]
 }
 
 export interface DevicePediaViewportOptions {
@@ -785,9 +896,9 @@ export function mountDevicePediaViewport(
       }
     }
 
-    // 1. Exploded sub-part callouts (visible when explosionRatio > 0.06)
+    // 1. Exploded sub-part callouts (clean left/right margin columns with orthogonal elbows)
     if (explosionRatio > 0.06 && partEntries.length > 0) {
-      partEntries.forEach((entry, idx) => {
+      const partAnchors: ExplodedCalloutAnchor[] = partEntries.map((entry) => {
         if (!entry.localCenter) {
           const partBox = new THREE.Box3().setFromObject(entry.node)
           const wc = partBox.isEmpty()
@@ -798,24 +909,31 @@ export function mountDevicePediaViewport(
         worldVec.copy(entry.localCenter)
         entry.node.localToWorld(worldVec)
         const pt = project(worldVec)
-        const side = idx % 2 === 0 ? 1 : -1
-        const offsetX = side * 62
-        const offsetY = (idx - (partEntries.length - 1) / 2) * 18 - 14
-        labels.push({
+        return {
           id: `part:${entry.spec.nodeName}`,
-          kind: 'part',
           text: entry.spec.label,
           subtext: `L${entry.spec.depth}`,
           anchorX: pt.x,
           anchorY: pt.y,
-          labelX: clamp(pt.x + offsetX, 112, width - 112),
-          labelY: clamp(pt.y + offsetY, 28, height - 48),
           visible: pt.visible,
-        })
+        }
       })
+      labels.push(...layoutExplodedPartCallouts(partAnchors, width, height))
     }
 
-    // 2. Persistent Terminal pin labels (remain visible across 0%..100% explosion with anti-overlap)
+    // 2. Terminal pin labels (on-demand toggle with anti-overlap relaxation)
+    const termLabels: Array<{
+      id: string
+      kind: 'terminal'
+      text: string
+      subtext?: string
+      anchorX: number
+      anchorY: number
+      labelX: number
+      labelY: number
+      align: 'center'
+      visible: boolean
+    }> = []
     if (showTerminals) {
       const termMetaMap = new Map(currentReq.terminals.map((t) => [t.anchorName, t]))
       for (const [anchorName, obj] of currentAsset.anchors.terminals.entries()) {
@@ -823,7 +941,7 @@ export function mountDevicePediaViewport(
         const pt = project(worldVec)
         const meta = termMetaMap.get(anchorName)
         const shortId = meta?.terminalId ?? anchorName.replace(/^TERM__/, '')
-        labels.push({
+        termLabels.push({
           id: `term:${anchorName}`,
           kind: 'terminal',
           text: shortId,
@@ -832,35 +950,32 @@ export function mountDevicePediaViewport(
           anchorY: pt.y,
           labelX: clamp(pt.x, 34, width - 34),
           labelY: clamp(pt.y, 34, height - 66),
+          align: 'center',
           visible: pt.visible,
         })
       }
-    }
-
-    // 2-pass 2D anti-overlap relaxation for projected labels
-    const mutable = labels.map((l) => ({ ...l }))
-    for (let pass = 0; pass < 2; pass++) {
-      for (let i = 0; i < mutable.length; i++) {
-        const a = mutable[i]!
-        if (!a.visible) continue
-        for (let j = i + 1; j < mutable.length; j++) {
-          const b = mutable[j]!
-          if (!b.visible) continue
-          const minDx = a.kind === 'part' || b.kind === 'part' ? 88 : 34
-          const minDy = a.kind === 'part' || b.kind === 'part' ? 24 : 20
-          const dx = Math.abs(a.labelX - b.labelX)
-          const dy = a.labelY - b.labelY
-          if (dx < minDx && Math.abs(dy) < minDy) {
-            const push = (minDy - Math.abs(dy)) * 0.55
-            const sign = dy >= 0 ? 1 : -1
-            a.labelY = clamp(a.labelY + sign * push, 30, height - 66)
-            b.labelY = clamp(b.labelY - sign * push, 30, height - 66)
+      // 2-pass 2D anti-overlap relaxation strictly for terminal labels (part callouts already have guaranteed column pitch)
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < termLabels.length; i++) {
+          const a = termLabels[i]!
+          if (!a.visible) continue
+          for (let j = i + 1; j < termLabels.length; j++) {
+            const b = termLabels[j]!
+            if (!b.visible) continue
+            const dx = Math.abs(a.labelX - b.labelX)
+            const dy = a.labelY - b.labelY
+            if (dx < 36 && Math.abs(dy) < 22) {
+              const push = (22 - Math.abs(dy)) * 0.55
+              const sign = dy >= 0 ? 1 : -1
+              a.labelY = clamp(a.labelY + sign * push, 30, height - 66)
+              b.labelY = clamp(b.labelY - sign * push, 30, height - 66)
+            }
           }
         }
       }
     }
 
-    options.onOverlayUpdate(mutable)
+    options.onOverlayUpdate([...labels, ...termLabels])
   }
 
   const updateCameraPose = (): void => {
@@ -868,15 +983,18 @@ export function mountDevicePediaViewport(
     const fovRad = THREE.MathUtils.degToRad(camera.fov)
     const aspect = Math.max(0.85, camera.aspect)
     const hFov = 2 * Math.atan(Math.tan(fovRad / 2) * aspect)
-    const limitingHalfFov = Math.min(fovRad, hFov) * 0.5
-    const explodedFitDist = (explodedFitRadius / Math.max(0.2, Math.sin(limitingHalfFov))) * 1.18
+    // Reserve horizontal margins for left/right callout columns while exploded so parts never overlap labels
+    const effectiveHFov = explosionRatio > 0.06 ? hFov * 0.72 : hFov
+    const limitingHalfFov = Math.min(fovRad, effectiveHFov) * 0.5
+    const explodedFitDist = (explodedFitRadius / Math.max(0.2, Math.sin(limitingHalfFov))) * 1.28
     const effectiveDist =
       explosionRatio > 0.02
         ? Math.max(distance, explodedFitDist)
         : distance
-    const targetX = panOffset.x + explodedCenterOffset.x * explosionRatio
-    const targetY = panOffset.y + explodedCenterOffset.y * explosionRatio
-    const targetZ = panOffset.z + explodedCenterOffset.z * explosionRatio
+    // `explodedCenterOffset` already comes from the live displaced Box3 center (do not multiply by `explosionRatio` twice)
+    const targetX = panOffset.x + explodedCenterOffset.x
+    const targetY = panOffset.y + explodedCenterOffset.y
+    const targetZ = panOffset.z + explodedCenterOffset.z
     camera.position.set(
       targetX + Math.sin(azimuth) * cosE * effectiveDist,
       targetY + Math.sin(elevation) * effectiveDist,

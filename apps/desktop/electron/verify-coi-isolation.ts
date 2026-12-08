@@ -1,0 +1,28 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+/**
+ * Resolves and prepares an isolated temporary `userData` directory when Electron
+ * is launched with `--verify-coi`, preventing self-check smoke runs from reading
+ * or overwriting real student `.autosave.json` drafts.
+ */
+export function resolveVerifyCoiUserDataDir(
+  argv: readonly string[],
+  createTempDir: (prefix: string) => string = (prefix) => mkdtempSync(prefix),
+  baseTempDir: string = tmpdir(),
+): string | null {
+  if (!argv.includes('--verify-coi')) {
+    return null
+  }
+  return createTempDir(join(baseTempDir, 'plc-sim-verify-coi-'))
+}
+
+export function cleanupVerifyCoiUserDataDir(dirPath: string | null): void {
+  if (!dirPath) return
+  try {
+    rmSync(dirPath, { recursive: true, force: true })
+  } catch {
+    // Best-effort cleanup of isolated self-check directory
+  }
+}

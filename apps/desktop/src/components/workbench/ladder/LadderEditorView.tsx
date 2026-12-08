@@ -122,6 +122,7 @@ import {
   LADDER_PALETTE_GROUPS,
   buildLadderVariableTable,
   closeParallelBranchOnSelection,
+  computeLadderWatchSignature,
   evaluateLadderPowerFlow,
   isLadderSourceSyncedWithRunning,
   openParallelBranchOnSelection,
@@ -323,6 +324,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
     readonly powerFlow: LadderPowerFlowSnapshot
   }>({ watch: null, powerFlow: EMPTY_POWER_FLOW })
   const lastPowerSigRef = useRef<string>('off')
+  const lastWatchSigRef = useRef<string>('off')
 
   const compileSeqRef = useRef(0)
   const compileTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -419,8 +421,9 @@ export function LadderEditorView(props: LadderEditorViewProps) {
   useEffect(() => {
     prevEdgeLevelsRef.current.clear()
     if (!onlineMonitorEnabled) {
-      if (lastPowerSigRef.current !== 'off') {
+      if (lastPowerSigRef.current !== 'off' || lastWatchSigRef.current !== 'off') {
         lastPowerSigRef.current = 'off'
+        lastWatchSigRef.current = 'off'
         setLiveState({ watch: null, powerFlow: EMPTY_POWER_FLOW })
       }
       return
@@ -450,8 +453,10 @@ export function LadderEditorView(props: LadderEditorViewProps) {
         prevEdgeLevels: prevEdgeLevelsRef.current,
       })
 
-      if (nextFlow.signature !== lastPowerSigRef.current) {
+      const watchSig = computeLadderWatchSignature(watch)
+      if (nextFlow.signature !== lastPowerSigRef.current || watchSig !== lastWatchSigRef.current) {
         lastPowerSigRef.current = nextFlow.signature
+        lastWatchSigRef.current = watchSig
         setLiveState({ watch, powerFlow: nextFlow })
       }
     }

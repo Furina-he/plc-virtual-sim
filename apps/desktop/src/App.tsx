@@ -93,6 +93,7 @@ export function App() {
     const merged = mergeActiveLadderDraftsIntoProject(st.activeProject, draftScope)
     const projectToSave = {
       ...merged.project,
+      entryMode: st.electricalEntryMode,
       benchMeters: serializeBenchMetersToProject(st.benchMeters, st.meterRange),
     }
     const res = await api.save(projectToSave, st.activeFilePath ?? undefined)

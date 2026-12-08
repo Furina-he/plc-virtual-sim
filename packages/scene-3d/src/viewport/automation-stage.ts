@@ -247,6 +247,79 @@ const ISLAND_LOCAL_SCALE = 1.38
 const STAGE_BASE_Y = 0.0
 const STAGE_CENTER_Z = 0.0
 
+/**
+ * Exact sight-tube graduation heights for `A-04` water tower & reservoir level probes
+ * (`S1–S4`), mathematically aligned with `benchmark-scenes.ts` trigger thresholds
+ * (`0.85 / 0.30` on tower `[0.17..0.41]` and `0.85 / 0.20` on reservoir `[0.01..0.21]`).
+ */
+export interface A04SightTubeProbeSpec {
+  readonly sensorId:
+    | 'sensor_s1_tower_high'
+    | 'sensor_s2_tower_low'
+    | 'sensor_s3_pool_high'
+    | 'sensor_s4_pool_low'
+  readonly tankId: 'high_water_tower' | 'ground_pool'
+  readonly thresholdLevel01: number
+  readonly tubeX: number
+  readonly tubeBottomY: number
+  readonly tubeHeight: number
+  readonly tubeZ: number
+  readonly tubeRadius: number
+  readonly probeY: number
+  readonly sideDir: 1 | -1
+}
+
+export const A04_LEVEL_PROBE_SPECS: readonly A04SightTubeProbeSpec[] = [
+  {
+    sensorId: 'sensor_s1_tower_high',
+    tankId: 'high_water_tower',
+    thresholdLevel01: 0.85,
+    tubeX: 0.26,
+    tubeBottomY: STAGE_BASE_Y + 0.17,
+    tubeHeight: 0.24,
+    tubeZ: STAGE_CENTER_Z + 0.17,
+    tubeRadius: 0.024,
+    probeY: STAGE_BASE_Y + 0.17 + 0.24 * 0.85,
+    sideDir: 1,
+  },
+  {
+    sensorId: 'sensor_s2_tower_low',
+    tankId: 'high_water_tower',
+    thresholdLevel01: 0.3,
+    tubeX: 0.26,
+    tubeBottomY: STAGE_BASE_Y + 0.17,
+    tubeHeight: 0.24,
+    tubeZ: STAGE_CENTER_Z + 0.17,
+    tubeRadius: 0.024,
+    probeY: STAGE_BASE_Y + 0.17 + 0.24 * 0.3,
+    sideDir: 1,
+  },
+  {
+    sensorId: 'sensor_s3_pool_high',
+    tankId: 'ground_pool',
+    thresholdLevel01: 0.85,
+    tubeX: -0.28,
+    tubeBottomY: STAGE_BASE_Y + 0.01,
+    tubeHeight: 0.2,
+    tubeZ: STAGE_CENTER_Z + 0.14,
+    tubeRadius: 0.022,
+    probeY: STAGE_BASE_Y + 0.01 + 0.2 * 0.85,
+    sideDir: -1,
+  },
+  {
+    sensorId: 'sensor_s4_pool_low',
+    tankId: 'ground_pool',
+    thresholdLevel01: 0.2,
+    tubeX: -0.28,
+    tubeBottomY: STAGE_BASE_Y + 0.01,
+    tubeHeight: 0.2,
+    tubeZ: STAGE_CENTER_Z + 0.14,
+    tubeRadius: 0.022,
+    probeY: STAGE_BASE_Y + 0.01 + 0.2 * 0.2,
+    sideDir: -1,
+  },
+] as const
+
 export class AutomationStageController {
   readonly root: THREE.Group
   private activeSceneId: string | null = null
@@ -269,6 +342,7 @@ export class AutomationStageController {
   private poolLiquidMesh: THREE.Mesh | null = null
   private towerLiquidMesh: THREE.Mesh | null = null
   private tankSensorMeshes = new Map<string, THREE.Mesh>()
+  private tankSensorRingMeshes = new Map<string, THREE.Mesh>()
   private beltStatusMeshes: THREE.Mesh[] = []
   private beltWorkpieceGroups: THREE.Group[] = []
   private beltSpilledGroups: THREE.Group[] = []
@@ -354,6 +428,7 @@ export class AutomationStageController {
     this.trafficLamps.clear()
     this.vehicleNodes.clear()
     this.tankSensorMeshes.clear()
+    this.tankSensorRingMeshes.clear()
     this.namedLeds.clear()
     this.fieldControlIndicators.clear()
     this.animatedNodes.clear()
@@ -972,15 +1047,46 @@ export class AutomationStageController {
       this.towerLiquidMesh.position.set(0.26, stageBaseY + 0.29, stageCenterZ + 0.17)
       this.addSightGlassFrame(0.26, stageBaseY + 0.17, 0.24, stageCenterZ + 0.17, 0.024)
 
-      const sensorSpecs: readonly [string, number, number][] = [
-        ['sensor_s1_tower_high', 0.41, stageBaseY + 0.39],
-        ['sensor_s2_tower_low', 0.41, stageBaseY + 0.21],
-        ['sensor_s3_pool_high', -0.43, stageBaseY + 0.21],
-        ['sensor_s4_pool_low', -0.43, stageBaseY + 0.06],
-      ]
-      for (const [id, x, y] of sensorSpecs) {
-        const dot = this.addLed(id, x, y, stageCenterZ + 0.1, 0.012, true)
-        this.tankSensorMeshes.set(id, dot)
+      for (const spec of A04_LEVEL_PROBE_SPECS) {
+        // Graduation collar ring encircling the transparent sight glass at the exact trigger threshold
+        const ring = this.registerProceduralMesh(
+          new THREE.Mesh(
+            new THREE.TorusGeometry(spec.tubeRadius + 0.0045, 0.0028, 8, 28),
+            new THREE.MeshStandardMaterial({
+              color: '#94a3b8',
+              emissive: '#000000',
+              emissiveIntensity: 0,
+              roughness: 0.32,
+              metalness: 0.65,
+            }),
+          ),
+        )
+        ring.rotation.x = Math.PI / 2
+        ring.position.set(spec.tubeX, spec.probeY, spec.tubeZ)
+        this.tankSensorRingMeshes.set(spec.sensorId, ring)
+
+        // Horizontal stainless clamp bracket linking sight-glass graduation collar to probe LED head
+        const armLength = 0.032
+        const arm = this.registerProceduralMesh(
+          new THREE.Mesh(
+            new THREE.CylinderGeometry(0.0032, 0.0032, armLength, 10),
+            new THREE.MeshStandardMaterial({
+              color: '#9ba8b4',
+              roughness: 0.34,
+              metalness: 0.78,
+            }),
+          ),
+        )
+        arm.rotation.z = Math.PI / 2
+        arm.position.set(
+          spec.tubeX + spec.sideDir * (spec.tubeRadius + 0.004 + armLength * 0.5),
+          spec.probeY,
+          spec.tubeZ,
+        )
+
+        const ledX = spec.tubeX + spec.sideDir * (spec.tubeRadius + 0.004 + armLength + 0.006)
+        const dot = this.addLed(spec.sensorId, ledX, spec.probeY, spec.tubeZ, 0.011, false)
+        this.tankSensorMeshes.set(spec.sensorId, dot)
       }
       // Stainless steel process piping: reservoir -> centrifugal pump -> elevated water tower
       this.addStainlessPipe(-0.21, stageBaseY + 0.055, stageCenterZ + 0.04, -0.07, stageBaseY + 0.055, stageCenterZ + 0.05)
@@ -1807,10 +1913,19 @@ export class AutomationStageController {
       }
       for (const s of snap.sensors) {
         const mesh = this.tankSensorMeshes.get(s.id)
-        if (!mesh) continue
-        const mat = mesh.material as THREE.MeshStandardMaterial
-        mat.color.set(s.triggered ? '#00798c' : '#64748b')
-        mat.emissive.set(s.triggered ? '#005f6e' : '#000000')
+        if (mesh) {
+          const mat = mesh.material as THREE.MeshStandardMaterial
+          mat.color.set(s.triggered ? '#0ea5e9' : '#475569')
+          mat.emissive.set(s.triggered ? '#0284c7' : '#000000')
+          mat.emissiveIntensity = s.triggered ? 1.25 : 0
+        }
+        const ring = this.tankSensorRingMeshes.get(s.id)
+        if (ring) {
+          const rMat = ring.material as THREE.MeshStandardMaterial
+          rMat.color.set(s.triggered ? '#38bdf8' : '#94a3b8')
+          rMat.emissive.set(s.triggered ? '#0284c7' : '#000000')
+          rMat.emissiveIntensity = s.triggered ? 0.95 : 0
+        }
       }
       return
     }
