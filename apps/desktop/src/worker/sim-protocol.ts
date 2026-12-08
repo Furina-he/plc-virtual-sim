@@ -24,6 +24,7 @@ import type {
   CircuitStepSnapshot,
   ContactorStateSnapshot,
   LampStateSnapshot,
+  MainSupplyVoltagesSnapshot,
   MotorStateSnapshot,
   MultimeterMode,
   MultimeterReading,
@@ -65,6 +66,7 @@ export interface SerializedCircuitSnapshot {
   readonly vfds: Readonly<Record<string, VfdStateSnapshot>>
   readonly lamps: Readonly<Record<string, LampStateSnapshot>>
   readonly powerMeters?: Readonly<Record<string, PowerMeter3pStateSnapshot>>
+  readonly mainSupplyVoltages?: MainSupplyVoltagesSnapshot
   readonly wires: Readonly<Record<string, WireTelemetrySnapshot>>
   readonly switchesPressed: Readonly<Record<string, boolean>>
   readonly events: readonly CircuitDiagnosticEvent[]
@@ -115,6 +117,12 @@ export function serializeCircuitState(params: {
     vfds: snap ? Object.fromEntries(snap.vfds.entries()) : {},
     lamps: snap ? Object.fromEntries(snap.lamps.entries()) : {},
     powerMeters: snap?.powerMeters ? Object.fromEntries(snap.powerMeters.entries()) : {},
+    mainSupplyVoltages: snap?.mainSupplyVoltages ?? {
+      uabV: 0,
+      ubcV: 0,
+      ucaV: 0,
+      powered: false,
+    },
     wires: snap ? Object.fromEntries(snap.wires.entries()) : {},
     switchesPressed: params.switchesPressed,
     events: snap?.events ?? [],

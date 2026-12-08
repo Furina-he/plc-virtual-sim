@@ -1,6 +1,7 @@
 import type { DevicePediaEntry } from '@plc-sim/training-packs'
 import {
   SymbolCoil,
+  SymbolContactorMain3P,
   SymbolControlContact,
   SymbolFuse1P,
   SymbolIndicatorLamp,
@@ -43,6 +44,63 @@ export function DeviceSymbolSvg({ entry, actionActive }: DeviceSymbolSvgProps) {
         )
 
       case 'contactor-ac':
+        return (
+          <g data-symbol-kind="contactor-ac-full">
+            <SymbolCoil x={28} y={58} designator="KM" ctx={liveCtx} />
+            <text x="38" y="42" className="bp-code-sm">A1</text>
+            <text x="38" y="80" className="bp-code-sm">A2</text>
+
+            <SymbolContactorMain3P
+              x={104}
+              y={58}
+              designator=""
+              poleSpacing={14}
+              ctx={liveCtx}
+            />
+            <text x="90" y="30" textAnchor="middle" className="bp-code-sm">1</text>
+            <text x="104" y="30" textAnchor="middle" className="bp-code-sm">3</text>
+            <text x="118" y="30" textAnchor="middle" className="bp-code-sm">5</text>
+            <text x="90" y="92" textAnchor="middle" className="bp-code-sm">2</text>
+            <text x="104" y="92" textAnchor="middle" className="bp-code-sm">4</text>
+            <text x="118" y="92" textAnchor="middle" className="bp-code-sm">6</text>
+            <text x="104" y="108" textAnchor="middle" className="bp-code-sm">主触头</text>
+
+            <SymbolControlContact
+              x={160}
+              y={58}
+              designator="NO"
+              contactType="NO"
+              variant="aux"
+              labelSide="right"
+              ctx={liveCtx}
+            />
+            <text x="163" y="36" className="bp-code-sm">13</text>
+            <text x="163" y="88" className="bp-code-sm">14</text>
+
+            <SymbolControlContact
+              x={204}
+              y={58}
+              designator="NC"
+              contactType="NC"
+              variant="aux"
+              labelSide="right"
+              ctx={liveCtx}
+            />
+            <text x="207" y="36" className="bp-code-sm">21</text>
+            <text x="207" y="88" className="bp-code-sm">22</text>
+
+            <line
+              x1="44"
+              y1="58"
+              x2="198"
+              y2="58"
+              stroke="var(--bp-divider)"
+              strokeDasharray="3 3"
+              strokeWidth="1.1"
+            />
+          </g>
+        )
+
       case 'relay-ka':
       case 'timer-kt':
         return (

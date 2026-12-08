@@ -3,6 +3,7 @@ import {
   evaluateElectricalTopologyEquivalence,
   isWireFullyTightened,
   terminalKey,
+  type ElectricalTopologyDeviceLike,
   type ElectricalTopologyWireLike,
   type WireColor,
   type WireInstance,
@@ -58,6 +59,7 @@ export interface InteractiveSchematicViewProps {
   readonly antiSpoilerLocked?: boolean
   readonly wrongWireIds?: readonly string[]
   readonly mountedComponentIds?: readonly string[]
+  readonly devices?: readonly ElectricalTopologyDeviceLike[]
   readonly popoutOpen?: boolean
   readonly hidePopoutButton?: boolean
   readonly onToggleCurrentFlow?: () => void
@@ -404,13 +406,16 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
     [doc.wires],
   )
 
+  const topologyDevices = props.devices ?? props.simSnap?.devices
+
   const topologyEval = useMemo(
     () =>
       evaluateElectricalTopologyEquivalence(docRefWires, props.wires, {
+        devices: topologyDevices,
         classifyReferenceWire: (rw) =>
           (rw.crossSectionMm2 ?? 1.0) >= 2.0 ? 'power' : 'control',
       }),
-    [docRefWires, props.wires],
+    [docRefWires, props.wires, topologyDevices],
   )
 
   const wiredEdgeMap = useMemo(() => {
@@ -469,6 +474,15 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
         wrongWireIdSet.has(w.id),
     )
   }, [compact, props.antiSpoilerLocked, props.wires, claimedWireIdSet, topologyEval, wrongWireIdSet])
+
+  const offSchematicWires = useMemo(() => {
+    if (compact || props.antiSpoilerLocked) return []
+    return props.wires.filter((w) => {
+      const fk = terminalKey(w.fromComponentId, w.fromTerminalId)
+      const tk = terminalKey(w.toComponentId, w.toTerminalId)
+      return !anchorByKey.has(fk) || !anchorByKey.has(tk)
+    })
+  }, [compact, props.antiSpoilerLocked, props.wires, anchorByKey])
 
   const nextHintEdge =
     !props.antiSpoilerLocked && props.nextWireHint
@@ -1306,6 +1320,45 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
           </svg>
         </div>
       </div>
+
+      {!compact && interactive && offSchematicWires.length > 0 && (
+        <div
+          className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border bg-muted/40 px-2.5 py-1 text-xs"
+          data-testid="schematic-offdoc-wires"
+        >
+          <span className="shrink-0 font-medium text-muted-foreground">
+            端子排 / 附加转接线 ({offSchematicWires.length})
+          </span>
+          {offSchematicWires.map((w) => {
+            const isSel = props.selectedWireId === w.id
+            const isWrong = topologyEval.wrongWireIdSet.has(w.id) || wrongWireIdSet.has(w.id)
+            return (
+              <Button
+                key={w.id}
+                type="button"
+                size="xs"
+                variant={isSel ? 'secondary' : 'outline'}
+                className={cn(
+                  'mono h-5 px-1.5 text-xs',
+                  isWrong && 'border-destructive/60 text-destructive',
+                )}
+                data-offdoc-wire-id={w.id}
+                onMouseEnter={() => props.onHoverWire?.(w.id)}
+                onMouseLeave={() => props.onHoverWire?.(null)}
+                onClick={() => {
+                  if (props.activeInteractionMode === 'cutter' && props.onRemoveWire) {
+                    props.onRemoveWire(w.id)
+                  } else {
+                    props.onClickWire?.(w.id)
+                  }
+                }}
+              >
+                {`${w.fromComponentId.toUpperCase()}:${w.fromTerminalId}→${w.toComponentId.toUpperCase()}:${w.toTerminalId}`}
+              </Button>
+            )
+          })}
+        </div>
+      )}
 
       {!compact && interactive && (
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-sidebar px-2.5 py-1 text-xs text-muted-foreground">

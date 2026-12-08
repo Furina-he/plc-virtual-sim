@@ -1988,18 +1988,22 @@ export class CircuitSimulationEngine {
       }
     }
 
-    // 8. Update Indicator Lamps (HL)
+    // 8. Update Indicator Lamps (HL) — requires both rated voltage AND non-zero conducted power (open fault never lights)
     for (const dev of this.devices) {
       if (dev.kind !== 'INDICATOR_LAMP') continue
       const lamp = this.lamps.get(dev.id)!
+      const openFault = Boolean(this.findFault(dev.id, 'OPEN_CIRCUIT'))
       const x1 = this.getNode(dev.id, 'X1')
       const x2 = this.getNode(dev.id, 'X2')
       const vAc = complexAbs(complexSub(this.getAcVoltageAtNode(x1), this.getAcVoltageAtNode(x2)))
       const vDc = Math.abs(this.getDcVoltageAtNode(x1) - this.getDcVoltageAtNode(x2))
       const vEff = Math.hypot(vAc, vDc)
+      const g = openFault ? 0 : 1 / LAMP_RESISTANCE_OHM
+      const powerW = vEff * vEff * g
       lamp.voltageV = vEff
       const uRated = dev.ratedVoltageV ?? 220
-      lamp.lit = vEff >= 0.6 * uRated
+      const minPowerW = Math.max(0.05, ((0.6 * uRated) ** 2 / LAMP_RESISTANCE_OHM) * 0.5)
+      lamp.lit = !openFault && vEff >= 0.6 * uRated && powerW >= minPowerW
     }
 
     // 9. Update Wire Telemetry (current, ampacity overheat, electrically active high-resistance drop)
@@ -2182,6 +2186,13 @@ export class CircuitSimulationEngine {
       lamps.set(id, { id, voltageV: l.voltageV, lit: l.lit })
     }
 
+    const measureLineToLine = (va: Complex, vb: Complex): number => {
+      // Only report non-zero line voltage when both phase terminals carry real potential (> 30 V)
+      // so an open/unwired floating phase reads 0.0 V instead of bleeding against numerical ground.
+      if (complexAbs(va) <= 30 || complexAbs(vb) <= 30) return 0
+      return complexAbs(complexSub(va, vb))
+    }
+
     const powerMeters = new Map<string, PowerMeter3pStateSnapshot>()
     for (const dev of this.devices) {
       if (dev.kind !== 'POWER_METER_3P') continue
@@ -2189,12 +2200,12 @@ export class CircuitSimulationEngine {
       const vUb = this.getAcVoltageAtNode(this.getNode(dev.id, 'UB'))
       const vUc = this.getAcVoltageAtNode(this.getNode(dev.id, 'UC'))
       const vUn = this.getAcVoltageAtNode(this.getNode(dev.id, 'UN'))
-      const uabV = complexAbs(complexSub(vUa, vUb))
-      const ubcV = complexAbs(complexSub(vUb, vUc))
-      const ucaV = complexAbs(complexSub(vUc, vUa))
-      const uaV = complexAbs(complexSub(vUa, vUn))
-      const ubV = complexAbs(complexSub(vUb, vUn))
-      const ucV = complexAbs(complexSub(vUc, vUn))
+      const uabV = measureLineToLine(vUa, vUb)
+      const ubcV = measureLineToLine(vUb, vUc)
+      const ucaV = measureLineToLine(vUc, vUa)
+      const uaV = complexAbs(vUa) > 30 ? complexAbs(complexSub(vUa, vUn)) : 0
+      const ubV = complexAbs(vUb) > 30 ? complexAbs(complexSub(vUb, vUn)) : 0
+      const ucV = complexAbs(vUc) > 30 ? complexAbs(complexSub(vUc, vUn)) : 0
       powerMeters.set(dev.id, {
         id: dev.id,
         uabV,
@@ -2205,6 +2216,50 @@ export class CircuitSimulationEngine {
         ucV,
         powered: Math.max(uabV, ubcV, ucaV, uaV, ubV, ucV) > 40,
       })
+    }
+
+    // Real 3-phase cabinet overhead voltmeter readout from actual downstream QF1:T1/T2/T3 (or POWER_METER_3P / PWR)
+    const firstMeter = powerMeters.values().next().value
+    let mainSupplyVoltages: { uabV: number; ubcV: number; ucaV: number; powered: boolean }
+    if (firstMeter) {
+      mainSupplyVoltages = {
+        uabV: firstMeter.uabV,
+        ubcV: firstMeter.ubcV,
+        ucaV: firstMeter.ucaV,
+        powered: firstMeter.powered,
+      }
+    } else {
+      const mainMcb = this.devices.find((d) => d.kind === 'MCB_3P')
+      const mainSrc = this.devices.find((d) => d.kind === 'THREE_PHASE_SOURCE')
+      if (mainMcb) {
+        const v1 = this.getAcVoltageAtNode(this.getNode(mainMcb.id, 'T1'))
+        const v2 = this.getAcVoltageAtNode(this.getNode(mainMcb.id, 'T2'))
+        const v3 = this.getAcVoltageAtNode(this.getNode(mainMcb.id, 'T3'))
+        const uabV = measureLineToLine(v1, v2)
+        const ubcV = measureLineToLine(v2, v3)
+        const ucaV = measureLineToLine(v3, v1)
+        mainSupplyVoltages = {
+          uabV,
+          ubcV,
+          ucaV,
+          powered: Math.max(uabV, ubcV, ucaV) > 40,
+        }
+      } else if (mainSrc) {
+        const v1 = this.getAcVoltageAtNode(this.getNode(mainSrc.id, 'L1'))
+        const v2 = this.getAcVoltageAtNode(this.getNode(mainSrc.id, 'L2'))
+        const v3 = this.getAcVoltageAtNode(this.getNode(mainSrc.id, 'L3'))
+        const uabV = measureLineToLine(v1, v2)
+        const ubcV = measureLineToLine(v2, v3)
+        const ucaV = measureLineToLine(v3, v1)
+        mainSupplyVoltages = {
+          uabV,
+          ubcV,
+          ucaV,
+          powered: Math.max(uabV, ubcV, ucaV) > 40,
+        }
+      } else {
+        mainSupplyVoltages = { uabV: 0, ubcV: 0, ucaV: 0, powered: false }
+      }
     }
 
     return {
@@ -2224,6 +2279,7 @@ export class CircuitSimulationEngine {
       vfds,
       lamps,
       powerMeters,
+      mainSupplyVoltages,
       wires: new Map(this.wireTelemetry),
       events,
     }

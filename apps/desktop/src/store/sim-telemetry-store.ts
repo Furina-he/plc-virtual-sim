@@ -218,11 +218,11 @@ export function pushSnapshotToViewport(
         ucaV: firstPowerMeter.ucaV,
         powered: firstPowerMeter.powered,
       }
-    : {
-        uabV: snap.mainPowerEnergized ? 380.0 : 0,
-        ubcV: snap.mainPowerEnergized ? 380.0 : 0,
-        ucaV: snap.mainPowerEnergized ? 380.0 : 0,
-        powered: snap.mainPowerEnergized,
+    : snap.mainSupplyVoltages ?? {
+        uabV: 0,
+        ubcV: 0,
+        ucaV: 0,
+        powered: false,
       }
 
   vp.applySimulationSnapshot({

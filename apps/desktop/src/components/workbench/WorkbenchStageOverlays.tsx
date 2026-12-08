@@ -1282,19 +1282,21 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
                       <span>就地参数整定</span>
                     </Button>
                   )}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    className="h-7 w-full justify-start gap-2 px-2 text-xs"
-                    onClick={() => {
-                      props.onOpenPediaForComponent?.(pediaId)
-                      props.onCloseContextMenu?.()
-                    }}
-                  >
-                    <BookOpen className="size-3.5" />
-                    <span>3D 百科拆解</span>
-                  </Button>
+                  {pediaId && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="h-7 w-full justify-start gap-2 px-2 text-xs"
+                      onClick={() => {
+                        props.onOpenPediaForComponent?.(pediaId)
+                        props.onCloseContextMenu?.()
+                      }}
+                    >
+                      <BookOpen className="size-3.5" />
+                      <span>3D 百科拆解</span>
+                    </Button>
+                  )}
                   {cid !== 'src' && (
                     <>
                       <Separator className="my-0.5" />

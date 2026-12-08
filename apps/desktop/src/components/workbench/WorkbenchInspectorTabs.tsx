@@ -1770,11 +1770,23 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
   // TAB 5: 百科 (3D Device Pedia Quick Jump)
   if (drawerTab === 'pedia') {
     const mountedPediaIds = Array.from(
-      new Set(activeProject.components.map((c) => resolvePediaIdForCatalogId(c.catalogId))),
+      new Set(
+        activeProject.components
+          .map((c) => resolvePediaIdForCatalogId(c.catalogId))
+          .filter((id): id is string => id !== null),
+      ),
     )
     const mountedEntries = mountedPediaIds
       .map((id) => DEVICE_PEDIA_CATALOG.find((e) => e.id === id))
       .filter((e): e is NonNullable<typeof e> => Boolean(e))
+
+    const mountedHelpers = Array.from(
+      new Map(
+        activeProject.components
+          .filter((c) => resolvePediaIdForCatalogId(c.catalogId) === null)
+          .map((c) => [c.catalogId, c]),
+      ).values(),
+    )
 
     return (
       <div className="flex flex-col gap-3 p-3">
@@ -1800,6 +1812,25 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
                 >
                   {hasInstalledPediaModel(entry.id) ? '3D 拆解' : '查阅'}
                 </Button>
+              </div>
+            ))}
+            {mountedHelpers.map((comp) => (
+              <div
+                key={comp.catalogId}
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-muted-foreground"
+                data-nonpedia-catalog={comp.catalogId}
+              >
+                <span className="truncate">
+                  <strong className="mono text-foreground">{comp.designator}</strong> ·{' '}
+                  {comp.catalogId === 'rectifier-vc'
+                    ? '桥式整流模块'
+                    : comp.catalogId === 'resistor-r'
+                      ? '限流 / 制动电阻'
+                      : comp.catalogId === 'indicator-lamp'
+                        ? '面板信号指示灯'
+                        : '三相电源进线排'}
+                </span>
+                <span className="shrink-0 text-xs text-muted-foreground">柜内配套件</span>
               </div>
             ))}
           </div>

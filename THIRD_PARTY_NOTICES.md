@@ -191,11 +191,16 @@ All production 3D assets under `assets/` are converted strictly from permissive 
   - `assets/scenes/mixing-tank.glb` (`stainless-mixing-tank-with-top-agitator-500-l-ee13bdb0`)
   - `assets/scenes/reactor-vessel.glb` (`stirred-jacketed-reactor-tank-with-agitator-drive-fb2751b8`)
   - `assets/scenes/elevator-cabin.glb` (`elevator-cabin-open-doors-771cde9a`)
-  - `assets/scenes/surface-grinder.glb` (`knee-type-vertical-milling-machine-d06e22f9`)
   - `assets/scenes/stage-spotlight.glb` (`par-64-can-on-hook-clamp-75e29e28`)
   - `assets/scenes/stage-moving-head.glb` (`moving-head-wash-with-led-cells-fb34dee4`)
   - `assets/scenes/transfer-cart.glb` (`roll-platform-platform-cart-8c87f71c`)
   - `assets/scenes/cardboard-carton.glb` (`cardboard-box-open-c4bba03d`)
+
+### Sketchfab / Objaverse 3D Model Attribution (`CC-BY-4.0`)
+
+- **Surface Grinding Machine** by `vramstudio` (`https://sketchfab.com/3d-models/surface-grinding-machine-fd182358e11143149ffd5a699788fda5`, archived via `allenai/objaverse` `glbs/000-008/fd182358e11143149ffd5a699788fda5.glb`)
+  - License: Creative Commons Attribution 4.0 International (`CC-BY-4.0`, `https://creativecommons.org/licenses/by/4.0/`)
+  - Usage & modifications: `assets/scenes/surface-grinder.glb` — re-oriented upright (`rotX180`), scaled to training stage height (`0.44 m`), meshopt-compressed, and PBR-calibrated to `plc-virtual-sim` industrial material presets.
 
 ### Manufacturer Public Free 3D Product CAD Models
 
@@ -230,18 +235,19 @@ The following production `.glb` models are converted from official manufacturer 
    - `assets/cabinet/sensor-pressure.glb`, `assets/pedia/sensor-pressure.pedia.glb` — 836P Solid-State Industrial Pressure Transmitter (`836P-D with 1-4 NPT Female.stp`)
 6. **Micro-Epsilon Messtechnik GmbH** (`https://www.micro-epsilon.com/service/download/cad-files/`)
    - `assets/cabinet/sensor-inductive.glb`, `assets/pedia/sensor-inductive.pedia.glb` — mainSENSOR MDS-45-M12-CA (`MDS-45-M12-CA.stp`)
-   - `assets/cabinet/sensor-capacitive.glb`, `assets/pedia/sensor-capacitive.pedia.glb` — mainSENSOR MDS-45-M18-SA (`MDS-45-M18-SA.stp`)
    - `assets/cabinet/sensor-photo-thru.glb`, `assets/pedia/sensor-photo-thru.pedia.glb` — optoCONTROL 2700 Thru-Beam Sensor Pair (`optoCONTROL-2700.STEP`)
    - `assets/cabinet/sensor-reed-magnetic.glb`, `assets/pedia/sensor-reed-magnetic.pedia.glb` — mainSENSOR MDS-40-MK Magnetic Position Switch (`MDS_40_MK_SA8_I.stp`)
-   - `assets/cabinet/sensor-level.glb`, `assets/pedia/sensor-level.pedia.glb` — induSENSOR EDS-100 Stainless Immersion Probe (`EDS-100-F-SRB_mit_Rohr.stp`)
-   - `assets/cabinet/sensor-pt100.glb`, `assets/pedia/sensor-pt100.pedia.glb` — thermoMETER CT Temperature Sensor Probe (`CT-sensor.STEP`)
-7. **Fritz Kübler GmbH (Public Product 3D CAD)** (`https://www.kuebler.com/en/products/evaluation/process-devices/product-finder/product-details/542`)
+7. **AutomationDirect / ProSense (Public Product 3D CAD)** (`https://cdn.automationdirect.com/static/drawings/3d/step/`)
+   - `assets/cabinet/sensor-capacitive.glb`, `assets/pedia/sensor-capacitive.pedia.glb` — CT1-00-2H M30 Tubular Capacitive Proximity Sensor (`CT1-00-2H.STEP`)
+   - `assets/cabinet/sensor-level.glb`, `assets/pedia/sensor-level.pedia.glb` — ProSense FLS-VL-400 Vertical Top-Mount 316L Stainless Float Liquid Level Switch (`FLS-VL-400.STEP`)
+   - `assets/cabinet/sensor-pt100.glb`, `assets/pedia/sensor-pt100.pedia.glb` — ProSense RTD1-50N-100-H 316L Stainless Pt100 Immersion RTD Probe (`RTD1-50N-100-H.STEP`)
+8. **Fritz Kübler GmbH (Public Product 3D CAD)** (`https://www.kuebler.com/en/products/evaluation/process-devices/product-finder/product-details/542`)
    - `assets/cabinet/meter-tachometer.glb`, `assets/pedia/meter-tachometer.pedia.glb` — Codix 542 (`6.542.012.300`) Industrial Electronic Digital Tachometer (`6.54X.012.XX0.STEP`)
-8. **Siemens AG (Public Product 3D CAD)**
+9. **Siemens AG (Public Product 3D CAD)**
    - `assets/cabinet/plc-s7-1214c.glb`, `assets/pedia/plc-s7-1214c.pedia.glb` — SIMATIC S7-1200 CPU 1214C (`6ES7214-1BH50-0XB0-3d-model.stp`)
-9. **Mitsubishi Electric Corporation (FA Official CAD Library)** (`https://dl.mitsubishielectric.com/dl/fa/cad/`)
-   - `assets/cabinet/plc-fx3u.glb`, `assets/pedia/plc-fx3u.pedia.glb` — MELSEC iQ-F FX5U-32M Compact PLC (`fx5u-32m_a_stp.zip -> fx5u-32m_a.stp`)
-   - `assets/cabinet/hmi-7inch.glb`, `assets/pedia/hmi-7inch.pedia.glb` — GOT2000 GT2107-W 7-inch HMI (`gt2107w_a_stp.zip -> gt2107w_a.stp`)
-10. **STC Valve (Sizto Tech Corporation)** (`https://www.stcvalve.com/Drawings/`)
+10. **Mitsubishi Electric Corporation (FA Official CAD Library)** (`https://dl.mitsubishielectric.com/dl/fa/cad/`)
+    - `assets/cabinet/plc-fx3u.glb`, `assets/pedia/plc-fx3u.pedia.glb` — MELSEC iQ-F FX5U-32M Compact PLC (`fx5u-32m_a_stp.zip -> fx5u-32m_a.stp`)
+    - `assets/cabinet/hmi-7inch.glb`, `assets/pedia/hmi-7inch.pedia.glb` — GOT2000 GT2107-W 7-inch HMI (`gt2107w_a_stp.zip -> gt2107w_a.stp`)
+11. **STC Valve (Sizto Tech Corporation)** (`https://www.stcvalve.com/Drawings/`)
     - `assets/cabinet/valve-5-2.glb`, `assets/pedia/valve-5-2.pedia.glb` — J4V210-08 5/2-Way Pneumatic Solenoid Valve (`J4V210-08-D.STEP`)
-    - `assets/cabinet/valve-water.glb`, `assets/pedia/valve-water.pedia.glb` — 2P160-1/2 Direct-Acting Solenoid Water Valve (`2P160-1-2.STEP`)
+    - `assets/cabinet/valve-water.glb`, `assets/pedia/valve-water.pedia.glb` — 2P160-1/2 Direct-Acting Solenoid Water Valve (`2P160-1/2.STEP`)

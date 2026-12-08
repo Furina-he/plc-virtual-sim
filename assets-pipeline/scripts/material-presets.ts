@@ -160,7 +160,7 @@ export const EXPLICIT_MATERIAL_PRESET_RULES: readonly ExplicitPresetRule[] = [
   { materialName: /(copper|brass|bronze|gold|cu_|busbar)/i, preset: 'copper_terminal' },
 
   // Rubber insulation, tires, conveyor belts, seals, cable jackets
-  { materialName: /(rubber|tire|tyre|belt|gasket|seal|hose|cable|wire|grip|boot|insul|mat_black_rubber)/i, preset: 'rubber_insulation' },
+  { materialName: /(rubber|tire|tyre|belt|gasket|seal|hose|cable|wire|grip|boot|insul|mat_black_rubber|level_lead_insul)/i, preset: 'rubber_insulation' },
   { assetStem: 'conveyor-belt', materialName: /belt|dark|black/i, preset: 'rubber_insulation' },
 
   // Silkscreens, displays, screens, labels & logos
@@ -169,15 +169,25 @@ export const EXPLICIT_MATERIAL_PRESET_RULES: readonly ExplicitPresetRule[] = [
 
   // Explicit metallic hardware / shafts / housings / brackets
   {
-    materialName: /^(motor_steel_shaft|beacon_stalk_alu|fx_din_metal|hmi_clamp_steel|tach_terminal_steel|tach_clamp_collar|valve_alu_body|pt100_stainless|rectifier_tinned_leads)$/i,
+    materialName: /^(motor_steel_shaft|beacon_stalk_alu|fx_din_metal|hmi_clamp_steel|tach_terminal_steel|tach_clamp_collar|valve_alu_body|pt100_stainless|rectifier_tinned_leads|cap_hex_nut|level_ss_float|level_ss_stem)$/i,
     preset: 'metal_frame',
+  },
+  {
+    assetStem: 'surface-grinder',
+    materialName: /^(dark_blue|dark_green|clear_grey|metal)$/i,
+    preset: 'metal_frame',
+  },
+  {
+    assetStem: 'surface-grinder',
+    materialName: /^(split\.18|black|dark_grey|orange)/i,
+    preset: 'industrial_plastic',
   },
   { materialName: /(steel|alum|alu_|iron|chrome|nickel|zinc|metal|galvan|stainless|titanium|shaft|rail|truss|gantry|bracket|screw|bolt|flange)/i, preset: 'metal_frame' },
   { materialName: /^motor_cast_enamel$/i, preset: 'metal_frame' },
 
   // Explicit industrial plastic DIN enclosures & device casings
   {
-    materialName: /^(s7_|fx_charcoal|fx_slate|fx_accent|hmi_charcoal|hmi_rear|tach_front|tach_din|tach_setting|tach_rear|valve_solenoid|photo_diffuse|terminal_pa66|relay_test_latch|beacon_housing|rectifier_epoxy|motor_dark_trim|pt100_anodized|source_pwr_seal)/i,
+    materialName: /^(s7_|fx_charcoal|fx_slate|fx_accent|hmi_charcoal|hmi_rear|tach_front|tach_din|tach_setting|tach_rear|valve_solenoid|photo_diffuse|terminal_pa66|relay_test_latch|beacon_housing|rectifier_epoxy|motor_dark_trim|pt100_anodized|source_pwr_seal|cap_pbt_body)/i,
     preset: 'industrial_plastic',
   },
   { materialName: /(plastic|pa66|abs|poly|epoxy|housing|shell|bezel|cover|cap|body|casing|crate|carton|cardboard|box|wood|road|asphalt|concrete)/i, preset: 'industrial_plastic' },

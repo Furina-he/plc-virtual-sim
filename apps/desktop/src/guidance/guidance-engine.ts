@@ -743,10 +743,17 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
         }
   }
 
+  const isVfdBench =
+    project.sceneId === 'VFD-BENCH' ||
+    (project.components.some((c) => c.catalogId === 'vfd-general') &&
+      !project.components.some((c) => c.catalogId === 'contactor-ac'))
+
   const verifyStepDetail =
     milestones.totalCount > 1
       ? `需依次验证：${milestones.items.map((m) => (m.achieved ? `✓${m.label}` : m.label)).join(' → ')}`
-      : '合上 QF1 总断路器，按启动按钮验证吸合与电机运转。'
+      : isVfdBench
+        ? '合上 QF1 总断路器，在变频器面板设定目标频率并启动运行，验证 M1 平滑起转与调速。'
+        : '合上 QF1 总断路器，按启动按钮验证吸合与电机运转。'
 
   const verifyProgressText = shortCircuitDetected
     ? '短路跳闸'
@@ -756,6 +763,18 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
         ? `${milestones.achievedCount}/${milestones.totalCount} 工况`
         : '待验机'
 
+  const powerWiringTitle = isVfdBench ? '搭接三相电源至变频器输入回路' : '搭接三相主动力回路'
+  const powerWiringDetail = isVfdBench
+    ? '选用黄/绿/红相线，按原理图连接电源 → QF1 → FU1 → UF1 (R/S/T) 三相输入端。'
+    : project.sceneId === 'E-08'
+      ? '选用黄/绿/红相线，按原理图连接电源 → QF1 → FU1 → KM1 → FR1 → M1 与 KM2/TC/VC/R 能耗制动主回路。'
+      : '选用黄/绿/红相线，按原理图连接电源 → QF1 → FU1 → KM → FR → M1。'
+
+  const controlWiringTitle = isVfdBench ? '搭接变频器输出至电机及控制电源' : '搭接控制与自锁/联锁回路'
+  const controlWiringDetail = isVfdBench
+    ? '按原理图连接 UF1 (U/V/W) → M1 (U1/V1/W1) 变频调速输出线及 FU2 控制电源支路。'
+    : '连接 FU2、热继常闭、停止/启动按钮、接触器线圈及自锁/互锁触点。'
+
   const steps = markStepStatuses([
     {
       id: 'el_check_layout',
@@ -763,21 +782,23 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
       detail:
         project.sceneId === 'E-07'
           ? 'Y-△ 降压实训需将 M1 连片设为「无连片（六线引出）」。'
-          : '检查配电柜器件已就位，可切至电机机位查看接线盒。',
+          : isVfdBench
+            ? '确认 QF1、FU1、UF1 变频器与 M1 已就位，核对电机铭牌与连片接法。'
+            : '检查配电柜器件已就位，可切至电机机位查看接线盒。',
       done: componentsReady,
       progressText: `${project.components.length} 件`,
     },
     {
       id: 'el_power_wiring',
-      title: '搭接三相主动力回路',
-      detail: '选用黄/绿/红相线，按原理图连接电源 → QF1 → FU1 → KM → FR → M1。',
+      title: powerWiringTitle,
+      detail: powerWiringDetail,
       done: powerDone,
       progressText: powerTotalCount > 0 ? `${powerMatchedCount}/${powerTotalCount}` : undefined,
     },
     {
       id: 'el_control_wiring',
-      title: '搭接控制与自锁/联锁回路',
-      detail: '连接 FU2、热继常闭、停止/启动按钮、接触器线圈及自锁/互锁触点。',
+      title: controlWiringTitle,
+      detail: controlWiringDetail,
       done: controlDone,
       progressText: controlTotalCount > 0 ? `${controlMatchedCount}/${controlTotalCount}` : undefined,
     },
@@ -793,7 +814,7 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
     },
     {
       id: 'el_power_verify',
-      title: '合闸上电并操作按钮验机',
+      title: isVfdBench ? '合闸上电并操作变频器调速验机' : '合闸上电并操作按钮验机',
       detail: verifyStepDetail,
       done: verifiedDone,
       progressText: verifyProgressText,

@@ -325,16 +325,13 @@
   },
   {
     "key": "sensor-capacitive",
-    "filename": "mainSENSOR-MDS-xx-M18--STEP.zip",
-    "format": "zip-step",
-    "zipEntryChain": [
-      "MDS-45-M18-SA.stp"
-    ],
-    "url": "https://www.micro-epsilon.com/fileadmin/download/cad/mainSENSOR-MDS-xx-M18--STEP.zip",
-    "vendor": "Micro-Epsilon Messtechnik GmbH",
-    "model": "mainSENSOR MDS-45-M18-SA M18 Threaded Proximity Sensor",
-    "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
-    "sha256": "3b28134e01e09a6dda763491ddc026b347a318ca3d57e38ac58a91ed97095e94"
+    "filename": "CT1-00-2H.STEP",
+    "format": "step",
+    "url": "https://cdn.automationdirect.com/static/drawings/3d/step/CT1-00-2H.STEP",
+    "vendor": "AutomationDirect (CT1 Series)",
+    "model": "CT1-00-2H M30 Tubular Capacitive Proximity Sensor (with Hex Locknuts & M12 QD)",
+    "license": "Manufacturer Public 3D CAD (AutomationDirect)",
+    "sha256": "4d7cbe17bd13c54a4e52b655882fdd4683a2ddc20aa5cc9ad2b01ce0fa0c70fd"
   },
   {
     "key": "sensor-photo-diffuse",
@@ -390,29 +387,23 @@
   },
   {
     "key": "sensor-level",
-    "filename": "induSENSOR-EDS--STEP.zip",
-    "format": "zip-step",
-    "zipEntryChain": [
-      "EDS-100-F-SRB_mit_Rohr.stp"
-    ],
-    "url": "https://www.micro-epsilon.com/fileadmin/download/cad/induSENSOR-EDS--STEP.zip",
-    "vendor": "Micro-Epsilon Messtechnik GmbH",
-    "model": "induSENSOR EDS-100 Stainless Immersion Probe Level/Displacement Sensor",
-    "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
-    "sha256": "29036716e7e0ff59a62b3a6c8ba753806ab5fa3ee0bb99fb3ace646135dd95d5"
+    "filename": "FLS-VL-400.STEP",
+    "format": "step",
+    "url": "https://cdn.automationdirect.com/static/drawings/3d/step/FLS-VL-400.STEP",
+    "vendor": "AutomationDirect / ProSense",
+    "model": "ProSense FLS-VL-400 Vertical Top-Mount Stainless Steel Float Liquid Level Switch",
+    "license": "Manufacturer Public 3D CAD (AutomationDirect / ProSense)",
+    "sha256": "e789282fa7e59c0f4b5725668686d8fdabaf8f6e59418315285ebef771df8730"
   },
   {
     "key": "sensor-pt100",
-    "filename": "thermoMETER-CT-sensor--STEP.zip",
-    "format": "zip-step",
-    "zipEntryChain": [
-      "CT-sensor.STEP"
-    ],
-    "url": "https://www.micro-epsilon.com/fileadmin/download/cad/thermoMETER-CT-sensor--STEP.zip",
-    "vendor": "Micro-Epsilon Messtechnik GmbH",
-    "model": "thermoMETER CT Stainless Industrial Temperature Sensor Probe (CT-sensor.STEP)",
-    "license": "Manufacturer Public 3D CAD (Micro-Epsilon)",
-    "sha256": "437e1882be87cb4732b3c7a15c17a58fbad06567a58246bf782f01b3e217ad5e"
+    "filename": "RTD1-50N-100-H.STEP",
+    "format": "step",
+    "url": "https://cdn.automationdirect.com/static/drawings/3d/step/RTD1-50N-100-H.STEP",
+    "vendor": "AutomationDirect / ProSense",
+    "model": "ProSense RTD1-50N-100-H 316L Stainless Pt100 Immersion RTD Probe (100mm, 1/2\" NPT, M12 QD)",
+    "license": "Manufacturer Public 3D CAD (AutomationDirect / ProSense)",
+    "sha256": "094445901cec2e69adb4e5212364842aedf6a61b66bab14037df042ca3aa74b7"
   },
   {
     "key": "sensor-pressure",
@@ -625,13 +616,13 @@
   },
   {
     "key": "surface-grinder",
-    "filename": "vertical-milling-grinder.glb",
+    "filename": "surface-grinding-machine-vramstudio.glb",
     "format": "glb",
-    "url": "https://www.innerscene.com/api/library/knee-type-vertical-milling-machine-d06e22f9/download",
-    "vendor": "Innerscene 3D Parts Library",
-    "model": "Industrial Surface Grinder / Vertical Machining Bed",
-    "license": "CC0-1.0",
-    "sha256": "b2de8260b3243a17c66843f6592a3dab1ce2c7e59a1164cca0992329de525ef3"
+    "url": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-008/fd182358e11143149ffd5a699788fda5.glb",
+    "vendor": "vramstudio (via Sketchfab / Objaverse)",
+    "model": "Horizontal-Spindle Surface Grinding Machine with Magnetic Chuck (fd182358e11143149ffd5a699788fda5)",
+    "license": "CC-BY-4.0",
+    "sha256": "fee8a4a0f691a3c3bfed4ab8a5e7d15c10e38c56101729468f4ea1d0a49af59a"
   },
   {
     "key": "gantry-frame",

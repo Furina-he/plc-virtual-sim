@@ -198,6 +198,13 @@ export interface WireTelemetrySnapshot {
   readonly looseUnfastened: boolean
 }
 
+export interface MainSupplyVoltagesSnapshot {
+  readonly uabV: number
+  readonly ubcV: number
+  readonly ucaV: number
+  readonly powered: boolean
+}
+
 export interface CircuitStepSnapshot {
   readonly tick: number
   readonly simTimeSeconds: number
@@ -215,6 +222,7 @@ export interface CircuitStepSnapshot {
   readonly vfds: ReadonlyMap<string, VfdStateSnapshot>
   readonly lamps: ReadonlyMap<string, LampStateSnapshot>
   readonly powerMeters?: ReadonlyMap<string, PowerMeter3pStateSnapshot>
+  readonly mainSupplyVoltages?: MainSupplyVoltagesSnapshot
   readonly wires: ReadonlyMap<string, WireTelemetrySnapshot>
   readonly events: readonly CircuitDiagnosticEvent[]
 }

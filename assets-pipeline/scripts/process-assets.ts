@@ -65,6 +65,7 @@ type AxisRotation =
   | 'rotZ90'
   | 'rotX90'
   | 'rotX-90'
+  | 'rotX180'
   | 'rotX90Y180'
   | 'rotX90Z90'
 
@@ -101,6 +102,7 @@ interface AssetRecipe {
     | 'meter-clamp-cad-named'
     | 'meter-dmm-cad-named'
     | 'beacon-cad-named'
+    | 'level-float-cad-named'
     | 'depth-z'
     | 'vertical-y'
     | 'horizontal-x'
@@ -416,13 +418,13 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     pediaId: 'sensor-capacitive',
     buildPedia: true,
     dinMounted: false,
-    maxDimensionM: 0.082,
-    rotation: 'none',
+    maxDimensionM: 0.09,
+    rotation: 'rotY-90',
     originMode: 'center',
     emitterName: 'EMIT__LED',
     emitterColor: [0.95, 0.58, 0.08],
     explosionStrategy: 'depth-z',
-    cabinetTargetTris: 1_800,
+    cabinetTargetTris: 2_400,
     pediaTargetTris: 6_500,
   },
   {
@@ -495,9 +497,10 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     rotation: 'none',
     originMode: 'center',
     pivotName: 'PIVOT__FLOAT',
-    explosionStrategy: 'vertical-y',
-    cabinetTargetTris: 2_000,
-    pediaTargetTris: 7_500,
+    pivotTargetPartNodeName: 'PART__L1_FLOAT_BOB',
+    explosionStrategy: 'level-float-cad-named',
+    cabinetTargetTris: 2_600,
+    pediaTargetTris: 8_500,
   },
   {
     outputStem: 'sensor-pt100',
@@ -505,12 +508,12 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
     pediaId: 'sensor-pt100',
     buildPedia: true,
     dinMounted: false,
-    maxDimensionM: 0.14,
+    maxDimensionM: 0.15,
     rotation: 'none',
     originMode: 'center',
     explosionStrategy: 'vertical-y',
-    cabinetTargetTris: 2_000,
-    pediaTargetTris: 7_500,
+    cabinetTargetTris: 2_400,
+    pediaTargetTris: 6_500,
   },
   {
     outputStem: 'sensor-pressure',
@@ -942,11 +945,11 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    targetHeightM: 0.42,
-    rotation: 'none',
+    targetHeightM: 0.44,
+    rotation: 'rotX180',
     originMode: 'bottom-center',
-    cabinetTargetTris: 5_000,
-    pediaTargetTris: 5_000,
+    cabinetTargetTris: 14_000,
+    pediaTargetTris: 14_000,
   },
   {
     outputStem: 'gantry-frame',
@@ -1082,6 +1085,8 @@ function rotatePoint(x: number, y: number, z: number, rot: AxisRotation): [numbe
       return [x, -z, y]
     case 'rotX-90':
       return [x, z, -y]
+    case 'rotX180':
+      return [x, -y, -z]
     case 'rotX90Y180':
       return [-x, -z, -y]
     case 'rotX90Z90':
@@ -1720,16 +1725,62 @@ function applyDeviceSpecificPbrOverrides(
   }
 
   if (stem === 'sensor-pt100') {
-    const steelMat = makeMat('pt100_stainless', [0.42, 0.46, 0.50, 1], 0.84, 0.26)
-    const headMat = makeMat('pt100_anodized_head', [0.10, 0.13, 0.17, 1], 0.28, 0.42)
-    const zMid = (bounds.min[2] + bounds.max[2]) / 2
+    const steelMat = makeMat('pt100_stainless', [0.54, 0.58, 0.62, 1], 0.80, 0.38)
     for (const node of scene.listChildren()) {
-      const mesh = node.getMesh()
-      if (!mesh) continue
-      const b = computeMeshBounds(mesh)
-      const cz = (b.min[2] + b.max[2]) / 2
-      setNodeMat(node, cz < zMid ? headMat : steelMat)
+      if (node.getMesh()) setNodeMat(node, steelMat)
     }
+    return
+  }
+
+  if (stem === 'sensor-capacitive') {
+    // CT1-00-2H: M30 dark-blue PBT tubular barrel (step_part_0) + nickel-plated hex locknuts (step_part_1/2)
+    const barrelMat = makeMat('cap_pbt_body', [0.06, 0.14, 0.24, 1], 0.0, 0.68)
+    const nutMat = makeMat('cap_hex_nut', [0.52, 0.56, 0.60, 1], 0.78, 0.38)
+    for (const node of scene.listChildren()) {
+      if (!node.getMesh()) continue
+      const lower = node.getName().toLowerCase()
+      setNodeMat(node, /step_part_[12]/.test(lower) ? nutMat : barrelMat)
+    }
+    return
+  }
+
+  if (stem === 'sensor-level') {
+    // FLS-VL-400: 316L stainless float bob & stem + matte black PVC lead insulation (step_part_2)
+    const floatSteel = makeMat('level_ss_float', [0.56, 0.60, 0.65, 1], 0.82, 0.36)
+    const stemSteel = makeMat('level_ss_stem', [0.44, 0.48, 0.52, 1], 0.78, 0.40)
+    const leadRubber = makeMat('level_lead_insul', [0.045, 0.052, 0.062, 1], 0.0, 0.84)
+    for (const node of scene.listChildren()) {
+      if (!node.getMesh()) continue
+      const lower = node.getName().toLowerCase()
+      if (lower.includes('step_part_5')) setNodeMat(node, floatSteel)
+      else if (lower.includes('step_part_2')) setNodeMat(node, leadRubber)
+      else setNodeMat(node, stemSteel)
+    }
+    return
+  }
+
+  if (stem === 'surface-grinder') {
+    // Calibrate Objaverse CC-BY horizontal-spindle surface grinder materials cleanly to 7-preset budgets
+    for (const mat of doc.getRoot().listMaterials()) {
+      const name = mat.getName().toLowerCase()
+      if (name.includes('split.18')) {
+        // Abrasive grinding wheel + dial face: satin light ceramic grey (lum <= 0.40)
+        mat.setBaseColorFactor([0.36, 0.37, 0.39, 1]).setMetallicFactor(0.0).setRoughnessFactor(0.72)
+      } else if (name.includes('dark_blue')) {
+        // Industrial workshop machine-tool enamel casting
+        mat.setBaseColorFactor([0.04, 0.22, 0.36, 1]).setMetallicFactor(0.76).setRoughnessFactor(0.42)
+      } else if (name.includes('dark_green')) {
+        // Horizontal spindle induction motor enamel
+        mat.setBaseColorFactor([0.05, 0.32, 0.18, 1]).setMetallicFactor(0.76).setRoughnessFactor(0.42)
+      } else if (name.includes('clear_grey') || name.includes('metal')) {
+        // Reciprocating worktable, splash guard, column ways
+        mat.setBaseColorFactor([0.48, 0.51, 0.55, 1]).setMetallicFactor(0.80).setRoughnessFactor(0.38)
+      } else if (name.includes('black') || name.includes('dark_grey')) {
+        // Electromagnetic chuck & pushbuttons
+        mat.setBaseColorFactor([0.055, 0.062, 0.072, 1]).setMetallicFactor(0.0).setRoughnessFactor(0.68)
+      }
+    }
+    return
   }
 }
 
@@ -1751,7 +1802,7 @@ function enhanceIndustrialPbrMaterials(doc: Document, recipe: AssetRecipe, bound
     // Preserve authored metallic-roughness maps on textured GLBs
     if (mat.getMetallicRoughnessTexture()) continue
     // Preserve materials already explicitly authored by device-specific PBR overrides
-    if (/^(relay_|pilot_lamp_|beacon_|motor_|s7_|fx_|hmi_|laser_|valve_|photo_diffuse_|terminal_|pt100_)/.test(mat.getName())) {
+    if (/^(relay_|pilot_lamp_|beacon_|motor_|s7_|fx_|hmi_|laser_|valve_|photo_diffuse_|terminal_|pt100_|cap_|level_)/.test(mat.getName())) {
       continue
     }
 
@@ -2263,6 +2314,13 @@ function classifyNamedCadBucket(
     if (lower.includes('rotor')) return 2
     if (lower.includes('rear') || lower.includes('conector') || lower.includes('pin')) return 0
     return 1
+  }
+  if (strategy === 'level-float-cad-named' && partCount === 3) {
+    // FLS-VL-400: step_part_5 = 316L magnetic float bob; step_part_0/1/3 = bottom stop clip/collar; step_part_2/4 = stem & twin lead wires
+    if (lower.includes('step_part_5')) return 1
+    if (lower.includes('step_part_2') || lower.includes('step_part_4')) return 2
+    if (lower.includes('step_part_0') || lower.includes('step_part_1') || lower.includes('step_part_3')) return 0
+    return yNorm > 0.55 ? 2 : yNorm < 0.25 ? 0 : 1
   }
   if (strategy === 'motor-brake-cad-named' && partCount === 4) {
     if (lower.includes('fan cover')) return 3

@@ -160,11 +160,16 @@ export function resolveCatalogIdForDevice(spec: CircuitDeviceSpec): string {
   }
 }
 
-export function resolvePediaIdForCatalogId(catalogId: string): string {
+export function resolvePediaIdForCatalogId(catalogId: string): string | null {
   if (catalogId === 'fuse-rt18-1p') return 'fuse-rt18'
-  if (catalogId === 'source-pwr') return 'mcb-3p'
-  if (catalogId === 'rectifier-vc') return 'psu-24v'
-  if (catalogId === 'resistor-r') return 'terminal-block-xt'
+  if (
+    catalogId === 'source-pwr' ||
+    catalogId === 'rectifier-vc' ||
+    catalogId === 'resistor-r' ||
+    catalogId === 'indicator-lamp'
+  ) {
+    return null
+  }
   return catalogId
 }
 

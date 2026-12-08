@@ -1147,7 +1147,9 @@ function buildE08Doc(): ElectricalSchematicDocument {
         [dcX, 250],
         [394, 250],
         [394, 496],
-        [qfX - 20, 496],
+        [212, 496],
+        [212, 394],
+        [qfX - 20, 394],
         [qfX - 20, 404],
       ],
       w_e08_vc_km2: [
@@ -1160,7 +1162,9 @@ function buildE08Doc(): ElectricalSchematicDocument {
         [dcX + 22, 242],
         [410, 242],
         [410, 504],
-        [qfX, 504],
+        [224, 504],
+        [224, 400],
+        [qfX, 400],
         [qfX, 404],
       ],
       w_e08_c1: [[574, 128]],
@@ -1292,6 +1296,57 @@ export function hasAuthoredSchematic(sceneId: string): boolean {
   return (ALL_SCHEMATIC_LAB_IDS as readonly string[]).includes(sceneId)
 }
 
+function resolveColumnIndexForX(
+  columns: readonly { readonly col: number; readonly x: number; readonly width: number }[],
+  x: number,
+): number {
+  for (const c of columns) {
+    if (x >= c.x && x < c.x + c.width) return c.col
+  }
+  let bestCol = columns[0]?.col ?? 1
+  let bestDist = Infinity
+  for (const c of columns) {
+    const dist = Math.abs(x - (c.x + c.width / 2))
+    if (dist < bestDist) {
+      bestDist = dist
+      bestCol = c.col
+    }
+  }
+  return bestCol
+}
+
+function applyComputedCoilCrossReferences(
+  doc: ElectricalSchematicDocument,
+): ElectricalSchematicDocument {
+  const symbols = doc.symbols.map((sym) => {
+    if (sym.kind !== 'COIL') return sym
+    const mainSet = new Set<number>()
+    const noSet = new Set<number>()
+    const ncSet = new Set<number>()
+    for (const other of doc.symbols) {
+      if (other.componentId !== sym.componentId) continue
+      const col = resolveColumnIndexForX(doc.columns, other.x)
+      if (other.kind === 'CONTACTOR_MAIN_3P') mainSet.add(col)
+      else if (other.kind === 'CONTACT_NO') noSet.add(col)
+      else if (other.kind === 'CONTACT_NC') ncSet.add(col)
+    }
+    const fmt = (set: Set<number>): string =>
+      set.size > 0 ? Array.from(set).sort((a, b) => a - b).join(',') : '—'
+    return {
+      ...sym,
+      crossRef: {
+        mainCols: fmt(mainSet),
+        noCols: fmt(noSet),
+        ncCols: fmt(ncSet),
+      },
+    }
+  })
+  return {
+    ...doc,
+    symbols,
+  }
+}
+
 export function getElectricalSchematicDocument(sceneId: string): ElectricalSchematicDocument {
   const key: SchematicLabId =
     sceneId === 'VFD-BENCH' ||
@@ -1337,6 +1392,7 @@ export function getElectricalSchematicDocument(sceneId: string): ElectricalSchem
       doc = buildVfdBenchDoc()
       break
   }
+  doc = applyComputedCoilCrossReferences(doc)
   SCHEMATIC_CACHE.set(key, doc)
   return doc
 }
