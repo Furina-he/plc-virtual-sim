@@ -282,6 +282,37 @@ export function getGlbCacheStats(): { readonly cachedUrls: number } {
   return { cachedUrls: templateCache.size }
 }
 
+/**
+ * Returns `true` when `url`'s decoded GLTF template is already resident in the in-memory LRU cache.
+ */
+export function isGlbAssetCached(url: string): boolean {
+  return templateCache.has(url)
+}
+
+/**
+ * Synchronously clones an already-cached GLTF template with independent per-instance materials
+ * and shared immutable geometries, avoiding extra microtask ticks and loading-spinner flashes
+ * on interactive catalog switches (`feature-device-pedia.md` AC-3).
+ */
+export function cloneCachedGlbAssetSync(url: string): LoadedGlbAsset | null {
+  const cached = templateCache.get(url)
+  if (!cached) return null
+  const startMs = performance.now()
+  notifyInteractiveGlbActivity(320)
+  touchCacheEntry(url, cached)
+  const root = cloneWithIndependentMaterials(cached.scene)
+  const anchors = extractSemanticAnchors(root)
+  return {
+    url,
+    root,
+    anchors,
+    triangleCount: cached.triangleCount,
+    byteLength: cached.byteLength,
+    loadDurationMs: performance.now() - startMs,
+    dispose: () => disposeObject3DResources(root, { disposeGeometries: false }),
+  }
+}
+
 async function fetchGlbBytes(
   url: string,
   options: LoadGlbOptions,
@@ -498,23 +529,38 @@ export async function preloadGlbAssets(
   const pending = urls.filter((url) => !templateCache.has(url) && !inflightLoads.has(url))
   if (pending.length === 0) return
 
-  let nextFetch: Promise<ArrayBuffer> | null = fetchGlbBytes(pending[0]!, { signal }).catch(
-    () => new ArrayBuffer(0),
-  )
+  // Pipeline up to 4 concurrent byte fetches while decoding sequentially with cooperative
+  // time-slicing (only yielding once a ~12ms budget is spent, avoiding Windows' 15.6ms
+  // setTimeout(0) tax between every single tiny offline .glb).
+  const PREFETCH_WINDOW = 4
+  const prefetched = new Map<number, Promise<ArrayBuffer>>()
+  const enqueueFetch = (idx: number): void => {
+    if (idx >= pending.length || prefetched.has(idx) || signal?.aborted) return
+    const targetUrl = pending[idx]!
+    if (templateCache.has(targetUrl) || inflightLoads.has(targetUrl)) return
+    prefetched.set(
+      idx,
+      fetchGlbBytes(targetUrl, { signal }).catch(() => new ArrayBuffer(0)),
+    )
+  }
 
+  for (let k = 0; k < Math.min(PREFETCH_WINDOW, pending.length); k++) {
+    enqueueFetch(k)
+  }
+
+  let sliceStartMs = performance.now()
   for (let i = 0; i < pending.length; i++) {
     const url = pending[i]!
-    const currentFetch = nextFetch
-    const upcomingUrl = pending[i + 1]
-    nextFetch =
-      upcomingUrl && !signal?.aborted
-        ? fetchGlbBytes(upcomingUrl, { signal }).catch(() => new ArrayBuffer(0))
-        : null
+    const currentFetch = prefetched.get(i)
+    prefetched.delete(i)
+    enqueueFetch(i + PREFETCH_WINDOW)
 
     if (!(await waitForInteractiveQuiet(signal))) return
     if (templateCache.has(url) || inflightLoads.has(url)) continue
     try {
-      const buffer = await currentFetch
+      const buffer = await (
+        currentFetch ?? fetchGlbBytes(url, { signal }).catch(() => new ArrayBuffer(0))
+      )
       if (!buffer || buffer.byteLength === 0 || signal?.aborted) continue
       if (!(await waitForInteractiveQuiet(signal))) return
       if (templateCache.has(url) || inflightLoads.has(url)) continue
@@ -530,6 +576,9 @@ export async function preloadGlbAssets(
       // Non-fatal warmup failure; interactive load will report asset_corrupted cleanly
     }
     if (signal?.aborted) return
-    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    if (performance.now() - sliceStartMs >= 12) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      sliceStartMs = performance.now()
+    }
   }
 }

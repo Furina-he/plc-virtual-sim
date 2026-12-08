@@ -8,6 +8,7 @@ import {
 import { createOfflinePmremEnvironment, type OfflinePmremHandle } from '../lighting/offline-pmrem'
 import {
   AssetCorruptedError,
+  cloneCachedGlbAssetSync,
   loadGlbAssetWithAnchors,
   notifyInteractiveGlbActivity,
   type LoadedGlbAsset,
@@ -192,7 +193,7 @@ interface PreparedPediaStageEntry {
   readonly outerLayerMaterials: Set<THREE.Material>
 }
 
-const MAX_PREPARED_STAGES = 24
+const MAX_PREPARED_STAGES = 38
 
 const DEFAULT_AZIMUTH = 0.58
 const DEFAULT_ELEVATION = 0.34
@@ -374,6 +375,7 @@ export function mountDevicePediaViewport(
   // On CPU-only software WebGL (SwiftShader/llvmpipe), the radial pedestal contactShadowDisc
   // provides crisp grounding without doubling every 22k-tri CAD switch via a software shadow pass.
   renderer.shadowMap.enabled = !isSoftwareRasterizer
+  renderer.shadowMap.autoUpdate = !isSoftwareRasterizer
   renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.domElement.style.display = 'block'
   renderer.domElement.style.width = '100%'
@@ -425,6 +427,7 @@ export function mountDevicePediaViewport(
   // Turntable inspection pedestal, soft radial contact shadow & calibrated drafting rings
   const shadowFloorMat = new THREE.ShadowMaterial({ opacity: 0.24 })
   const shadowFloor = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), shadowFloorMat)
+  shadowFloor.visible = !isSoftwareRasterizer
   shadowFloor.rotation.x = -Math.PI / 2
   shadowFloor.position.y = -0.175
   shadowFloor.receiveShadow = true
@@ -886,7 +889,6 @@ export function mountDevicePediaViewport(
     updateCameraPose()
     renderer.render(scene, camera)
     needsRender = false
-    emitProjectedOverlays(performance.now())
   }
 
   const activatePreparedStage = (
@@ -1018,36 +1020,41 @@ export function mountDevicePediaViewport(
       }
     }
 
-    notifyStatus({
-      state: 'loading',
-      deviceId: req.deviceId,
-      progress: 0.05,
-      triangleCount: 0,
-      loadDurationMs: 0,
-      actualExplosionPartCount: 0,
-      terminalAnchorCount: 0,
-      pivotCount: 0,
-    })
+    // Synchronous zero-flash fast path when the decoded GLB template is already resident
+    const syncLoaded = req.bypassCache ? null : cloneCachedGlbAssetSync(req.modelUrl)
+
+    let loadingNoticeTimer: number | null = null
+    if (!syncLoaded) {
+      // Delay the loading-spinner React update slightly so fast local app:// loads (< 80ms)
+      // complete in a single React commit instead of causing double catalog re-renders.
+      loadingNoticeTimer = window.setTimeout(() => {
+        loadingNoticeTimer = null
+        if (disposed || myGen !== loadGeneration) return
+        notifyStatus({
+          state: 'loading',
+          deviceId: req.deviceId,
+          progress: 0.15,
+          triangleCount: 0,
+          loadDurationMs: 0,
+          actualExplosionPartCount: 0,
+          terminalAnchorCount: 0,
+          pivotCount: 0,
+        })
+      }, 80)
+    }
 
     try {
-      const loaded = await loadGlbAssetWithAnchors(req.modelUrl, {
-        signal: abortCtrl.signal,
-        bypassCache: req.bypassCache,
-        onProgress: (loadedBytes, totalBytes) => {
-          if (disposed || myGen !== loadGeneration) return
-          const ratio = totalBytes > 0 ? clamp(loadedBytes / totalBytes, 0.05, 0.95) : 0.5
-          notifyStatus({
-            state: 'loading',
-            deviceId: req.deviceId,
-            progress: ratio,
-            triangleCount: 0,
-            loadDurationMs: 0,
-            actualExplosionPartCount: 0,
-            terminalAnchorCount: 0,
-            pivotCount: 0,
-          })
-        },
-      })
+      const loaded =
+        syncLoaded ??
+        (await loadGlbAssetWithAnchors(req.modelUrl, {
+          signal: abortCtrl.signal,
+          bypassCache: req.bypassCache,
+        }))
+
+      if (loadingNoticeTimer !== null) {
+        window.clearTimeout(loadingNoticeTimer)
+        loadingNoticeTimer = null
+      }
 
       if (disposed || myGen !== loadGeneration) {
         loaded.dispose()
@@ -1220,6 +1227,10 @@ export function mountDevicePediaViewport(
 
       activatePreparedStage(preparedEntry, req, loaded.loadDurationMs)
     } catch (err) {
+      if (loadingNoticeTimer !== null) {
+        window.clearTimeout(loadingNoticeTimer)
+        loadingNoticeTimer = null
+      }
       if (err instanceof DOMException && err.name === 'AbortError') {
         return
       }
