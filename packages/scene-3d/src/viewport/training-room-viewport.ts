@@ -5294,24 +5294,37 @@ export function mountTrainingRoomViewport(
       })
       return
     }
-    // Include bevelled oak tabletop edge & drawer upper profile so small/large scenes alike
-    // sit solidly grounded on the physical island bench while mechanisms stay dominant hero.
+    const isLowStrip = container.clientHeight > 0 && container.clientHeight <= 270
     const framedBox = box.clone()
-    framedBox.min.y = Math.min(framedBox.min.y, 0.68)
-    framedBox.min.x = Math.min(framedBox.min.x, 1.48)
-    framedBox.max.x = Math.max(framedBox.max.x, 3.22)
-    framedBox.min.z = Math.min(framedBox.min.z, -2.06)
-    framedBox.max.z = Math.max(framedBox.max.z, -1.10)
-    framedBox.expandByVector(new THREE.Vector3(0.025, 0.025, 0.025))
+    if (isLowStrip) {
+      // In `plc_coding` wide low-height strips, focus tightly on tabletop + active mechanism
+      // so compact scenes (e.g. A-01 7-segment display) stay large and crisp instead of shrinking.
+      framedBox.min.y = Math.max(0.83, Math.min(framedBox.min.y, 0.855))
+      framedBox.expandByVector(new THREE.Vector3(0.08, 0.03, 0.08))
+    } else {
+      // Include bevelled oak tabletop edge & drawer upper profile so small/large scenes alike
+      // sit solidly grounded on the physical island bench while mechanisms stay dominant hero.
+      framedBox.min.y = Math.min(framedBox.min.y, 0.68)
+      framedBox.min.x = Math.min(framedBox.min.x, 1.48)
+      framedBox.max.x = Math.max(framedBox.max.x, 3.22)
+      framedBox.min.z = Math.min(framedBox.min.z, -2.06)
+      framedBox.max.z = Math.max(framedBox.max.z, -1.10)
+      framedBox.expandByVector(new THREE.Vector3(0.025, 0.025, 0.025))
+    }
     const center = framedBox.getCenter(new THREE.Vector3())
-    const azimuth = 0.15
-    const elevation = 0.41
-    const dist = Math.max(
-      1.18,
-      Math.min(1.92, computeTightFramingDistance(framedBox, azimuth, elevation, 0.85, 0.24)),
-    )
+    const azimuth = isLowStrip ? 0.12 : 0.15
+    const elevation = isLowStrip ? 0.30 : 0.41
+    const dist = isLowStrip
+      ? Math.max(
+          0.74,
+          Math.min(1.56, computeTightFramingDistance(framedBox, azimuth, elevation, 0.88, 0.24)),
+        )
+      : Math.max(
+          1.18,
+          Math.min(1.92, computeTightFramingDistance(framedBox, azimuth, elevation, 0.85, 0.24)),
+        )
     const cosE = Math.cos(elevation)
-    const lookY = center.y + 0.05
+    const lookY = center.y + (isLowStrip ? 0.02 : 0.05)
     enterWorkstationFocus({
       id: 'automation-stage-fit',
       label: '工艺岛台视角',

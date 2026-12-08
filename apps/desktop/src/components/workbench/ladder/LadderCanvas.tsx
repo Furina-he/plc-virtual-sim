@@ -437,7 +437,7 @@ export function LadderCanvas(props: LadderCanvasProps) {
           props.onSelect({ rung: rungIndex, trail })
         }}
         className={cn(
-          'relative flex min-w-[106px] max-w-[164px] flex-col rounded-sm border bg-card text-xs',
+          'relative flex min-w-[116px] max-w-[232px] flex-col rounded-sm border bg-card text-xs',
           boxHot
             ? 'border-[var(--signal-run)] shadow-xs'
             : 'border-[var(--bp-ink)]/45',
@@ -446,34 +446,37 @@ export function LadderCanvas(props: LadderCanvasProps) {
           diag?.severity === 'error' && 'ring-2 ring-[var(--signal-err)]',
         )}
       >
-        {/* Live ET / CV / Progress Arc overlay above box */}
-        {showLive && flow?.liveBadge && (
-          <div
-            className="mono absolute -top-4 left-1/2 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-sm border border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)] px-1 py-0 text-[12px] leading-tight font-semibold text-[var(--signal-ok-text)]"
-            data-testid={`ld-live-${rungIndex}-${trail.join('-')}`}
-          >
-            {boxType === 'TON' && flow.progress01 !== undefined && (
-              <TimerProgressArc progress01={flow.progress01} />
-            )}
-            <span>{flow.liveBadge}</span>
-          </div>
-        )}
-
-        {/* Box header */}
+        {/* Box header (embeds instance name & live ET/CV/value inline so it never collides with rung title) */}
         <div
           className={cn(
-            'flex items-center justify-between gap-1 border-b border-border/70 px-1.5 py-0.5',
+            'flex items-center justify-between gap-1.5 border-b border-border/70 px-1.5 py-0.5',
             boxHot ? 'bg-[var(--signal-ok-bg)]' : 'bg-muted/40',
           )}
         >
-          <span className="mono font-bold text-foreground">{displayTitle}</span>
-          {!el.func && (
-            <span className="mono truncate text-[10px] text-muted-foreground">{el.head}</span>
+          <span className="flex min-w-0 items-center gap-1">
+            <span className="mono shrink-0 font-bold text-foreground">{displayTitle}</span>
+            {!el.func && (
+              <span className="mono truncate text-xs text-muted-foreground" title={el.head}>
+                {el.head}
+              </span>
+            )}
+          </span>
+          {showLive && flow?.liveBadge && (
+            <span
+              className="mono inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xs border border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)] px-1 py-0 text-xs leading-tight font-semibold text-[var(--signal-ok-text)]"
+              data-testid={`ld-live-${rungIndex}-${trail.join('-')}`}
+              title={!el.func ? `${el.head} · ${flow.liveBadge}` : flow.liveBadge}
+            >
+              {boxType === 'TON' && flow.progress01 !== undefined && (
+                <TimerProgressArc progress01={flow.progress01} />
+              )}
+              <span>{flow.liveBadge}</span>
+            </span>
           )}
         </div>
 
         {/* Box pins */}
-        <div className="flex flex-col gap-0.5 px-1.5 py-1">
+        <div className="flex flex-col gap-0.5 px-1.5 py-0.5">
           {visiblePins.map((pin) => {
             const val = pin.value ?? '?'
             const isPinBlank = val.trim() === '?' || !val.trim()

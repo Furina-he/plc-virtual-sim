@@ -541,7 +541,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         if (!bottom.isCollapsed()) bottom.collapse()
       } else {
         if (bottom.isCollapsed()) bottom.expand()
-        bottom.resize(bottomDockTab === 'ladder' ? '60%' : '42%')
+        bottom.resize(bottomDockTab === 'ladder' ? '59%' : '42%')
       }
     }
     if (right) {
@@ -561,6 +561,19 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     bottomPanelRef,
     rightPanelRef,
   ])
+
+  // Auto re-frame 3D automation island when toggling bottom ladder/I/O dock so low-strip coding mode stays sharp
+  useEffect(() => {
+    if (!isAutomationScene || activeProject.sceneId === 'A-09' || activeProject.sceneId === 'A-10') {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      if (cameraMode === 'focus' && activeCameraPreset === 'island') {
+        viewportRef.current?.focusAutomationStage?.()
+      }
+    }, 180)
+    return () => window.clearTimeout(timer)
+  }, [isAutomationScene, activeProject.sceneId, bottomDockOpen, bottomDockTab, cameraMode, activeCameraPreset])
 
   // Keep automation / electrical drawer tabs domain-consistent
   useEffect(() => {
@@ -4504,7 +4517,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               <ResizablePanel
                 panelRef={bottomPanelRef}
                 id="wb-bottom-dock"
-                defaultSize={bottomDockOpen ? (bottomDockTab === 'ladder' ? '60%' : '42%') : 0}
+                defaultSize={bottomDockOpen ? (bottomDockTab === 'ladder' ? '59%' : '42%') : 0}
                 minSize={180}
                 maxSize="64%"
                 collapsible

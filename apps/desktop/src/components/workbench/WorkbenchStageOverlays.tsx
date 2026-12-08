@@ -59,6 +59,7 @@ import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 import type { ActiveWorkbenchTool, WorkbenchDrawerTab } from '@/store/workbench-store'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 import { BenchInstrumentOverlayCard } from './BenchInstrumentOverlayCard'
+import { layoutNonOverlappingIoTags } from './io-tag-layout'
 import { QuickTargetWiringDock } from './QuickTargetWiringDock'
 import type { CameraPresetId } from './WorkbenchBottomBar'
 
@@ -242,6 +243,7 @@ function Stage3dIoTagsOverlay(props: {
   readonly simSnapProp?: SerializedCircuitSnapshot | null
   readonly maxX: number
   readonly maxY: number
+  readonly reserveTopLeftCapsule?: boolean
   readonly onToggle3dIoTagForce: WorkbenchStageOverlaysProps['onToggle3dIoTagForce']
   readonly onToggle3dIoAnalogForce?: WorkbenchStageOverlaysProps['onToggle3dIoAnalogForce']
 }) {
@@ -308,16 +310,77 @@ function Stage3dIoTagsOverlay(props: {
     return results
   }, [props.resolved3dIoTagsProp, auto, props.projectedAutoTags])
 
+  const placed = useMemo(
+    () =>
+      layoutNonOverlappingIoTags(
+        tags.map((t) => ({
+          key: t.key,
+          anchorX: t.screenX,
+          anchorY: t.screenY,
+          address: t.address,
+          label: t.label,
+          analogText: t.analogText,
+          forced: t.forced,
+        })),
+        {
+          width: props.maxX,
+          height: props.maxY,
+          exclusions: props.reserveTopLeftCapsule
+            ? [{ x: 0, y: 0, width: Math.min(310, Math.round(props.maxX * 0.42)), height: 42 }]
+            : [],
+        },
+      ),
+    [tags, props.maxX, props.maxY, props.reserveTopLeftCapsule],
+  )
+
   if (tags.length === 0) return null
+
+  const placedByKey = new Map(placed.map((p) => [p.key, p]))
+  const hasAnyLeader = placed.some((p) => p.showLeader)
 
   return (
     <div
       className="pointer-events-none absolute inset-0 z-10 overflow-clip"
       aria-label="3D 设备 I/O 悬浮标签"
+      data-testid="stage-3d-io-tags"
+      data-compact-mode={placed[0]?.compact ? 'true' : 'false'}
     >
+      {hasAnyLeader && (
+        <svg
+          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+          aria-hidden="true"
+        >
+          {tags.map((tag) => {
+            const pos = placedByKey.get(tag.key)
+            if (!pos || !pos.showLeader) return null
+            const strokeColor = tag.forced
+              ? 'var(--signal-warn)'
+              : tag.active
+                ? 'var(--signal-ok)'
+                : 'var(--muted-foreground)'
+            return (
+              <g key={`leader-${tag.key}`} opacity={tag.active || tag.forced ? 0.72 : 0.45}>
+                <line
+                  x1={pos.anchorX}
+                  y1={pos.anchorY}
+                  x2={pos.leaderEndX}
+                  y2={pos.leaderEndY}
+                  stroke={strokeColor}
+                  strokeWidth={1.1}
+                  strokeDasharray="2.5 2"
+                />
+                <circle cx={pos.anchorX} cy={pos.anchorY} r={2.5} fill={strokeColor} />
+              </g>
+            )
+          })}
+        </svg>
+      )}
       {tags.map((tag) => {
-        const clampedX = clamp(Math.round(tag.screenX), 96, props.maxX - 96)
-        const clampedY = clamp(Math.round(tag.screenY), 48, props.maxY - 68)
+        const pos = placedByKey.get(tag.key)
+        const leftPx = pos ? pos.x : clamp(Math.round(tag.screenX), 72, props.maxX - 72)
+        const topPx = pos ? pos.y : clamp(Math.round(tag.screenY), 16, props.maxY - 16)
+        const isCompact = pos?.compact ?? false
+        const displayLabel = isCompact ? pos?.shortLabel ?? '' : tag.label
         return (
           <Tooltip key={tag.key}>
             <TooltipTrigger asChild>
@@ -325,9 +388,11 @@ function Stage3dIoTagsOverlay(props: {
                 type="button"
                 size="xs"
                 variant="secondary"
-                style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
+                data-testid={`io-tag-${tag.portId}`}
+                style={{ left: `${leftPx}px`, top: `${topPx}px` }}
                 className={cn(
-                  'mono pointer-events-auto absolute h-6 -translate-x-1/2 -translate-y-1/2 gap-1.5 rounded-sm border px-2 text-xs shadow-sm',
+                  'mono pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-sm border text-xs shadow-sm',
+                  isCompact ? 'h-[22px] gap-1 px-1.5' : 'h-6 gap-1.5 px-2',
                   tag.forced
                     ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]'
                     : tag.active
@@ -362,7 +427,9 @@ function Stage3dIoTagsOverlay(props: {
                   )}
                 />
                 <span className="shrink-0 font-bold">{tag.address}</span>
-                <span className="whitespace-nowrap font-sans font-normal">{tag.label}</span>
+                {displayLabel && (
+                  <span className="whitespace-nowrap font-sans font-normal">{displayLabel}</span>
+                )}
                 {tag.analogText && <span className="font-semibold">{tag.analogText}</span>}
                 {tag.forced && (
                   <Badge variant="outline" className="h-4 px-1 text-xs">
@@ -1068,6 +1135,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             simSnapProp={props.simSnap}
             maxX={maxX}
             maxY={maxY}
+            reserveTopLeftCapsule={!props.leftDockOpen}
             onToggle3dIoTagForce={props.onToggle3dIoTagForce}
             onToggle3dIoAnalogForce={props.onToggle3dIoAnalogForce}
           />
@@ -1370,12 +1438,12 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
         )}
       </AnimatePresence>
 
-      {/* Non-Intercepting Contextual 3D Control Micro-Hint (P7d / F-201) */}
-      {(props.show3dControlHint ?? true) && maxX >= 520 && (
+      {/* Non-Intercepting Contextual 3D Control Micro-Hint (hidden in low-height coding strips to keep 3D clean) */}
+      {(props.show3dControlHint ?? true) && maxX >= 520 && maxY >= 250 && (
         <div
           data-testid="stage-3d-control-hint"
           aria-hidden="true"
-          className="pointer-events-none absolute right-2.5 bottom-2.5 z-[5] rounded-sm border border-border/50 bg-card/75 px-2 py-0.5 text-[11px] text-muted-foreground select-none backdrop-blur-[2px]"
+          className="pointer-events-none absolute right-2.5 bottom-2.5 z-[5] rounded-sm border border-border/50 bg-card/75 px-2 py-0.5 text-xs text-muted-foreground select-none backdrop-blur-[2px]"
         >
           {props.cameraMode === 'fps'
             ? 'WASD 移动 · 右拖环视 · Esc 退回'
