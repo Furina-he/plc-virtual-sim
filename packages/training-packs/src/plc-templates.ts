@@ -472,7 +472,338 @@ function buildMitsubishiChecklistMd(
 }
 
 /**
- * Generates an exportable, zero-drift Siemens TIA Portal or Mitsubishi GX Works2/3
+ * Converts a canonical Modbus address (`C0`, `DI4`, `IR10`, `HR200`) into 5-digit/6-digit
+ * Modicon notation (`00001`, `10005`, `30011`, `40201`) for PLC tools expecting Modicon tables.
+ */
+export function formatModbusModiconAddress(canonicalAddress: string): string {
+  const m = /^(C|DI|IR|HR)(\d+)$/.exec(canonicalAddress.trim().toUpperCase())
+  if (!m) return canonicalAddress
+  const area = m[1]!
+  const offset = Number.parseInt(m[2]!, 10)
+  const oneBased = offset + 1
+  const prefix = area === 'C' ? '0' : area === 'DI' ? '1' : area === 'IR' ? '3' : '4'
+  const width = oneBased >= 10000 ? 5 : 4
+  return `${prefix}${String(oneBased).padStart(width, '0')}`
+}
+
+/**
+ * Maps a canonical Modbus address (`C0`, `HR4096`, etc.) back to the native PLC soft-element
+ * syntax of the selected brand preset (Inovance AutoShop `M/D`, Xinje XDPPro `M/D`,
+ * Delta ISPSoft `M/Y/D`, Schneider `%M/%MW`, CODESYS, Siemens MB_SERVER, Mitsubishi FX5U).
+ */
+export function resolveModbusVendorSoftElement(
+  preset: ModbusBrandPreset,
+  canonicalAddress: string,
+): string {
+  const m = /^(C|DI|IR|HR)(\d+)$/.exec(canonicalAddress.trim().toUpperCase())
+  if (!m) return canonicalAddress
+  const area = m[1]!
+  const offset = Number.parseInt(m[2]!, 10)
+
+  switch (preset) {
+    case 'INOVANCE':
+    case 'XINJE':
+      if (area === 'C') return `M${offset}`
+      if (area === 'DI') return `X${offset}`
+      if (area === 'HR') return `D${offset}`
+      return `SD${offset}`
+    case 'DELTA':
+      if (area === 'C') {
+        if (offset >= 2048) return `M${offset - 2048}`
+        if (offset >= 1280 && offset < 1536) return `Y${(offset - 1280).toString(8)}`
+        return `C${offset}`
+      }
+      if (area === 'HR') {
+        return offset >= 4096 ? `D${offset - 4096}` : `HR${offset}`
+      }
+      return canonicalAddress
+    case 'SCHNEIDER':
+      if (area === 'C') return `%M${offset}`
+      if (area === 'DI') return `%I0.${offset}`
+      if (area === 'HR') return `%MW${offset}`
+      return `%IW${offset}`
+    case 'CODESYS':
+      if (area === 'C') return `GVL.Coil_${offset}`
+      if (area === 'DI') return `GVL.DI_${offset}`
+      if (area === 'HR') return `GVL.HR_${offset}`
+      return `GVL.IR_${offset}`
+    case 'SIEMENS_MB':
+      if (area === 'C') return `DB_MB.Coil[${offset}]`
+      if (area === 'HR') return `DB_MB.HR[${offset}]`
+      return canonicalAddress
+    case 'MITSUBISHI_FX5U':
+      if (area === 'C') {
+        if (offset >= 8192) return `M${offset - 8192}`
+        if (offset >= 1024 && offset < 2048) {
+          return `X${(offset - 1024).toString(8).padStart(3, '0')}`
+        }
+        return `Y${offset.toString(8).padStart(3, '0')}`
+      }
+      if (area === 'HR') return `D${offset}`
+      return canonicalAddress
+    case 'STANDARD':
+    default:
+      return canonicalAddress
+  }
+}
+
+interface ModbusVendorExportProfile {
+  readonly softwareTitle: string
+  readonly softElementColLabel: string
+  readonly csvFilename: string
+  readonly programFilename: string
+  readonly checklistFilename: string
+  readonly csvContent: string
+  readonly importSteps: readonly string[]
+}
+
+function buildModbusVendorExportProfile(
+  slug: string,
+  preset: ModbusBrandPreset,
+  presetLabel: string,
+  rows: readonly PlcTemplateTagRow[],
+): ModbusVendorExportProfile {
+  switch (preset) {
+    case 'INOVANCE': {
+      const lines = ['VariableName,Address,DataType,ModbusAddress,ModiconAddress,Direction,Comment']
+      for (const r of rows) {
+        const soft = resolveModbusVendorSoftElement('INOVANCE', r.plcAddress)
+        const dt = r.dataType === 'Bool' ? 'BOOL' : 'INT'
+        lines.push(
+          [
+            escapeCsvCell(r.symbol),
+            escapeCsvCell(soft),
+            dt,
+            escapeCsvCell(r.plcAddress),
+            escapeCsvCell(formatModbusModiconAddress(r.plcAddress)),
+            r.kind,
+            escapeCsvCell(r.comment),
+          ].join(','),
+        )
+      }
+      return {
+        softwareTitle: '汇川 AutoShop（H3U / H5U / Easy / AM）',
+        softElementColLabel: '汇川软元件',
+        csvFilename: `${slug}_inovance_autoshop_vars.csv`,
+        programFilename: `${slug}_inovance_autoshop.st`,
+        checklistFilename: `${slug}_inovance_autoshop_setup.md`,
+        csvContent: `${lines.join('\r\n')}\r\n`,
+        importSteps: [
+          '打开 **汇川 AutoShop**，在左侧工程树进入「以太网配置 / Modbus TCP 从站」，启用本机以太网口 Modbus TCP Server（默认端口 `502`、站号 `1`）。',
+          '进入「全局变量表 / 软元件注释」点击 **导入 CSV**，导入本包 `*_inovance_autoshop_vars.csv`（已将 `C0+ → M0+`、`C100+ → M100+`、`HR0+ → D0+` 对齐）。',
+          '新建梯形图（LD）或 ST 程序块，参考 `*_inovance_autoshop.st` 编写控制逻辑并下载至 PLC 置 `RUN`；仿真软件选择「通用 Modbus TCP → 汇川预设」即可联调。',
+        ],
+      }
+    }
+    case 'XINJE': {
+      const lines = ['Element,Alias,DataType,ModbusAddress,ModiconAddress,Direction,Comment']
+      for (const r of rows) {
+        const soft = resolveModbusVendorSoftElement('XINJE', r.plcAddress)
+        const dt = r.dataType === 'Bool' ? 'BIT' : 'INT16'
+        lines.push(
+          [
+            escapeCsvCell(soft),
+            escapeCsvCell(r.symbol),
+            dt,
+            escapeCsvCell(r.plcAddress),
+            escapeCsvCell(formatModbusModiconAddress(r.plcAddress)),
+            r.kind,
+            escapeCsvCell(r.comment),
+          ].join(','),
+        )
+      }
+      return {
+        softwareTitle: '信捷 XDPPro（XD / XL / XDM）',
+        softElementColLabel: '信捷软元件',
+        csvFilename: `${slug}_xinje_xdppro_comments.csv`,
+        programFilename: `${slug}_xinje_xdppro.st`,
+        checklistFilename: `${slug}_xinje_xdppro_setup.md`,
+        csvContent: `${lines.join('\r\n')}\r\n`,
+        importSteps: [
+          '打开 **信捷 XDPPro**，进入「PLC 串口/网口配置 → 以太网（NET）」，设置 PLC IP 并开启 **Modbus TCP 从站**（端口 `502`、站号 `1`）。',
+          '打开「软元件注释 / 自由标签」导入本包 `*_xinje_xdppro_comments.csv`（默认 `M0+ → C0+`、`M100+ → C100+`、`D0+ → HR0+`）。',
+          '注意信捷部分机型如采用 `M` 区高址或扩展网口模块，请核对软元件 Modbus 映射表，再参考 `*_xinje_xdppro.st` 下载运行。',
+        ],
+      }
+    }
+    case 'DELTA': {
+      const lines = ['Identifier,Address,Type,ModbusAddress,ModiconAddress,Direction,Comment']
+      for (const r of rows) {
+        const soft = resolveModbusVendorSoftElement('DELTA', r.plcAddress)
+        const dt = r.dataType === 'Bool' ? 'BOOL' : 'INT'
+        lines.push(
+          [
+            escapeCsvCell(r.symbol),
+            escapeCsvCell(soft),
+            dt,
+            escapeCsvCell(r.plcAddress),
+            escapeCsvCell(formatModbusModiconAddress(r.plcAddress)),
+            r.kind,
+            escapeCsvCell(r.comment),
+          ].join(','),
+        )
+      }
+      return {
+        softwareTitle: '台达 ISPSoft / WPLSoft（DVP / AS）',
+        softElementColLabel: '台达软元件',
+        csvFilename: `${slug}_delta_ispsoft_symbols.csv`,
+        programFilename: `${slug}_delta_ispsoft.st`,
+        checklistFilename: `${slug}_delta_ispsoft_setup.md`,
+        csvContent: `${lines.join('\r\n')}\r\n`,
+        importSteps: [
+          '打开 **台达 ISPSoft**（或 WPLSoft），在「HWCONFIG → 以太网设置」中配置 PLC IP 并启用 **Modbus TCP Server**（端口 `502`、站号 `1`）。',
+          '在「全局符号表（Global Symbols）」导入本包 `*_delta_ispsoft_symbols.csv`（已按台达标准偏移映射：`M0→C2048`、`Y0→C1280` 八进制、`D0→HR4096`、`D100→HR4196`、`D200→HR4296`）。',
+          '若为台达 AS 系列新架构且自定义了 Modbus 映射区，可在仿真软件「I/O 映射表」直接改绑对应 `C/HR` 地址后联调。',
+        ],
+      }
+    }
+    case 'SCHNEIDER': {
+      const lines = ['Symbol,Address,DataType,ModbusAddress,ModiconAddress,Direction,Comment']
+      for (const r of rows) {
+        const soft = resolveModbusVendorSoftElement('SCHNEIDER', r.plcAddress)
+        const dt = r.dataType === 'Bool' ? 'BOOL' : 'INT'
+        lines.push(
+          [
+            escapeCsvCell(r.symbol),
+            escapeCsvCell(soft),
+            dt,
+            escapeCsvCell(r.plcAddress),
+            escapeCsvCell(formatModbusModiconAddress(r.plcAddress)),
+            r.kind,
+            escapeCsvCell(r.comment),
+          ].join(','),
+        )
+      }
+      return {
+        softwareTitle: '施耐德 EcoStruxure Machine Expert（M200 / M221 / M241）',
+        softElementColLabel: '施耐德地址',
+        csvFilename: `${slug}_schneider_modbus_vars.csv`,
+        programFilename: `${slug}_schneider_modbus.st`,
+        checklistFilename: `${slug}_schneider_modbus_setup.md`,
+        csvContent: `${lines.join('\r\n')}\r\n`,
+        importSteps: [
+          '打开 **EcoStruxure Machine Expert**，在以太网口属性中勾选「启用 Modbus TCP 服务器」（默认端口 `502`、Unit ID `1`）。',
+          '导入或对照 `*_schneider_modbus_vars.csv` 将 `%M0+ / %M100+ / %MW0+` 绑定到程序变量，下载并置控制器为 `RUN`。',
+        ],
+      }
+    }
+    case 'CODESYS': {
+      const lines = ['Variable,ModbusAddress,ModiconAddress,Direction,DataType,Comment']
+      for (const r of rows) {
+        lines.push(
+          [
+            escapeCsvCell(resolveModbusVendorSoftElement('CODESYS', r.plcAddress)),
+            escapeCsvCell(r.plcAddress),
+            escapeCsvCell(formatModbusModiconAddress(r.plcAddress)),
+            r.kind,
+            r.dataType === 'Bool' ? 'BOOL' : 'INT',
+            escapeCsvCell(r.comment),
+          ].join(','),
+        )
+      }
+      return {
+        softwareTitle: 'CODESYS V3 软 PLC（Modbus TCP Server Device）',
+        softElementColLabel: 'CODESYS 变量',
+        csvFilename: `${slug}_codesys_modbus_vars.csv`,
+        programFilename: `${slug}_codesys_modbus.st`,
+        checklistFilename: `${slug}_codesys_modbus_setup.md`,
+        csvContent: `${lines.join('\r\n')}\r\n`,
+        importSteps: [
+          '在 CODESYS 设备树中添加 `Ethernet → ModbusTCP_Server_Device`（端口 `502`），设置足够的 Coils 与 Holding Registers 长度（至少覆盖 `C0..C127` 与 `HR0..HR255`）。',
+          '参照 `*_codesys_modbus_vars.csv` 在 `ModbusTCP_Server_Device I/O Mapping` 中绑定变量并启动软 PLC 运行。',
+        ],
+      }
+    }
+    case 'SIEMENS_MB': {
+      const lines = ['DbTag,ModbusAddress,ModiconAddress,Direction,DataType,Comment']
+      for (const r of rows) {
+        lines.push(
+          [
+            escapeCsvCell(resolveModbusVendorSoftElement('SIEMENS_MB', r.plcAddress)),
+            escapeCsvCell(r.plcAddress),
+            escapeCsvCell(formatModbusModiconAddress(r.plcAddress)),
+            r.kind,
+            r.dataType,
+            escapeCsvCell(r.comment),
+          ].join(','),
+        )
+      }
+      return {
+        softwareTitle: '西门子 TIA Portal（MB_SERVER 指令）',
+        softElementColLabel: 'MB_SERVER DB 标签',
+        csvFilename: `${slug}_siemens_mbserver_vars.csv`,
+        programFilename: `${slug}_siemens_mbserver.st`,
+        checklistFilename: `${slug}_siemens_mbserver_setup.md`,
+        csvContent: `${lines.join('\r\n')}\r\n`,
+        importSteps: [
+          '在博途中调用 `MB_SERVER` 指令（本地端口 `502`），将 `MB_HOLD_REG` 指向非优化全局 DB 数组（覆盖 `HR0..HR255`）。',
+          '对照 `*_siemens_mbserver_vars.csv` 完成 DB 字/位映射；若可直连西门子 S7 协议（端口 `102`），建议优先使用原生「西门子实体 PLC 以太网」通道。',
+        ],
+      }
+    }
+    case 'MITSUBISHI_FX5U': {
+      const lines = ['Device,Symbol,DataType,ModbusAddress,ModiconAddress,Direction,Comment']
+      for (const r of rows) {
+        lines.push(
+          [
+            escapeCsvCell(resolveModbusVendorSoftElement('MITSUBISHI_FX5U', r.plcAddress)),
+            escapeCsvCell(r.symbol),
+            r.dataType === 'Bool' ? 'Bit' : 'Word',
+            escapeCsvCell(r.plcAddress),
+            escapeCsvCell(formatModbusModiconAddress(r.plcAddress)),
+            r.kind,
+            escapeCsvCell(r.comment),
+          ].join(','),
+        )
+      }
+      return {
+        softwareTitle: '三菱 GX Works3（FX5U 内置 Modbus/TCP）',
+        softElementColLabel: 'FX5U 软元件',
+        csvFilename: `${slug}_fx5u_modbus_vars.csv`,
+        programFilename: `${slug}_fx5u_modbus.st`,
+        checklistFilename: `${slug}_fx5u_modbus_setup.md`,
+        csvContent: `${lines.join('\r\n')}\r\n`,
+        importSteps: [
+          '在 GX Works3「模块参数 → 以太网端口 → 对象设备连接配置」中拖入 `MODBUS/TCP 连接设备`（端口 `502`）并启用默认软元件分配（`M0→C8192`、`Y0→C0`、`D100→HR100`）。',
+          '对照 `*_fx5u_modbus_vars.csv` 导入软元件注释并下载程序运行；若已开启 SLMP 端口 `5000`，亦可直接使用原生「三菱实体 PLC 以太网」通道。',
+        ],
+      }
+    }
+    case 'STANDARD':
+    default: {
+      const lines = ['ModbusAddress,ModiconAddress,Symbol,Direction,DataType,Comment']
+      for (const r of rows) {
+        lines.push(
+          [
+            escapeCsvCell(r.plcAddress),
+            escapeCsvCell(formatModbusModiconAddress(r.plcAddress)),
+            escapeCsvCell(r.symbol),
+            r.kind,
+            r.dataType,
+            escapeCsvCell(r.comment),
+          ].join(','),
+        )
+      }
+      return {
+        softwareTitle: `通用 Modbus TCP（${presetLabel}）`,
+        softElementColLabel: 'Modbus 地址',
+        csvFilename: `${slug}_modbus_tags.csv`,
+        programFilename: `${slug}_modbus_reference.st`,
+        checklistFilename: `${slug}_modbus_setup.md`,
+        csvContent: `${lines.join('\r\n')}\r\n`,
+        importSteps: [
+          '在目标 PLC / 网关 / 软 PLC 中启用标准 **Modbus TCP Server（从站）**，确认监听端口（默认 `502`，若走路由器端口映射可填 `IP:端口` 自动识别）与站号 `Unit ID`（默认 `1`）。',
+          '对照 `*_modbus_tags.csv`（同时提供 `0 起步` 符号地址与 `5 位 Modicon` 地址）在目标 PLC 中分配对应读写线圈 `C` 与保持寄存器 `HR`。',
+          '如需严格识别外部 PLC 的 `STOP / RUN` 状态，可在 PLC 程序中置位一个常 ON 标志线圈（如 `C200`）并在软件「运行状态位」栏填入该地址。',
+        ],
+      }
+    }
+  }
+}
+
+/**
+ * Generates an exportable, zero-drift Siemens TIA Portal, Mitsubishi GX Works2/3,
+ * or vendor-tailored Generic Modbus TCP (AutoShop / XDPPro / ISPSoft / CODESYS / etc.)
  * offline template package directly from the scene's authoritative `SceneSignalPort[]`
  * and HMI register bindings, validating every address through `parsePlcAddress()`.
  */
@@ -560,33 +891,45 @@ export function buildPlcOfflineTemplatePackage(
   const profSlug = input.targetProfile === 'PHYSICAL_PLC' ? 'physical' : 'simulator'
 
   if (input.brand === 'MODBUS') {
-    const presetMeta = MODBUS_BRAND_PRESETS[input.modbusPreset ?? 'STANDARD'] ?? MODBUS_BRAND_PRESETS.STANDARD
-    const csvLines = ['ModbusAddress,Symbol,Direction,DataType,Comment']
-    for (const r of rows) {
-      csvLines.push(
-        [
-          escapeCsvCell(r.plcAddress),
-          escapeCsvCell(r.symbol),
-          r.kind,
-          r.dataType,
-          escapeCsvCell(r.comment),
-        ].join(','),
-      )
-    }
+    const presetId: ModbusBrandPreset = input.modbusPreset ?? 'STANDARD'
+    const presetMeta = MODBUS_BRAND_PRESETS[presetId] ?? MODBUS_BRAND_PRESETS.STANDARD
+    const vendorProfile = buildModbusVendorExportProfile(slug, presetId, presetMeta.label, rows)
     const checklist = [
-      `# ${input.sceneId} · ${input.title} — 通用 Modbus TCP 点位与联调清单`,
+      `# ${input.sceneId} · ${input.title} — ${vendorProfile.softwareTitle} Modbus TCP 点位与联调清单`,
       ``,
       `- **推荐预设**：${presetMeta.label}（${presetMeta.vendorHint}）`,
-      `- **通讯参数**：TCP 默认端口 \`502\`，站号 Unit ID 默认 \`1\`，地址基址默认 \`0 起步\``,
+      `- **目标编程软件**：${vendorProfile.softwareTitle}`,
+      `- **通讯参数**：TCP 默认端口 \`502\`，站号 Unit ID 默认 \`1\`，地址基址默认 \`${presetMeta.defaultZeroBased ? '0 起步' : '1 起步'}\``,
       `- **点位总数**：${rows.length} 项（均已通过标准 \`C / DI / HR / IR\` 语法校验）`,
       ``,
-      `## 点位明细表`,
-      `| Modbus 地址 | 符号名 | 方向 | 类型 | 说明 |`,
-      `| :--- | :--- | :---: | :---: | :--- |`,
-      ...rows.map((r) => `| \`${r.plcAddress}\` | \`${r.symbol}\` | ${r.kind} | ${r.dataType} | ${r.comment} |`),
+      `## 1. ${vendorProfile.softwareTitle} 启用与变量表导入步骤`,
+      ...vendorProfile.importSteps.map((step, idx) => `${idx + 1}. ${step}`),
+      ``,
+      `## 2. 软元件 ↔ Modbus 地址明细对照表`,
+      `| ${vendorProfile.softElementColLabel} | Modbus 地址 | Modicon 5位 | 符号名 | 方向 | 类型 | 说明 |`,
+      `| :--- | :--- | :--- | :--- | :---: | :---: | :--- |`,
+      ...rows.map((r) => {
+        const soft = resolveModbusVendorSoftElement(presetId, r.plcAddress)
+        const modicon = formatModbusModiconAddress(r.plcAddress)
+        return `| \`${soft}\` | \`${r.plcAddress}\` | \`${modicon}\` | \`${r.symbol}\` | ${r.kind} | ${r.dataType} | ${r.comment} |`
+      }),
       ``,
     ].join('\n')
+
     const safeSt = resolveSafeTemplateStSource(input.sceneId, 'MODBUS', input.demoStSource)
+    const stHeader = [
+      `(* ============================================================================`,
+      ` * ${input.sceneId} · ${input.title} — ${vendorProfile.softwareTitle} 参考 ST 逻辑`,
+      ` * 品牌预设：${presetMeta.label} (${presetMeta.vendorHint})`,
+      ` * ----------------------------------------------------------------------------`,
+      ...rows.map((r) => {
+        const soft = resolveModbusVendorSoftElement(presetId, r.plcAddress)
+        return ` *   ${r.symbol.padEnd(20)} : ${r.dataType.padEnd(4)}  /* ${soft.padEnd(10)} <-> ${r.plcAddress.padEnd(7)} (${r.kind}) ${r.comment} */`
+      }),
+      ` * ============================================================================ *)`,
+      ``,
+    ].join('\n')
+
     return {
       sceneId: input.sceneId,
       title: input.title,
@@ -594,17 +937,17 @@ export function buildPlcOfflineTemplatePackage(
       targetProfile: input.targetProfile,
       rows,
       programFile: {
-        filename: `${slug}_modbus_reference.st`,
+        filename: vendorProfile.programFilename,
         mime: 'text/plain;charset=utf-8',
-        content: safeSt ?? `(* ${input.sceneId} Modbus TCP reference *)`,
+        content: `${stHeader}${safeSt ?? `(* ${input.sceneId} Modbus TCP reference *)`}`,
       },
       tagTableCsvFile: {
-        filename: `${slug}_modbus_tags.csv`,
+        filename: vendorProfile.csvFilename,
         mime: 'text/csv;charset=utf-8',
-        content: `${csvLines.join('\r\n')}\r\n`,
+        content: vendorProfile.csvContent,
       },
       setupChecklistFile: {
-        filename: `${slug}_modbus_setup.md`,
+        filename: vendorProfile.checklistFilename,
         mime: 'text/markdown;charset=utf-8',
         content: checklist,
       },

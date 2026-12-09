@@ -680,6 +680,56 @@ public sealed class SidecarProtocolTests
         ]);
         Assert.Null(noneReport.RecommendedDriver);
         Assert.False(noneReport.FallbackToGenericModbus);
+
+        // Case 4: Custom port (5020) Modbus fallback & unreachable summaries
+        var customPortFallback = PlcAutoProbeClassifier.BuildReport("192.168.1.10", [
+            new PlcAutoProbeCandidate("SIEMENS_S7_TCP", "西门子 S7", 5020, false, false, "none", null, "no s7"),
+            new PlcAutoProbeCandidate("MITSUBISHI_MC_TCP", "三菱 MC 3E", 5020, false, false, "none", null, "no mc"),
+            new PlcAutoProbeCandidate("GENERIC_MODBUS_TCP", "通用 Modbus TCP", 5020, true, false, "high", "Modbus :5020", "ok", ModbusUnitId: 1),
+        ], explicitPort: 5020);
+        Assert.Equal("GENERIC_MODBUS_TCP", customPortFallback.RecommendedDriver);
+        Assert.True(customPortFallback.FallbackToGenericModbus);
+        Assert.Contains("5020", customPortFallback.Summary);
+
+        var customPortNone = PlcAutoProbeClassifier.BuildReport("192.168.1.10", [], explicitPort: 5020);
+        Assert.Null(customPortNone.RecommendedDriver);
+        Assert.Contains("192.168.1.10:5020", customPortNone.Summary);
+    }
+
+    [Fact]
+    public void PlcProbeTargetParser_ParsesHostAndCustomPortAndRejectsUnsafeInputs()
+    {
+        Assert.True(PlcProbeTargetParser.TryParse("192.168.0.1", out var h1, out var p1));
+        Assert.Equal("192.168.0.1", h1);
+        Assert.Null(p1);
+
+        Assert.True(PlcProbeTargetParser.TryParse("192.168.1.10:5020", out var h2, out var p2));
+        Assert.Equal("192.168.1.10", h2);
+        Assert.Equal(5020, p2);
+
+        // Fullwidth Chinese colon normalized cleanly
+        Assert.True(PlcProbeTargetParser.TryParse("192.168.1.10：1502", out var h3, out var p3));
+        Assert.Equal("192.168.1.10", h3);
+        Assert.Equal(1502, p3);
+
+        // Bracketed IPv6 with & without port
+        Assert.True(PlcProbeTargetParser.TryParse("[::1]:5020", out var h4, out var p4));
+        Assert.Equal("::1", h4);
+        Assert.Equal(5020, p4);
+
+        Assert.True(PlcProbeTargetParser.TryParse("[::1]", out var h5, out var p5));
+        Assert.Equal("::1", h5);
+        Assert.Null(p5);
+
+        // Reject invalid ports, missing host, whitespace, and CLI flag injection
+        Assert.False(PlcProbeTargetParser.TryParse("", out _, out _));
+        Assert.False(PlcProbeTargetParser.TryParse("   ", out _, out _));
+        Assert.False(PlcProbeTargetParser.TryParse("--probe-env", out _, out _));
+        Assert.False(PlcProbeTargetParser.TryParse("192.168.1.10:0", out _, out _));
+        Assert.False(PlcProbeTargetParser.TryParse("192.168.1.10:65536", out _, out _));
+        Assert.False(PlcProbeTargetParser.TryParse("192.168.1.10:abc", out _, out _));
+        Assert.False(PlcProbeTargetParser.TryParse(":5020", out _, out _));
+        Assert.False(PlcProbeTargetParser.TryParse("192.168.1.10 --extra", out _, out _));
     }
 
     [Fact]

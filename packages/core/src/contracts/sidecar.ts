@@ -188,6 +188,78 @@ export interface PlcAutoProbeReport {
   readonly candidates: readonly PlcAutoProbeCandidate[]
 }
 
+export type ParsePlcProbeTargetResult =
+  | {
+      readonly ok: true
+      readonly host: string
+      readonly port: number | null
+      readonly normalized: string
+    }
+  | {
+      readonly ok: false
+      readonly message: string
+    }
+
+/**
+ * Parses a PLC auto-probe target accepting plain IP/hostname (`192.168.0.1`)
+ * or `IP:Port` (`192.168.1.10:5020`, `[::1]:5020`, including fullwidth Chinese colon `：`).
+ * Rejects whitespace, control characters, CLI flag prefixes (`-`), or out-of-range ports.
+ */
+export function parsePlcProbeTarget(raw: string): ParsePlcProbeTargetResult {
+  const normalized = raw.trim().replace(/：/g, ':')
+  if (!normalized) {
+    return {
+      ok: false,
+      message: '请先填写 PLC IP 或 IP:端口（如 192.168.0.1 或 192.168.1.10:5020）。',
+    }
+  }
+  if (normalized.startsWith('-') || /[\s\x00-\x1f]/.test(normalized)) {
+    return {
+      ok: false,
+      message: '目标地址格式无效：请勿包含空格、控制字符或非法前缀。',
+    }
+  }
+  if (normalized.startsWith('[')) {
+    const closeIdx = normalized.indexOf(']')
+    if (closeIdx <= 1) {
+      return { ok: false, message: 'IPv6 地址缺少闭合括号 `]`。' }
+    }
+    const ipv6Host = normalized.slice(1, closeIdx)
+    const rest = normalized.slice(closeIdx + 1)
+    if (!rest) {
+      return { ok: true, host: ipv6Host, port: null, normalized: ipv6Host }
+    }
+    if (!rest.startsWith(':') || !/^\d+$/.test(rest.slice(1))) {
+      return { ok: false, message: '自定义端口格式无效，请填写 `IP:端口`（1~65535）。' }
+    }
+    const port = Number.parseInt(rest.slice(1), 10)
+    if (port < 1 || port > 65535) {
+      return { ok: false, message: `端口号 ${port} 超出有效范围（1~65535）。` }
+    }
+    return { ok: true, host: ipv6Host, port, normalized: `[${ipv6Host}]:${port}` }
+  }
+
+  const firstColon = normalized.indexOf(':')
+  const lastColon = normalized.lastIndexOf(':')
+  if (firstColon >= 0 && firstColon === lastColon) {
+    const hostPart = normalized.slice(0, firstColon)
+    const portPart = normalized.slice(firstColon + 1)
+    if (!hostPart) {
+      return { ok: false, message: '缺少目标 IP 地址，请填写如 `192.168.1.10:5020`。' }
+    }
+    if (!/^\d+$/.test(portPart)) {
+      return { ok: false, message: `端口 "${portPart}" 须为 1~65535 的数字。` }
+    }
+    const port = Number.parseInt(portPart, 10)
+    if (port < 1 || port > 65535) {
+      return { ok: false, message: `端口号 ${port} 超出有效范围（1~65535）。` }
+    }
+    return { ok: true, host: hostPart, port, normalized: `${hostPart}:${port}` }
+  }
+
+  return { ok: true, host: normalized, port: null, normalized }
+}
+
 export interface SidecarConnectionEvent {
   readonly sessionEpoch: number
   readonly state: PlcConnectionState

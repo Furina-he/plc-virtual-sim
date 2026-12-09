@@ -346,17 +346,87 @@ public sealed record PlcAutoProbeReport(
     IReadOnlyList<PlcAutoProbeCandidate> Candidates
 );
 
+public static class PlcProbeTargetParser
+{
+    /// <summary>
+    /// Parses a user-entered PLC auto-probe target accepting plain IP/hostname (`192.168.0.1`)
+    /// or `host:port` (`192.168.1.10:5020`, `[::1]:5020`, including fullwidth Chinese colon `：`).
+    /// Rejects empty strings, whitespace, control characters, flag prefixes (`-`), or ports outside `1..65535`.
+    /// </summary>
+    public static bool TryParse(string? rawTarget, out string host, out int? explicitPort)
+    {
+        host = string.Empty;
+        explicitPort = null;
+        if (string.IsNullOrWhiteSpace(rawTarget))
+        {
+            return false;
+        }
+
+        var normalized = rawTarget.Trim().Replace('：', ':');
+        if (normalized.StartsWith('-') || normalized.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
+        {
+            return false;
+        }
+
+        // Bracketed IPv6: `[::1]` or `[::1]:5020`
+        if (normalized.StartsWith('['))
+        {
+            var closeIdx = normalized.IndexOf(']');
+            if (closeIdx <= 1) return false;
+            var ipv6Host = normalized[1..closeIdx];
+            var rest = normalized[(closeIdx + 1)..];
+            if (rest.Length == 0)
+            {
+                host = ipv6Host;
+                return true;
+            }
+            if (rest[0] != ':' || rest.Length == 1) return false;
+            if (!int.TryParse(rest[1..], out var parsedPort) || parsedPort < 1 || parsedPort > 65535)
+            {
+                return false;
+            }
+            host = ipv6Host;
+            explicitPort = parsedPort;
+            return true;
+        }
+
+        var firstColon = normalized.IndexOf(':');
+        var lastColon = normalized.LastIndexOf(':');
+        if (firstColon >= 0 && firstColon == lastColon)
+        {
+            var hostPart = normalized[..firstColon];
+            var portPart = normalized[(firstColon + 1)..];
+            if (string.IsNullOrEmpty(hostPart) || string.IsNullOrEmpty(portPart))
+            {
+                return false;
+            }
+            if (!int.TryParse(portPart, out var parsedPort) || parsedPort < 1 || parsedPort > 65535)
+            {
+                return false;
+            }
+            host = hostPart;
+            explicitPort = parsedPort;
+            return true;
+        }
+
+        // Plain IPv4, hostname, or unbracketed IPv6
+        host = normalized;
+        return true;
+    }
+}
+
 public static class PlcAutoProbeClassifier
 {
     /// <summary>
     /// Deterministically ranks read-only PLC probe candidates:
     /// 1) Native vendor protocols (Siemens S7 / Mitsubishi MC 3E) with high/medium confidence win;
-    /// 2) When no native protocol is recognized, a reachable Modbus TCP (502) endpoint triggers
+    /// 2) When no native protocol is recognized, a reachable Modbus TCP endpoint triggers
     ///    the `GENERIC_MODBUS_TCP` fallback recommendation so any Modbus-capable PLC can connect.
     /// </summary>
     public static PlcAutoProbeReport BuildReport(
         string host,
-        IReadOnlyList<PlcAutoProbeCandidate> rawCandidates)
+        IReadOnlyList<PlcAutoProbeCandidate> rawCandidates,
+        int? explicitPort = null)
     {
         var trimmedHost = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
         var nativeWinner = rawCandidates
@@ -389,11 +459,17 @@ public static class PlcAutoProbeClassifier
         }
         else if (fallbackToGeneric && modbusCandidate is not null)
         {
-            summary = $"未在 {trimmedHost} 识别到西门子/三菱专有协议，但检测到通用 Modbus TCP（端口 {modbusCandidate.Port}）可达，建议使用通用 Modbus TCP 兜底连接。";
+            summary = explicitPort.HasValue
+                ? $"已在自定义端口 {trimmedHost}:{modbusCandidate.Port} 探测到通用 Modbus TCP 服务，建议使用通用 Modbus TCP 兜底连接。"
+                : $"未在 {trimmedHost} 识别到西门子/三菱专有协议，但检测到通用 Modbus TCP（端口 {modbusCandidate.Port}）可达，建议使用通用 Modbus TCP 兜底连接。";
+        }
+        else if (explicitPort.HasValue)
+        {
+            summary = $"未在指定端口 {trimmedHost}:{explicitPort.Value} 识别到 S7、MC 3E 或 Modbus TCP 服务；请核对端口映射与防火墙设置。";
         }
         else
         {
-            summary = $"未在 {trimmedHost} 探测到常见的 S7 (102)、MC 3E (5000) 或 Modbus TCP (502) 服务；请核对网线/防火墙，或手动选择协议并填写自定义端口。";
+            summary = $"未在 {trimmedHost} 探测到常见的 S7 (102)、MC 3E (5000) 或 Modbus TCP (502) 服务；请核对网线/防火墙，或输入 IP:端口 定向识别。";
         }
 
         return new PlcAutoProbeReport(

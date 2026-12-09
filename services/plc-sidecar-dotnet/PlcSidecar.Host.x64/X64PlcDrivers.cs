@@ -1583,27 +1583,53 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
 }
 
 /// <summary>
-/// Strictly read-only PLC auto-detection prober invoked via `--probe-plc <host>`.
-/// Probes standard ports 102 (Siemens S7), 5000 (Mitsubishi MC 3E), and 502 (Generic Modbus TCP)
-/// concurrently without ever writing a single coil or register, then recommends either the matched
-/// native protocol or the Generic Modbus TCP fallback.
+/// Strictly read-only PLC auto-detection prober invoked via `--probe-plc <host[:port]>`.
+/// When no explicit port is given, concurrently probes standard ports 102 (Siemens S7),
+/// 5000 (Mitsubishi MC 3E), and 502 (Generic Modbus TCP); when `IP:Port` is given
+/// (e.g. `192.168.1.10:5020`), runs read-only S7/MC/Modbus protocol identification against
+/// that exact forwarded port without ever writing a single coil or register.
 /// </summary>
 public static class PlcAutoProber
 {
     public static async Task<PlcAutoProbeReport> ProbeHostAsync(
-        string host,
+        string rawTarget,
         CancellationToken cancellationToken = default)
     {
-        var trimmedHost = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
-        var localIps = SidecarEnvProbe.GetLocalIpv4Addresses();
-        var isLocal = SidecarEnvProbe.IsLocalHostAddress(trimmedHost, localIps);
+        if (!PlcProbeTargetParser.TryParse(rawTarget, out var host, out var explicitPort))
+        {
+            var fallbackHost = string.IsNullOrWhiteSpace(rawTarget) ? "127.0.0.1" : rawTarget.Trim();
+            return PlcAutoProbeClassifier.BuildReport(fallbackHost, []);
+        }
 
-        var s7Task = Task.Run(() => ProbeSiemens102(trimmedHost, isLocal, cancellationToken), cancellationToken);
-        var mcTask = Task.Run(() => ProbeMitsubishiMc5000(trimmedHost, cancellationToken), cancellationToken);
-        var modbusTask = Task.Run(() => ProbeGenericModbus502(trimmedHost, cancellationToken), cancellationToken);
+        var localIps = SidecarEnvProbe.GetLocalIpv4Addresses();
+        var isLocal = SidecarEnvProbe.IsLocalHostAddress(host, localIps);
+
+        if (explicitPort is int customPort)
+        {
+            if (!TryQuickTcpConnect(host, customPort, timeoutMs: 1200, cancellationToken, out var tcpRttMs))
+            {
+                var unreachable = new PlcAutoProbeCandidate[]
+                {
+                    new(isLocal ? "SIEMENS_PLCSIM" : "SIEMENS_S7_TCP", "西门子 S7 协议", customPort, false, false, "none", null, $"端口 {customPort} 未响应"),
+                    new("MITSUBISHI_MC_TCP", "三菱 MC 3E (SLMP)", customPort, false, false, "none", null, $"端口 {customPort} 未响应"),
+                    new("GENERIC_MODBUS_TCP", "通用 Modbus TCP（兜底）", customPort, false, false, "none", null, $"端口 {customPort} 未响应"),
+                };
+                return PlcAutoProbeClassifier.BuildReport(host, unreachable, customPort);
+            }
+
+            var s7Custom = Task.Run(() => ProbeSiemens(host, customPort, isLocal, isCustomPort: true, preCheckedRttMs: tcpRttMs, cancellationToken), cancellationToken);
+            var mcCustom = Task.Run(() => ProbeMitsubishiMc(host, customPort, isCustomPort: true, preCheckedRttMs: tcpRttMs, cancellationToken), cancellationToken);
+            var mbCustom = Task.Run(() => ProbeGenericModbus(host, customPort, preCheckedRttMs: tcpRttMs, cancellationToken), cancellationToken);
+            var customCandidates = await Task.WhenAll(s7Custom, mcCustom, mbCustom);
+            return PlcAutoProbeClassifier.BuildReport(host, customCandidates, customPort);
+        }
+
+        var s7Task = Task.Run(() => ProbeSiemens(host, 102, isLocal, isCustomPort: false, preCheckedRttMs: null, cancellationToken), cancellationToken);
+        var mcTask = Task.Run(() => ProbeMitsubishiMc(host, 5000, isCustomPort: false, preCheckedRttMs: null, cancellationToken), cancellationToken);
+        var modbusTask = Task.Run(() => ProbeGenericModbus(host, 502, preCheckedRttMs: null, cancellationToken), cancellationToken);
 
         var candidates = await Task.WhenAll(s7Task, mcTask, modbusTask);
-        return PlcAutoProbeClassifier.BuildReport(trimmedHost, candidates);
+        return PlcAutoProbeClassifier.BuildReport(host, candidates);
     }
 
     private static bool TryQuickTcpConnect(string host, int port, int timeoutMs, CancellationToken ct, out double rttMs)
@@ -1627,10 +1653,16 @@ public static class PlcAutoProber
         }
     }
 
-    private static PlcAutoProbeCandidate ProbeSiemens102(string host, bool isLocal, CancellationToken ct)
+    private static PlcAutoProbeCandidate ProbeSiemens(
+        string host,
+        int port,
+        bool isLocal,
+        bool isCustomPort,
+        double? preCheckedRttMs,
+        CancellationToken ct)
     {
-        // Local loopback host: inspect port 102 owner to distinguish NetToPLCSim vs S7DOS
-        if (isLocal)
+        // Local loopback host on standard port 102: inspect owner to distinguish NetToPLCSim vs S7DOS
+        if (isLocal && port == 102)
         {
             var probe = SidecarEnvProbe.InspectPort102(host);
             if (probe.OwnerKind == Port102OwnerKinds.S7Dos)
@@ -1663,17 +1695,22 @@ public static class PlcAutoProber
             }
         }
 
-        if (!TryQuickTcpConnect(host, 102, timeoutMs: 1200, ct, out var rttMs))
+        double rttMs;
+        if (preCheckedRttMs.HasValue)
+        {
+            rttMs = preCheckedRttMs.Value;
+        }
+        else if (!TryQuickTcpConnect(host, port, timeoutMs: 1200, ct, out rttMs))
         {
             return new PlcAutoProbeCandidate(
-                Driver: isLocal ? "SIEMENS_PLCSIM" : "SIEMENS_S7_TCP",
+                Driver: isLocal && port == 102 ? "SIEMENS_PLCSIM" : "SIEMENS_S7_TCP",
                 Label: "西门子 S7 协议",
-                Port: 102,
+                Port: port,
                 Reachable: false,
                 Recommended: false,
                 Confidence: "none",
                 DetectedModel: null,
-                Detail: "端口 102 未响应");
+                Detail: $"端口 {port} 未响应");
         }
 
         // Read-only S7 TSAP & status handshake across common Siemens CPU models
@@ -1689,7 +1726,11 @@ public static class PlcAutoProber
             if (ct.IsCancellationRequested) break;
             try
             {
-                var plc = new Plc(cpu, host, rack, slot) { ReadTimeout = 900, WriteTimeout = 900 };
+                var plc = port == 102
+                    ? new Plc(cpu, host, rack, slot)
+                    : new Plc(cpu, host, port, rack, slot);
+                plc.ReadTimeout = 900;
+                plc.WriteTimeout = 900;
                 try
                 {
                     plc.Open();
@@ -1706,9 +1747,9 @@ public static class PlcAutoProber
                     }
 
                     return new PlcAutoProbeCandidate(
-                        Driver: isLocal ? "SIEMENS_PLCSIM" : "SIEMENS_S7_TCP",
-                        Label: isLocal ? "西门子博途仿真 (PLCSIM)" : "西门子实体 PLC (S7)",
-                        Port: 102,
+                        Driver: isLocal && port == 102 ? "SIEMENS_PLCSIM" : "SIEMENS_S7_TCP",
+                        Label: isLocal && port == 102 ? "西门子博途仿真 (PLCSIM)" : "西门子实体 PLC (S7)",
+                        Port: port,
                         Reachable: true,
                         Recommended: false,
                         Confidence: "high",
@@ -1730,37 +1771,61 @@ public static class PlcAutoProber
             }
         }
 
+        // On a custom port (e.g. 5020), an open TCP socket alone MUST NOT falsely claim S7
+        if (isCustomPort)
+        {
+            return new PlcAutoProbeCandidate(
+                Driver: "SIEMENS_S7_TCP",
+                Label: "西门子实体 PLC (S7)",
+                Port: port,
+                Reachable: false,
+                Recommended: false,
+                Confidence: "none",
+                DetectedModel: null,
+                Detail: $"端口 {port} 未响应 S7 协议握手");
+        }
+
         return new PlcAutoProbeCandidate(
             Driver: isLocal ? "SIEMENS_PLCSIM" : "SIEMENS_S7_TCP",
             Label: "西门子实体 PLC (S7)",
-            Port: 102,
+            Port: port,
             Reachable: true,
             Recommended: false,
             Confidence: "medium",
             DetectedModel: "S7 设备（需核对机架/槽位或 PUT/GET）",
-            Detail: "端口 102 可达，但标准 Rack/Slot 握手被拒，请检查机架槽位与 PUT/GET 权限",
+            Detail: $"端口 {port} 可达，但标准 Rack/Slot 握手被拒，请检查机架槽位与 PUT/GET 权限",
             SiemensCpuModel: "S7_1200",
             Rack: 0,
             Slot: 1,
             RttMs: rttMs);
     }
 
-    private static PlcAutoProbeCandidate ProbeMitsubishiMc5000(string host, CancellationToken ct)
+    private static PlcAutoProbeCandidate ProbeMitsubishiMc(
+        string host,
+        int port,
+        bool isCustomPort,
+        double? preCheckedRttMs,
+        CancellationToken ct)
     {
-        if (!TryQuickTcpConnect(host, 5000, timeoutMs: 1200, ct, out var rttMs))
+        double rttMs;
+        if (preCheckedRttMs.HasValue)
+        {
+            rttMs = preCheckedRttMs.Value;
+        }
+        else if (!TryQuickTcpConnect(host, port, timeoutMs: 1200, ct, out rttMs))
         {
             return new PlcAutoProbeCandidate(
                 Driver: "MITSUBISHI_MC_TCP",
                 Label: "三菱 MC 3E (SLMP)",
-                Port: 5000,
+                Port: port,
                 Reachable: false,
                 Recommended: false,
                 Confidence: "none",
                 DetectedModel: null,
-                Detail: "端口 5000 未响应");
+                Detail: $"端口 {port} 未响应");
         }
 
-        var mc = new MitsubishiClient(MitsubishiVersion.Qna_3E, host, 5000);
+        var mc = new MitsubishiClient(MitsubishiVersion.Qna_3E, host, port);
         try
         {
             var open = mc.Open();
@@ -1772,7 +1837,7 @@ public static class PlcAutoProber
                     return new PlcAutoProbeCandidate(
                         Driver: "MITSUBISHI_MC_TCP",
                         Label: "三菱实体 PLC (MC 3E)",
-                        Port: 5000,
+                        Port: port,
                         Reachable: true,
                         Recommended: false,
                         Confidence: "high",
@@ -1786,7 +1851,7 @@ public static class PlcAutoProber
                     return new PlcAutoProbeCandidate(
                         Driver: "MITSUBISHI_MC_TCP",
                         Label: "三菱实体 PLC (MC 3E)",
-                        Port: 5000,
+                        Port: port,
                         Reachable: true,
                         Recommended: false,
                         Confidence: "high",
@@ -1798,41 +1863,63 @@ public static class PlcAutoProber
         }
         catch
         {
-            // fall through to medium reachability report
+            // fall through
         }
         finally
         {
             try { mc.Close(); } catch { /* ignore */ }
         }
 
-        return new PlcAutoProbeCandidate(
-            Driver: "MITSUBISHI_MC_TCP",
-            Label: "三菱实体 PLC (MC 3E)",
-            Port: 5000,
-            Reachable: true,
-            Recommended: false,
-            Confidence: "medium",
-            DetectedModel: "三菱 MC 端口 5000 可达",
-            Detail: "端口 5000 已开放，请确认 PLC 以太网参数已勾选 SLMP Binary 3E 帧",
-            RttMs: rttMs);
-    }
-
-    private static PlcAutoProbeCandidate ProbeGenericModbus502(string host, CancellationToken ct)
-    {
-        if (!TryQuickTcpConnect(host, 502, timeoutMs: 1200, ct, out var rttMs))
+        if (isCustomPort)
         {
             return new PlcAutoProbeCandidate(
-                Driver: "GENERIC_MODBUS_TCP",
-                Label: "通用 Modbus TCP（兜底）",
-                Port: 502,
+                Driver: "MITSUBISHI_MC_TCP",
+                Label: "三菱实体 PLC (MC 3E)",
+                Port: port,
                 Reachable: false,
                 Recommended: false,
                 Confidence: "none",
                 DetectedModel: null,
-                Detail: "端口 502 未响应");
+                Detail: $"端口 {port} 未响应 MC 3E SLMP 帧");
         }
 
-        using var mb = new ModbusTcpFrameClient(host, 502, unitId: 1, ioTimeoutMs: 900);
+        return new PlcAutoProbeCandidate(
+            Driver: "MITSUBISHI_MC_TCP",
+            Label: "三菱实体 PLC (MC 3E)",
+            Port: port,
+            Reachable: true,
+            Recommended: false,
+            Confidence: "medium",
+            DetectedModel: $"三菱 MC 端口 {port} 可达",
+            Detail: $"端口 {port} 已开放，请确认 PLC 以太网参数已勾选 SLMP Binary 3E 帧",
+            RttMs: rttMs);
+    }
+
+    private static PlcAutoProbeCandidate ProbeGenericModbus(
+        string host,
+        int port,
+        double? preCheckedRttMs,
+        CancellationToken ct)
+    {
+        double rttMs;
+        if (preCheckedRttMs.HasValue)
+        {
+            rttMs = preCheckedRttMs.Value;
+        }
+        else if (!TryQuickTcpConnect(host, port, timeoutMs: 1200, ct, out rttMs))
+        {
+            return new PlcAutoProbeCandidate(
+                Driver: "GENERIC_MODBUS_TCP",
+                Label: "通用 Modbus TCP（兜底）",
+                Port: port,
+                Reachable: false,
+                Recommended: false,
+                Confidence: "none",
+                DetectedModel: null,
+                Detail: $"端口 {port} 未响应");
+        }
+
+        using var mb = new ModbusTcpFrameClient(host, port, unitId: 1, ioTimeoutMs: 900);
         try
         {
             mb.Connect(connectTimeoutMs: 1200, ct);
@@ -1841,14 +1928,14 @@ public static class PlcAutoProber
             return new PlcAutoProbeCandidate(
                 Driver: "GENERIC_MODBUS_TCP",
                 Label: "通用 Modbus TCP（兜底）",
-                Port: 502,
+                Port: port,
                 Reachable: true,
                 Recommended: false,
                 Confidence: coilOk ? "high" : "medium",
-                DetectedModel: "标准 Modbus TCP 从站 (Unit #1)",
+                DetectedModel: $"标准 Modbus TCP 从站 (Unit #1 · :{port})",
                 Detail: coilOk
-                    ? "Modbus TCP 只读探测通过（FC03/FC01 响应正常），可用于汇川/信捷/台达/施耐德/CODESYS 及任意通用 PLC"
-                    : "端口 502 可达，但 Unit #1 地址 0 读取受限，请连接后核对站号与偏移预设",
+                    ? $"端口 {port} Modbus TCP 只读探测通过（FC03/FC01 响应正常），可用于汇川/信捷/台达/施耐德/CODESYS 及任意通用 PLC"
+                    : $"端口 {port} 可达，但 Unit #1 地址 0 读取受限，请连接后核对站号与偏移预设",
                 ModbusUnitId: 1,
                 RttMs: rttMs);
         }
@@ -1857,12 +1944,12 @@ public static class PlcAutoProber
             return new PlcAutoProbeCandidate(
                 Driver: "GENERIC_MODBUS_TCP",
                 Label: "通用 Modbus TCP（兜底）",
-                Port: 502,
+                Port: port,
                 Reachable: true,
                 Recommended: false,
                 Confidence: "medium",
-                DetectedModel: "端口 502 可达",
-                Detail: $"端口 502 已开放，只读探活返回：{SidecarDetailFormatter.FormatException(ex)}",
+                DetectedModel: $"端口 {port} 可达",
+                Detail: $"端口 {port} 已开放，只读探活返回：{SidecarDetailFormatter.FormatException(ex)}",
                 ModbusUnitId: 1,
                 RttMs: rttMs);
         }

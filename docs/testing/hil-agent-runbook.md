@@ -52,8 +52,9 @@ $AppDir = "<填写解压或安装目录，例如 D:\plc-sim-test>"
 & "$AppDir\resources\sidecar\plc-bridge-x64.exe" --probe-env
 & "$AppDir\resources\sidecar\plc-bridge-mx86.exe" --probe-env
 
-# 1b. （可选，真机已接入同一网段时）纯只读并发探测目标 PLC IP 协议（102 / 5000 / 502，零写帧）
+# 1b. （可选，真机已接入同一网段时）纯只读并发探测目标 PLC IP 协议（102 / 5000 / 502，零写帧；亦支持 IP:端口 如 192.168.1.10:5020）
 # & "$AppDir\resources\sidecar\plc-bridge-x64.exe" --probe-plc 192.168.0.1
+# & "$AppDir\resources\sidecar\plc-bridge-x64.exe" --probe-plc 192.168.1.10:5020
 
 # 2. 离线打包态自检（验证 app:// COI、SharedArrayBuffer、WASM、108 项资产、双 Sidecar 与 3D 百科切换耗时）
 $p = Start-Process -FilePath "$AppDir\plc-virtual-sim.exe" -ArgumentList "--verify-coi" -NoNewWindow -Wait -PassThru
@@ -195,7 +196,7 @@ Y007 := X002;
 
 - **适用环境：** 任意开启标准 Modbus TCP 从站（默认端口 `502`）的第三方或国产 PLC（汇川 H5U/AM/Easy、信捷 XD/XL、台达 AS/DVP、施耐德 M221/M241、CODESYS、欧姆龙或西门子/三菱 Modbus TCP 服务端），亦可先对任一已知 IP 校验只读自动探测能力。
 - **执行步骤与 Pass/Fail 断言：**
-  1. **断言 S5-1（只读自动识别与兜底推荐）：** 在「PLC 通讯」面板顶部的 **「自动识别 PLC」** 栏输入目标 IP 并点击 **「识别」**（或命令行运行 `plc-bridge-x64.exe --probe-plc <IP>`）；若目标为西门子/三菱 PLC 应推荐对应原生协议，若仅开放 Modbus TCP `502` 应自动推荐 **`通用 Modbus TCP（兜底）`** 并支持一键套用；
+  1. **断言 S5-1（只读自动识别、非标端口与兜底推荐）：** 在「PLC 通讯」面板顶部的 **「智能识别 PLC」** 栏输入目标 IP（或非标端口 `IP:端口`，如 `192.168.1.10:5020`）并点击 **「自动识别」**（或命令行运行 `plc-bridge-x64.exe --probe-plc <IP[:端口]>`）；若目标为西门子/三菱 PLC 应推荐对应原生协议，若仅开放 Modbus TCP 应自动推荐 **`通用 Modbus TCP（兜底）`** 并支持一键套用；连接成功后识别卡片自动收起释放底部诊断区视野；
   2. **断言 S5-2（预设模板与读写闭环）：** 通道切至 `通用 Modbus TCP（兜底）`，选择对应品牌地址预设（如 `标准通用`、`汇川`、`信捷`、`台达`、`CODESYS` 等），填写 IP / 端口（`502`）/ 从站号 `Unit ID`（默认 `1`）与 `0-based / 1-based` 选项；在 `A-01` 验证 `C0..C2`（DI）与 `C100..C107`（DO，或预设基址）双向实时联动，确认状态栏显示 **`Modbus 在线同步 · <RTT> ms`**（若填写可选 RUN 状态监测线圈并置 0，应如实退回琥珀色 `等待 PLC 切至 RUN`）；
   3. **断言 S5-3（断开保留配置与拔线急停）：** 点击 **「断开（保留配置）」** 确认 IP/端口/预设与 I/O 映射原样保留，点 **「重新连接」** 可直接恢复同步；运行态物理拔网线验证立即进入 `DisconnectedFrozen` 并清零输出。
 

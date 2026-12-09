@@ -2,7 +2,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, extname, isAbsolute, normalize, relative, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, session } from 'electron'
-import type { PlcProject } from '@plc-sim/core'
+import { parsePlcProbeTarget, type PlcProject } from '@plc-sim/core'
 import {
   clearAutosaveDraft,
   clearScopedAutosaveDraft,
@@ -390,12 +390,12 @@ function registerIpcHandlers(): void {
         message: 'Mock 隔离模式下禁止对局域网 IP 发起 PLC 探测。',
       }
     }
-    const host = payload?.host?.trim() ?? ''
-    if (!host) {
+    const parsedTarget = parsePlcProbeTarget(payload?.host ?? '')
+    if (!parsedTarget.ok) {
       return {
         ok: false as const,
         code: 'invalid_host' as const,
-        message: '请先填写需要识别的目标 PLC IP 地址。',
+        message: parsedTarget.message,
       }
     }
     const exePath = resolveSidecarExecutablePath('x64', getSidecarSearchRoots())
@@ -407,7 +407,7 @@ function registerIpcHandlers(): void {
       }
     }
     try {
-      const report = await runSidecarPlcProbe(exePath, host, { testMode: false })
+      const report = await runSidecarPlcProbe(exePath, parsedTarget.normalized, { testMode: false })
       return { ok: true as const, report }
     } catch (err) {
       return {

@@ -947,7 +947,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
       targetBrand === 'SIEMENS'
         ? '西门子 TIA Portal'
         : targetBrand === 'MODBUS'
-          ? '通用 Modbus TCP'
+          ? MODBUS_BRAND_PRESETS[activeProject.plcConfig?.modbusPreset ?? 'STANDARD'].label
           : '三菱 GX Works2/3'
     props.onNotice(
       `已导出 ${brandTitle} 离线工程模板包（${pkg.rows.length} 项点位校验通过）。`,
@@ -1178,24 +1178,39 @@ export function IoMappingModal(props: IoMappingModalProps) {
             </Button>
             {automation && (
               <>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="h-7 text-xs"
-                  onClick={() => handleExportTemplatePackage('SIEMENS')}
-                >
-                  TIA 模板
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="h-7 text-xs"
-                  onClick={() => handleExportTemplatePackage('MITSUBISHI')}
-                >
-                  GX 模板
-                </Button>
+                {brand === 'MODBUS' ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    data-testid="io-export-modbus-tpl-btn"
+                    onClick={() => handleExportTemplatePackage('MODBUS')}
+                  >
+                    Modbus 模板
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={() => handleExportTemplatePackage('SIEMENS')}
+                    >
+                      TIA 模板
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={() => handleExportTemplatePackage('MITSUBISHI')}
+                    >
+                      GX 模板
+                    </Button>
+                  </>
+                )}
               </>
             )}
           </div>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   MODBUS_BRAND_PRESETS,
   resolveDriverIoProfile,
@@ -140,6 +140,17 @@ const SIEMENS_CPU_OPTIONS: readonly {
 
 const MODBUS_PRESET_LIST = Object.values(MODBUS_BRAND_PRESETS)
 
+const MODBUS_EXPORT_BUTTON_LABEL: Readonly<Record<ModbusBrandPreset, string>> = {
+  STANDARD: '导出 Modbus 点位与 ST 模板',
+  INOVANCE: '导出 汇川 AutoShop 模板',
+  XINJE: '导出 信捷 XDPPro 模板',
+  DELTA: '导出 台达 ISPSoft 模板',
+  SCHNEIDER: '导出 施耐德 Modbus 模板',
+  CODESYS: '导出 CODESYS Modbus 模板',
+  SIEMENS_MB: '导出 博途 MB_SERVER 模板',
+  MITSUBISHI_FX5U: '导出 FX5U Modbus 模板',
+}
+
 function resolvePrimaryConnectLabel(
   driver: PlcDriverKind,
   isConnectedOrFrozen: boolean,
@@ -184,6 +195,20 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
   const isBridgeActive =
     bridge?.state === 'BridgeReady' || bridge?.state === 'PlcRunSynced'
   const isConnectedOrFrozen = isBridgeActive || bridge?.state === 'DisconnectedFrozen'
+  const [autoProbeOpen, setAutoProbeOpen] = useState(!isBridgeActive)
+  const prevBridgeActiveRef = useRef(isBridgeActive)
+  useEffect(() => {
+    if (prevBridgeActiveRef.current !== isBridgeActive) {
+      prevBridgeActiveRef.current = isBridgeActive
+      setAutoProbeOpen(!isBridgeActive)
+    }
+  }, [isBridgeActive])
+  useEffect(() => {
+    const st = props.autoProbeState?.status
+    if (st === 'probing' || st === 'ready' || st === 'error') {
+      setAutoProbeOpen(true)
+    }
+  }, [props.autoProbeState?.status])
   const isG1NetToPlcSim = isSiemensG1NetToPlcSim(activeDriver, plcConfig)
   const effectiveSpeed = Math.round((simSnap?.upiHeader.simSpeedPermille ?? 1000) / 1000)
   const effectiveSiemensHost =
@@ -731,6 +756,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
             variant="outline"
             className="gap-1"
             onClick={() => {
+              const preset = plcConfig.modbusPreset ?? 'STANDARD'
               const pkg = buildPlcOfflineTemplatePackage({
                 sceneId: sceneDef.id,
                 title: sceneDef.title,
@@ -739,7 +765,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                 ports: sceneDef.ports,
                 hmiBindings: sceneDef.hmiBindings,
                 demoStSource: getOfflineTemplateStSource(sceneDef.id),
-                modbusPreset: plcConfig.modbusPreset ?? 'STANDARD',
+                modbusPreset: preset,
                 customIoMappings: activeProject.ioMappings,
               })
               downloadTemplateArtifact(
@@ -748,18 +774,26 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                 pkg.tagTableCsvFile.mime,
               )
               downloadTemplateArtifact(
+                pkg.programFile.filename,
+                pkg.programFile.content,
+                pkg.programFile.mime,
+              )
+              downloadTemplateArtifact(
                 pkg.setupChecklistFile.filename,
                 pkg.setupChecklistFile.content,
                 pkg.setupChecklistFile.mime,
               )
-              notify(`已导出 ${sceneDef.id} 通用 Modbus TCP 点位表与配置清单`, {
-                id: 'export-mb-tpl',
-                severity: 'info',
-              })
+              notify(
+                `已导出 ${sceneDef.id} ${MODBUS_BRAND_PRESETS[preset].label} 变量表、ST 模板与导入清单`,
+                {
+                  id: 'export-mb-tpl',
+                  severity: 'info',
+                },
+              )
             }}
           >
             <Download className="size-3" />
-            <span>导出 Modbus 点位表与清单</span>
+            <span>{MODBUS_EXPORT_BUTTON_LABEL[plcConfig.modbusPreset ?? 'STANDARD']}</span>
           </Button>
         ) : (
           <>
@@ -1098,99 +1132,135 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
           </Select>
         </div>
 
-        {/* Read-only Auto-Detect PLC + Generic Modbus Fallback */}
+        {/* Read-only Auto-Detect PLC + Generic Modbus Fallback (auto-collapses once connected) */}
         {isExternal && props.onProbePlcHost && (
-          <Card className="gap-1.5 py-2 shadow-none" data-testid="plc-auto-probe-card">
-            <CardContent className="flex flex-col gap-1.5 px-2.5 py-0">
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="text-xs font-medium text-muted-foreground">
-                  智能识别 PLC（识别不到可一键切通用 Modbus）
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <Input
-                  type="text"
-                  aria-label="自动识别目标 IP"
-                  placeholder="输入 PLC IP，如 192.168.0.1"
-                  className="mono h-7 flex-1 px-2 text-xs"
-                  value={effectiveProbeHost}
-                  onChange={(e) => setProbeHostDraft(e.target.value)}
-                />
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="h-7 shrink-0 gap-1 px-2"
-                  disabled={props.autoProbeState?.status === 'probing'}
-                  data-testid="plc-auto-probe-btn"
-                  onClick={() => void props.onProbePlcHost?.(effectiveProbeHost)}
-                >
-                  {props.autoProbeState?.status === 'probing' ? (
-                    <Loader2 className="size-3 animate-spin" />
-                  ) : (
-                    <ScanSearch className="size-3" />
-                  )}
-                  <span>{props.autoProbeState?.status === 'probing' ? '识别中…' : '自动识别'}</span>
-                </Button>
-              </div>
+          <Collapsible
+            open={autoProbeOpen}
+            onOpenChange={setAutoProbeOpen}
+            data-testid="plc-auto-probe-card"
+          >
+            <Card className="gap-0 py-1.5 shadow-none">
+              <CardContent className="flex flex-col px-2.5 py-0">
+                <CollapsibleTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    data-testid="plc-auto-probe-toggle"
+                    className="h-6 w-full justify-between px-0.5 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground"
+                  >
+                    <span className="flex min-w-0 items-center gap-1">
+                      <ScanSearch className="size-3 shrink-0" />
+                      <span className="truncate">
+                        {isBridgeActive && !autoProbeOpen
+                          ? '重新识别 IP / 自定义端口'
+                          : '智能识别 PLC（支持 IP:端口）'}
+                      </span>
+                    </span>
+                    {autoProbeOpen ? (
+                      <ChevronDown className="size-3.5 shrink-0" />
+                    ) : (
+                      <ChevronRight className="size-3.5 shrink-0" />
+                    )}
+                  </Button>
+                </CollapsibleTrigger>
 
-              {props.autoProbeState?.status === 'error' && props.autoProbeState.errorMessage && (
-                <p className="text-xs leading-snug text-[var(--signal-warn-text)]">
-                  {props.autoProbeState.errorMessage}
-                </p>
-              )}
-
-              {props.autoProbeState?.status === 'ready' && props.autoProbeState.report && (
-                <div className="flex flex-col gap-1.5 border-t border-border/70 pt-1.5">
-                  <p className="text-xs leading-snug text-foreground">
-                    {props.autoProbeState.report.summary}
-                  </p>
-                  <div className="flex flex-col gap-1">
-                    {props.autoProbeState.report.candidates
-                      .filter((c) => c.reachable || c.recommended)
-                      .map((cand) => (
-                        <div
-                          key={`${cand.driver}:${cand.port}`}
-                          data-testid={`probe-candidate-${cand.driver}`}
-                          className={cn(
-                            'flex items-center justify-between gap-2 rounded-sm border px-2 py-1 text-xs',
-                            cand.recommended
-                              ? 'border-primary/50 bg-primary/8'
-                              : 'border-border bg-muted/40',
-                          )}
-                        >
-                          <div className="flex min-w-0 flex-col">
-                            <span className="truncate font-medium text-foreground">
-                              {cand.label} · :{cand.port}
-                              {cand.confidence === 'fallback' ? '（通用兜底）' : ''}
-                            </span>
-                            <span className="truncate text-xs text-muted-foreground">
-                              {cand.detail}
-                            </span>
-                          </div>
-                          {props.onApplyProbeCandidate && (
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant={cand.recommended ? 'default' : 'outline'}
-                              className="h-6 shrink-0 px-2"
-                              onClick={() =>
-                                props.onApplyProbeCandidate?.(
-                                  cand,
-                                  props.autoProbeState?.report?.host ?? effectiveProbeHost,
-                                )
-                              }
-                            >
-                              应用
-                            </Button>
-                          )}
-                        </div>
-                      ))}
+                <CollapsibleContent className="flex flex-col gap-1.5 pt-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      type="text"
+                      aria-label="自动识别目标 IP 或端口"
+                      placeholder="IP 或 IP:端口（如 192.168.1.10:5020）"
+                      className="mono h-7 flex-1 px-2 text-xs"
+                      value={effectiveProbeHost}
+                      onChange={(e) => setProbeHostDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && props.autoProbeState?.status !== 'probing') {
+                          e.preventDefault()
+                          void props.onProbePlcHost?.(effectiveProbeHost)
+                        }
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      className="h-7 shrink-0 gap-1 px-2"
+                      disabled={props.autoProbeState?.status === 'probing'}
+                      data-testid="plc-auto-probe-btn"
+                      onClick={() => void props.onProbePlcHost?.(effectiveProbeHost)}
+                    >
+                      {props.autoProbeState?.status === 'probing' ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <ScanSearch className="size-3" />
+                      )}
+                      <span>
+                        {props.autoProbeState?.status === 'probing' ? '识别中…' : '自动识别'}
+                      </span>
+                    </Button>
                   </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+
+                  {props.autoProbeState?.status === 'error' &&
+                    props.autoProbeState.errorMessage && (
+                      <p className="text-xs leading-snug text-[var(--signal-warn-text)]">
+                        {props.autoProbeState.errorMessage}
+                      </p>
+                    )}
+
+                  {props.autoProbeState?.status === 'ready' && props.autoProbeState.report && (
+                    <div className="flex flex-col gap-1.5 border-t border-border/70 pt-1.5">
+                      <p className="text-xs leading-snug text-foreground">
+                        {props.autoProbeState.report.summary}
+                      </p>
+                      <div className="flex flex-col gap-1">
+                        {props.autoProbeState.report.candidates
+                          .filter((c) => c.reachable || c.recommended)
+                          .map((cand) => (
+                            <div
+                              key={`${cand.driver}:${cand.port}`}
+                              data-testid={`probe-candidate-${cand.driver}`}
+                              className={cn(
+                                'flex items-center justify-between gap-2 rounded-sm border px-2 py-1 text-xs',
+                                cand.recommended
+                                  ? 'border-primary/50 bg-primary/8'
+                                  : 'border-border bg-muted/40',
+                              )}
+                            >
+                              <div className="flex min-w-0 flex-col">
+                                <span className="truncate font-medium text-foreground">
+                                  {cand.label} · :{cand.port}
+                                  {cand.confidence === 'fallback' ? '（通用兜底）' : ''}
+                                </span>
+                                <span className="truncate text-xs text-muted-foreground">
+                                  {cand.detail}
+                                </span>
+                              </div>
+                              {props.onApplyProbeCandidate && (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant={cand.recommended ? 'default' : 'outline'}
+                                  className="h-6 shrink-0 px-2"
+                                  onClick={() =>
+                                    props.onApplyProbeCandidate?.(
+                                      cand,
+                                      props.autoProbeState?.report?.host ?? effectiveProbeHost,
+                                    )
+                                  }
+                                >
+                                  应用
+                                </Button>
+                              )}
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+                </CollapsibleContent>
+              </CardContent>
+            </Card>
+          </Collapsible>
         )}
 
         {!isExternal && automation && (

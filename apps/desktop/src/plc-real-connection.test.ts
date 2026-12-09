@@ -3,6 +3,7 @@ import {
   encodeHmiRegDeltaFrame,
   encodeIoCycleFrame,
   parsePlcAddress,
+  parsePlcProbeTarget,
   UPI_AO_COUNT,
   UPI_DO_BYTES,
   type IPlcBridgeAdapter,
@@ -16,7 +17,11 @@ import {
   getOfflineTemplateStSource,
   PlcBridgeSession,
 } from '@plc-sim/sim-worker'
-import { buildPlcOfflineTemplatePackage } from '@plc-sim/training-packs'
+import {
+  buildPlcOfflineTemplatePackage,
+  formatModbusModiconAddress,
+  resolveModbusVendorSoftElement,
+} from '@plc-sim/training-packs'
 import { buildEffectiveSidecarHmiBindings } from './labs/lab-layouts'
 import { buildPlcConnectionStepDiagnostics } from './lib/plc-gateway-diagnostics'
 import { resolvePlcConnectionPresentation } from './lib/plc-status-presentation'
@@ -275,19 +280,97 @@ describe('Real-PLC Native & Generic Modbus TCP Experience Hardening', () => {
     expect(siemensPkg.tagTableCsvFile.content).toContain('M200.5')
     expect(siemensPkg.tagTableCsvFile.content).toContain('Q4.2')
 
-    // Generic Modbus TCP template package exports valid CSV & Markdown guide
-    const modbusPkg = buildPlcOfflineTemplatePackage({
+    // Generic Modbus TCP template packages export vendor-tailored CSVs (AutoShop / XDPPro / ISPSoft / Modicon)
+    const inovancePkg = buildPlcOfflineTemplatePackage({
       sceneId: defA01.id,
       title: defA01.title,
       brand: 'MODBUS',
       targetProfile: 'PHYSICAL_PLC',
-      modbusPreset: 'DELTA',
+      modbusPreset: 'INOVANCE',
       ports: defA01.ports,
       hmiBindings: defA01.hmiBindings,
       demoStSource: getOfflineTemplateStSource('A-01'),
     })
-    expect(modbusPkg.tagTableCsvFile.content).toContain('C')
-    expect(modbusPkg.setupChecklistFile.content).toContain('Modbus TCP')
-    expect(modbusPkg.programFile.content).toContain('PROGRAM')
+    expect(inovancePkg.tagTableCsvFile.filename).toContain('inovance_autoshop')
+    expect(inovancePkg.tagTableCsvFile.content).toContain(
+      'VariableName,Address,DataType,ModbusAddress,ModiconAddress,Direction,Comment',
+    )
+    expect(inovancePkg.tagTableCsvFile.content).toContain('M0')
+    expect(inovancePkg.tagTableCsvFile.content).toContain('M100')
+    expect(inovancePkg.setupChecklistFile.content).toContain('AutoShop')
+    expect(inovancePkg.programFile.content).toContain('AutoShop')
+
+    const xinjePkg = buildPlcOfflineTemplatePackage({
+      sceneId: defA01.id,
+      title: defA01.title,
+      brand: 'MODBUS',
+      targetProfile: 'PHYSICAL_PLC',
+      modbusPreset: 'XINJE',
+      ports: defA01.ports,
+      hmiBindings: defA01.hmiBindings,
+      demoStSource: getOfflineTemplateStSource('A-01'),
+    })
+    expect(xinjePkg.tagTableCsvFile.filename).toContain('xinje_xdppro')
+    expect(xinjePkg.tagTableCsvFile.content).toContain('Element,Alias,DataType,ModbusAddress')
+    expect(xinjePkg.setupChecklistFile.content).toContain('XDPPro')
+
+    const deltaPkg = buildPlcOfflineTemplatePackage({
+      sceneId: defA09.id,
+      title: defA09.title,
+      brand: 'MODBUS',
+      targetProfile: 'PHYSICAL_PLC',
+      modbusPreset: 'DELTA',
+      ports: defA09.ports,
+      hmiBindings: defA09.hmiBindings,
+      demoStSource: getOfflineTemplateStSource('A-09'),
+    })
+    expect(deltaPkg.tagTableCsvFile.filename).toContain('delta_ispsoft')
+    expect(deltaPkg.tagTableCsvFile.content).toContain('Identifier,Address,Type,ModbusAddress')
+    expect(deltaPkg.tagTableCsvFile.content).toContain('M0')
+    expect(deltaPkg.tagTableCsvFile.content).toContain('Y0')
+    expect(deltaPkg.tagTableCsvFile.content).toContain('D100')
+    expect(deltaPkg.setupChecklistFile.content).toContain('ISPSoft')
+    expect(deltaPkg.programFile.content).toContain('PROGRAM')
+
+    // Soft-element & Modicon helpers
+    expect(resolveModbusVendorSoftElement('DELTA', 'C2048')).toBe('M0')
+    expect(resolveModbusVendorSoftElement('DELTA', 'C1288')).toBe('Y10') // octal Y
+    expect(resolveModbusVendorSoftElement('DELTA', 'HR4096')).toBe('D0')
+    expect(resolveModbusVendorSoftElement('MITSUBISHI_FX5U', 'C8192')).toBe('M0')
+    expect(formatModbusModiconAddress('C0')).toBe('00001')
+    expect(formatModbusModiconAddress('HR200')).toBe('40201')
+  })
+
+  it('parses IP and custom IP:Port auto-probe targets cleanly while rejecting malformed or unsafe strings', () => {
+    const plain = parsePlcProbeTarget('192.168.0.1')
+    expect(plain.ok).toBe(true)
+    if (plain.ok) {
+      expect(plain.host).toBe('192.168.0.1')
+      expect(plain.port).toBeNull()
+      expect(plain.normalized).toBe('192.168.0.1')
+    }
+
+    const custom = parsePlcProbeTarget('192.168.1.10:5020')
+    expect(custom.ok).toBe(true)
+    if (custom.ok) {
+      expect(custom.host).toBe('192.168.1.10')
+      expect(custom.port).toBe(5020)
+      expect(custom.normalized).toBe('192.168.1.10:5020')
+    }
+
+    const chineseColon = parsePlcProbeTarget('192.168.1.10：1502')
+    expect(chineseColon.ok).toBe(true)
+    if (chineseColon.ok) {
+      expect(chineseColon.host).toBe('192.168.1.10')
+      expect(chineseColon.port).toBe(1502)
+      expect(chineseColon.normalized).toBe('192.168.1.10:1502')
+    }
+
+    const ipv6 = parsePlcProbeTarget('[::1]:5020')
+    expect(ipv6.ok && ipv6.host === '::1' && ipv6.port === 5020).toBe(true)
+
+    for (const bad of ['', '   ', '--probe-env', '192.168.1.10:0', '192.168.1.10:70000', '192.168.1.10:abc', ':5020', '192.168.1.10 -x']) {
+      expect(parsePlcProbeTarget(bad).ok, `Expected "${bad}" to be rejected`).toBe(false)
+    }
   })
 })

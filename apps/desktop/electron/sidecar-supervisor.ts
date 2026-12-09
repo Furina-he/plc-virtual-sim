@@ -3,7 +3,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
-import type { PlcDriverKind } from '@plc-sim/core'
+import { parsePlcProbeTarget, type PlcDriverKind } from '@plc-sim/core'
 
 export type SidecarArch = 'x64' | 'mx86'
 
@@ -86,10 +86,11 @@ export async function runSidecarPlcProbe(
   if (options.testMode) {
     throw new Error('live_plc_hardware_forbidden_in_test_mode')
   }
-  const cleanHost = host.trim()
-  if (!cleanHost) {
-    throw new Error('sidecar_plc_probe_empty_host')
+  const parsed = parsePlcProbeTarget(host)
+  if (!parsed.ok) {
+    throw new Error(`sidecar_plc_probe_invalid_target:${parsed.message}`)
   }
+  const cleanHost = parsed.normalized
   const timeoutMs = options.timeoutMs ?? 6000
   return new Promise((resolvePromise, rejectPromise) => {
     execFile(

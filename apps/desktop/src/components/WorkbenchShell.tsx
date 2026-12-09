@@ -12,6 +12,7 @@ import {
   assignDynamicIoSlots,
   DEFAULT_CABINET_DIN35_RAILS,
   isWireFullyTightened,
+  parsePlcProbeTarget,
   resolveDriverIoProfile,
   resolveLadderProgressForMode,
   resolveSavedLadderSourceForMode,
@@ -3886,11 +3887,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   )
 
   const handleProbePlcHost = useCallback(async (rawHost: string) => {
-    const host = rawHost.trim()
-    if (!host) {
+    const parsed = parsePlcProbeTarget(rawHost)
+    if (!parsed.ok) {
       setAutoProbeState({
         status: 'error',
-        errorMessage: '请先填写要探测的 PLC IP 地址（例如 192.168.0.1 或 127.0.0.1）。',
+        errorMessage: parsed.message,
         updatedAtIso: new Date().toISOString(),
       })
       return
@@ -3906,7 +3907,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
     setAutoProbeState({ status: 'probing', updatedAtIso: new Date().toISOString() })
     try {
-      const res = await probePlcFn(host)
+      const res = await probePlcFn(parsed.normalized)
       if (res.ok && res.report) {
         setAutoProbeState({
           status: 'ready',
@@ -3931,7 +3932,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   const handleApplyProbeCandidate = useCallback(
     (candidate: PlcAutoProbeCandidate, host: string) => {
-      const trimmedHost = host.trim() || effectivePlcConfig.host || '192.168.1.10'
+      const parsed = parsePlcProbeTarget(host)
+      const trimmedHost =
+        (parsed.ok ? parsed.host : host.trim()) || effectivePlcConfig.host || '192.168.1.10'
       const nextModbusPreset = effectivePlcConfig.modbusPreset ?? 'STANDARD'
       setLastConnectedConfigSig(null)
       updateActiveProject((prev) => {
