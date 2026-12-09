@@ -13,12 +13,14 @@ import {
   isWireFullyTightened,
   parsePlcAddress,
   resolveDriverIoProfile,
+  resolveLadderProgressForMode,
   resolvePlcAddressAnalogSlot,
   resolvePlcAddressBitSlot,
   resolveSavedLadderSourceForMode,
   terminalKey,
   tryPlaceOnDin35Rail,
   upsertScenePlcProgram,
+  upsertScenePlcProgramProgress,
   type BenchMeterId,
   type Din35MountedSpan,
   type HmiProjectData,
@@ -58,6 +60,7 @@ import {
   type KeyboardFocusItem,
   type NearbyTerminalBadge,
   type ProjectedAutomationTagAnchor,
+  type ProjectedGuideWireHint,
   type TerminalHoverInfo,
   type TrainingRoomViewportHandle,
   type WireRewireCommitEvent,
@@ -78,9 +81,15 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/componen
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { evaluateWorkbenchGuidance } from '@/guidance/guidance-engine'
+import {
+  classifyTroubleshootingMeasurement,
+  evaluateWorkbenchGuidance,
+  isSourceOnlyProbePair,
+  type PlcCodingGuidanceStatus,
+} from '@/guidance/guidance-engine'
 import { shouldTriggerGuidedContextWiringPick } from '@/guidance/guided-pick-guard'
 import {
+  appendManualDmmMeasurementLog,
   appendMeasurementLog,
   setMeasurementEntryVerdict,
   type TroubleshootingMeasurementEntry,
@@ -131,6 +140,8 @@ import {
   clearLadderSessionDraftsForScope,
   getLadderSessionDraft,
   mergeActiveLadderDraftsIntoProject,
+  normalizeLadderSourceForCompare,
+  setLadderSelfCheckPassedSource,
 } from '@/store/ladder-history'
 import {
   areMultimeterReadingsEqual,
@@ -160,7 +171,17 @@ import type {
 import { SimWorkerClient } from '@/worker/sim-client'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 import { CommandPalette } from './CommandPalette'
-import { formatBenchDmmDisplay } from './workbench/BenchInstrumentOverlayCard'
+import {
+  formatBenchDmmDisplay,
+  formatDeviceDesignator,
+  formatWireHumanLabel,
+  resolveClampEffectiveDisplay,
+  resolveDmmEffectiveDisplay,
+  type ClampHoldSnapshot,
+  type DmmHoldSnapshot,
+  type DmmRelReference,
+  type TachoHoldSnapshot,
+} from './workbench/BenchInstrumentOverlayCard'
 import { HmiWorkbenchModal } from './workbench/HmiWorkbenchModal'
 import { IoMappingModal } from './workbench/IoMappingModal'
 import { TaskGuideCard } from './workbench/TaskGuideCard'
@@ -258,6 +279,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const [ioModalOpen, setIoModalOpen] = useState(false)
   const [hmiModalOpen, setHmiModalOpen] = useState(false)
   const [popoutOpen, setPopoutOpen] = useState(false)
+  const [schematicMaximized, setSchematicMaximized] = useState(false)
   const [ladderPopoutOpen, setLadderPopoutOpen] = useState(false)
   const [pendingAlert, setPendingAlert] = useState<PendingWorkbenchAlert | null>(null)
   const latestLadderDraftRef = useRef<{
@@ -266,15 +288,35 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     source: string
   } | null>(null)
 
+  const [faultObservedWithPower, setFaultObservedWithPower] = useState(false)
   const [schematicOpenedOnce, setSchematicOpenedOnce] = useState(false)
   const [meterMeasuredOnce, setMeterMeasuredOnce] = useState(false)
+  const [suspectBranchMeasuredOnce, setSuspectBranchMeasuredOnce] = useState(false)
+  const [sourceOnlyMeasuredOnce, setSourceOnlyMeasuredOnce] = useState(false)
   const [repairedOnce, setRepairedOnce] = useState(false)
   const [ticketSubmittedPassed, setTicketSubmittedPassed] = useState(false)
+  const [ladderCodingStatus, setLadderCodingStatus] = useState<PlcCodingGuidanceStatus | null>(null)
   const [showCurrentFlow, setShowCurrentFlow] = useState(true)
   const [wireHintActive, setWireHintActive] = useState(false)
   const [show3dIoTags, setShow3dIoTags] = useState(true)
   const [hoverTerm, setHoverTerm] = useState<TerminalHoverInfo | null>(null)
   const [nearbyTerminals, setNearbyTerminals] = useState<readonly NearbyTerminalBadge[]>([])
+  const [projectedGuideHint, setProjectedGuideHint] = useState<ProjectedGuideWireHint | null>(null)
+  const [unpreparedWirePrompt, setUnpreparedWirePrompt] = useState<{
+    readonly fromCompId: string
+    readonly fromTermId: string
+    readonly toCompId: string
+    readonly toTermId: string
+    readonly toLabel: string
+    readonly screenX: number
+    readonly screenY: number
+  } | null>(null)
+  const unpreparedWirePromptEpochRef = useRef(0)
+  const clearUnpreparedWirePrompt = useCallback(() => {
+    unpreparedWirePromptEpochRef.current += 1
+    setUnpreparedWirePrompt(null)
+    dismissNotification('strict-wire-prep-required')
+  }, [])
   const [hoveredSchematicTermKey, setHoveredSchematicTermKey] = useState<string | null>(null)
   const [highlightedComponentId, setHighlightedComponentId] = useState<string | null>(null)
   const [projectedAutoTags, setProjectedAutoTags] = useState<readonly ProjectedAutomationTagAnchor[]>([])
@@ -288,6 +330,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const guidedWireHintTimerRef = useRef<number | null>(null)
   const [onboardingNonce, setOnboardingNonce] = useState(0)
   const [measurementLog, setMeasurementLog] = useState<readonly TroubleshootingMeasurementEntry[]>([])
+  const [dmmHold, setDmmHold] = useState<DmmHoldSnapshot | null>(null)
+  const [dmmRelRef, setDmmRelRef] = useState<DmmRelReference | null>(null)
+  const [clampHold, setClampHold] = useState<ClampHoldSnapshot | null>(null)
+  const [clampRelRef, setClampRelRef] = useState<number | null>(null)
+  const [tachoHold, setTachoHold] = useState<TachoHoldSnapshot | null>(null)
   const [verifiedForcedPortIds, setVerifiedForcedPortIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   )
@@ -335,6 +382,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const topologyWires = useSimTelemetryStore((s) => s.topologyWires)
   const topologySignature = useSimTelemetryStore((s) => s.topologySignature)
   const mainPowerEnergized = useSimTelemetryStore((s) => s.mainPowerEnergized)
+  const benchSupplyOn = useSimTelemetryStore((s) => s.benchSupplyOn)
   const upstreamSupplyLive = useSimTelemetryStore((s) => s.upstreamSupplyLive)
   const shortCircuitDetected = useSimTelemetryStore((s) => s.shortCircuitDetected)
   const anyBreakerTripped = useSimTelemetryStore((s) => s.anyBreakerTripped)
@@ -344,6 +392,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const plcBridgeSummary = useSimTelemetryStore((s) => s.plcBridgeSummary)
   const hasAutomation = useSimTelemetryStore((s) => s.hasAutomation)
   const builtinPlcRunning = useSimTelemetryStore((s) => s.builtinPlcRunning)
+  const builtinPlcProgramSource = useSimTelemetryStore((s) => s.builtinPlcProgramSource)
   const automationGuidance = useSimTelemetryStore((s) => s.automationGuidance)
   const motorBridges = useSimTelemetryStore((s) => s.motorBridges)
   const verificationMilestones = useSimTelemetryStore((s) => s.verificationMilestones)
@@ -438,6 +487,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const setRecordingProgress = useWorkbenchStore((s) => s.setRecordingProgress)
   const setCommandPaletteOpen = useWorkbenchStore((s) => s.setCommandPaletteOpen)
   const saveRecentSession = useWorkbenchStore((s) => s.saveRecentSession)
+  const loadScopedDraftSnapshot = useWorkbenchStore((s) => s.loadScopedDraftSnapshot)
+  const switchingPlcModeRef = useRef(false)
 
   // Subscribe to all editable topology fields so undo/redo button state tracks wires, I/O, HMI & mode
   useTopologyHistoryStore()
@@ -499,6 +550,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     return !(after?.mainPowerEnergized ?? false)
   }, [qf1Id])
 
+  const powerOffAllSupply = useCallback(async (): Promise<boolean> => {
+    const client = simClientRef.current
+    if (!client) return false
+    await powerOffAllBreakers()
+    await client.setBenchSupplyOn(false)
+    const after = client.getLatestSnapshot()
+    return !(after?.mainPowerEnergized ?? false) && !(after?.upstreamSupplyLive ?? false)
+  }, [powerOffAllBreakers])
+
   const handleRuleError = useCallback(
     (code: string, message: string) => {
       if (code === 'live_wiring_forbidden') {
@@ -550,6 +610,31 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
     prevActiveToolRef.current = activeTool
   }, [activeTool])
+
+  // Cancel any stale "strict wire prep" prompt & toast whenever the wire start is cleared,
+  // changed to another terminal, tool changes away from wiring, or prep is completed.
+  useEffect(() => {
+    if (!unpreparedWirePrompt) return
+    const startMatches =
+      wireStartTerm !== null &&
+      wireStartTerm.componentId === unpreparedWirePrompt.fromCompId &&
+      wireStartTerm.terminalId === unpreparedWirePrompt.fromTermId
+    if (
+      !startMatches ||
+      activeTool !== 'wire' ||
+      constructionMode !== 'strict' ||
+      wirePrepState === 'crimped'
+    ) {
+      clearUnpreparedWirePrompt()
+    }
+  }, [
+    unpreparedWirePrompt,
+    wireStartTerm,
+    activeTool,
+    constructionMode,
+    wirePrepState,
+    clearUnpreparedWirePrompt,
+  ])
 
   // Task-Driven Adaptive 3-Pane Layout (`ADR-008` / `DESIGN.md` Section 3.2):
   // Left Guide (240px) | Center (Top 3D Stage + Collapsible Bottom Wide Dock ~42%) | Right Inspector (268px).
@@ -807,6 +892,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       },
       onTerminalHover: (info) => setHoverTerm(info),
       onNearbyTerminalsChange: (badges) => setNearbyTerminals(badges),
+      onGuideHintProjected: (hint) => setProjectedGuideHint(hint),
       onContextualTighten: (evt) => {
         handlersRef.current.onContextualTighten(evt.componentId, evt.terminalId)
       },
@@ -932,10 +1018,18 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     dismissAllNotifications()
     useSimTelemetryStore.getState().reset(currentProject.sceneId, electricalEntryMode)
     setWireHintActive(false)
+    setFaultObservedWithPower(false)
+    setSchematicOpenedOnce(false)
     setMeterMeasuredOnce(false)
+    setSuspectBranchMeasuredOnce(false)
+    setSourceOnlyMeasuredOnce(false)
     setRepairedOnce(false)
     setTicketSubmittedPassed(false)
+    setLadderCodingStatus(null)
     setHoverTerm(null)
+    setProjectedGuideHint(null)
+    setUnpreparedWirePrompt(null)
+    setSchematicMaximized(false)
     setWireStartTerm(null)
     setSelectedWireId(null)
     setRewireMode(null)
@@ -943,20 +1037,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     setMeterReading(null)
     setSampledMeter(null)
     setMeasurementLog([])
+    setDmmHold(null)
+    setDmmRelRef(null)
+    setClampHold(null)
+    setClampRelRef(null)
+    setTachoHold(null)
     setVerifiedForcedPortIds(new Set())
-
-    saveRecentSession({
-      sceneId: currentProject.sceneId,
-      title: currentProject.name,
-      wiringMode: currentProject.wiringMode,
-      entryMode: electricalEntryMode,
-      wireCount: currentProject.wires.length,
-      completedSteps: 0,
-      totalSteps: 5,
-      updatedAtIso: new Date().toISOString(),
-      filePath: currentFilePath,
-      projectSnapshot: { ...currentProject, entryMode: electricalEntryMode },
-    })
 
     if (isBenchmarkAutomationSceneId(currentProject.sceneId)) {
       const sceneId = currentProject.sceneId
@@ -973,6 +1059,20 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       const savedProgramForMode = resolveSavedLadderSourceForMode(
         currentProject.plcPrograms?.[sceneId],
         initialPlcMode,
+      )
+      const savedProgressForMode = resolveLadderProgressForMode(
+        currentProject.plcPrograms?.[sceneId],
+        initialPlcMode,
+      )
+      // Only preload the student's ladder program into SoftPlc on reopen when the student
+      // previously explicitly downloaded & ran this exact source version; otherwise keep
+      // the controller standby so self-check-only drafts never turn into fake "已下载".
+      const shouldPreloadDownloadedProgram = Boolean(
+        savedProgramForMode &&
+          initialPlcMode !== 'demo' &&
+          savedProgressForMode.downloadedSource &&
+          savedProgressForMode.downloadedSource ===
+            normalizeLadderSourceForCompare(savedProgramForMode),
       )
 
       if (currentProject.components.length === 0) {
@@ -1004,7 +1104,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             autoStartBuiltinDemo: autoStartDemoOnLoad,
           })
           .then(() => {
-            if (savedProgramForMode && initialPlcMode !== 'demo') {
+            if (shouldPreloadDownloadedProgram && savedProgramForMode) {
               return client.downloadLadderProgram(savedProgramForMode, false)
             }
             return undefined
@@ -1036,7 +1136,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             autoStartBuiltinDemo: autoStartDemoOnLoad,
           })
           .then(() => {
-            if (savedProgramForMode && initialPlcMode !== 'demo') {
+            if (shouldPreloadDownloadedProgram && savedProgramForMode) {
               return client.downloadLadderProgram(savedProgramForMode, false)
             }
             return undefined
@@ -1310,7 +1410,19 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                 reading,
               },
         )
-        setMeterMeasuredOnce((prev) => (prev ? prev : true))
+        const comps = useWorkbenchStore.getState().activeProject.components
+        const kind = classifyTroubleshootingMeasurement({
+          redKey: capturedRed,
+          blackKey: capturedBlack,
+          reading,
+          components: comps,
+        })
+        if (kind === 'source_normal') {
+          setSourceOnlyMeasuredOnce((prev) => (prev ? prev : true))
+        } else if (kind === 'suspect_branch') {
+          setSuspectBranchMeasuredOnce((prev) => (prev ? prev : true))
+          setMeterMeasuredOnce((prev) => (prev ? prev : true))
+        }
       },
     })
     return () => {
@@ -1330,6 +1442,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     dmmJackCheck.ok,
   ])
 
+  // Clear DMM HOLD / REL Δ when rotary range changes or fuse protection trips
+  useEffect(() => {
+    setDmmHold(null)
+    setDmmRelRef(null)
+  }, [meterRange, isFuseBlownInKernel])
+
   // Sync live readings & physical states to Scheme B 3D bench instruments (<= 10 Hz, ZERO root React re-renders)
   const benchSyncMetaRef = useRef({
     activeBenchMeter,
@@ -1343,6 +1461,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     blackProbeKey,
     clampWireId,
     tachoMotorId,
+    dmmHold,
+    dmmRelRef,
+    clampHold,
+    clampRelRef,
+    tachoHold,
     components: activeProject.components,
   })
   benchSyncMetaRef.current = {
@@ -1357,6 +1480,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     blackProbeKey,
     clampWireId,
     tachoMotorId,
+    dmmHold,
+    dmmRelRef,
+    clampHold,
+    clampRelRef,
+    tachoHold,
     components: activeProject.components,
   }
 
@@ -1366,18 +1494,35 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     const clampOnBench = m.benchMeters.clamp.deployed && !m.isSoftIoAutomationMode
     const tachoOnBench = m.benchMeters.tacho.deployed && !m.isSoftIoAutomationMode
     const fuseBlownNow = Boolean(m.meterReading?.fuseBlown || m.isFuseBlownInKernel)
-    const lcd = formatBenchDmmDisplay(
-      dmmOnBench ? m.meterReading : null,
-      m.meterRange,
-      fuseBlownNow,
-      m.dmmJackCheck.ok ? null : (m.dmmJackCheck.message ?? '插孔未就绪'),
-    )
-    const clampAmpsNow =
-      clampOnBench && m.clampWireId ? (uiSnap?.wires[m.clampWireId]?.currentRmsA ?? 0) : null
+    const dmmEff = resolveDmmEffectiveDisplay({
+      reading: dmmOnBench ? m.meterReading : null,
+      range: m.meterRange,
+      fuseBlown: fuseBlownNow,
+      jackError: m.dmmJackCheck.ok ? null : (m.dmmJackCheck.message ?? '插孔未就绪'),
+      redProbeKey: dmmOnBench ? m.redProbeKey : null,
+      blackProbeKey: dmmOnBench ? m.blackProbeKey : null,
+      holdSnapshot: dmmOnBench ? m.dmmHold : null,
+      relRef: dmmOnBench ? m.dmmRelRef : null,
+    })
+    const clampAmpsRaw =
+      clampOnBench && m.clampWireId ? (uiSnap?.wires[m.clampWireId]?.currentRmsA ?? 0) : 0
+    const clampEff = resolveClampEffectiveDisplay({
+      liveAmps: clampAmpsRaw,
+      holdSnapshot: clampOnBench ? m.clampHold : null,
+      relRefAmps: clampOnBench ? m.clampRelRef : null,
+    })
+    const clampAmpsNow = clampOnBench && (m.clampWireId || m.clampHold || m.clampRelRef !== null)
+      ? clampEff.effectiveAmps
+      : null
     const motorObj = tachoOnBench
       ? (uiSnap?.motors[m.tachoMotorId] ?? Object.values(uiSnap?.motors ?? {})[0])
       : undefined
-    const tachoRpmNow = motorObj ? motorObj.rpm : null
+    const tachoRpmRaw = motorObj ? motorObj.rpm : null
+    const tachoRpmNow = tachoOnBench
+      ? m.tachoHold
+        ? m.tachoHold.rpm
+        : tachoRpmRaw
+      : null
     const resolvedTachoMotor = tachoOnBench
       ? (motorObj?.id ??
         (m.components.some((c) => c.id === m.tachoMotorId) ? m.tachoMotorId : null))
@@ -1391,11 +1536,14 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         mode: m.meterRange,
         redJack: m.benchMeters.dmm.redJack,
         blackJack: m.benchMeters.dmm.blackJack,
-        readingText: lcd.value,
-        unitText: lcd.unit,
+        readingText: dmmEff.value,
+        unitText: dmmEff.unit,
         fuseBlown: fuseBlownNow,
         jackError: m.dmmJackCheck.ok ? null : (m.dmmJackCheck.message ?? 'CHK JACK'),
-        continuityBeep: Boolean(dmmOnBench && m.meterReading?.continuityBeep && m.meterRange === 'CONT'),
+        continuityBeep: Boolean(dmmOnBench && dmmEff.continuityBeep && m.meterRange === 'CONT'),
+        displayHold: dmmEff.displayHold,
+        relActive: dmmEff.relActive,
+        relRefText: dmmEff.relRefText,
         redTerminalKey: dmmOnBench ? m.redProbeKey : null,
         blackTerminalKey: dmmOnBench ? m.blackProbeKey : null,
       },
@@ -1403,12 +1551,26 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         deployed: clampOnBench,
         position: m.benchMeters.clamp.position,
         currentA: clampAmpsNow,
+        displayText: clampOnBench ? clampEff.value : undefined,
+        displayHold: clampOnBench ? clampEff.displayHold : false,
+        relActive: clampOnBench ? clampEff.relActive : false,
         clampedWireId: clampOnBench ? (m.clampWireId || null) : null,
       },
       tacho: {
         deployed: tachoOnBench,
         position: m.benchMeters.tacho.position,
         rpm: tachoRpmNow,
+        displayHold: tachoOnBench ? Boolean(m.tachoHold) : false,
+        displayMotorLabel: tachoOnBench
+          ? m.tachoHold
+            ? (m.tachoHold.motorDesignator ??
+                m.components.find((c) => c.id === m.tachoHold?.motorId)?.designator ??
+                m.tachoHold.motorId.toUpperCase())
+            : resolvedTachoMotor
+              ? (m.components.find((c) => c.id === resolvedTachoMotor)?.designator ??
+                  resolvedTachoMotor.toUpperCase())
+              : null
+          : null,
         targetMotorId: resolvedTachoMotor,
       },
     })
@@ -1429,6 +1591,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     blackProbeKey,
     clampWireId,
     tachoMotorId,
+    dmmHold,
+    dmmRelRef,
+    clampHold,
+    clampRelRef,
+    tachoHold,
     activeProject.components,
   ])
 
@@ -1488,13 +1655,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       benchAudio.playFuseBlownSpark()
       viewportRef.current?.triggerDmmSparkAtTerminal?.(redProbeKey ?? blackProbeKey)
       if (!meterPanelExpanded) {
+        const snapNow = simClientRef.current?.getLatestSnapshot()
+        const onlyUpstreamLive =
+          !(snapNow?.mainPowerEnergized ?? false) && Boolean(snapNow?.upstreamSupplyLive)
         notify('禁止带电测电阻：万用表熔断器已保护熔断', {
           id: 'dmm-live-resistance',
           severity: 'error',
           action: {
-            label: '立即拉闸断电',
+            label: onlyUpstreamLive ? '切断台面总电源' : '立即拉闸断电',
             onClick: () => {
-              void powerOffAllBreakers()
+              void powerOffAllSupply()
               activateBenchMeter('dmm')
             },
           },
@@ -1508,7 +1678,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     meterPanelExpanded,
     redProbeKey,
     blackProbeKey,
-    powerOffAllBreakers,
+    powerOffAllSupply,
     activateBenchMeter,
   ])
 
@@ -1537,6 +1707,23 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     )
   }, [pendingMountDevice])
 
+  const effectivePlcCodingStatus = useMemo<PlcCodingGuidanceStatus | null>(() => {
+    if (!isAutomationScene || plcProgramMode === 'demo') return null
+    if (ladderCodingStatus && ladderCodingStatus.mode === plcProgramMode) {
+      return ladderCodingStatus
+    }
+    return {
+      mode: plcProgramMode,
+      blanksFilled: 0,
+      blanksTotal: 0,
+      compileStatus: plcProgramMode === 'autonomous' ? 'empty' : 'error',
+      errorCount: 0,
+      hasEffectiveInstructions: false,
+      downloadedSynced: false,
+      selfCheckPassed: false,
+    }
+  }, [isAutomationScene, plcProgramMode, ladderCodingStatus])
+
   // 9. Turn-by-Turn Guidance Evaluation (strictly driven by low-frequency & discrete state)
   const guidanceEval = useMemo(
     () =>
@@ -1545,43 +1732,113 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         simSnap: null,
         discreteState: {
           wires: effectiveWires,
+          benchSupplyOn,
+          upstreamSupplyLive,
           mainPowerEnergized,
           shortCircuitDetected,
           audit: simAudit,
           motorBridges,
           plcBridgeState: plcBridgeSummary?.state,
           automationSummary: automationGuidance,
+          builtinPlcProgramSource,
         },
         verificationMilestones,
         constructionMode,
         wirePrepState,
         electricalEntryMode,
+        plcCodingStatus: effectivePlcCodingStatus,
         show3dIoTags,
+        faultObservedWithPower,
         schematicOpenedOnce,
         meterMeasuredOnce,
+        suspectBranchMeasuredOnce,
+        sourceOnlyMeasuredOnce,
         repairedOnce,
         ticketSubmittedPassed,
       }),
     [
       activeProject,
       effectiveWires,
+      benchSupplyOn,
+      upstreamSupplyLive,
       mainPowerEnergized,
       shortCircuitDetected,
       simAudit,
       motorBridges,
       plcBridgeSummary?.state,
       automationGuidance,
+      builtinPlcProgramSource,
       verificationMilestones,
       constructionMode,
       wirePrepState,
       electricalEntryMode,
+      effectivePlcCodingStatus,
       show3dIoTags,
+      faultObservedWithPower,
       schematicOpenedOnce,
       meterMeasuredOnce,
+      suspectBranchMeasuredOnce,
+      sourceOnlyMeasuredOnce,
       repairedOnce,
       ticketSubmittedPassed,
     ],
   )
+
+  const plcProgramSourcePill = useMemo(() => {
+    if (!isSoftIoAutomationMode || !hasAutomation) return null
+    const externalActive = activeProject.driver !== 'BUILTIN_IEC'
+    if (externalActive) {
+      const synced = plcBridgeSummary?.state === 'PlcRunSynced'
+      return {
+        label: synced ? '当前运行：外部 PLC' : '程序来源：外部 PLC（未运行）',
+        tone: synced ? ('ok' as const) : ('warn' as const),
+        tooltip: synced
+          ? '3D 场景当前由外部 PLC 实时驱动（非本地梯形图草稿）'
+          : '已选择外部 PLC 通道，等待对方控制器切至 RUN',
+      }
+    }
+    if (!builtinPlcRunning) {
+      return {
+        label:
+          builtinPlcProgramSource === 'student'
+            ? '待命 · 已加载我的程序'
+            : '待命 · 未运行程序',
+        tone: 'idle' as const,
+        tooltip:
+          plcProgramMode === 'demo'
+            ? '点击顶栏「运行标准示范」观察参考工艺流程，或打开梯形图切换编程模式'
+            : '点梯形图「下载并运行我的程序」运行你的草稿，或点顶栏「运行标准示范」对照参考动作',
+      }
+    }
+    if (builtinPlcProgramSource === 'student') {
+      const outOfSync =
+        effectivePlcCodingStatus !== null && !effectivePlcCodingStatus.downloadedSynced
+      return {
+        label: outOfSync ? '当前运行：我的程序（草稿未同步）' : '当前运行：我的程序',
+        tone: outOfSync ? ('warn' as const) : ('ok' as const),
+        tooltip: outOfSync
+          ? '3D 运行的是你上一次下载的程序，编辑器有未下载的新改动；请重新点击「下载并运行我的程序」'
+          : '3D 场景当前由你在梯形图编辑器下载的程序驱动',
+      }
+    }
+    const inCodingMode = plcProgramMode === 'guided' || plcProgramMode === 'autonomous'
+    return {
+      label: inCodingMode ? '当前运行：标准示范（非你的程序）' : '当前运行：标准示范',
+      tone: inCodingMode ? ('warn' as const) : ('ok' as const),
+      tooltip: inCodingMode
+        ? '当前运行的是系统内置标准示范程序，仅供观察参考，不会计入你的编程完成度；请在梯形图编辑器点「下载并运行我的程序」'
+        : '3D 场景当前由系统内置标准梯形图示范程序驱动',
+    }
+  }, [
+    isSoftIoAutomationMode,
+    hasAutomation,
+    activeProject.driver,
+    plcBridgeSummary?.state,
+    builtinPlcRunning,
+    builtinPlcProgramSource,
+    plcProgramMode,
+    effectivePlcCodingStatus,
+  ])
 
   useEffect(() => {
     if (
@@ -1625,6 +1882,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const isExamAssessmentMode = Boolean(
     guidanceEval.antiSpoilerLocked || simAudit?.hasActiveAssessment || simAudit?.examLocked,
   )
+
+  useEffect(() => {
+    if (isTroubleshootingMode && mainPowerEnergized) {
+      setFaultObservedWithPower((prev) => (prev ? prev : true))
+    }
+  }, [isTroubleshootingMode, mainPowerEnergized])
 
   useEffect(() => {
     if (!isTroubleshootingMode || !sampledMeter) return
@@ -1828,7 +2091,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       setStageContextMenu(null)
     } else if (wireStartTerm) {
       setWireStartTerm(null)
+      clearUnpreparedWirePrompt()
       viewportRef.current?.setRubberBandTargetTerminal?.(null)
+    } else if (unpreparedWirePrompt) {
+      clearUnpreparedWirePrompt()
+    } else if (schematicMaximized) {
+      setSchematicMaximized(false)
     } else if (rewireMode) {
       setRewireMode(null)
     } else if (selectedWireId) {
@@ -1853,6 +2121,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     pendingMountDevice,
     stageContextMenu,
     wireStartTerm,
+    unpreparedWirePrompt,
+    clearUnpreparedWirePrompt,
+    schematicMaximized,
     rewireMode,
     selectedWireId,
     tuningDeviceId,
@@ -1912,12 +2183,36 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       if (!client) return false
       // Real strict-mode wire prep check (P7d: preserves selected start terminal and highlights prep controls!)
       if (constructionMode === 'strict' && wirePrepState !== 'crimped' && !bypassPrepCheck) {
-        notify('规范施工档：接线前需先剥线并压接冷压端子（已保留所选起点，点右侧或底栏一键预制即可直接连线）。', {
+        const toComp = useWorkbenchStore
+          .getState()
+          .activeProject.components.find((c) => c.id === toCompId)
+        const toLabel = `${toComp?.designator ?? toCompId.toUpperCase()} · ${toTermId}`
+        const anchorX =
+          hoverTerm && hoverTerm.componentId === toCompId && hoverTerm.terminalId === toTermId
+            ? hoverTerm.screenX
+            : Math.round(stageBounds.width * 0.5)
+        const anchorY =
+          hoverTerm && hoverTerm.componentId === toCompId && hoverTerm.terminalId === toTermId
+            ? hoverTerm.screenY
+            : Math.round(stageBounds.height * 0.45)
+        const promptEpoch = ++unpreparedWirePromptEpochRef.current
+        setUnpreparedWirePrompt({
+          fromCompId,
+          fromTermId,
+          toCompId,
+          toTermId,
+          toLabel,
+          screenX: anchorX,
+          screenY: anchorY,
+        })
+        notify('规范施工档：接线前需先剥线并压接冷压端子（已保留所选起点，可在端子旁或此处点一键预制并接线）。', {
           id: 'strict-wire-prep-required',
           severity: 'warning',
           action: {
             label: '一键预制并接线',
             onClick: () => {
+              if (unpreparedWirePromptEpochRef.current !== promptEpoch) return
+              clearUnpreparedWirePrompt()
               setWirePrepState('crimped')
               void handleAddWireBetween(fromCompId, fromTermId, toCompId, toTermId, true).then(
                 (ok) => {
@@ -1929,6 +2224,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         })
         return false
       }
+      clearUnpreparedWirePrompt()
       const wireId = `w_user_${Date.now().toString(36)}_${wireSeqRef.current++}`
       const wire: WireInstance = {
         id: wireId,
@@ -1969,6 +2265,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       constructionMode,
       wirePrepState,
       continuousWiring,
+      hoverTerm,
+      stageBounds,
       setWireAutoSpecLocked,
       updateActiveProject,
       commitTopologySnapshot,
@@ -3061,21 +3359,32 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     setPopoutOpen(true)
   }, [activeProject.sceneId, theme, buildPopoutPayload])
 
-  // Persist recent session snapshot for Launcher Hall
+  // Persist recent session + per-(course, mode) draft snapshot for Launcher Hall
   useEffect(() => {
     if (activeProject.components.length === 0) return
+    if (switchingPlcModeRef.current) return
+    const targetWireCount = guidanceEval.powerTotalCount + guidanceEval.controlTotalCount
+    const effectiveSavePlcMode: PlcProgramMode | undefined = isAutomationScene
+      ? guidanceEval.progressScope === 'commissioning'
+        ? 'demo'
+        : plcProgramMode
+      : undefined
+    const effectiveSaveEntryMode: ElectricalEntryMode =
+      effectiveSavePlcMode ?? electricalEntryMode
     const timer = window.setTimeout(() => {
       saveRecentSession({
         sceneId: activeProject.sceneId,
         title: activeProject.name,
         wiringMode: activeProject.wiringMode,
-        entryMode: electricalEntryMode,
+        entryMode: effectiveSaveEntryMode,
+        ...(effectiveSavePlcMode ? { plcProgramMode: effectiveSavePlcMode } : {}),
         wireCount: activeProject.wires.length,
+        ...(targetWireCount > 0 ? { targetWireCount } : {}),
         completedSteps: guidanceEval.completedCount,
         totalSteps: guidanceEval.steps.length,
         updatedAtIso: new Date().toISOString(),
         filePath: activeFilePath,
-        projectSnapshot: { ...activeProject, entryMode: electricalEntryMode },
+        projectSnapshot: { ...activeProject, entryMode: effectiveSaveEntryMode },
       })
     }, 350)
     return () => window.clearTimeout(timer)
@@ -3083,6 +3392,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     activeProject,
     activeFilePath,
     electricalEntryMode,
+    isAutomationScene,
+    plcProgramMode,
+    guidanceEval.progressScope,
+    guidanceEval.powerTotalCount,
+    guidanceEval.controlTotalCount,
     guidanceEval.completedCount,
     guidanceEval.steps.length,
     saveRecentSession,
@@ -3624,7 +3938,18 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     await window.plcDesktop?.sidecar.stop().catch(() => {})
     await simClientRef.current?.disconnectExternalPlc(true)
     setSidecarLaunchState({ status: 'idle' })
-    updateActiveProject((prev) => ({ ...prev, driver: 'BUILTIN_IEC' }))
+    const builtinProf = resolveDriverIoProfile('BUILTIN_IEC')
+    const nextMappings = await simClientRef.current
+      ?.setAutomationBrandProfile({
+        brand: builtinProf.brand,
+        targetProfile: builtinProf.targetProfile,
+      })
+      .catch(() => undefined)
+    updateActiveProject((prev) => ({
+      ...prev,
+      driver: 'BUILTIN_IEC',
+      ...(nextMappings && nextMappings.length > 0 ? { ioMappings: nextMappings } : {}),
+    }))
     notify('已断开外部 PLC 并切回内置教学软 PLC', { id: 'plc-disconnect', severity: 'info' })
   }, [updateActiveProject])
 
@@ -3796,6 +4121,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       case 'power_off':
         void powerOffAllBreakers()
         return
+      case 'bench_power_off':
+        void simClientRef.current?.setBenchSupplyOn(false)
+        return
       case 'motor_bridge':
         void handleSetMotorBridge('m1', 'NONE')
         return
@@ -3843,6 +4171,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         if (guidanceEval.mode === 'troubleshooting_exam') {
           if (hero.ctaLabel === '前往排故面板') {
             openDrawerTab('fault')
+          } else if (hero.ctaLabel === '查看原理图') {
+            openBottomDockTab('schematic')
+            setSchematicOpenedOnce(true)
           } else {
             handleActivateBenchDmm()
           }
@@ -3852,7 +4183,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         }
         return
       case 'plc_action':
-        if (hero.tone === 'err') openDrawerTab('monitor')
+        if (hero.ctaLabel === '打开梯形图编辑器') openBottomDockTab('ladder')
+        else if (hero.tone === 'err') openDrawerTab('monitor')
         else setIoModalOpen(true)
         return
       case 'complete':
@@ -3961,19 +4293,29 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       return
     }
     const latestProj = useWorkbenchStore.getState().activeProject
+    const targetWireCount = guidanceEval.powerTotalCount + guidanceEval.controlTotalCount
+    const effectiveSavePlcMode: PlcProgramMode | undefined = isAutomationScene
+      ? guidanceEval.progressScope === 'commissioning'
+        ? 'demo'
+        : plcProgramMode
+      : undefined
+    const effectiveSaveEntryMode: ElectricalEntryMode =
+      effectiveSavePlcMode ?? electricalEntryMode
     const flush =
       latestProj.components.length > 0
         ? saveRecentSession({
             sceneId: latestProj.sceneId,
             title: latestProj.name,
             wiringMode: latestProj.wiringMode,
-            entryMode: electricalEntryMode,
+            entryMode: effectiveSaveEntryMode,
+            ...(effectiveSavePlcMode ? { plcProgramMode: effectiveSavePlcMode } : {}),
             wireCount: latestProj.wires.length,
+            ...(targetWireCount > 0 ? { targetWireCount } : {}),
             completedSteps: guidanceEval.completedCount,
             totalSteps: guidanceEval.steps.length,
             updatedAtIso: new Date().toISOString(),
             filePath: activeFilePath,
-            projectSnapshot: { ...latestProj, entryMode: electricalEntryMode },
+            projectSnapshot: { ...latestProj, entryMode: effectiveSaveEntryMode },
           })
         : Promise.resolve(true)
     void flush.finally(() => {
@@ -3986,6 +4328,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     ladderDirty,
     saveRecentSession,
     electricalEntryMode,
+    plcProgramMode,
+    guidanceEval.progressScope,
+    guidanceEval.powerTotalCount,
+    guidanceEval.controlTotalCount,
     guidanceEval.completedCount,
     guidanceEval.steps.length,
     activeFilePath,
@@ -4008,6 +4354,115 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   )
 
   const ladderDraftScopeKey = `${activeProject.projectId}:${projectSessionNonce}`
+
+  const handleRecordLadderProgress = useCallback(
+    (
+      mode: PlcProgramMode,
+      patch: { readonly downloadedSource?: string; readonly selfCheckPassedSource?: string },
+    ) => {
+      if (mode === 'demo') return
+      const sceneId = activeProject.sceneId
+      const nowIso = new Date().toISOString()
+      if (patch.selfCheckPassedSource !== undefined) {
+        setLadderSelfCheckPassedSource(
+          `${ladderDraftScopeKey}::${sceneId}:${mode}`,
+          patch.selfCheckPassedSource || null,
+        )
+      }
+      updateActiveProject((prev) => ({
+        ...prev,
+        plcPrograms: upsertScenePlcProgramProgress(prev.plcPrograms, sceneId, mode, patch, nowIso),
+      }))
+    },
+    [activeProject.sceneId, ladderDraftScopeKey, updateActiveProject],
+  )
+
+  const handleChangePlcProgramMode = useCallback(
+    async (nextMode: PlcProgramMode) => {
+      const currentMode = useWorkbenchStore.getState().plcProgramMode
+      const currentProject = useWorkbenchStore.getState().activeProject
+      const sceneId = currentProject.sceneId
+      if (nextMode === currentMode) return
+
+      switchingPlcModeRef.current = true
+      try {
+        // Hydrate any saved scoped draft for `(sceneId, nextMode)` BEFORE switching mode so
+        // switching from Standard Demo -> Autonomous in the editor never overwrites disk drafts.
+        if (nextMode === 'guided' || nextMode === 'autonomous') {
+          const existingInProject = resolveSavedLadderSourceForMode(
+            currentProject.plcPrograms?.[sceneId],
+            nextMode,
+          )
+          const savedDraft = await loadScopedDraftSnapshot(sceneId, nextMode)
+          const diskProgram = savedDraft?.plcPrograms?.[sceneId]
+          const diskSource = resolveSavedLadderSourceForMode(diskProgram, nextMode)
+          const diskProgress = resolveLadderProgressForMode(diskProgram, nextMode)
+          if (diskSource && diskSource !== existingInProject) {
+            const nowIso = diskProgram?.updatedAtIso ?? new Date().toISOString()
+            updateActiveProject((prev) => {
+              let nextPrograms = upsertScenePlcProgram(
+                prev.plcPrograms,
+                sceneId,
+                nextMode,
+                diskSource,
+                nowIso,
+              )
+              if (diskProgress.downloadedSource || diskProgress.selfCheckPassedSource) {
+                nextPrograms = upsertScenePlcProgramProgress(
+                  nextPrograms,
+                  sceneId,
+                  nextMode,
+                  diskProgress,
+                  nowIso,
+                )
+              }
+              return { ...prev, plcPrograms: nextPrograms }
+            }, false)
+            clearLadderSessionDraft(`${ladderDraftScopeKey}::${sceneId}:${nextMode}`)
+            if (diskProgress.selfCheckPassedSource) {
+              setLadderSelfCheckPassedSource(
+                `${ladderDraftScopeKey}::${sceneId}:${nextMode}`,
+                diskProgress.selfCheckPassedSource,
+              )
+            }
+            if (
+              diskProgress.downloadedSource &&
+              diskProgress.downloadedSource === normalizeLadderSourceForCompare(diskSource)
+            ) {
+              void simClientRef.current?.downloadLadderProgram(diskSource, false)
+            }
+          } else if (diskProgress.downloadedSource || diskProgress.selfCheckPassedSource) {
+            const nowIso = diskProgram?.updatedAtIso ?? new Date().toISOString()
+            updateActiveProject(
+              (prev) => ({
+                ...prev,
+                plcPrograms: upsertScenePlcProgramProgress(
+                  prev.plcPrograms,
+                  sceneId,
+                  nextMode,
+                  diskProgress,
+                  nowIso,
+                ),
+              }),
+              false,
+            )
+            if (diskProgress.selfCheckPassedSource) {
+              setLadderSelfCheckPassedSource(
+                `${ladderDraftScopeKey}::${sceneId}:${nextMode}`,
+                diskProgress.selfCheckPassedSource,
+              )
+            }
+          }
+        }
+        setPlcProgramMode(nextMode)
+      } finally {
+        window.setTimeout(() => {
+          switchingPlcModeRef.current = false
+        }, 120)
+      }
+    },
+    [ladderDraftScopeKey, loadScopedDraftSnapshot, setPlcProgramMode, updateActiveProject],
+  )
 
   const handleSaveLadderProgram = useCallback(
     (mode: PlcProgramMode, source: string): PlcProject => {
@@ -4059,17 +4514,35 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
       // Flush recentSession immediately BEFORE unmounting WorkbenchShell so the 350ms debounced
       // autosave effect cleanup cannot cancel writing the freshly saved ladder program.
+      // Always evaluate coding-specific progress (never external commissioning 4/4) for coding drafts!
+      const codingOnlyEval =
+        plcProgramMode !== 'demo'
+          ? evaluateWorkbenchGuidance({
+              project: nextProject,
+              simSnap: null,
+              discreteState: {
+                wires: nextProject.wires,
+                plcBridgeState: 'Configured',
+                automationSummary: automationGuidance,
+                builtinPlcProgramSource,
+              },
+              constructionMode,
+              electricalEntryMode,
+              plcCodingStatus: effectivePlcCodingStatus,
+            })
+          : guidanceEval
       const flushPromise = saveRecentSession({
         sceneId: nextProject.sceneId,
         title: nextProject.name,
         wiringMode: nextProject.wiringMode,
-        entryMode: electricalEntryMode,
+        entryMode: plcProgramMode,
+        plcProgramMode,
         wireCount: nextProject.wires.length,
-        completedSteps: guidanceEval.completedCount,
-        totalSteps: guidanceEval.steps.length,
+        completedSteps: codingOnlyEval.completedCount,
+        totalSteps: codingOnlyEval.steps.length,
         updatedAtIso: new Date().toISOString(),
         filePath: activeFilePath,
-        projectSnapshot: { ...nextProject, entryMode: electricalEntryMode },
+        projectSnapshot: { ...nextProject, entryMode: plcProgramMode },
       })
 
       void flushPromise.finally(() => {
@@ -4088,8 +4561,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       setLadderDirty,
       saveRecentSession,
       electricalEntryMode,
-      guidanceEval.completedCount,
-      guidanceEval.steps.length,
+      automationGuidance,
+      builtinPlcProgramSource,
+      constructionMode,
+      effectivePlcCodingStatus,
+      guidanceEval,
       activeFilePath,
       openPedia,
       returnToLauncher,
@@ -4121,6 +4597,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       activeProject.plcPrograms?.[activeProject.sceneId],
       plcProgramMode,
     )
+    const progressForMode = resolveLadderProgressForMode(
+      activeProject.plcPrograms?.[activeProject.sceneId],
+      plcProgramMode,
+    )
     const src =
       draft && draft.sceneId === activeProject.sceneId && draft.mode === plcProgramMode
         ? draft.source
@@ -4138,6 +4618,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       cabinetComponents: activeProject.components,
       source: src,
       runningSource: auto.builtinPlcSource,
+      savedDownloadedSource: progressForMode.downloadedSource ?? null,
+      savedSelfCheckPassedSource: progressForMode.selfCheckPassedSource ?? null,
       externalPlcActive: (plcBridgeSummary?.driver ?? activeProject.driver) !== 'BUILTIN_IEC',
       builtinPlcRunning: auto.builtinPlcRunning,
       watch: auto.builtinWatch,
@@ -4162,6 +4644,18 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     setLadderPopoutOpen(true)
   }, [activeProject.sceneId, theme, buildLadderPopoutPayload])
 
+  const handleRunOrResumeStandardDemo = useCallback(() => {
+    const client = simClientRef.current
+    if (!client) return
+    const snap = client.getLatestSnapshot()
+    const loadedSource = snap?.automation?.builtinPlcProgramSource ?? builtinPlcProgramSource
+    if (loadedSource === 'demo') {
+      void client.setBuiltinPlcRunning(true)
+      return
+    }
+    void client.restoreAutomationDemoProgram(true)
+  }, [builtinPlcProgramSource])
+
   // Bidirectional sync for independent Ladder Pop-out Window (`feature-plc-editor.md` §5)
   useEffect(() => {
     if (!ladderPopoutOpen) return
@@ -4173,11 +4667,31 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           break
         }
         case 'change_mode':
-          setPlcProgramMode(action.mode)
+          void handleChangePlcProgramMode(action.mode)
           break
         case 'save_program':
           handleSaveLadderProgram(action.mode, action.source)
           break
+        case 'report_self_check_result': {
+          if (action.mode !== 'demo') {
+            if (action.passed) {
+              handleSaveLadderProgram(action.mode, action.source)
+            }
+            handleRecordLadderProgress(action.mode, {
+              selfCheckPassedSource: action.passed
+                ? normalizeLadderSourceForCompare(action.source)
+                : '',
+            })
+            if (action.passed) {
+              setLadderCodingStatus((prev) =>
+                prev && prev.mode === action.mode
+                  ? { ...prev, selfCheckPassed: true }
+                  : prev,
+              )
+            }
+          }
+          break
+        }
         case 'download_and_run': {
           const client = simClientRef.current
           const reqId = action.requestId
@@ -4187,9 +4701,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             }
             break
           }
+          const activeModeNow = useWorkbenchStore.getState().plcProgramMode
           void client
             .downloadLadderProgram(action.source, true)
             .then((res) => {
+              if (res.ok && activeModeNow !== 'demo') {
+                handleRecordLadderProgress(activeModeNow, {
+                  downloadedSource: normalizeLadderSourceForCompare(action.source),
+                })
+              }
               if (reqId) {
                 publishLadderDownloadAck(reqId, res)
               }
@@ -4211,7 +4731,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           void simClientRef.current?.resetAutomationScene()
           break
         case 'restore_demo':
-          void simClientRef.current?.restoreAutomationDemoProgram(true)
+          handleRunOrResumeStandardDemo()
           break
         case 'switch_to_builtin':
           void handleDisconnectToBuiltin()
@@ -4235,8 +4755,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   }, [
     ladderPopoutOpen,
     buildLadderPopoutPayload,
-    setPlcProgramMode,
+    handleChangePlcProgramMode,
+    handleRecordLadderProgress,
     handleSaveLadderProgram,
+    handleRunOrResumeStandardDemo,
     handleDisconnectToBuiltin,
   ])
 
@@ -4307,6 +4829,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         qf1State={qf1State}
         hasAutomation={hasAutomation}
         builtinPlcRunning={builtinPlcRunning}
+        builtinPlcProgramSource={builtinPlcProgramSource}
+        onRunStandardDemo={handleRunOrResumeStandardDemo}
         show3dIoTags={show3dIoTags}
         show3dControlHint={show3dControlHint}
         recordingStatus={recordingStatus}
@@ -4326,7 +4850,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         onApplyLayoutPreset={(p) => {
           applyLayoutPreset(p)
           if (p === 'meter_fault') setWireStartTerm(null)
-          if (p === 'schematic' || p === 'meter_fault') setSchematicOpenedOnce(true)
+          if (p === 'schematic') setSchematicOpenedOnce(true)
         }}
         onToggleLeftDock={(open) => setLeftDockOpen(open)}
         onToggleBottomDock={(open) => {
@@ -4430,11 +4954,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
               <div className="min-h-0 flex-1 overflow-clip">
                 <ScrollArea className="h-full">
-                  {isTroubleshootingMode && (
+                  {(isTroubleshootingMode || measurementLog.length > 0) && (
                     <div className="pt-2.5">
                       <TroubleshootingMeasurementLogCard
                         entries={measurementLog}
                         isExamMode={isExamAssessmentMode}
+                        isTroubleshootingMode={isTroubleshootingMode}
                         onMarkVerdict={(entryId, verdict) =>
                           setMeasurementLog((prev) =>
                             setMeasurementEntryVerdict(prev, entryId, verdict),
@@ -4567,9 +5092,49 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     needsStrictWirePrep={
                       constructionMode === 'strict' && wirePrepState !== 'crimped'
                     }
-                    onOneClickWirePrep={handleOneClickWirePrep}
+                    onOneClickWirePrep={() => {
+                      clearUnpreparedWirePrompt()
+                      handleOneClickWirePrep()
+                    }}
+                    onOneClickPrepAndSelectTarget={(targetCompId, targetTermId) => {
+                      if (!wireStartTerm) return
+                      clearUnpreparedWirePrompt()
+                      setWirePrepState('crimped')
+                      void handleAddWireBetween(
+                        wireStartTerm.componentId,
+                        wireStartTerm.terminalId,
+                        targetCompId,
+                        targetTermId,
+                        true,
+                      ).then((ok) => {
+                        if (ok && !continuousWiring) setWireStartTerm(null)
+                      })
+                    }}
+                    projectedGuideHint={wireHintActive ? projectedGuideHint : null}
+                    unpreparedWirePrompt={
+                      constructionMode === 'strict' && wirePrepState !== 'crimped'
+                        ? unpreparedWirePrompt
+                        : null
+                    }
+                    onConfirmUnpreparedPrepAndWire={() => {
+                      if (!unpreparedWirePrompt) return
+                      const req = unpreparedWirePrompt
+                      clearUnpreparedWirePrompt()
+                      setWirePrepState('crimped')
+                      void handleAddWireBetween(
+                        req.fromCompId,
+                        req.fromTermId,
+                        req.toCompId,
+                        req.toTermId,
+                        true,
+                      ).then((ok) => {
+                        if (ok && !continuousWiring) setWireStartTerm(null)
+                      })
+                    }}
+                    onDismissUnpreparedWirePrompt={clearUnpreparedWirePrompt}
                     miniStepBadge={guidanceEval.heroAction.badge}
                     miniStepTitle={guidanceEval.heroAction.title}
+                    plcProgramSourcePill={plcProgramSourcePill}
                     hoverTerm={hoverTerm}
                     nearbyTerminals={nearbyTerminals}
                     projectedAutoTags={projectedAutoTags}
@@ -4594,6 +5159,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     probePinned={probePinned}
                     clampWireId={clampWireId}
                     tachoMotorId={tachoMotorId}
+                    isTroubleshootingMode={isTroubleshootingMode}
+                    dmmHold={dmmHold}
+                    dmmRelRef={dmmRelRef}
+                    clampHold={clampHold}
+                    clampRelRef={clampRelRef}
+                    tachoHold={tachoHold}
                     wireCountByTerminal={wireCountByTerminal}
                     continuousWiring={continuousWiring}
                     showGuidedSuggestion={
@@ -4639,7 +5210,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                       setBlackProbeKey(null)
                       benchAudio.playSwitchClick(false)
                     }}
-                    onPowerOffAll={() => void powerOffAllBreakers()}
+                    onPowerOffAll={() => void powerOffAllSupply()}
                     onSetMeterRange={(r) => {
                       benchAudio.playDialClick()
                       setMeterRange(r)
@@ -4651,7 +5222,155 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     onSetRedProbe={setRedProbeKey}
                     onSetBlackProbe={setBlackProbeKey}
                     onToggleProbePinned={() => setProbePinned((v) => !v)}
+                    onToggleDmmHold={() => {
+                      benchAudio.playSwitchClick(false)
+                      setDmmHold((prev) => {
+                        if (prev) return null
+                        const fuseNow = Boolean(meterReading?.fuseBlown || isFuseBlownInKernel)
+                        const eff = resolveDmmEffectiveDisplay({
+                          reading: meterReading,
+                          range: meterRange,
+                          fuseBlown: fuseNow,
+                          jackError: dmmJackCheck.ok ? null : (dmmJackCheck.message ?? '插孔未就绪'),
+                          redProbeKey,
+                          blackProbeKey,
+                          holdSnapshot: null,
+                          relRef: dmmRelRef,
+                        })
+                        if (meterRange === 'OFF' || fuseNow || !dmmJackCheck.ok) return null
+                        return {
+                          value: eff.value,
+                          unit: eff.unit,
+                          range: meterRange,
+                          numericValue: eff.numericValue,
+                          continuityBeep: eff.continuityBeep,
+                          redProbeKey,
+                          blackProbeKey,
+                          relActive: eff.relActive,
+                          relRefText: eff.relRefText,
+                          bargraph: eff.bargraph,
+                        }
+                      })
+                    }}
+                    onToggleDmmRel={() => {
+                      benchAudio.playSwitchClick(false)
+                      setDmmRelRef((prev) => {
+                        if (prev && prev.range === meterRange) return null
+                        const rawNum = meterReading?.numericValue
+                        if (rawNum === null || rawNum === undefined || !Number.isFinite(rawNum)) {
+                          return null
+                        }
+                        const rawFmt = formatBenchDmmDisplay(meterReading, meterRange, false, null)
+                        return {
+                          range: meterRange,
+                          baseNumeric: rawNum,
+                          baseDisplay: `${rawFmt.value}${rawFmt.unit ? ` ${rawFmt.unit}` : ''}`,
+                        }
+                      })
+                    }}
+                    onManualLogDmm={() => {
+                      const fuseNow = Boolean(meterReading?.fuseBlown || isFuseBlownInKernel)
+                      const eff = resolveDmmEffectiveDisplay({
+                        reading: meterReading,
+                        range: meterRange,
+                        fuseBlown: fuseNow,
+                        jackError: dmmJackCheck.ok ? null : (dmmJackCheck.message ?? '插孔未就绪'),
+                        redProbeKey,
+                        blackProbeKey,
+                        holdSnapshot: dmmHold,
+                        relRef: dmmRelRef,
+                      })
+                      if (!eff.canLog) return
+                      benchAudio.playSwitchClick(true)
+                      const capturedTopoSig = `${topologySignature}|pwr:${mainPowerEnergized ? 1 : 0}|qf1:${qf1State ? 1 : 0}`
+                      setMeasurementLog((prev) =>
+                        appendManualDmmMeasurementLog(prev, {
+                          redKey: eff.logRedKey,
+                          blackKey: eff.logBlackKey,
+                          mode: eff.logRange,
+                          displayText: eff.logDisplayText,
+                          noteTag: eff.logNoteTag,
+                          topologySignature: capturedTopoSig,
+                          components: activeProject.components,
+                          wires: effectiveWires,
+                        }),
+                      )
+                      setLeftDockOpen(true)
+                    }}
+                    onToggleClampHold={() => {
+                      benchAudio.playSwitchClick(false)
+                      setClampHold((prev) => {
+                        if (prev) return null
+                        const uiSnap = useSimTelemetryStore.getState().uiSnapshot
+                        const liveAmps = clampWireId ? (uiSnap?.wires[clampWireId]?.currentRmsA ?? 0) : 0
+                        const wireObj = clampWireId
+                          ? effectiveWires.find((w) => w.id === clampWireId) ?? null
+                          : null
+                        const eff = resolveClampEffectiveDisplay({
+                          liveAmps,
+                          holdSnapshot: null,
+                          relRefAmps: clampRelRef,
+                        })
+                        return {
+                          value: eff.value,
+                          effectiveAmps: eff.effectiveAmps,
+                          wireId: clampWireId,
+                          wireLabel: wireObj
+                            ? formatWireHumanLabel(activeProject, wireObj)
+                            : undefined,
+                          relActive: eff.relActive,
+                          relRefText: eff.relRefText,
+                        }
+                      })
+                    }}
+                    onToggleClampRel={() => {
+                      benchAudio.playSwitchClick(false)
+                      setClampRelRef((prev) => {
+                        if (prev !== null) return null
+                        const uiSnap = useSimTelemetryStore.getState().uiSnapshot
+                        return clampWireId ? (uiSnap?.wires[clampWireId]?.currentRmsA ?? 0) : 0
+                      })
+                    }}
+                    onToggleTachoHold={() => {
+                      benchAudio.playSwitchClick(false)
+                      setTachoHold((prev) => {
+                        if (prev) return null
+                        const uiSnap = useSimTelemetryStore.getState().uiSnapshot
+                        const motorsList = Object.values(uiSnap?.motors ?? {})
+                        const mObj = uiSnap?.motors[tachoMotorId] ?? motorsList[0] ?? null
+                        const rpmNow = Math.round(Math.abs(mObj?.rpm ?? 0))
+                        const dirLbl =
+                          !mObj || Math.abs(mObj.rpm) < 1
+                            ? '停转'
+                            : mObj.rpm > 0
+                              ? '正转'
+                              : '反转'
+                        const sampledMotorId = mObj?.id ?? tachoMotorId
+                        return {
+                          rpm: rpmNow,
+                          motorId: sampledMotorId,
+                          motorDesignator: sampledMotorId
+                            ? formatDeviceDesignator(activeProject, sampledMotorId)
+                            : undefined,
+                          dirLabel: dirLbl,
+                        }
+                      })
+                    }}
                     onResetMultimeterFuse={() => {
+                      const liveOnResistance =
+                        (mainPowerEnergized || upstreamSupplyLive) &&
+                        isResistanceRange &&
+                        Boolean(redProbeKey && blackProbeKey)
+                      if (liveOnResistance) {
+                        notify(
+                          '带电测点仍接入电阻/通断档，请先切断总电源、放回表笔或旋离电阻档后再更换熔断器。',
+                          {
+                            id: 'dmm-fuse-reset-blocked',
+                            severity: 'warning',
+                          },
+                        )
+                        return
+                      }
                       void simClientRef.current?.resetMultimeterFuse()
                       setMeterReading(null)
                       resetNotifyEdge('dmm-live-resistance')
@@ -4760,7 +5479,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     onChangeLabelTube={setWireLabelTube}
                     onStepStripWire={handleStepStripWire}
                     onStepCrimpWire={handleStepCrimpWire}
-                    onOneClickWirePrep={handleOneClickWirePrep}
+                    onOneClickWirePrep={() => {
+                      setUnpreparedWirePrompt(null)
+                      handleOneClickWirePrep()
+                    }}
                     onToggleConstructionMode={() => void handleToggleConstructionMode()}
                     onUndo={() => void handleUndoRedo('undo')}
                     onRedo={() => void handleUndoRedo('redo')}
@@ -4820,6 +5542,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     antiSpoilerLocked={guidanceEval.antiSpoilerLocked}
                     wrongWireIds={guidanceEval.wrongWireIds}
                     popoutOpen={popoutOpen}
+                    schematicMaximized={schematicMaximized}
+                    onToggleSchematicMaximized={() => setSchematicMaximized((v) => !v)}
                     ladderPopoutOpen={ladderPopoutOpen}
                     ladderDraftScopeKey={ladderDraftScopeKey}
                     plcProgramMode={plcProgramMode}
@@ -4830,7 +5554,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                       setBottomDockTab(tab)
                       if (tab === 'schematic') setSchematicOpenedOnce(true)
                     }}
-                    onClose={() => setBottomDockOpen(false)}
+                    onClose={() => {
+                      setSchematicMaximized(false)
+                      setBottomDockOpen(false)
+                    }}
                     onToggleCurrentFlow={() => setShowCurrentFlow((v) => !v)}
                     onHoverDevice={setHighlightedComponentId}
                     onHoverTerminal={setHoveredSchematicTermKey}
@@ -4851,7 +5578,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     onOpenPopoutSchematic={() => void handleOpenPopoutSchematic()}
                     onOpenIoModal={() => setIoModalOpen(true)}
                     onToggleIoPortForce={handleToggle3dIoTagForce}
-                    onChangePlcProgramMode={(nextMode) => setPlcProgramMode(nextMode)}
+                    onChangePlcProgramMode={(nextMode) => void handleChangePlcProgramMode(nextMode)}
                     onLadderDirtyChange={setLadderDirty}
                     onLadderDraftChange={(src, m) => {
                       latestLadderDraftRef.current = {
@@ -4860,6 +5587,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                         source: src,
                       }
                     }}
+                    onLadderCodingStatusChange={setLadderCodingStatus}
                     onSaveLadderProgram={handleSaveLadderProgram}
                     onCompileLadderSource={(src) =>
                       simClientRef.current
@@ -4872,18 +5600,25 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                             hasUnreadableText: false,
                           })
                     }
-                    onDownloadLadderProgram={(src) =>
-                      simClientRef.current
-                        ? simClientRef.current.downloadLadderProgram(src, true)
-                        : Promise.resolve({ ok: false, error: 'sim_worker_unavailable' })
-                    }
+                    onDownloadLadderProgram={(src) => {
+                      if (!simClientRef.current) {
+                        return Promise.resolve({ ok: false, error: 'sim_worker_unavailable' })
+                      }
+                      const activeModeNow = useWorkbenchStore.getState().plcProgramMode
+                      return simClientRef.current.downloadLadderProgram(src, true).then((res) => {
+                        if (res.ok && activeModeNow !== 'demo') {
+                          handleRecordLadderProgress(activeModeNow, {
+                            downloadedSource: normalizeLadderSourceForCompare(src),
+                          })
+                        }
+                        return res
+                      })
+                    }}
                     onStopBuiltinPlc={() => void simClientRef.current?.setBuiltinPlcRunning(false)}
                     onResetAutomationScene={() =>
                       void simClientRef.current?.resetAutomationScene()
                     }
-                    onRestoreDemoProgram={() =>
-                      void simClientRef.current?.restoreAutomationDemoProgram(true)
-                    }
+                    onRestoreDemoProgram={handleRunOrResumeStandardDemo}
                     onRunLadderSelfCheck={(src) => {
                       const snap = simClientRef.current?.getLatestSnapshot()
                       const brand = snap?.automation?.brand ?? 'SIEMENS'
@@ -4909,6 +5644,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                         cabinetWires: activeProject.wires,
                         cabinetComponents: activeProject.components,
                       })
+                    }}
+                    onLadderSelfCheckResult={(checkedSrc, checkedMode, result) => {
+                      if (checkedMode !== 'demo') {
+                        handleRecordLadderProgress(checkedMode, {
+                          selfCheckPassedSource: result.passed
+                            ? normalizeLadderSourceForCompare(checkedSrc)
+                            : '',
+                        })
+                      }
                     }}
                     onSwitchToBuiltinPlc={() => void handleDisconnectToBuiltin()}
                     onOpenPopoutLadder={() => void handleOpenPopoutLadder()}
@@ -5158,7 +5902,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   }}
                   onDisconnectToBuiltin={handleDisconnectToBuiltin}
                   onToggleBuiltinRun={(running) =>
-                    void simClientRef.current?.setBuiltinPlcRunning(running)
+                    running
+                      ? handleRunOrResumeStandardDemo()
+                      : void simClientRef.current?.setBuiltinPlcRunning(false)
                   }
                   onResetAutomationScene={() => void simClientRef.current?.resetAutomationScene()}
                   onSetSimSpeed={(sp: SimSpeedMultiplier) =>
@@ -5306,7 +6052,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         onApplyLayoutPreset={(p) => {
           applyLayoutPreset(p)
           if (p === 'meter_fault') setWireStartTerm(null)
-          if (p === 'schematic' || p === 'meter_fault') setSchematicOpenedOnce(true)
+          if (p === 'schematic') setSchematicOpenedOnce(true)
         }}
         onToggleLeftDock={() => setLeftDockOpen(!leftDockOpen)}
         onToggleBottomDock={() => toggleBottomDock()}

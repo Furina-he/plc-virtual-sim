@@ -72,6 +72,7 @@ type AxisRotation =
 interface AssetRecipe {
   readonly outputStem: string
   readonly rawKey: string
+  readonly companionRawKeys?: readonly string[]
   readonly outputCategory?: 'cabinet' | 'scene'
   readonly pediaId?: string
   readonly engineSpec?: CircuitDeviceSpec
@@ -131,30 +132,36 @@ const PRODUCTION_RECIPES: readonly AssetRecipe[] = [
   {
     outputStem: 'fuse-rt18',
     rawKey: 'fuse-rt18-3p',
+    companionRawKeys: ['fuse-link-10x38'],
     pediaId: 'fuse-rt18',
     engineSpec: { id: 'fu1', designator: 'FU1', kind: 'FUSE', fusePoles: 3 },
     buildPedia: true,
     dinMounted: true,
-    targetWidthM: 0.053,
+    targetWidthM: 0.054,
     rotation: 'none',
     originMode: 'din-back-center',
     pivotName: 'PIVOT__CARRIER',
+    pivotTargetPartNodeName: 'PART__L3_CERAMIC_FUSE_LINK',
     explosionStrategy: 'fuse-cad-named',
-    cabinetTargetTris: 2_200,
-    pediaTargetTris: 7_200,
+    cabinetTargetTris: 2_600,
+    pediaTargetTris: 11_500,
   },
   {
     outputStem: 'fuse-rt18-1p',
     rawKey: 'fuse-rt18-1p',
+    companionRawKeys: ['fuse-link-10x38'],
+    pediaId: 'fuse-rt18',
     engineSpec: { id: 'fu2', designator: 'FU2', kind: 'FUSE', fusePoles: 1 },
-    buildPedia: false,
+    buildPedia: true,
     dinMounted: true,
     targetWidthM: 0.018,
     rotation: 'none',
     originMode: 'din-back-center',
     pivotName: 'PIVOT__CARRIER',
+    pivotTargetPartNodeName: 'PART__L3_CERAMIC_FUSE_LINK',
+    explosionStrategy: 'fuse-cad-named',
     cabinetTargetTris: 1_800,
-    pediaTargetTris: 4_000,
+    pediaTargetTris: 6_000,
   },
   {
     outputStem: 'contactor-ac',
@@ -2070,6 +2077,9 @@ function resolveAuthoritativeTerminalIds(recipe: AssetRecipe): string[] {
   if (recipe.pediaId) {
     const entry = getDevicePediaById(recipe.pediaId)
     if (entry) {
+      if (entry.modelVariants && entry.modelVariants.length > 0 && recipe.engineSpec) {
+        return listDeviceTerminalIds(recipe.engineSpec)
+      }
       return entry.terminals.map((t) => t.terminalId)
     }
   }
@@ -2125,6 +2135,37 @@ function placeTerminalAnchors(
     for (const id of terminalIds) {
       const p = pinCoords[id] ?? [cx, pinY, pinZ]
       scene.addChild(doc.createNode(`TERM__${id}`).setTranslation(p))
+    }
+    return
+  }
+
+  // ETI EFD10 / EFH10 10x38mm fuse disconnectors: align TERM__* flush with the real recessed
+  // pole screw decks (raw z=37.0mm on 64.4mm depth) at exact 17.5mm-module pole centers.
+  if (recipe.outputStem === 'fuse-rt18' || recipe.outputStem === 'fuse-rt18-1p') {
+    const cx = (bounds.min[0] + bounds.max[0]) / 2
+    const topY = bounds.max[1] - height * 0.0965
+    const bottomY = bounds.min[1] + height * 0.1193
+    const termZ = bounds.min[2] + depth * 0.652
+    const polePitch = width / 3
+    const coords: Record<string, [number, number, number]> =
+      recipe.outputStem === 'fuse-rt18-1p'
+        ? {
+            '1': [cx, topY, termZ],
+            '2': [cx, bottomY, termZ],
+          }
+        : {
+            L1: [cx - polePitch, topY, termZ],
+            L2: [cx, topY, termZ],
+            L3: [cx + polePitch, topY, termZ],
+            T1: [cx - polePitch, bottomY, termZ],
+            T2: [cx, bottomY, termZ],
+            T3: [cx + polePitch, bottomY, termZ],
+          }
+    for (const id of terminalIds) {
+      const p = coords[id]
+      if (p) {
+        scene.addChild(doc.createNode(`TERM__${id}`).setTranslation(p))
+      }
     }
     return
   }
@@ -2298,9 +2339,15 @@ function classifyNamedCadBucket(
     }
     return zNorm > 0.65 ? 3 : zNorm < 0.35 ? 0 : 1
   }
-  if (strategy === 'fuse-cad-named' && partCount === 3) {
-    if (lower.includes('logo')) return 2
-    if (lower.includes('contact') || lower.includes('prt0006')) return 1
+  if (strategy === 'fuse-cad-named' && (partCount === 3 || partCount === 4)) {
+    // ETI EFD10 3P + CH 10x38 gG STEP CAD real sub-assemblies:
+    //   0: insulated fuse-holder housings (`EFD10_1P_*`), front logo letters (`LOGO_*`), rear DIN clips (`DI_*`)
+    //   1: 6 copper terminal cage clamps / conductive brackets (`CONTACT*`)
+    //   2: 6 terminal clamping screws (`SCREW*`, `PRT0006*`)
+    //   3: 3× OEM ETI CH 10x38 gG cylindrical ceramic fuse-links (`FUSE_LINK_P*`)
+    if (partCount === 4 && lower.includes('fuse_link')) return 3
+    if (lower.includes('screw') || lower.includes('prt0006')) return 2
+    if (lower.includes('contact')) return 1
     return 0
   }
   if (strategy === 'cylinder-cad-named' && partCount === 4) {
@@ -3033,16 +3080,141 @@ function sealSourcePwrHousing(doc: Document, recipe: AssetRecipe, bounds: BBox3)
   )
 }
 
+/**
+ * Assembles real OEM ETI CH 10x38 gG cylindrical ceramic fuse-links (`002620007_3DFile.stp`)
+ * into the carrier bays of `fuse-rt18.pedia.glb` (`x = -18mm, 0mm, +18mm`) and
+ * `fuse-rt18-1p.pedia.glb` (`x = 0mm`).
+ * Uses exact right-handed axis permutation `(x, y, z) -> (y, z + 0.0108, x)` (`det = +1`)
+ * so the 38mm barrel stands vertically along +Y and the embossed crimson ETI marking faces +Z.
+ */
+async function assembleFuseCeramicCartridges(
+  doc: Document,
+  io: NodeIO,
+  recipe: AssetRecipe,
+  mode: AssetValidationMode,
+  rawDir: string,
+): Promise<void> {
+  if ((recipe.outputStem !== 'fuse-rt18' && recipe.outputStem !== 'fuse-rt18-1p') || mode !== 'pedia') {
+    return
+  }
+  const linkKey = recipe.companionRawKeys?.[0] ?? 'fuse-link-10x38'
+  const linkRawPath = resolve(rawDir, `${linkKey}.raw.glb`)
+  if (!existsSync(linkRawPath)) {
+    throw new Error(
+      `Missing companion OEM fuse-link raw GLB at ${linkRawPath} (declared in companionRawKeys: [${(recipe.companionRawKeys ?? [linkKey]).join(', ')}])`,
+    )
+  }
+
+  const linkDoc = await io.read(linkRawPath)
+  bakeNodeTransformsIntoMeshes(linkDoc)
+
+  const scene = doc.getRoot().listScenes()[0]!
+  const buffer = doc.getRoot().listBuffers()[0] ?? doc.createBuffer()
+
+  const capMat = doc
+    .createMaterial('fuse_link_cap_metal')
+    .setBaseColorFactor([0.76, 0.78, 0.80, 1])
+    .setMetallicFactor(0.85)
+    .setRoughnessFactor(0.36)
+  const ceramicMat = doc
+    .createMaterial('fuse_link_ceramic_body')
+    .setBaseColorFactor([0.43, 0.40, 0.34, 1])
+    .setMetallicFactor(0.0)
+    .setRoughnessFactor(0.68)
+  const logoMat = doc
+    .createMaterial('fuse_link_logo_crimson')
+    .setBaseColorFactor([0.44, 0.02, 0.14, 1])
+    .setMetallicFactor(0.0)
+    .setRoughnessFactor(0.65)
+
+  const poleXs = recipe.outputStem === 'fuse-rt18-1p' ? ([0.0] as const) : ([-0.018, 0.0, 0.018] as const)
+  const centerY = 0.002
+  const centerZ = 0.033
+  const rawMidZ = -0.0108
+
+  const srcMeshNodes = linkDoc.getRoot().listNodes().filter((n) => n.getMesh() !== null)
+  for (let poleIdx = 0; poleIdx < poleXs.length; poleIdx += 1) {
+    const poleX = poleXs[poleIdx]!
+    for (const srcNode of srcMeshNodes) {
+      const srcMesh = srcNode.getMesh()!
+      const rawName = (srcNode.getName() || srcMesh.getName() || 'PART').replace(/[^a-zA-Z0-9_-]/g, '_')
+      const dstName = `FUSE_LINK_P${poleIdx + 1}_${rawName}`
+      const dstMesh = doc.createMesh(dstName)
+
+      for (const srcPrim of srcMesh.listPrimitives()) {
+        const srcPos = srcPrim.getAttribute('POSITION')
+        if (!srcPos) continue
+        const vCount = srcPos.getCount()
+        const posOut = new Float32Array(vCount * 3)
+        for (let i = 0; i < vCount; i += 1) {
+          const v = srcPos.getElement(i, [0, 0, 0])
+          posOut[i * 3] = v[1]! + poleX
+          posOut[i * 3 + 1] = v[2]! - rawMidZ + centerY
+          posOut[i * 3 + 2] = v[0]! + centerZ
+        }
+
+        const dstPrim = doc.createPrimitive().setMode(srcPrim.getMode())
+        dstPrim.setAttribute(
+          'POSITION',
+          doc.createAccessor().setType('VEC3').setArray(posOut).setBuffer(buffer),
+        )
+
+        const srcNorm = srcPrim.getAttribute('NORMAL')
+        if (srcNorm) {
+          const nOut = new Float32Array(vCount * 3)
+          for (let i = 0; i < vCount; i += 1) {
+            const n = srcNorm.getElement(i, [0, 0, 1])
+            nOut[i * 3] = n[1]!
+            nOut[i * 3 + 1] = n[2]!
+            nOut[i * 3 + 2] = n[0]!
+          }
+          dstPrim.setAttribute(
+            'NORMAL',
+            doc.createAccessor().setType('VEC3').setArray(nOut).setBuffer(buffer),
+          )
+        }
+
+        const srcIdx = srcPrim.getIndices()
+        if (srcIdx) {
+          const srcArr = srcIdx.getArray()
+          if (srcArr) {
+            const copyIdx =
+              srcArr instanceof Uint32Array
+                ? new Uint32Array(srcArr)
+                : new Uint16Array(srcArr)
+            dstPrim.setIndices(
+              doc.createAccessor().setType('SCALAR').setArray(copyIdx).setBuffer(buffer),
+            )
+          }
+        }
+
+        const srcMatName = (srcPrim.getMaterial()?.getName() ?? '').toLowerCase()
+        if (srcMatName.includes('222,216,202')) {
+          dstPrim.setMaterial(ceramicMat)
+        } else if (srcMatName.includes('103,1,41')) {
+          dstPrim.setMaterial(logoMat)
+        } else {
+          dstPrim.setMaterial(capMat)
+        }
+        dstMesh.addPrimitive(dstPrim)
+      }
+
+      scene.addChild(doc.createNode(dstName).setMesh(dstMesh))
+    }
+  }
+}
+
 async function buildSingleOutput(params: {
   readonly io: NodeIO
   readonly rawGlbPath: string
+  readonly rawDir: string
   readonly outPath: string
   readonly recipe: AssetRecipe
   readonly mode: AssetValidationMode
   readonly sourceInfo: SourceIndexItem
   readonly repoRoot: string
 }): Promise<AssetProvenanceRecord> {
-  const { io, rawGlbPath, outPath, recipe, mode, sourceInfo, repoRoot } = params
+  const { io, rawGlbPath, rawDir, outPath, recipe, mode, sourceInfo, repoRoot } = params
   const doc = await io.read(rawGlbPath)
 
   // Flatten nested glTF transforms, optimize VRAM, and normalize CAD geometry into physical meters
@@ -3052,6 +3224,7 @@ async function buildSingleOutput(params: {
 
   // Calibrate industrial linear-space PBR materials & transparent dust/lens covers
   enhanceIndustrialPbrMaterials(doc, recipe, bounds)
+  await assembleFuseCeramicCartridges(doc, io, recipe, mode, rawDir)
   sealSourcePwrHousing(doc, recipe, bounds)
   applyMaterialPresetsToDocument(doc, recipe.outputStem)
   purgeTransmissionDocumentExtension(doc)
@@ -3387,6 +3560,7 @@ async function main(): Promise<void> {
       const rec = await buildSingleOutput({
         io,
         rawGlbPath: rawPath,
+        rawDir,
         outPath: sceneOut,
         recipe,
         mode: 'scene',
@@ -3401,6 +3575,7 @@ async function main(): Promise<void> {
     const cabRec = await buildSingleOutput({
       io,
       rawGlbPath: rawPath,
+      rawDir,
       outPath: cabinetOut,
       recipe,
       mode: 'cabinet',
@@ -3414,6 +3589,7 @@ async function main(): Promise<void> {
       const pedRec = await buildSingleOutput({
         io,
         rawGlbPath: rawPath,
+        rawDir,
         outPath: pediaOut,
         recipe,
         mode: 'pedia',

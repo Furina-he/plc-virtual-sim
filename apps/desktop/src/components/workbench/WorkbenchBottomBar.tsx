@@ -87,7 +87,9 @@ const WIRE_PHASES: readonly { code: WirePhaseCode; label: string; className: str
   { code: 'N', label: 'N 淡蓝零线', className: 'phase-n' },
   { code: 'PE', label: 'PE 黄绿保护地', className: 'phase-pe' },
   { code: 'CTRL_R', label: '控制线 红', className: 'phase-ctrl-r' },
-  { code: 'CTRL_K', label: '控制线 黑', className: 'phase-ctrl-k' },
+  { code: 'CTRL_K', label: '主/控内连线 黑', className: 'phase-ctrl-k' },
+  { code: 'DC24', label: 'DC 棕线 (+)', className: 'phase-dc24' },
+  { code: 'DC0', label: 'DC 蓝线 (-)', className: 'phase-dc0' },
 ]
 
 const CROSS_SECTIONS: readonly WireCrossSectionMm2[] = [0.5, 0.75, 1.0, 1.5, 2.5, 4.0]

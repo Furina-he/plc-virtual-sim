@@ -17,6 +17,20 @@ export const PlcSceneProgramByModeSchema = z.object({
 })
 export type PlcSceneProgramByMode = z.infer<typeof PlcSceneProgramByModeSchema>
 
+export const PlcModeProgressStampSchema = z.object({
+  /** Normalized ladder source explicitly downloaded & run by the student. */
+  downloadedSource: z.string().optional(),
+  /** Normalized ladder source that passed automated self-check. */
+  selfCheckPassedSource: z.string().optional(),
+})
+export type PlcModeProgressStamp = z.infer<typeof PlcModeProgressStampSchema>
+
+export const PlcSceneProgressByModeSchema = z.object({
+  guided: PlcModeProgressStampSchema.optional(),
+  autonomous: PlcModeProgressStampSchema.optional(),
+})
+export type PlcSceneProgressByMode = z.infer<typeof PlcSceneProgressByModeSchema>
+
 export const PlcSceneProgramSchema = z.object({
   mode: PlcProgramModeSchema,
   source: z.string(),
@@ -27,6 +41,11 @@ export const PlcSceneProgramSchema = z.object({
    * Backward compatible with existing v2 `.plcproj` archives lacking `byMode`.
    */
   byMode: PlcSceneProgramByModeSchema.optional(),
+  /**
+   * Per-mode version-keyed completion stamps (`downloadedSource` / `selfCheckPassedSource`)
+   * so reopening a draft or passing self-check in the popout window never loses or fabricates progress.
+   */
+  progressByMode: PlcSceneProgressByModeSchema.optional(),
 })
 export type PlcSceneProgram = z.infer<typeof PlcSceneProgramSchema>
 
@@ -45,6 +64,17 @@ export function resolveSavedLadderSourceForMode(
     return scoped
   }
   return record.mode === targetMode && record.source.length > 0 ? record.source : null
+}
+
+/**
+ * Resolves version-keyed download / self-check progress stamps strictly matching `targetMode`.
+ */
+export function resolveLadderProgressForMode(
+  record: PlcSceneProgram | null | undefined,
+  targetMode: PlcProgramMode,
+): PlcModeProgressStamp {
+  if (!record || targetMode === 'demo') return {}
+  return record.progressByMode?.[targetMode] ?? {}
 }
 
 /**
@@ -80,6 +110,40 @@ export function upsertScenePlcProgram(
       source,
       updatedAtIso,
       byMode: nextByMode,
+      ...(prev?.progressByMode ? { progressByMode: prev.progressByMode } : {}),
+    },
+  }
+}
+
+/**
+ * Upserts version-keyed download/self-check completion stamps for `(sceneId, mode)` without
+ * clobbering sibling modes or existing saved ladder source.
+ */
+export function upsertScenePlcProgramProgress(
+  existingMap: Readonly<Record<string, PlcSceneProgram>> | undefined,
+  sceneId: string,
+  mode: 'guided' | 'autonomous',
+  patch: Partial<PlcModeProgressStamp>,
+  updatedAtIso: string,
+): Record<string, PlcSceneProgram> {
+  const prev = existingMap?.[sceneId]
+  const prevProgress = prev?.progressByMode?.[mode] ?? {}
+  const nextModeProgress: PlcModeProgressStamp = {
+    ...prevProgress,
+    ...patch,
+  }
+  const nextProgressByMode: PlcSceneProgressByMode = {
+    ...(prev?.progressByMode ?? {}),
+    [mode]: nextModeProgress,
+  }
+  return {
+    ...(existingMap ?? {}),
+    [sceneId]: {
+      mode: prev?.mode ?? mode,
+      source: prev?.source ?? '',
+      updatedAtIso: prev?.updatedAtIso ?? updatedAtIso,
+      ...(prev?.byMode ? { byMode: prev.byMode } : {}),
+      progressByMode: nextProgressByMode,
     },
   }
 }
@@ -267,6 +331,9 @@ export const HmiWidgetConfigSchema = z.object({
   lampStates: z.array(HmiLampStateSchema).optional(),
   selectorOptions: z.array(HmiSelectorOptionSchema).optional(),
   alarmCodeLabels: z.record(z.string(), z.string()).optional(),
+  warnHigh: z.number().optional(),
+  alarmHigh: z.number().optional(),
+  alarmLow: z.number().optional(),
 })
 export type HmiWidgetConfig = z.infer<typeof HmiWidgetConfigSchema>
 
@@ -367,3 +434,34 @@ export function migratePlcProject(raw: unknown): PlcProject {
   }
   return PlcProjectSchema.parse(candidate)
 }
+
+/**
+ * Shared single-source-of-truth intersection geometry for A-03 Traffic Light Control.
+ * Consumed by both `@plc-sim/scene-3d` (painted road stop-line texture & vehicle transforms)
+ * and `@plc-sim/sim-worker` (vehicle braking behind the painted stop line) so cars never
+ * creep onto the crosswalk zebra stripes during red / all-red phases.
+ */
+export const A03_TRAFFIC_ROAD_GEOMETRY = (() => {
+  const roadSizeM = 0.70
+  const stopLineInnerFrac = 0.19
+  const stopLineThicknessFrac = 11 / 1024
+  const travelSpanM = 0.29
+  const vehicleLengthM = 0.105
+  const stopClearanceM = 0.010
+  const stopLineInnerDistM = roadSizeM * stopLineInnerFrac
+  const stopLineOuterDistM = roadSizeM * (stopLineInnerFrac + stopLineThicknessFrac)
+  const vehicleStopCenterDistM = stopLineOuterDistM + vehicleLengthM * 0.5 + stopClearanceM
+  const vehicleStopCenterPos = -vehicleStopCenterDistM / travelSpanM
+  return {
+    roadSizeM,
+    stopLineInnerFrac,
+    stopLineThicknessFrac,
+    travelSpanM,
+    vehicleLengthM,
+    stopClearanceM,
+    stopLineInnerDistM,
+    stopLineOuterDistM,
+    vehicleStopCenterDistM,
+    vehicleStopCenterPos,
+  } as const
+})()

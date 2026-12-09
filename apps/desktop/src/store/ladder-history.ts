@@ -39,6 +39,26 @@ export interface LadderSessionDraft {
 }
 
 const sessionDrafts = new Map<string, LadderSessionDraft>()
+const passedSelfCheckSourceBySession = new Map<string, string>()
+
+export function normalizeLadderSourceForCompare(source: string): string {
+  return source.replace(/\r\n/g, '\n').trim()
+}
+
+export function getLadderSelfCheckPassedSource(sessionKey: string): string | null {
+  return passedSelfCheckSourceBySession.get(sessionKey) ?? null
+}
+
+export function setLadderSelfCheckPassedSource(
+  sessionKey: string,
+  source: string | null,
+): void {
+  if (!source) {
+    passedSelfCheckSourceBySession.delete(sessionKey)
+  } else {
+    passedSelfCheckSourceBySession.set(sessionKey, normalizeLadderSourceForCompare(source))
+  }
+}
 
 export function getLadderSessionDraft(sessionKey: string): LadderSessionDraft | undefined {
   return sessionDrafts.get(sessionKey)
@@ -59,10 +79,16 @@ export function clearLadderSessionDraftsForScope(scopePrefix: string): void {
       sessionDrafts.delete(key)
     }
   }
+  for (const key of Array.from(passedSelfCheckSourceBySession.keys())) {
+    if (key.startsWith(prefix)) {
+      passedSelfCheckSourceBySession.delete(key)
+    }
+  }
 }
 
 export function clearAllLadderSessionDrafts(): void {
   sessionDrafts.clear()
+  passedSelfCheckSourceBySession.clear()
 }
 
 export interface ScopedLadderDraftEntry {

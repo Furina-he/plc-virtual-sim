@@ -291,6 +291,12 @@ export const REQUIRED_BENCHMARK_SCENE_ASSETS: readonly string[] = [
 ]
 
 const EXPECTED_PEDIA_PIVOT_PARENTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'fuse-rt18': {
+    PIVOT__CARRIER: 'PART__L3_CERAMIC_FUSE_LINK',
+  },
+  'fuse-rt18-1p': {
+    PIVOT__CARRIER: 'PART__L3_CERAMIC_FUSE_LINK',
+  },
   'vfd-general': {
     PIVOT__KEYPAD: 'PART__L3_PU_KEYPAD',
   },
@@ -312,17 +318,44 @@ export function deriveContractExpectationsForAsset(
     .replace(/\.scene\.glb$/i, '')
     .replace(/\.glb$/i, '')
 
-  const pediaEntry = getDevicePediaById(stem)
+  const normalizedPath = filePath.replace(/\\/g, '/')
+  let pediaEntry = getDevicePediaById(stem)
+  let matchedVariant = pediaEntry?.modelVariants?.find((v) =>
+    normalizedPath.endsWith(v.modelGlbPath.replace(/\\/g, '/')),
+  )
+  if (!pediaEntry) {
+    for (const candidate of DEVICE_PEDIA_CATALOG) {
+      const hit = candidate.modelVariants?.find((v) =>
+        normalizedPath.endsWith(v.modelGlbPath.replace(/\\/g, '/')),
+      )
+      if (hit) {
+        pediaEntry = candidate
+        matchedVariant = hit
+        break
+      }
+    }
+  }
   if (pediaEntry) {
+    const resolvedVariant = matchedVariant ?? pediaEntry.modelVariants?.[0]
+    const expectedTerminalAnchors = resolvedVariant
+      ? resolvedVariant.terminalIds.map((id) => `TERM__${id}`)
+      : pediaEntry.terminals.map((t) => t.anchorName)
+    const supportsExplosion = resolvedVariant
+      ? resolvedVariant.supportsExplosion
+      : pediaEntry.supportsExplosion
+    const explosionParts = resolvedVariant?.explosionParts ?? pediaEntry.explosionParts
+    const supportsActionPreview = resolvedVariant
+      ? resolvedVariant.supportsActionPreview
+      : pediaEntry.supportsActionPreview
     return {
-      expectedTerminals: pediaEntry.terminals.map((t) => t.anchorName),
+      expectedTerminals: expectedTerminalAnchors,
       expectedExplosionParts:
-        mode === 'pedia' && pediaEntry.supportsExplosion
-          ? pediaEntry.explosionParts.map((p) => p.nodeName)
+        mode === 'pedia' && supportsExplosion
+          ? explosionParts.map((p) => p.nodeName)
           : undefined,
       expectedPivotParentParts:
         mode === 'pedia' ? EXPECTED_PEDIA_PIVOT_PARENTS[stem] : undefined,
-      requireActionAnchor: mode === 'pedia' && pediaEntry.supportsActionPreview,
+      requireActionAnchor: mode === 'pedia' && supportsActionPreview,
     }
   }
 

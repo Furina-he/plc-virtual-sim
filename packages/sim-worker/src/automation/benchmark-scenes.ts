@@ -1,4 +1,4 @@
-import type { SceneSignalPort } from '@plc-sim/core'
+import { A03_TRAFFIC_ROAD_GEOMETRY, type SceneSignalPort } from '@plc-sim/core'
 import {
   ConveyorBeltTrait,
   FluidThermalTankTrait,
@@ -433,11 +433,12 @@ const A03_DEF: BenchmarkSceneDefinition = {
       btn_night_flash: false,
       btn_emergency_red: false,
     }
+    const stopCenterPos = A03_TRAFFIC_ROAD_GEOMETRY.vehicleStopCenterPos
     const vehicles: { id: string; axis: 'EW' | 'NS'; pos: number; stopped: boolean }[] = [
-      { id: 'car_ew_1', axis: 'EW', pos: -0.75, stopped: false },
-      { id: 'car_ew_2', axis: 'EW', pos: -0.38, stopped: false },
-      { id: 'car_ns_1', axis: 'NS', pos: -0.75, stopped: false },
-      { id: 'car_ns_2', axis: 'NS', pos: -0.38, stopped: false },
+      { id: 'car_ew_1', axis: 'EW', pos: -0.92, stopped: false },
+      { id: 'car_ew_2', axis: 'EW', pos: stopCenterPos, stopped: false },
+      { id: 'car_ns_1', axis: 'NS', pos: -0.92, stopped: false },
+      { id: 'car_ns_2', axis: 'NS', pos: stopCenterPos, stopped: false },
     ]
     let simTime = 0
     let lastTick = 0
@@ -455,10 +456,13 @@ const A03_DEF: BenchmarkSceneDefinition = {
         sawEwGreen = false
         sawNsGreen = false
         completedCycles = 0
-        vehicles[0]!.pos = -0.75
-        vehicles[1]!.pos = -0.38
-        vehicles[2]!.pos = -0.75
-        vehicles[3]!.pos = -0.38
+        vehicles[0]!.pos = -0.92
+        vehicles[1]!.pos = stopCenterPos
+        vehicles[2]!.pos = -0.92
+        vehicles[3]!.pos = stopCenterPos
+        vehicles.forEach((v) => {
+          v.stopped = false
+        })
         controls.btn_start = true
         controls.btn_stop = false
         controls.btn_night_flash = false
@@ -498,12 +502,23 @@ const A03_DEF: BenchmarkSceneDefinition = {
           tick,
         })
 
-        // Advance vehicles respecting stop line at pos = -0.25
+        // Advance vehicles respecting the painted white stop line (`stopCenterPos`, derived from
+        // `A03_TRAFFIC_ROAD_GEOMETRY` so the front bumper halts cleanly behind the stop bar).
         for (const v of vehicles) {
           const green = v.axis === 'EW' ? ewG : nsG
-          const beforeStopLine = v.pos >= -0.32 && v.pos <= -0.2
-          if (!green && beforeStopLine) {
-            v.stopped = true
+          const approachingStopLine = v.pos <= stopCenterPos + 0.015
+          if (!green && approachingStopLine) {
+            const nextPos = v.pos + 0.45 * dt
+            if (v.pos >= stopCenterPos - 0.015 || nextPos >= stopCenterPos) {
+              v.pos = Math.min(v.pos, stopCenterPos)
+              if (nextPos >= stopCenterPos && v.pos < stopCenterPos) {
+                v.pos = stopCenterPos
+              }
+              v.stopped = true
+            } else {
+              v.stopped = false
+              v.pos = nextPos
+            }
           } else {
             v.stopped = false
             v.pos += 0.45 * dt

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { A03_TRAFFIC_ROAD_GEOMETRY } from '@plc-sim/core'
 import {
   disposeObject3DResources,
   loadGlbAssetWithAnchors,
@@ -396,8 +397,14 @@ export class AutomationStageController {
       mesh.parent?.remove(mesh)
       mesh.geometry.dispose()
       if (Array.isArray(mesh.material)) {
-        for (const m of mesh.material) m.dispose()
+        for (const m of mesh.material) {
+          if ('map' in m && m.map instanceof THREE.CanvasTexture) m.map.dispose()
+          m.dispose()
+        }
       } else if (mesh.material instanceof THREE.Material) {
+        if ('map' in mesh.material && mesh.material.map instanceof THREE.CanvasTexture) {
+          mesh.material.map.dispose()
+        }
         mesh.material.dispose()
       }
     }
@@ -707,18 +714,164 @@ export class AutomationStageController {
     })
   }
 
+  private createTrafficRoadMarkingTexture(): THREE.CanvasTexture | null {
+    if (typeof document === 'undefined') return null
+    const size = 1024
+    const canvas = document.createElement('canvas')
+    canvas.width = size
+    canvas.height = size
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    ctx.clearRect(0, 0, size, size)
+
+    const cx = size * 0.5
+    const cy = size * 0.5
+    // Intersection road band spans ~34% of the 0.70 m deck (~0.24 m wide crossroad)
+    const halfRoad = size * 0.165
+    const stopDist = size * A03_TRAFFIC_ROAD_GEOMETRY.stopLineInnerFrac
+    const walkStart = stopDist - size * 0.042
+    const walkEnd = stopDist - size * 0.008
+
+    // Subtle crisp dark asphalt overlay on the 4 arms + center box so road clearly separates from light sidewalks
+    ctx.fillStyle = '#242c37'
+    ctx.fillRect(0, cy - halfRoad, size, halfRoad * 2)
+    ctx.fillRect(cx - halfRoad, 0, halfRoad * 2, size)
+
+    // Light curb edge borders framing the 4 sidewalk quadrants
+    ctx.strokeStyle = '#cbd5e1'
+    ctx.lineWidth = 5
+    const edge = halfRoad
+    ctx.beginPath()
+    // NW, NE, SW, SE curbs
+    ctx.moveTo(0, cy - edge); ctx.lineTo(cx - edge, cy - edge); ctx.lineTo(cx - edge, 0)
+    ctx.moveTo(size, cy - edge); ctx.lineTo(cx + edge, cy - edge); ctx.lineTo(cx + edge, 0)
+    ctx.moveTo(0, cy + edge); ctx.lineTo(cx - edge, cy + edge); ctx.lineTo(cx - edge, size)
+    ctx.moveTo(size, cy + edge); ctx.lineTo(cx + edge, cy + edge); ctx.lineTo(cx + edge, size)
+    ctx.stroke()
+
+    // Yellow double centerlines along all 4 arms
+    ctx.strokeStyle = '#f59e0b'
+    ctx.lineWidth = 4
+    const drawDouble = (x1: number, y1: number, x2: number, y2: number, horiz: boolean) => {
+      const off = 5
+      ctx.beginPath()
+      if (horiz) {
+        ctx.moveTo(x1, y1 - off); ctx.lineTo(x2, y2 - off)
+        ctx.moveTo(x1, y1 + off); ctx.lineTo(x2, y2 + off)
+      } else {
+        ctx.moveTo(x1 - off, y1); ctx.lineTo(x2 - off, y2)
+        ctx.moveTo(x1 + off, y1); ctx.lineTo(x2 + off, y2)
+      }
+      ctx.stroke()
+    }
+    drawDouble(24, cy, cx - stopDist - 12, cy, true)
+    drawDouble(cx + stopDist + 12, cy, size - 24, cy, true)
+    drawDouble(cx, 24, cx, cy - stopDist - 12, false)
+    drawDouble(cx, cy + stopDist + 12, cx, size - 24, false)
+
+    // White crosswalk zebra stripes on all 4 approaches
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.88)'
+    const stripeCount = 6
+    const stripeSpan = (halfRoad * 1.8) / stripeCount
+    for (let i = 0; i < stripeCount; i++) {
+      const offset = -halfRoad * 0.9 + i * stripeSpan + stripeSpan * 0.2
+      const thick = stripeSpan * 0.56
+      const depth = walkEnd - walkStart
+      ctx.fillRect(cx - walkEnd, cy + offset, depth, thick) // West
+      ctx.fillRect(cx + walkStart, cy + offset, depth, thick) // East
+      ctx.fillRect(cx + offset, cy - walkEnd, thick, depth) // North
+      ctx.fillRect(cx + offset, cy + walkStart, thick, depth) // South
+    }
+
+    // Thick white STOP lines (right-hand incoming lane on every approach + thin full bar)
+    ctx.fillStyle = '#ffffff'
+    const stopThick = Math.round(size * A03_TRAFFIC_ROAD_GEOMETRY.stopLineThicknessFrac)
+    ctx.fillRect(cx - stopDist - stopThick, cy + 4, stopThick, halfRoad - 10) // Westbound incoming -> East (+X, bottom lane +Z)
+    ctx.fillRect(cx + stopDist, cy - halfRoad + 6, stopThick, halfRoad - 10) // Eastbound incoming -> West (-X, top lane -Z)
+    ctx.fillRect(cx - halfRoad + 6, cy - stopDist - stopThick, halfRoad - 10, stopThick) // North incoming -> South (+Z, left lane -X)
+    ctx.fillRect(cx + 4, cy + stopDist, halfRoad - 10, stopThick) // South incoming -> North (-Z, right lane +X)
+
+    // Crisp directional straight arrows in each incoming right-hand lane
+    const drawArrow = (x: number, y: number, angleRad: number) => {
+      ctx.save()
+      ctx.translate(x, y)
+      ctx.rotate(angleRad)
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.92)'
+      ctx.beginPath()
+      ctx.moveTo(28, 0)
+      ctx.lineTo(6, -15)
+      ctx.lineTo(6, -6)
+      ctx.lineTo(-28, -6)
+      ctx.lineTo(-28, 6)
+      ctx.lineTo(6, 6)
+      ctx.lineTo(6, 15)
+      ctx.closePath()
+      ctx.fill()
+      ctx.restore()
+    }
+    const laneOff = halfRoad * 0.5
+    drawArrow(cx - stopDist - 78, cy + laneOff, 0) // W -> E (+X)
+    drawArrow(cx + stopDist + 78, cy - laneOff, Math.PI) // E -> W (-X)
+    drawArrow(cx - laneOff, cy - stopDist - 78, Math.PI / 2) // N -> S (+Z)
+    drawArrow(cx + laneOff, cy + stopDist + 78, -Math.PI / 2) // S -> N (-Z)
+
+    // Subtle yellow center intersection keep-clear guide box
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.5)'
+    ctx.lineWidth = 3
+    ctx.setLineDash([12, 10])
+    ctx.strokeRect(cx - halfRoad * 0.72, cy - halfRoad * 0.72, halfRoad * 1.44, halfRoad * 1.44)
+    ctx.setLineDash([])
+
+    // Crisp high-contrast NSEW compass labels on the 4 outer approaches
+    const drawCompassBadge = (x: number, y: number, text: string) => {
+      ctx.save()
+      ctx.font = '700 32px "Noto Sans SC Variable", "Microsoft YaHei UI", sans-serif'
+      const w = 104
+      const h = 44
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.84)'
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.78)'
+      ctx.lineWidth = 2.5
+      ctx.beginPath()
+      ctx.roundRect(x - w / 2, y - h / 2, w, h, 10)
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = '#f8fafc'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(text, x, y + 1)
+      ctx.restore()
+    }
+    drawCompassBadge(74, cy, '西 W')
+    drawCompassBadge(size - 74, cy, '东 E')
+    drawCompassBadge(cx, 54, '北 N')
+    drawCompassBadge(cx, size - 54, '南 S')
+
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.anisotropy = 4
+    tex.needsUpdate = true
+    return tex
+  }
+
+  getActiveSceneId(): string | null {
+    return this.activeSceneId
+  }
+
   private buildFieldControlStation(sceneId: string, gen: number, signal: AbortSignal): void {
     const specs = (AUTOMATION_SCENE_FIELD_CONTROLS[sceneId] ?? []).filter((c) => !c.mountedCabinet)
     if (specs.length === 0) return
 
-    const baseX = -0.56
+    const isTrafficScene = sceneId === 'A-03'
+    const baseX = isTrafficScene ? -0.56 : -0.56
     const spacingX = 0.095
     // Tightened apron Z so field pushbuttons stay grouped near the process mechanism inside the compact 1.00m island deck
     const stationZ = STAGE_CENTER_Z + 0.25
 
     // Immediate hit halos + colored status rings (zero wait before async GLB finishes)
     specs.forEach((ctrl, idx) => {
-      const bx = baseX + idx * spacingX
+      // On A-03, arrange the 4 pushbuttons in a neat 2×2 left apron console completely clear of the intersection pavement
+      const bx = isTrafficScene ? -0.54 + (idx % 2) * 0.105 : baseX + idx * spacingX
+      const bz = isTrafficScene ? STAGE_CENTER_Z + 0.14 + Math.floor(idx / 2) * 0.115 : stationZ
       const ring = this.registerProceduralMesh(
         new THREE.Mesh(
           new THREE.CylinderGeometry(0.022, 0.024, 0.012, 18),
@@ -731,7 +884,7 @@ export class AutomationStageController {
           }),
         ),
       )
-      ring.position.set(bx, STAGE_BASE_Y + 0.008, stationZ)
+      ring.position.set(bx, STAGE_BASE_Y + 0.008, bz)
       ring.userData.automationControlId = ctrl.controlId
       ring.userData.automationPortId = ctrl.portId ?? ctrl.controlId
       this.fieldControlIndicators.set(ctrl.controlId, { mesh: ring, colorHex: ctrl.colorHex })
@@ -742,10 +895,10 @@ export class AutomationStageController {
           new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
         ),
       )
-      hitBox.position.set(bx, STAGE_BASE_Y + 0.034, stationZ)
+      hitBox.position.set(bx, STAGE_BASE_Y + 0.034, bz)
       hitBox.userData.automationControlId = ctrl.controlId
       hitBox.userData.automationPortId = ctrl.portId ?? ctrl.controlId
-      this.registerTagAnchor(ctrl.controlId, bx, STAGE_BASE_Y + 0.085, stationZ)
+      this.registerTagAnchor(ctrl.controlId, bx, STAGE_BASE_Y + 0.085, bz)
 
       // Load real ETISIG push-button CAD `.glb` onto each field station slot
       void this.loadStageGlb(FIELD_BUTTON_GLB_URL, gen, signal).then((btnAsset) => {
@@ -759,7 +912,7 @@ export class AutomationStageController {
         btnAsset.root.updateMatrixWorld(true)
         const box = new THREE.Box3().setFromObject(btnAsset.root)
         const center = box.getCenter(new THREE.Vector3())
-        btnAsset.root.position.set(bx - center.x, STAGE_BASE_Y + 0.012 - box.min.y, stationZ - center.z)
+        btnAsset.root.position.set(bx - center.x, STAGE_BASE_Y + 0.012 - box.min.y, bz - center.z)
         btnAsset.root.traverse((obj) => {
           obj.userData.automationControlId = ctrl.controlId
           obj.userData.automationPortId = ctrl.portId ?? ctrl.controlId
@@ -921,33 +1074,108 @@ export class AutomationStageController {
     }
 
     if (sceneId === 'A-03') {
+      // Shift intersection slightly right (+0.04 m) & fit cleanly inside the island deck (`0.70 × 0.70 m`)
+      const roadCenterX = 0.04
+      const roadSizeM = A03_TRAFFIC_ROAD_GEOMETRY.roadSizeM
+      const roadScale = roadSizeM / 0.78
+
+      // Procedural high-contrast road markings decal (dark asphalt, stop lines, zebra crosswalks, arrows, NSEW labels)
+      const markingTex = this.createTrafficRoadMarkingTexture()
+      if (markingTex) {
+        const markingMat = new THREE.MeshBasicMaterial({
+          map: markingTex,
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+        })
+        const markingPlane = this.registerProceduralMesh(
+          new THREE.Mesh(new THREE.PlaneGeometry(roadSizeM, roadSizeM), markingMat),
+        )
+        markingPlane.rotation.x = -Math.PI / 2
+        markingPlane.position.set(roadCenterX, stageBaseY + 0.0085, stageCenterZ)
+        markingPlane.renderOrder = 1
+      }
+
+      // Both signal heads face the student camera (+Z) so all 6 red/yellow/green lenses stay readable from default framing
       const lampPositions: readonly {
         readonly prefix: 'ew' | 'ns'
         readonly x: number
         readonly z: number
-        readonly rotY: number
       }[] = [
-        { prefix: 'ew', x: -0.22, z: stageCenterZ - 0.16, rotY: 0 },
-        { prefix: 'ns', x: 0.22, z: stageCenterZ - 0.16, rotY: Math.PI },
+        { prefix: 'ew', x: roadCenterX - 0.19, z: stageCenterZ - 0.17 },
+        { prefix: 'ns', x: roadCenterX + 0.19, z: stageCenterZ - 0.17 },
       ]
 
       for (const post of lampPositions) {
         const colors: readonly [string, number][] = [
-          ['red', 0.245],
-          ['yellow', 0.218],
-          ['green', 0.191],
+          ['red', 0.246],
+          ['yellow', 0.217],
+          ['green', 0.188],
         ]
         for (const [col, yOff] of colors) {
           const lamp = this.registerProceduralMesh(
             new THREE.Mesh(
-              new THREE.SphereGeometry(0.011, 12, 10),
-              new THREE.MeshStandardMaterial({ color: '#334155', emissive: '#000000' }),
+              new THREE.SphereGeometry(0.014, 14, 10),
+              new THREE.MeshStandardMaterial({
+                color: '#1e293b',
+                emissive: '#000000',
+                emissiveIntensity: 0,
+                roughness: 0.25,
+              }),
             ),
           )
-          lamp.position.set(post.x, stageBaseY + yOff, post.z + 0.03)
+          lamp.position.set(post.x, stageBaseY + yOff, post.z + 0.028)
           lamp.userData.automationPortId = `${post.prefix}_${col}`
           this.trafficLamps.set(`${post.prefix}_${col}`, lamp)
         }
+      }
+
+      const styleSignalPole = (root: THREE.Object3D): void => {
+        root.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh) || !obj.material) return
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
+          for (const mat of mats) {
+            if (!(mat instanceof THREE.MeshStandardMaterial)) continue
+            const lower = mat.name.toLowerCase()
+            if (lower.includes('red') || lower.includes('lens') || lower.includes('signal')) {
+              // Strip baked permanent red emissive from source GLB so dark lamps stay genuinely off
+              mat.color.set('#1f2937')
+              mat.emissive.set('#000000')
+              mat.emissiveIntensity = 0
+            } else {
+              mat.color.set('#2c3540')
+              mat.roughness = 0.52
+              mat.metalness = 0.55
+            }
+          }
+        })
+      }
+
+      const paintVehicle = (root: THREE.Object3D, hex: string): void => {
+        root.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh) || !obj.material) return
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
+          obj.material = Array.isArray(obj.material)
+            ? mats.map((m) => m.clone())
+            : mats[0]!.clone()
+          const cloned = Array.isArray(obj.material) ? obj.material : [obj.material]
+          for (const mat of cloned) {
+            if (!(mat instanceof THREE.MeshStandardMaterial)) continue
+            const lower = mat.name.toLowerCase()
+            if (lower.includes('paint') || lower.includes('body') || mat.color.r > 0.68) {
+              mat.color.set(hex)
+              mat.roughness = 0.36
+              mat.metalness = 0.22
+            } else if (lower.includes('black') || lower.includes('tire') || lower.includes('wheel')) {
+              mat.color.set('#1f2937')
+              mat.roughness = 0.78
+            } else if (lower.includes('glass') || lower.includes('window')) {
+              mat.color.set('#334155')
+              mat.roughness = 0.14
+            }
+          }
+        })
       }
 
       void Promise.all([
@@ -962,33 +1190,52 @@ export class AutomationStageController {
         if (gen !== this.stageGeneration || abort.signal.aborted) return
         if (road) {
           this.loadedAssets.push(road)
-          road.root.position.set(0, stageBaseY + 0.002, stageCenterZ)
+          road.root.scale.set(roadScale, 1, roadScale)
+          road.root.position.set(roadCenterX, stageBaseY + 0.002, stageCenterZ)
+          road.root.traverse((obj) => {
+            if (!(obj instanceof THREE.Mesh) || !obj.material) return
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
+            for (const mat of mats) {
+              if (!(mat instanceof THREE.MeshStandardMaterial)) continue
+              const lower = mat.name.toLowerCase()
+              if (lower.includes('asphalt')) {
+                mat.color.set('#28313d')
+                mat.roughness = 0.9
+              } else {
+                mat.color.set('#a8b3bf')
+                mat.roughness = 0.85
+              }
+            }
+          })
           this.root.add(road.root)
         }
         if (sigEw) {
           this.loadedAssets.push(sigEw)
-          sigEw.root.position.set(-0.22, stageBaseY + 0.004, stageCenterZ - 0.16)
+          sigEw.root.position.set(roadCenterX - 0.19, stageBaseY + 0.004, stageCenterZ - 0.17)
+          styleSignalPole(sigEw.root)
           this.tagAutomationSubtree(sigEw.root, { portId: 'ew_red', partId: 'signal_ew' })
           this.root.add(sigEw.root)
         }
         if (sigNs) {
           this.loadedAssets.push(sigNs)
-          sigNs.root.position.set(0.22, stageBaseY + 0.004, stageCenterZ - 0.16)
-          sigNs.root.rotation.y = Math.PI
+          sigNs.root.position.set(roadCenterX + 0.19, stageBaseY + 0.004, stageCenterZ - 0.17)
+          styleSignalPole(sigNs.root)
           this.tagAutomationSubtree(sigNs.root, { portId: 'ns_red', partId: 'signal_ns' })
           this.root.add(sigNs.root)
         }
-        const pairs: readonly [string, LoadedGlbAsset | null, number][] = [
-          ['car_ew_1', carEw1, Math.PI / 2],
-          ['car_ew_2', carEw2, -Math.PI / 2],
-          ['car_ns_1', carNs1, 0],
-          ['car_ns_2', carNs2, Math.PI],
+        // High-contrast vehicle paints so cars never blend into dark asphalt
+        const pairs: readonly [string, LoadedGlbAsset | null, number, string][] = [
+          ['car_ew_1', carEw1, Math.PI / 2, '#e6a817'], // Taxi amber-yellow (W -> E)
+          ['car_ew_2', carEw2, -Math.PI / 2, '#2563eb'], // Cobalt blue (E -> W)
+          ['car_ns_1', carNs1, 0, '#dc2626'], // Signal red (N -> S)
+          ['car_ns_2', carNs2, Math.PI, '#f8fafc'], // Pearl white (S -> N)
         ]
-        for (const [id, asset, rotY] of pairs) {
+        for (const [id, asset, rotY, paintHex] of pairs) {
           if (!asset) continue
           this.loadedAssets.push(asset)
+          paintVehicle(asset.root, paintHex)
           asset.root.rotation.y = rotY
-          asset.root.position.set(0, stageBaseY + 0.008, stageCenterZ)
+          asset.root.position.set(roadCenterX, stageBaseY + 0.01, stageCenterZ)
           this.root.add(asset.root)
           this.vehicleNodes.set(id, asset.root)
         }
@@ -1878,20 +2125,26 @@ export class AutomationStageController {
         const suffix = id.split('_')[1] ?? 'red'
         const hex = colorMap[suffix] ?? '#dc2626'
         const mat = mesh.material as THREE.MeshStandardMaterial
-        mat.color.set(lit ? hex : '#334155')
+        mat.color.set(lit ? hex : '#1e293b')
         mat.emissive.set(lit ? hex : '#000000')
+        mat.emissiveIntensity = lit ? 1.45 : 0
       }
 
       if (snap.vehicles) {
+        const roadCenterX = 0.04
+        const travelSpan = A03_TRAFFIC_ROAD_GEOMETRY.travelSpanM
+        const laneOff = 0.056
         for (const v of snap.vehicles) {
           const node = this.vehicleNodes.get(v.id)
           if (!node) continue
+          // True right-hand bidirectional traffic so every car drives FORWARDS matching its nose `rotY`
+          const isLane1 = v.id.endsWith('1')
           if (v.axis === 'EW') {
-            node.position.x = v.pos * 0.34
-            node.position.z = STAGE_CENTER_Z + (v.id.endsWith('1') ? 0.055 : -0.055)
+            node.position.x = roadCenterX + (isLane1 ? v.pos * travelSpan : -v.pos * travelSpan)
+            node.position.z = STAGE_CENTER_Z + (isLane1 ? laneOff : -laneOff)
           } else {
-            node.position.x = v.id.endsWith('1') ? 0.055 : -0.055
-            node.position.z = STAGE_CENTER_Z + v.pos * 0.32
+            node.position.x = roadCenterX + (isLane1 ? -laneOff : laneOff)
+            node.position.z = STAGE_CENTER_Z + (isLane1 ? v.pos * travelSpan : -v.pos * travelSpan)
           }
         }
       }
@@ -2285,8 +2538,8 @@ export class AutomationStageController {
 
     // Also project traffic signal heads (A-03) when present
     if (this.trafficLamps.size > 0) {
-      pushLocal('ew_green', new THREE.Vector3(-0.22, 0.3, -0.16))
-      pushLocal('ns_green', new THREE.Vector3(0.22, 0.3, -0.16))
+      pushLocal('ew_green', new THREE.Vector3(0.04 - 0.19, 0.295, -0.17))
+      pushLocal('ns_green', new THREE.Vector3(0.04 + 0.19, 0.295, -0.17))
     }
     return out
   }

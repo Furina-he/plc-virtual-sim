@@ -92,7 +92,10 @@ export function DevicePediaView() {
   const [showTerminals, setShowTerminals] = useState(false)
   const [showTerminalsWhileExploded, setShowTerminalsWhileExploded] = useState(false)
   const [actionPreview, setActionPreview] = useState(false)
-  const [highlightedPartNode, setHighlightedPartNode] = useState<string | null>(null)
+  const [hoveredPartNode, setHoveredPartNode] = useState<string | null>(null)
+  const [pinnedPartNode, setPinnedPartNode] = useState<string | null>(null)
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null)
+  const effectiveHighlightPart = hoveredPartNode ?? pinnedPartNode
   const [reloadNonce, setReloadNonce] = useState(0)
 
   const [loadStatus, setLoadStatus] = useState<PediaLoadStatus>({
@@ -123,6 +126,30 @@ export function DevicePediaView() {
     )
   }, [selectedPediaId])
 
+  const activeVariant = useMemo(() => {
+    if (!activeEntry.modelVariants || activeEntry.modelVariants.length === 0) return null
+    return (
+      activeEntry.modelVariants.find((v) => v.id === selectedVariantId) ??
+      activeEntry.modelVariants[0]!
+    )
+  }, [activeEntry, selectedVariantId])
+
+  const activeSupportsExplosion = activeVariant
+    ? activeVariant.supportsExplosion
+    : activeEntry.supportsExplosion
+  const activeSupportsActionPreview = activeVariant
+    ? activeVariant.supportsActionPreview
+    : activeEntry.supportsActionPreview
+  const activeExplosionParts = useMemo(
+    () => activeVariant?.explosionParts ?? activeEntry.explosionParts,
+    [activeVariant, activeEntry.explosionParts],
+  )
+  const activeVariantTerminals = useMemo(() => {
+    if (!activeVariant) return activeEntry.terminals
+    const allow = new Set(activeVariant.terminalIds)
+    return activeEntry.terminals.filter((term) => allow.has(term.terminalId))
+  }, [activeEntry.terminals, activeVariant])
+
   const modelInstalled = hasInstalledPediaModel(activeEntry.id)
   const viewMode = resolvePediaViewMode({
     entry: activeEntry,
@@ -138,8 +165,11 @@ export function DevicePediaView() {
     .join('')
 
   const handleResetViewAndClipping = (): void => {
+    setHoveredPartNode(null)
+    setPinnedPartNode(null)
     setClipping(DEFAULT_PEDIA_CLIPPING)
     viewportRef.current?.setClipping(DEFAULT_PEDIA_CLIPPING)
+    viewportRef.current?.setHighlightedPart?.(null)
     viewportRef.current?.resetView()
   }
 
@@ -161,9 +191,15 @@ export function DevicePediaView() {
     })
     viewportRef.current = handle
 
-    const installedUrls = DEVICE_PEDIA_CATALOG.filter((e) => hasInstalledPediaModel(e.id)).map(
-      (e) => `/${e.pediaGlbPath.replace(/^\/+/, '')}`,
-    )
+    const installedUrlSet = new Set<string>()
+    for (const e of DEVICE_PEDIA_CATALOG) {
+      if (!hasInstalledPediaModel(e.id)) continue
+      installedUrlSet.add(`/${e.pediaGlbPath.replace(/^\/+/, '')}`)
+      for (const variant of e.modelVariants ?? []) {
+        installedUrlSet.add(`/${variant.modelGlbPath.replace(/^\/+/, '')}`)
+      }
+    }
+    const installedUrls = [...installedUrlSet]
     const preloadAbort = new AbortController()
     const preloadTimer = window.setTimeout(() => {
       void preloadGlbAssets(installedUrls, preloadAbort.signal)
@@ -187,7 +223,11 @@ export function DevicePediaView() {
 
     setExplosionPct(0)
     setActionPreview(false)
-    const defaultShowTerms = shouldDefaultShowPediaTerminals(activeEntry)
+    setHoveredPartNode(null)
+    setPinnedPartNode(null)
+    const defaultShowTerms = shouldDefaultShowPediaTerminals({
+      terminals: activeVariantTerminals,
+    })
     setShowTerminals(defaultShowTerms)
     setShowTerminalsWhileExploded(false)
     setClipping((prev) => (isAnyPediaClippingActive(prev) ? DEFAULT_PEDIA_CLIPPING : prev))
@@ -197,25 +237,34 @@ export function DevicePediaView() {
     vp.setClipping(DEFAULT_PEDIA_CLIPPING)
     vp.resetView()
 
-    const url = resolvePediaModelUrl(activeEntry)
+    const url = activeVariant
+      ? `/${activeVariant.modelGlbPath.replace(/^\/+/, '')}`
+      : resolvePediaModelUrl(activeEntry)
     if (!url) {
       vp.clearDevice()
       return
     }
 
     void vp.loadDevice({
-      deviceId: activeEntry.id,
+      deviceId: activeVariant ? `${activeEntry.id}:${activeVariant.id}` : activeEntry.id,
       modelUrl: url,
-      supportsExplosion: activeEntry.supportsExplosion,
-      explosionParts: activeEntry.explosionParts,
-      terminals: activeEntry.terminals,
+      supportsExplosion: activeSupportsExplosion,
+      explosionParts: activeSupportsExplosion ? activeExplosionParts : [],
+      terminals: activeVariantTerminals,
       bypassCache: reloadNonce > 0,
     })
-  }, [activeEntry, reloadNonce])
+  }, [
+    activeEntry,
+    activeVariant,
+    activeSupportsExplosion,
+    activeExplosionParts,
+    activeVariantTerminals,
+    reloadNonce,
+  ])
 
   useEffect(() => {
-    viewportRef.current?.setExplosion(activeEntry.supportsExplosion ? explosionPct / 100 : 0)
-  }, [explosionPct, activeEntry.supportsExplosion])
+    viewportRef.current?.setExplosion(activeSupportsExplosion ? explosionPct / 100 : 0)
+  }, [explosionPct, activeSupportsExplosion])
 
   useEffect(() => {
     viewportRef.current?.setXray(xrayEnabled)
@@ -235,7 +284,7 @@ export function DevicePediaView() {
     }))
   }
 
-  const isExplodedView = activeEntry.supportsExplosion && explosionPct > 6
+  const isExplodedView = activeSupportsExplosion && explosionPct > 6
   const effectiveShowTerminals = isExplodedView ? showTerminalsWhileExploded : showTerminals
 
   useEffect(() => {
@@ -247,13 +296,15 @@ export function DevicePediaView() {
   }, [actionPreview])
 
   useEffect(() => {
-    viewportRef.current?.setHighlightedPart?.(highlightedPartNode)
-  }, [highlightedPartNode])
+    viewportRef.current?.setHighlightedPart?.(effectiveHighlightPart)
+  }, [effectiveHighlightPart])
 
   const handleSelectDevice = (entry: DevicePediaEntry): void => {
     notifyInteractiveGlbActivity(650)
     setReloadNonce(0)
-    setHighlightedPartNode(null)
+    setHoveredPartNode(null)
+    setPinnedPartNode(null)
+    setSelectedVariantId(entry.modelVariants?.[0]?.id ?? null)
     setSelectedPediaId(entry.id)
   }
 
@@ -484,8 +535,36 @@ export function DevicePediaView() {
                 </Tooltip>
               )}
 
+              {activeEntry.modelVariants && activeEntry.modelVariants.length > 1 && activeVariant && (
+                <ToggleGroup
+                  type="single"
+                  size="sm"
+                  variant="outline"
+                  spacing={0}
+                  value={activeVariant.id}
+                  onValueChange={(v) => {
+                    if (v) setSelectedVariantId(v)
+                  }}
+                  aria-label="元器件极数变体"
+                  data-testid="pedia-variant-toggle"
+                  className="shrink-0"
+                >
+                  {activeEntry.modelVariants.map((variant) => (
+                    <ToggleGroupItem
+                      key={variant.id}
+                      value={variant.id}
+                      title={variant.label}
+                      data-testid={`pedia-variant-${variant.id}`}
+                      className="mono h-7 px-2 text-xs font-medium data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                    >
+                      {variant.shortLabel}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              )}
+
               {modelInstalled && viewMode !== 'corrupted' ? (
-                activeEntry.supportsExplosion ? (
+                activeSupportsExplosion ? (
                   <div className="flex shrink-0 items-center gap-2">
                     <span className="shrink-0 text-xs font-medium text-muted-foreground">
                       爆炸拆解
@@ -647,11 +726,11 @@ export function DevicePediaView() {
                 >
                   <Tag className="size-3.5" />
                   <span>
-                    端子{activeEntry.terminals.length > 0 ? ` (${activeEntry.terminals.length})` : ''}
+                    端子{activeVariantTerminals.length > 0 ? ` (${activeVariantTerminals.length})` : ''}
                   </span>
                 </Button>
 
-                {activeEntry.supportsActionPreview && (
+                {activeSupportsActionPreview && (
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
@@ -948,52 +1027,88 @@ export function DevicePediaView() {
               <TabsContent value="structure" className="mt-0 flex flex-col gap-3.5 p-3.5">
                 <section className="flex flex-col gap-1.5">
                   <p className="text-xs font-medium text-muted-foreground">结构组成与工作原理</p>
-                  <p className="text-sm leading-relaxed text-foreground">
-                    {activeEntry.structureDesc}
+                  <p
+                    className="text-sm leading-relaxed text-foreground"
+                    data-testid="pedia-structure-desc"
+                  >
+                    {activeVariant?.structureDesc ?? activeEntry.structureDesc}
                   </p>
                 </section>
 
                 <Separator />
 
                 <section className="flex flex-col gap-2">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    内部爆炸拆解层级（{activeEntry.explosionParts.length} 层）
-                  </p>
-                  {activeEntry.supportsExplosion && activeEntry.explosionParts.length > 0 ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-muted-foreground">
+                      可拆解零件清单（{activeExplosionParts.length} 组）
+                    </p>
+                    {pinnedPartNode && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="h-5 px-1.5 text-xs text-primary"
+                        onClick={() => {
+                          setPinnedPartNode(null)
+                          setHoveredPartNode(null)
+                          viewportRef.current?.focusExplosionPart?.(null)
+                        }}
+                      >
+                        显示全部
+                      </Button>
+                    )}
+                  </div>
+                  {activeSupportsExplosion && activeExplosionParts.length > 0 ? (
                     <ul className="flex flex-col gap-1.5">
-                      {activeEntry.explosionParts.map((part) => {
-                        const isActive = highlightedPartNode === part.nodeName
+                      {activeExplosionParts.map((part, idx) => {
+                        const circled =
+                          ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'][idx] ??
+                          String(idx + 1)
+                        const isPinned = pinnedPartNode === part.nodeName
+                        const isActive = effectiveHighlightPart === part.nodeName
                         return (
                           <li key={part.nodeName}>
                             <Button
                               type="button"
                               variant={isActive ? 'secondary' : 'outline'}
                               size="sm"
+                              data-testid={`pedia-part-btn-${idx}`}
+                              aria-pressed={isPinned}
                               className={cn(
                                 'h-auto w-full justify-start gap-2 rounded-md px-2.5 py-2 text-left text-xs font-normal whitespace-normal',
                                 isActive && 'border-primary bg-primary/10 text-foreground',
                               )}
-                              onMouseEnter={() => setHighlightedPartNode(part.nodeName)}
+                              onMouseEnter={() => setHoveredPartNode(part.nodeName)}
                               onMouseLeave={() =>
-                                setHighlightedPartNode((cur) =>
+                                setHoveredPartNode((cur) =>
                                   cur === part.nodeName ? null : cur,
                                 )
                               }
                               onClick={() => {
-                                if (explosionPct < 40) setExplosionPct(65)
-                                setHighlightedPartNode((cur) =>
-                                  cur === part.nodeName ? null : part.nodeName,
-                                )
+                                const nextPin = isPinned ? null : part.nodeName
+                                if (nextPin && explosionPct < 45) {
+                                  setExplosionPct(70)
+                                  viewportRef.current?.setExplosion(0.7)
+                                }
+                                setPinnedPartNode(nextPin)
+                                setHoveredPartNode(null)
+                                viewportRef.current?.setHighlightedPart?.(nextPin)
+                                viewportRef.current?.focusExplosionPart?.(nextPin)
                               }}
-                              title="悬停或点击高亮对应 3D 结构层"
+                              title="点击单独高亮、拉近并淡化其余壳体（再次点击恢复）"
                             >
                               <Badge
                                 variant={isActive ? 'default' : 'secondary'}
-                                className="mono h-5 shrink-0 rounded-sm px-1.5 text-xs"
+                                className="h-5 shrink-0 rounded-sm px-1.5 text-xs font-medium"
                               >
-                                L{part.depth}
+                                零件 {circled}
                               </Badge>
                               <span className="flex-1 leading-snug">{part.label}</span>
+                              {isPinned && (
+                                <span className="shrink-0 text-xs font-medium text-primary">
+                                  聚焦中
+                                </span>
+                              )}
                             </Button>
                           </li>
                         )
@@ -1031,22 +1146,73 @@ export function DevicePediaView() {
                   <p className="text-xs font-medium text-muted-foreground">
                     端子排与额定载流（{activeEntry.terminals.length} 端子）
                   </p>
-                  <div className="divide-y divide-border overflow-hidden rounded-md border border-border bg-card">
-                    {activeEntry.terminals.map((term) => (
-                      <div
-                        key={term.anchorName}
-                        className="grid grid-cols-[54px_minmax(0,1fr)_52px] items-center gap-1.5 px-2.5 py-1.5 text-xs"
-                      >
-                        <span className="mono font-semibold text-primary">{term.terminalId}</span>
-                        <span className="truncate text-foreground" title={term.label}>
-                          {term.label}
-                        </span>
-                        <span className="mono tabular text-right text-xs text-muted-foreground">
-                          {term.ratedCurrentAmps} A
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+                  {activeEntry.modelVariants && activeEntry.modelVariants.length > 1 ? (
+                    <div className="flex flex-col gap-2" data-testid="pedia-variant-terminals">
+                      {activeEntry.modelVariants.map((variant) => {
+                        const allow = new Set(variant.terminalIds)
+                        const rows = activeEntry.terminals.filter((term) =>
+                          allow.has(term.terminalId),
+                        )
+                        const isCurrent = activeVariant?.id === variant.id
+                        return (
+                          <div
+                            key={variant.id}
+                            className="overflow-hidden rounded-md border border-border bg-card"
+                          >
+                            <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/40 px-2.5 py-1">
+                              <span className="text-xs font-medium text-foreground">
+                                {variant.label}
+                              </span>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant={isCurrent ? 'secondary' : 'ghost'}
+                                className="h-5 px-1.5 text-xs"
+                                onClick={() => setSelectedVariantId(variant.id)}
+                              >
+                                {isCurrent ? '3D 检视中' : `查看 ${variant.shortLabel} 模型`}
+                              </Button>
+                            </div>
+                            <div className="divide-y divide-border">
+                              {rows.map((term) => (
+                                <div
+                                  key={term.anchorName}
+                                  className="grid grid-cols-[54px_minmax(0,1fr)_52px] items-center gap-1.5 px-2.5 py-1.5 text-xs"
+                                >
+                                  <span className="mono font-semibold text-primary">
+                                    {term.terminalId}
+                                  </span>
+                                  <span className="truncate text-foreground" title={term.label}>
+                                    {term.label}
+                                  </span>
+                                  <span className="mono tabular text-right text-xs text-muted-foreground">
+                                    {term.ratedCurrentAmps} A
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-border overflow-hidden rounded-md border border-border bg-card">
+                      {activeEntry.terminals.map((term) => (
+                        <div
+                          key={term.anchorName}
+                          className="grid grid-cols-[54px_minmax(0,1fr)_52px] items-center gap-1.5 px-2.5 py-1.5 text-xs"
+                        >
+                          <span className="mono font-semibold text-primary">{term.terminalId}</span>
+                          <span className="truncate text-foreground" title={term.label}>
+                            {term.label}
+                          </span>
+                          <span className="mono tabular text-right text-xs text-muted-foreground">
+                            {term.ratedCurrentAmps} A
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </section>
               </TabsContent>
 

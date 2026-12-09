@@ -4,6 +4,8 @@ export interface IoTagLayoutInput {
   readonly anchorY: number
   readonly address: string
   readonly label: string
+  readonly direction?: 'DI' | 'DO' | 'AI' | 'AO'
+  readonly active?: boolean
   readonly analogText?: string
   readonly forced: boolean
 }
@@ -34,6 +36,8 @@ export interface IoTagPlacedItem {
   readonly width: number
   readonly height: number
   readonly compact: boolean
+  /** True when ultra-low-height mode collapses an inactive DI tag to status dot + address only. */
+  readonly collapsedLabel: boolean
   /** Concise label shown in compact mode (full label remains in Tooltip). */
   readonly shortLabel: string
   /** True when displaced far enough from 3D anchor to draw a crisp hairline leader. */
@@ -43,6 +47,8 @@ export interface IoTagPlacedItem {
 }
 
 const COMPACT_HEIGHT_THRESHOLD_PX = 280
+/** Below 220px (e.g. expanded ladder editor strip), fold inactive/unforced DI tag text to address + LED dot. */
+const ULTRA_COMPACT_DI_FOLD_HEIGHT_PX = 220
 const TAG_GAP_PX = 5
 
 function clamp(v: number, min: number, max: number): number {
@@ -79,9 +85,13 @@ export function extractCompactIoTagSuffix(label: string, address: string): strin
   // Match 7-segment style label ("数码管段 a" -> "段a")
   const segMatch = trimmed.match(/段\s*([a-gA-G]|dp)/)
   if (segMatch?.[1]) return `段${segMatch[1]}`
+  // Strip common trailing device nouns so compact tags preserve full Chinese semantics
+  // (e.g. "全红应急开关" -> "全红应急", "夜间黄闪开关" -> "夜间黄闪")
+  const stripped = trimmed.replace(/(?:开关|按钮|指示灯|传感器|继电器|接触器|电磁阀|电机)$/, '')
+  const candidate = stripped.length >= 2 ? stripped : trimmed
   // Short Chinese label <= 4 chars keeps full clarity
-  if (trimmed.length <= 4) return trimmed
-  return trimmed.slice(0, 3)
+  if (candidate.length <= 4) return candidate
+  return candidate.slice(0, 4)
 }
 
 interface BoxRect {
@@ -147,6 +157,7 @@ export function layoutNonOverlappingIoTags(
   const vw = Math.max(240, viewport.width)
   const vh = Math.max(110, viewport.height)
   const compact = viewport.forceCompact ?? vh <= COMPACT_HEIGHT_THRESHOLD_PX
+  const ultraCompactDiFold = vh < ULTRA_COMPACT_DI_FOLD_HEIGHT_PX
   const chipHeight = compact ? 22 : 24
   const padX = 8
   const padY = compact ? 8 : 12
@@ -169,20 +180,59 @@ export function layoutNonOverlappingIoTags(
   const centroidY = sumY / items.length
 
   const prepared = items.map((item, idx) => {
-    const shortLabel = compact ? extractCompactIoTagSuffix(item.label, item.address) : item.label
-    const addrW = measureDisplayWidthPx(item.address, true)
-    const labelW = shortLabel ? measureDisplayWidthPx(shortLabel, false) + 6 : 0
-    const analogW = item.analogText ? measureDisplayWidthPx(item.analogText, true) + 6 : 0
-    const forcedW = item.forced ? 24 : 0
-    const rawW = Math.ceil(22 + addrW + labelW + analogW + forcedW)
-    const width = compact
-      ? clamp(rawW, 60, Math.min(138, vw - padX * 2))
-      : clamp(rawW, 92, Math.min(228, vw - padX * 2))
+    const isEmergencyDi =
+      item.direction === 'DI' && /(?:全红|急停|应急)/.test(item.label)
+    const ultraShortLabel = isEmergencyDi
+      ? item.label.includes('全红')
+        ? '全红'
+        : '急停'
+      : ''
+    const collapsedLabel =
+      ultraCompactDiFold &&
+      item.direction === 'DI' &&
+      !isEmergencyDi &&
+      !item.active &&
+      !item.forced &&
+      !item.analogText
+    const computeLabelFor = (forcedState: boolean): string => {
+      if (isEmergencyDi && ultraCompactDiFold) return ultraShortLabel
+      if (ultraCompactDiFold && item.direction === 'DI' && !item.active && !forcedState && !item.analogText) {
+        return ''
+      }
+      if (ultraCompactDiFold && forcedState && item.direction === 'DI') {
+        const s = extractCompactIoTagSuffix(item.label, item.address)
+        return s.length > 2 && /[\u4e00-\u9fff]/.test(s) ? s.slice(0, 2) : s
+      }
+      return compact ? extractCompactIoTagSuffix(item.label, item.address) : item.label
+    }
+    const calcWidth = (lbl: string, forcedState: boolean, isCollapsed: boolean): number => {
+      const addrW = measureDisplayWidthPx(item.address, true)
+      const labelW = lbl ? measureDisplayWidthPx(lbl, false) + 6 : 0
+      const analogW = item.analogText ? measureDisplayWidthPx(item.analogText, true) + 6 : 0
+      const forcedW = forcedState ? 24 : 0
+      const rawW = Math.ceil(22 + addrW + labelW + analogW + forcedW)
+      const minCompactW = isCollapsed ? 46 : 60
+      return compact
+        ? clamp(rawW, minCompactW, Math.min(138, vw - padX * 2))
+        : clamp(rawW, 92, Math.min(228, vw - padX * 2))
+    }
+    const shortLabel = computeLabelFor(item.forced)
+    const width = calcWidth(shortLabel, item.forced, collapsedLabel)
+    const baseLabel = computeLabelFor(false)
+    const baseCollapsed =
+      ultraCompactDiFold &&
+      item.direction === 'DI' &&
+      !isEmergencyDi &&
+      !item.active &&
+      !item.analogText
+    const baseWidth = calcWidth(baseLabel, false, baseCollapsed)
     return {
       item,
       idx,
+      collapsedLabel,
       shortLabel,
       width,
+      baseWidth,
       height: chipHeight,
     }
   })
@@ -194,11 +244,12 @@ export function layoutNonOverlappingIoTags(
     return a.item.anchorX - b.item.anchorX
   })
 
-  const placedRects: BoxRect[] = []
-  const placedMap = new Map<string, IoTagPlacedItem>()
-
+  // Pass 1: compute stable unforced baseline positions using `baseWidth` so clicking any tag
+  // to force it never depends on a completely different collision ring.
+  const baseRects: BoxRect[] = []
+  const baseCenters = new Map<string, { cx: number; cy: number }>()
   for (const entry of ordered) {
-    const { item, shortLabel, width, height } = entry
+    const { item, baseWidth: width, height } = entry
     const minCx = padX + width / 2
     const maxCx = Math.max(minCx, vw - padX - width / 2)
     const minCy = padY + height / 2
@@ -206,8 +257,6 @@ export function layoutNonOverlappingIoTags(
 
     const baseX = clamp(Math.round(item.anchorX), minCx, maxCx)
     const baseY = clamp(Math.round(item.anchorY), minCy, maxCy)
-
-    // Outward fan direction away from mechanism center so tags clear the 3D hero
     const outDirX = item.anchorX < centroidX - 6 ? -1 : item.anchorX > centroidX + 6 ? 1 : -1
     const outDirY = item.anchorY <= centroidY ? -1 : 1
 
@@ -220,7 +269,6 @@ export function layoutNonOverlappingIoTags(
     }
 
     if (compact) {
-      // In low-height coding strips, nudge tags slightly outward horizontally so 3D buttons/displays stay visible
       const sideShift = Math.round(width / 2 + 26)
       pushCand(baseX + outDirX * sideShift, baseY)
       pushCand(baseX, baseY + outDirY * (height + 6))
@@ -231,21 +279,17 @@ export function layoutNonOverlappingIoTags(
       pushCand(baseX, baseY + (height + TAG_GAP_PX))
     }
 
-    // Systematic outward-biased grid rings (fast, deterministic, covers full strip cleanly)
     const stepY = height + TAG_GAP_PX
     const stepX = Math.max(36, Math.round(width * 0.58))
     for (let ring = 1; ring <= 6; ring++) {
       const dx = ring * stepX
       const dy = ring * stepY
-      // Horizontal outward fan first (ideal for wide low-height coding viewports!)
       pushCand(baseX + outDirX * dx, baseY)
       pushCand(baseX + outDirX * dx, baseY + outDirY * stepY)
       pushCand(baseX + outDirX * dx, baseY - outDirY * stepY)
       pushCand(baseX - outDirX * dx, baseY)
-      // Vertical stacking
       pushCand(baseX, baseY + outDirY * dy)
       pushCand(baseX, baseY - outDirY * dy)
-      // Diagonals
       pushCand(baseX + outDirX * dx, baseY + outDirY * dy)
       pushCand(baseX + outDirX * dx, baseY - outDirY * dy)
       pushCand(baseX - outDirX * dx, baseY + outDirY * stepY)
@@ -257,17 +301,15 @@ export function layoutNonOverlappingIoTags(
     let bestCx = baseX
     let bestCy = baseY
     let bestScore = Infinity
-
     for (const cand of candidates) {
       const rect = centerToRect(cand.cx, cand.cy, width, height)
       let penalty = 0
-      for (const other of placedRects) {
+      for (const other of baseRects) {
         penalty += overlapArea(rect, other, TAG_GAP_PX) * 1000
       }
       for (const ex of exclusions) {
         penalty += overlapArea(rect, ex, 4) * 500
       }
-      // Prefer staying close to the anchor, gently favoring horizontal spread over vertical crowding
       const distPenalty = Math.hypot((cand.cx - item.anchorX) * 0.85, (cand.cy - item.anchorY) * 1.15)
       const score = penalty + distPenalty
       if (score < bestScore) {
@@ -275,6 +317,93 @@ export function layoutNonOverlappingIoTags(
         bestCx = cand.cx
         bestCy = cand.cy
         if (penalty === 0 && distPenalty < 28) break
+      }
+    }
+    baseRects.push(centerToRect(bestCx, bestCy, width, height))
+    baseCenters.set(item.key, { cx: bestCx, cy: bestCy })
+  }
+
+  // Pass 2: finalize rects — place forced tags FIRST anchored right on their unforced click
+  // position (expanding horizontally in-place so the original click coordinates stay inside
+  // the forced button for effortless 2nd-click release!), then resolve any sibling collisions.
+  const placedRects: BoxRect[] = []
+  const placedMap = new Map<string, IoTagPlacedItem>()
+  const anyForced = ordered.some((e) => e.item.forced)
+  const finalOrder = anyForced
+    ? [
+        ...ordered.filter((e) => e.item.forced),
+        ...ordered.filter((e) => !e.item.forced),
+      ]
+    : ordered
+
+  for (const entry of finalOrder) {
+    const { item, collapsedLabel, shortLabel, width, baseWidth, height } = entry
+    const basePos = baseCenters.get(item.key)!
+    const minCx = padX + width / 2
+    const maxCx = Math.max(minCx, vw - padX - width / 2)
+    const minCy = padY + height / 2
+    const maxCy = Math.max(minCy, vh - padY - height / 2)
+
+    let bestCx = clamp(basePos.cx, minCx, maxCx)
+    let bestCy = clamp(basePos.cy, minCy, maxCy)
+
+    if (anyForced) {
+      const candidates: Array<{ cx: number; cy: number }> = []
+      const pushCand = (cx: number, cy: number): void => {
+        candidates.push({
+          cx: clamp(Math.round(cx), minCx, maxCx),
+          cy: clamp(Math.round(cy), minCy, maxCy),
+        })
+      }
+      if (item.forced) {
+        const halfGrowth = Math.max(0, Math.round((width - baseWidth) / 2))
+        // Keep the original click center `(basePos.cx, basePos.cy)` strictly inside the expanded forced pill!
+        pushCand(basePos.cx, basePos.cy)
+        if (halfGrowth > 0) {
+          pushCand(basePos.cx + halfGrowth, basePos.cy)
+          pushCand(basePos.cx - halfGrowth, basePos.cy)
+        }
+        // Only slightly widen horizontal search while still covering basePos.cx
+        const maxInPlaceShift = Math.max(halfGrowth, Math.floor(width / 2) - 8)
+        for (let shift = 8; shift <= maxInPlaceShift; shift += 8) {
+          pushCand(basePos.cx + shift, basePos.cy)
+          pushCand(basePos.cx - shift, basePos.cy)
+        }
+      } else {
+        // Non-forced siblings keep their baseline spot if clear, else gently nudge horizontally/vertically
+        pushCand(basePos.cx, basePos.cy)
+        const stepX = Math.max(24, Math.round(width * 0.45))
+        const stepY = height + TAG_GAP_PX
+        for (let r = 1; r <= 4; r++) {
+          pushCand(basePos.cx - r * stepX, basePos.cy)
+          pushCand(basePos.cx + r * stepX, basePos.cy)
+          pushCand(basePos.cx, basePos.cy - r * stepY)
+          pushCand(basePos.cx, basePos.cy + r * stepY)
+          pushCand(basePos.cx - r * stepX, basePos.cy - stepY)
+          pushCand(basePos.cx + r * stepX, basePos.cy - stepY)
+          pushCand(basePos.cx - r * stepX, basePos.cy + stepY)
+          pushCand(basePos.cx + r * stepX, basePos.cy + stepY)
+        }
+      }
+
+      let bestScore = Infinity
+      for (const cand of candidates) {
+        const rect = centerToRect(cand.cx, cand.cy, width, height)
+        let penalty = 0
+        for (const other of placedRects) {
+          penalty += overlapArea(rect, other, TAG_GAP_PX) * 1000
+        }
+        for (const ex of exclusions) {
+          penalty += overlapArea(rect, ex, 4) * 500
+        }
+        const shiftCost = Math.hypot(cand.cx - basePos.cx, (cand.cy - basePos.cy) * 2)
+        const score = penalty + shiftCost
+        if (score < bestScore) {
+          bestScore = score
+          bestCx = cand.cx
+          bestCy = cand.cy
+          if (penalty === 0 && shiftCost === 0) break
+        }
       }
     }
 
@@ -302,6 +431,7 @@ export function layoutNonOverlappingIoTags(
       width,
       height,
       compact,
+      collapsedLabel,
       shortLabel,
       showLeader: displacedDist > 18,
       leaderEndX: borderPt.x,

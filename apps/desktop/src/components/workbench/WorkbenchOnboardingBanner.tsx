@@ -66,15 +66,15 @@ export function WorkbenchOnboardingBanner({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: -8 }}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.16, ease: 'easeOut' }}
       data-testid="workbench-onboarding-banner"
       data-onboarding-kind={isAutomationScene ? 'automation' : 'electrical'}
       className={
         avoidTopRight
-          ? 'pointer-events-auto absolute top-2.5 left-3 z-20 w-80'
-          : 'pointer-events-auto absolute top-2.5 right-3 z-20 w-80'
+          ? 'pointer-events-auto absolute bottom-10 left-3 z-20 w-80'
+          : 'pointer-events-auto absolute bottom-10 right-3 z-20 w-80'
       }
     >
       <Card className="gap-2 py-2.5 shadow-lg">

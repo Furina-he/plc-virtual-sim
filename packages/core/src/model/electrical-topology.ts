@@ -156,7 +156,9 @@ export function defaultClassifyCircuitWireGroup(wire: ElectricalTopologyWireLike
   ) {
     return 'power'
   }
-  return (wire.crossSectionMm2 ?? 1.0) >= 2.0 ? 'power' : 'control'
+  // Aligned with GB/T spec (`feature-circuit-and-faults.md`): 1.5 / 2.5 / 4.0 mm² belong to main power circuits
+  // (including KM->FR->M1 load feeders and E-08 dynamic-braking main branches); <= 1.0 mm² are control/signal.
+  return (wire.crossSectionMm2 ?? 1.0) >= 1.5 ? 'power' : 'control'
 }
 
 function splitTerminalKey(key: string): readonly [string, string] {

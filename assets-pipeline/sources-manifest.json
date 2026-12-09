@@ -11,23 +11,35 @@
   },
   {
     "key": "fuse-rt18-3p",
-    "filename": "002540203_3DFile.stp",
+    "filename": "002540004_3DFile.stp",
     "format": "step",
-    "url": "https://storage-api-pim.etigroup.eu/product_db/idents/002540203/en-GB/3DFile/002540203_3DFile.stp",
+    "companionSourceKeys": ["fuse-link-10x38"],
+    "url": "https://storage-api-pim.etigroup.eu/product_db/idents/002540004/en-GB/3DFile/002540004_3DFile.stp",
     "vendor": "ETI Elektroelement d.o.o.",
-    "model": "EFH 10 3p 10x38mm DIN Fuse Disconnector (Code 002540203)",
+    "model": "EFD 10 3p 10x38mm DIN Fuse Disconnector (Code 002540004)",
     "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
-    "sha256": "9885c72b7061256354e2ad02807ef1b441449240e5c02e9337fb37dc7dece089"
+    "sha256": "b0bd35db01f8e15d547e73f237b37000b270c22f3d7db28e2d73abde8e1555b7"
   },
   {
     "key": "fuse-rt18-1p",
     "filename": "002540201_3DFile.stp",
     "format": "step",
+    "companionSourceKeys": ["fuse-link-10x38"],
     "url": "https://storage-api-pim.etigroup.eu/product_db/idents/002540201/en-GB/3DFile/002540201_3DFile.stp",
     "vendor": "ETI Elektroelement d.o.o.",
     "model": "EFH 10 1p 10x38mm DIN Fuse Disconnector (Code 002540201)",
     "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
     "sha256": "d9a0fa985b4b1b477ca33f5bee50631a93cd1b43117391144191ec0b08d220fb"
+  },
+  {
+    "key": "fuse-link-10x38",
+    "filename": "002620007_3DFile.stp",
+    "format": "step",
+    "url": "https://storage-api-pim.etigroup.eu/product_db/idents/002620007/en-GB/3DFile/002620007_3DFile.stp",
+    "vendor": "ETI Elektroelement d.o.o.",
+    "model": "CH 10x38 gG 10A 500V Cylindrical Ceramic Fuse-Link (Code 002620007)",
+    "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
+    "sha256": "90f541df1e06629c281cedfb521df0d69710d9c4b98f9640dadd5e6e2ce03836"
   },
   {
     "key": "contactor-ac-eti",

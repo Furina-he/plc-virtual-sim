@@ -9,7 +9,9 @@ import {
 } from './index'
 import { decryptFaultBundle, encryptFaultBundle } from './fault-crypto'
 import {
+  computeInterDeviceRiserXs,
   DEFAULT_CABINET_DIN35_RAILS,
+  DEFAULT_CABINET_DUCT_LAYOUT,
   getWireAmpacityAmps,
   isWireOvercurrent,
   routeWireThroughDucts,
@@ -19,6 +21,7 @@ import {
   validateComponentRemoval,
   validateMotorBridgeChange,
   validateWireRemoval,
+  type DeviceObstacleBox,
 } from './electrical-rules'
 
 function makeWire(
@@ -391,5 +394,94 @@ describe('electrical installation rules, DIN35 snap/collision, and wire duct A* 
     expect(path.length).toBeGreaterThanOrEqual(4)
     expect(path[0]).toEqual([-0.3, 1.56, -2.02])
     expect(path[path.length - 1]).toEqual([0.25, 1.22, -2.02])
+  })
+
+  it('routes VFD-BENCH FU1->UF1 3-phase wires through clear inter-device gaps with separated non-backtracking lanes', () => {
+    const obstacles: DeviceObstacleBox[] = [
+      { componentId: 'src', minX: -0.224, maxX: -0.136, minY: 1.531, maxY: 1.629, minZ: -2.04, maxZ: -1.99 },
+      { componentId: 'qf1', minX: -0.107, maxX: -0.053, minY: 1.536, maxY: 1.624, minZ: -2.04, maxZ: -1.966 },
+      { componentId: 'fu1', minX: -0.022, maxX: 0.032, minY: 1.537, maxY: 1.623, minZ: -2.04, maxZ: -1.974 },
+      { componentId: 'fu2', minX: 0.061, maxX: 0.079, minY: 1.537, maxY: 1.623, minZ: -2.04, maxZ: -1.974 },
+      { componentId: 'vfd1', minX: 0.122, maxX: 0.208, minY: 1.498, maxY: 1.662, minZ: -2.04, maxZ: -1.944 },
+    ]
+    const dynamicRiserXs = computeInterDeviceRiserXs(obstacles)
+    expect(dynamicRiserXs.some((x) => x > 0.08 && x < 0.12)).toBe(true)
+
+    const phases = [
+      { fromX: -0.013, toX: 0.131, laneY: -0.006, laneX: 0.005 }, // L1_YELLOW
+      { fromX: 0.005, toX: 0.165, laneY: 0, laneX: 0 }, // L2_GREEN
+      { fromX: 0.023, toX: 0.199, laneY: 0.006, laneX: -0.005 }, // L3_RED
+    ] as const
+
+    const riserXs: number[] = []
+    const lowerDuctYs: number[] = []
+    for (const p of phases) {
+      const pts = routeWireThroughDucts(
+        [p.fromX, 1.5475, -1.992],
+        [p.toX, 1.6444, -1.955],
+        DEFAULT_CABINET_DUCT_LAYOUT,
+        {
+          obstacles,
+          ignoreComponentIds: ['fu1', 'vfd1'],
+          dynamicRiserXs,
+          ductLaneOffsetM: p.laneY,
+          riserLaneOffsetM: p.laneX,
+        },
+      )
+      // Must travel monotonically left-to-right (never backtrack to center riser x=0 behind FU1)
+      for (let i = 1; i < pts.length; i++) {
+        expect(pts[i]![0]).toBeGreaterThanOrEqual(pts[i - 1]![0] - 1e-5)
+      }
+      const verticalSeg = pts.find(
+        (pt, i) => i + 1 < pts.length && Math.abs(pt[0] - pts[i + 1]![0]) < 1e-5 && Math.abs(pts[i + 1]![1] - pt[1]) > 0.3,
+      )
+      expect(verticalSeg).toBeDefined()
+      // Wide FU2<->UF1 gap [0.079, 0.122] should be selected over FU1's own body [-0.022, 0.032]
+      expect(verticalSeg![0]).toBeGreaterThan(0.085)
+      expect(verticalSeg![0]).toBeLessThan(0.116)
+      riserXs.push(Number(verticalSeg![0].toFixed(4)))
+      lowerDuctYs.push(Number(pts[1]![1].toFixed(4)))
+    }
+    expect(new Set(riserXs).size).toBe(3)
+    expect(new Set(lowerDuctYs).size).toBe(3)
+
+    // Top-to-top PWR:L1 -> QF1:L1 must stay inside the upper duct (y≈1.82) rather than diving behind QF1
+    const pwrToQf = routeWireThroughDucts(
+      [-0.214, 1.6182, -1.994],
+      [-0.101, 1.6141, -1.973],
+      DEFAULT_CABINET_DUCT_LAYOUT,
+      {
+        obstacles,
+        ignoreComponentIds: ['src', 'qf1'],
+        dynamicRiserXs,
+        ductLaneOffsetM: -0.006,
+        riserLaneOffsetM: 0.005,
+      },
+    )
+    for (let i = 1; i < pwrToQf.length - 1; i++) {
+      expect(pwrToQf[i]![1]).toBeGreaterThan(1.78)
+    }
+
+    // Bottom-to-top QF1:T1 -> FU1:L1 must exit down to y≈1.41, climb between QF1 & FU1, and enter FU1 from above (y≈1.82)
+    const qfToFu = routeWireThroughDucts(
+      [-0.101, 1.5459, -1.973],
+      [-0.013, 1.6144, -1.992],
+      DEFAULT_CABINET_DUCT_LAYOUT,
+      {
+        obstacles,
+        ignoreComponentIds: ['qf1', 'fu1'],
+        dynamicRiserXs,
+        ductLaneOffsetM: -0.006,
+        riserLaneOffsetM: 0.005,
+      },
+    )
+    expect(qfToFu[1]![1]).toBeLessThan(1.44)
+    expect(qfToFu[qfToFu.length - 2]![1]).toBeGreaterThan(1.78)
+    const qfFuVertical = qfToFu.find(
+      (pt, i) => i + 1 < qfToFu.length && Math.abs(pt[0] - qfToFu[i + 1]![0]) < 1e-5 && Math.abs(qfToFu[i + 1]![1] - pt[1]) > 0.3,
+    )
+    expect(qfFuVertical).toBeDefined()
+    expect(qfFuVertical![0]).toBeGreaterThan(-0.053)
+    expect(qfFuVertical![0]).toBeLessThan(-0.022)
   })
 })

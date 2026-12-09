@@ -114,13 +114,18 @@ export function TaskGuideCard(props: TaskGuideCardProps) {
           />
         </div>
         {totalWires > 0 && (
-          <div className="mono tabular flex items-center justify-between text-xs text-muted-foreground">
+          <div className="mono tabular flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
             <span>
               主回路 {evaluation.powerMatchedCount}/{evaluation.powerTotalCount}
             </span>
             <span>
               控制回路 {evaluation.controlMatchedCount}/{evaluation.controlTotalCount}
             </span>
+            {evaluation.looseWireCount > 0 && (
+              <span className="w-full text-[var(--signal-warn-text)]">
+                实时状态：还有 {evaluation.looseWireCount} 根导线螺钉未紧固
+              </span>
+            )}
           </div>
         )}
       </div>

@@ -15,6 +15,8 @@ export interface TroubleshootingMeasurementEntry {
   readonly verdict: MeasurementVerdict
   /** Optional topology/power snapshot tag so post-repair re-measurements append as distinct rows. */
   readonly topologySignature?: string
+  /** True when both probes touched the exact same terminal (self-short; not a branch reading). */
+  readonly isSamePoint?: boolean
   /** Human-readable target hint resolved for pre-filling the troubleshooting ticket (never reveals fault answer). */
   readonly suggestedTargetId: string | null
   readonly suggestedTargetLabel: string | null
@@ -148,9 +150,12 @@ export function appendMeasurementLog(
     }
   }
 
+  const isSamePoint = redKey === blackKey
   const redHuman = formatTerminalKeyHuman(redKey, components)
   const blackHuman = formatTerminalKeyHuman(blackKey, components)
-  const suggested = resolveNeutralTargetFromPair(redKey, blackKey, components, wires)
+  const suggested = isSamePoint
+    ? { targetId: null, targetLabel: null }
+    : resolveNeutralTargetFromPair(redKey, blackKey, components, wires)
   const next: TroubleshootingMeasurementEntry = {
     id: `meas-${Number.isFinite(nowMs) ? nowMs : Date.now()}-${prev.length + 1}`,
     redTerminalKey: redKey,
@@ -164,6 +169,102 @@ export function appendMeasurementLog(
     ...(sample.topologySignature !== undefined
       ? { topologySignature: sample.topologySignature }
       : {}),
+    ...(isSamePoint ? { isSamePoint: true } : {}),
+    suggestedTargetId: suggested.targetId,
+    suggestedTargetLabel: suggested.targetLabel,
+  }
+
+  return [next, ...prev].slice(0, 30)
+}
+
+/**
+ * Appends an explicit student-triggered measurement log entry (supports frozen `HOLD`
+ * and `REL Δ` readings, even after probes have been lifted off the cabinet terminals).
+ * Strictly neutral — never inspects or leaks kernel fault truth.
+ */
+export function appendManualDmmMeasurementLog(
+  prev: readonly TroubleshootingMeasurementEntry[],
+  sample: {
+    readonly redKey: string | null
+    readonly blackKey: string | null
+    readonly mode: MultimeterMode
+    readonly displayText: string
+    readonly noteTag?: string | null
+    readonly components: readonly MountedComponent[]
+    readonly wires: readonly WireInstance[]
+    readonly topologySignature?: string
+    readonly nowIso?: string
+  },
+): readonly TroubleshootingMeasurementEntry[] {
+  const { redKey, blackKey, mode, components, wires } = sample
+  if (mode === 'OFF' || !redKey || !blackKey) return prev
+  const displayText = sample.displayText.trim()
+  if (
+    !displayText ||
+    displayText === '---' ||
+    displayText === '---.-' ||
+    displayText === '----' ||
+    displayText === 'OFF' ||
+    displayText.startsWith('FUSE')
+  ) {
+    return prev
+  }
+
+  const nowIso = sample.nowIso ?? new Date().toISOString()
+  const nowMs = Date.parse(nowIso)
+  const isSamePoint = redKey === blackKey
+  const redHuman = formatTerminalKeyHuman(redKey, components)
+  const blackHuman = formatTerminalKeyHuman(blackKey, components)
+  const suggested = isSamePoint
+    ? { targetId: null, targetLabel: null }
+    : resolveNeutralTargetFromPair(redKey, blackKey, components, wires)
+  const baseModeLabel = MODE_LABELS[mode] ?? mode
+  const modeLabel = sample.noteTag ? `${baseModeLabel} · ${sample.noteTag}` : baseModeLabel
+  const incomingTopo = sample.topologySignature ?? ''
+
+  // Merge into an existing identical reading (e.g. auto-sampled row) instead of duplicating cards.
+  // Normalize AC/DC wave glyphs (`0.0 V` vs `0.0 V~` / `0.0 V⎓`) so auto-sampled and manual formats match.
+  const normalizeReadingText = (raw: string): string =>
+    raw
+      .replace(/[~\u2393]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  const normDisplay = normalizeReadingText(displayText)
+  const dupIdx = prev.findIndex(
+    (entry) =>
+      entry.redTerminalKey === redKey &&
+      entry.blackTerminalKey === blackKey &&
+      entry.mode === mode &&
+      normalizeReadingText(entry.displayText) === normDisplay &&
+      (entry.topologySignature ?? '') === incomingTopo &&
+      (!sample.noteTag || entry.modeLabel === modeLabel || entry.modeLabel === baseModeLabel),
+  )
+  if (dupIdx >= 0) {
+    const existing = prev[dupIdx]!
+    const merged: TroubleshootingMeasurementEntry = {
+      ...existing,
+      modeLabel,
+      recordedAtIso: nowIso,
+      ...(isSamePoint ? { isSamePoint: true, suggestedTargetId: null, suggestedTargetLabel: null } : {}),
+    }
+    const rest = [...prev.slice(0, dupIdx), ...prev.slice(dupIdx + 1)]
+    return [merged, ...rest]
+  }
+
+  const next: TroubleshootingMeasurementEntry = {
+    id: `meas-man-${Number.isFinite(nowMs) ? nowMs : Date.now()}-${prev.length + 1}`,
+    redTerminalKey: redKey,
+    blackTerminalKey: blackKey,
+    pairLabel: `${redHuman} ↔ ${blackHuman}`,
+    mode,
+    modeLabel,
+    displayText,
+    recordedAtIso: nowIso,
+    verdict: 'unmarked',
+    ...(sample.topologySignature !== undefined
+      ? { topologySignature: sample.topologySignature }
+      : {}),
+    ...(isSamePoint ? { isSamePoint: true } : {}),
     suggestedTargetId: suggested.targetId,
     suggestedTargetLabel: suggested.targetLabel,
   }

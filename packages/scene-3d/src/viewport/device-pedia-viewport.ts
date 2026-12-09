@@ -260,6 +260,7 @@ export interface DevicePediaViewportHandle {
   setShowTerminals(enabled: boolean): void
   setActionPreview(active: boolean): void
   setHighlightedPart?(partNodeName: string | null): void
+  focusExplosionPart?(partNodeName: string | null): void
   setTheme(theme: ViewportTheme): void
   resetView(): void
   dispose(): void
@@ -711,6 +712,7 @@ export function mountDevicePediaViewport(
     emitterOrbs = []
     partEntries = []
     pivotEntries = []
+    activeHighlightPartNode = null
     materialOriginals = new Map()
     outerLayerMaterials = new Set()
     currentAsset = null
@@ -751,17 +753,22 @@ export function mountDevicePediaViewport(
     entry.clippingApplied = active
   }
 
-  const applyXrayMaterials = (entry: PreparedPediaStageEntry | null = activeStageEntry): void => {
+  let activeHighlightPartNode: string | null = null
+
+  const syncPartHighlightAndOpacity = (entry: PreparedPediaStageEntry | null = activeStageEntry): void => {
     if (!entry) return
-    if (!xrayEnabled && !entry.xrayApplied) {
-      // Fast path: avoid triggering PBR shader recompilation when X-ray is inactive and untouched
-      return
-    }
+    const hasHighlight = activeHighlightPartNode !== null && entry.partEntries.length > 0
     for (const [mat, orig] of entry.materialOriginals.entries()) {
       const isOuter = entry.outerLayerMaterials.has(mat)
-      const nextTransparent = xrayEnabled && isOuter ? true : orig.transparent
-      const nextOpacity = xrayEnabled && isOuter ? 0.24 : orig.opacity
-      const nextDepthWrite = xrayEnabled && isOuter ? false : orig.depthWrite
+      let nextTransparent = xrayEnabled && isOuter ? true : orig.transparent
+      let nextOpacity = xrayEnabled && isOuter ? 0.22 : orig.opacity
+      let nextDepthWrite = xrayEnabled && isOuter ? false : orig.depthWrite
+      if (hasHighlight) {
+        // Dim non-selected parts/shell so internal components stand out clearly
+        nextTransparent = true
+        nextOpacity = Math.min(orig.opacity, 0.16)
+        nextDepthWrite = false
+      }
       if (
         mat.transparent !== nextTransparent ||
         mat.opacity !== nextOpacity ||
@@ -772,8 +779,53 @@ export function mountDevicePediaViewport(
         mat.depthWrite = nextDepthWrite
         mat.needsUpdate = true
       }
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        mat.emissive.set('#000000')
+        mat.emissiveIntensity = 0
+      }
     }
-    entry.xrayApplied = xrayEnabled
+    if (hasHighlight) {
+      for (const pEntry of entry.partEntries) {
+        if (pEntry.spec.nodeName !== activeHighlightPartNode) continue
+        pEntry.node.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return
+          const mats = Array.isArray(obj.material)
+            ? obj.material
+            : obj.material
+              ? [obj.material]
+              : []
+          for (const mat of mats) {
+            const orig = entry.materialOriginals.get(mat)
+            if (orig) {
+              if (
+                mat.transparent !== orig.transparent ||
+                mat.opacity !== orig.opacity ||
+                mat.depthWrite !== orig.depthWrite
+              ) {
+                mat.transparent = orig.transparent
+                mat.opacity = orig.opacity
+                mat.depthWrite = orig.depthWrite
+                mat.needsUpdate = true
+              }
+            }
+            if (mat instanceof THREE.MeshStandardMaterial) {
+              mat.emissive.set('#00798c')
+              mat.emissiveIntensity = 0.42
+            }
+          }
+        })
+      }
+    }
+    entry.xrayApplied = xrayEnabled || hasHighlight
+  }
+
+  const applyXrayMaterials = (entry: PreparedPediaStageEntry | null = activeStageEntry): void => {
+    if (!entry) return
+    if (!xrayEnabled && activeHighlightPartNode === null && !entry.xrayApplied) {
+      // Fast path: avoid triggering PBR shader recompilation when X-ray & part isolation are inactive
+      return
+    }
+    syncPartHighlightAndOpacity(entry)
   }
 
   let explodedCenterOffset = new THREE.Vector3(0, 0, 0)
@@ -839,7 +891,7 @@ export function mountDevicePediaViewport(
         pv.node.position.y = pv.restPosition.y + pulse * 0.028
         pv.node.rotation.x = pv.restRotation.x - pulse * 0.38
       } else if (pv.name.includes('CARRIER')) {
-        pv.node.rotation.x = pv.restRotation.x + pulse * 0.52
+        pv.node.position.z = pv.restPosition.z + pulse * 0.068
       } else if (pv.name.includes('KEYPAD')) {
         pv.node.position.z = pv.restPosition.z + pulse * 0.01
       } else if (pv.name.includes('PISTON')) {
@@ -897,22 +949,68 @@ export function mountDevicePediaViewport(
     }
 
     // 1. Exploded sub-part callouts (clean left/right margin columns with orthogonal elbows)
+    const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩']
     if (explosionRatio > 0.06 && partEntries.length > 0) {
-      const partAnchors: ExplodedCalloutAnchor[] = partEntries.map((entry) => {
-        if (!entry.localCenter) {
-          const partBox = new THREE.Box3().setFromObject(entry.node)
-          const wc = partBox.isEmpty()
-            ? entry.node.getWorldPosition(new THREE.Vector3())
-            : partBox.getCenter(new THREE.Vector3())
-          entry.localCenter = entry.node.worldToLocal(wc.clone())
+      if (actionPreviewActive && activeStageEntry) {
+        activeStageEntry.wrapper.updateWorldMatrix(true, true)
+      }
+      const assignedWorldCenters: THREE.Vector3[] = []
+      const partAnchors: ExplodedCalloutAnchor[] = partEntries.map((entry, idx) => {
+        const hasAnimatedDescendantPivot =
+          actionPreviewActive &&
+          pivotEntries.some((pv) => {
+            let cur: THREE.Object3D | null = pv.node
+            while (cur) {
+              if (cur === entry.node) return true
+              cur = cur.parent
+            }
+            return false
+          })
+
+        if (hasAnimatedDescendantPivot) {
+          // Track moving sub-parts (e.g. PIVOT__CARRIER under PART__L3_CERAMIC_FUSE_LINK) live
+          const liveBox = new THREE.Box3().setFromObject(entry.node)
+          if (!liveBox.isEmpty()) {
+            liveBox.getCenter(worldVec)
+          } else {
+            entry.node.getWorldPosition(worldVec)
+          }
+        } else {
+          if (!entry.localCenter) {
+            const partBox = new THREE.Box3().setFromObject(entry.node)
+            let wc = partBox.isEmpty()
+              ? entry.node.getWorldPosition(new THREE.Vector3())
+              : partBox.getCenter(new THREE.Vector3())
+            const childBoxes: THREE.Box3[] = []
+            entry.node.traverse((obj) => {
+              if ((obj as THREE.Mesh).isMesh) {
+                const mb = new THREE.Box3().setFromObject(obj)
+                if (!mb.isEmpty()) childBoxes.push(mb)
+              }
+            })
+            // If the bucket is symmetric/split (e.g. top + bottom clamps or screws) so its overall
+            // bounding-box midpoint floats in empty space, snap the leader dot onto an actual mesh.
+            if (childBoxes.length > 1 && !childBoxes.some((b) => b.containsPoint(wc))) {
+              const candidates = childBoxes
+                .map((b) => b.getCenter(new THREE.Vector3()))
+                .sort((a, b) => b.y - a.y || a.x - b.x || b.z - a.z)
+              const chosen =
+                candidates.find((c) => assignedWorldCenters.every((prev) => prev.distanceTo(c) > 0.012)) ??
+                candidates[0]
+              if (chosen) wc = chosen
+            }
+            entry.localCenter = entry.node.worldToLocal(wc.clone())
+          }
+          worldVec.copy(entry.localCenter)
+          entry.node.localToWorld(worldVec)
         }
-        worldVec.copy(entry.localCenter)
-        entry.node.localToWorld(worldVec)
+        assignedWorldCenters.push(worldVec.clone())
         const pt = project(worldVec)
+        const numGlyph = CIRCLED_NUMS[idx] ?? String(idx + 1)
         return {
           id: `part:${entry.spec.nodeName}`,
           text: entry.spec.label,
-          subtext: `L${entry.spec.depth}`,
+          subtext: `零件 ${numGlyph}`,
           anchorX: pt.x,
           anchorY: pt.y,
           visible: pt.visible,
@@ -978,19 +1076,25 @@ export function mountDevicePediaViewport(
     options.onOverlayUpdate([...labels, ...termLabels])
   }
 
-  const updateCameraPose = (): void => {
-    const cosE = Math.cos(elevation)
+  const computeExplodedFitDist = (ratio: number): number => {
     const fovRad = THREE.MathUtils.degToRad(camera.fov)
     const aspect = Math.max(0.85, camera.aspect)
     const hFov = 2 * Math.atan(Math.tan(fovRad / 2) * aspect)
-    // Reserve horizontal margins for left/right callout columns while exploded so parts never overlap labels
-    const effectiveHFov = explosionRatio > 0.06 ? hFov * 0.72 : hFov
+    // Smoothly reserve modest horizontal clearance for left/right callout columns without abrupt pullback
+    const t = clamp(ratio / 0.35, 0, 1)
+    const effectiveHFov = hFov * (1 - 0.14 * t)
     const limitingHalfFov = Math.min(fovRad, effectiveHFov) * 0.5
-    const explodedFitDist = (explodedFitRadius / Math.max(0.2, Math.sin(limitingHalfFov))) * 1.28
-    const effectiveDist =
-      explosionRatio > 0.02
-        ? Math.max(distance, explodedFitDist)
-        : distance
+    return clamp(
+      (explodedFitRadius / Math.max(0.24, Math.sin(limitingHalfFov))) * 1.12,
+      DEFAULT_DISTANCE,
+      1.32,
+    )
+  }
+
+  const updateCameraPose = (): void => {
+    const cosE = Math.cos(elevation)
+    // Never lock distance >= explodedFitDist every frame so users can freely scroll-zoom closer when exploded
+    const effectiveDist = clamp(distance, MIN_DISTANCE, MAX_DISTANCE)
     // `explodedCenterOffset` already comes from the live displaced Box3 center (do not multiply by `explosionRatio` twice)
     const targetX = panOffset.x + explodedCenterOffset.x
     const targetY = panOffset.y + explodedCenterOffset.y
@@ -1225,13 +1329,59 @@ export function mountDevicePediaViewport(
         }
       })
 
-      // Identify outer shell materials for X-ray transparency
+      // Clone materials shared across distinct `PART__L*` explosion buckets so per-part highlight & ghost fade
+      // never bleed into screws/clips belonging to a sibling bucket.
+      if (loaded.anchors.parts.size > 1) {
+        const claimedMats = new Map<THREE.Material, string>()
+        for (const [partName, pNode] of loaded.anchors.parts.entries()) {
+          const clonedInBucket = new Map<THREE.Material, THREE.Material>()
+          pNode.traverse((obj) => {
+            if (!(obj instanceof THREE.Mesh) || !obj.material) return
+            const cloneIfShared = (mat: THREE.Material): THREE.Material => {
+              const owner = claimedMats.get(mat)
+              if (!owner) {
+                claimedMats.set(mat, partName)
+                return mat
+              }
+              if (owner === partName) return mat
+              const cached = clonedInBucket.get(mat)
+              if (cached) return cached
+              const copy = mat.clone()
+              clonedInBucket.set(mat, copy)
+              claimedMats.set(copy, partName)
+              const orig = entryMaterialOriginals.get(mat)
+              if (orig) entryMaterialOriginals.set(copy, { ...orig })
+              return copy
+            }
+            if (Array.isArray(obj.material)) {
+              obj.material = obj.material.map(cloneIfShared)
+            } else {
+              obj.material = cloneIfShared(obj.material)
+            }
+          })
+        }
+      }
+
+      // Identify outer shell materials for X-ray transparency: include both largest-volume housing bucket
+      // (catches monolithic bases like `fuse-rt18`) and outermost cover layer (`maxPartDepth` when multi-shell).
       if (req.explosionParts.length > 0 && loaded.anchors.parts.size > 0) {
-        const shellCutoff = Math.max(1, maxPartDepth - 1)
+        loaded.root.updateMatrixWorld(true)
+        let largestVol = -1
+        let largestPartNode: THREE.Object3D | null = null
         for (const pSpec of req.explosionParts) {
-          if (pSpec.depth < shellCutoff) continue
           const node = loaded.anchors.parts.get(pSpec.nodeName)
           if (!node) continue
+          const pBox = new THREE.Box3().setFromObject(node)
+          if (pBox.isEmpty()) continue
+          const pSize = pBox.getSize(new THREE.Vector3())
+          const vol = pSize.x * pSize.y * pSize.z
+          if (vol > largestVol) {
+            largestVol = vol
+            largestPartNode = node
+          }
+        }
+        const addBucketMats = (node: THREE.Object3D | null): void => {
+          if (!node) return
           node.traverse((obj) => {
             if (!(obj instanceof THREE.Mesh)) return
             const mats = Array.isArray(obj.material)
@@ -1241,6 +1391,14 @@ export function mountDevicePediaViewport(
                 : []
             for (const mat of mats) entryOuterLayerMaterials.add(mat)
           })
+        }
+        addBucketMats(largestPartNode)
+        if (maxPartDepth >= 3) {
+          for (const pSpec of req.explosionParts) {
+            if (pSpec.depth >= maxPartDepth && !/FUSE_LINK|CERAMIC/i.test(pSpec.nodeName)) {
+              addBucketMats(loaded.anchors.parts.get(pSpec.nodeName) ?? null)
+            }
+          }
         }
       }
       if (entryOuterLayerMaterials.size === 0) {
@@ -1521,9 +1679,107 @@ export function mountDevicePediaViewport(
 
   rafId = requestAnimationFrame(animate)
 
+  let focusedPartNodeName: string | null = null
+
+  const computePartSweepWorldBox = (
+    partNode: THREE.Object3D,
+    includeActionSweep: boolean,
+  ): THREE.Box3 => {
+    if (!activeStageEntry) return new THREE.Box3()
+    activeStageEntry.wrapper.updateWorldMatrix(true, true)
+    const box = new THREE.Box3().setFromObject(partNode)
+    if (!includeActionSweep) return box
+
+    const ownedPivots = pivotEntries.filter((pv) => {
+      let cur: THREE.Object3D | null = pv.node
+      while (cur) {
+        if (cur === partNode) return true
+        cur = cur.parent
+      }
+      return false
+    })
+    if (ownedPivots.length === 0) return box
+
+    const saved = ownedPivots.map((pv) => ({
+      pv,
+      pos: pv.node.position.clone(),
+      rot: pv.node.rotation.clone(),
+    }))
+    try {
+      for (const samplePulse of [0, 1] as const) {
+        for (const pv of ownedPivots) {
+          pv.node.position.copy(pv.restPosition)
+          pv.node.rotation.copy(pv.restRotation)
+          if (samplePulse > 0) {
+            if (pv.name.includes('CARRIER')) pv.node.position.z = pv.restPosition.z + 0.068
+            else if (pv.name.includes('PISTON')) pv.node.position.z = pv.restPosition.z + 0.032
+            else if (pv.name.includes('BOX_COVER') || pv.name.includes('DOOR')) {
+              pv.node.position.y = pv.restPosition.y + 0.028
+              pv.node.rotation.x = pv.restRotation.x - 0.38
+            } else if (pv.name.includes('PLUNGER') || pv.name.includes('FLOAT')) {
+              pv.node.position.y = pv.restPosition.y + 0.024
+            } else if (pv.name.includes('SPOOL')) {
+              pv.node.position.x = pv.restPosition.x + 0.009
+            } else if (pv.name.includes('ARMATURE')) {
+              pv.node.position.z = pv.restPosition.z - 0.012
+            } else if (pv.name.includes('KEYPAD')) {
+              pv.node.position.z = pv.restPosition.z + 0.01
+            } else if (pv.name.includes('CAP') || pv.name.includes('SWITCH')) {
+              pv.node.position.z = pv.restPosition.z - 0.008
+            }
+          }
+        }
+        activeStageEntry.wrapper.updateWorldMatrix(true, true)
+        box.union(new THREE.Box3().setFromObject(partNode))
+      }
+    } finally {
+      for (const s of saved) {
+        s.pv.node.position.copy(s.pos)
+        s.pv.node.rotation.copy(s.rot)
+      }
+      activeStageEntry.wrapper.updateWorldMatrix(true, true)
+    }
+    return box
+  }
+
+  const applyFocusExplosionPart = (partNodeName: string | null): void => {
+    focusedPartNodeName = partNodeName
+    if (!partNodeName || !activeStageEntry) {
+      targetPanOffset.set(0, 0, 0)
+      targetDistance =
+        explosionRatio > 0.02 ? computeExplodedFitDist(explosionRatio) : DEFAULT_DISTANCE
+      overlayDirty = true
+      needsRender = true
+      return
+    }
+    const target = partEntries.find((e) => e.spec.nodeName === partNodeName)
+    if (!target) return
+    const pBox = computePartSweepWorldBox(target.node, actionPreviewActive)
+    if (pBox.isEmpty()) return
+    const pCenter = pBox.getCenter(new THREE.Vector3())
+    const pSphere = pBox.getBoundingSphere(new THREE.Sphere())
+    targetPanOffset.set(
+      pCenter.x - explodedCenterOffset.x,
+      pCenter.y - explodedCenterOffset.y,
+      pCenter.z - explodedCenterOffset.z,
+    )
+    const fovRad = THREE.MathUtils.degToRad(camera.fov)
+    const aspect = Math.max(0.85, camera.aspect)
+    const hFov = 2 * Math.atan(Math.tan(fovRad * 0.5) * aspect)
+    const limSin = Math.max(0.24, Math.min(Math.sin(fovRad * 0.5), Math.sin(hFov * 0.5)))
+    const padFactor = actionPreviewActive ? 1.65 : 1.45
+    const fitDist = (Math.max(0.06, pSphere.radius) / limSin) * padFactor
+    targetDistance = clamp(fitDist, 0.36, actionPreviewActive ? 1.15 : 0.72)
+    overlayDirty = true
+    needsRender = true
+  }
+
   return {
     webglAvailable: true,
-    loadDevice,
+    loadDevice: async (req) => {
+      focusedPartNodeName = null
+      return loadDevice(req)
+    },
     clearDevice: () => {
       loadGeneration += 1
       activeAbort?.abort()
@@ -1542,8 +1798,21 @@ export function mountDevicePediaViewport(
     setExplosion: (ratio) => {
       const next = clamp(ratio, 0, 1)
       if (next === explosionRatio) return
+      const prevFit = explosionRatio > 0.02 ? computeExplodedFitDist(explosionRatio) : DEFAULT_DISTANCE
       explosionRatio = next
       applyExplosionTransforms()
+      if (next <= 0.02) {
+        if (Math.abs(targetDistance - prevFit) < 0.08) {
+          targetDistance = DEFAULT_DISTANCE
+        }
+      } else {
+        const nextFit = computeExplodedFitDist(next)
+        if (targetDistance < nextFit && Math.abs(targetDistance - prevFit) < 0.14) {
+          targetDistance = nextFit
+        } else if (next < 0.99 && Math.abs(targetDistance - prevFit) < 0.08) {
+          targetDistance = nextFit
+        }
+      }
       overlayDirty = true
       needsRender = true
     },
@@ -1575,27 +1844,27 @@ export function mountDevicePediaViewport(
       if (!active) {
         applyActionKinematics(0)
       }
+      // Reframe any focused part to comfortably cover its full mechanical travel envelope
+      if (focusedPartNodeName) {
+        applyFocusExplosionPart(focusedPartNodeName)
+      }
       overlayDirty = true
       needsRender = true
     },
     setHighlightedPart: (partNodeName) => {
-      for (const entry of partEntries) {
-        const isTarget = partNodeName !== null && entry.spec.nodeName === partNodeName
-        entry.node.traverse((obj) => {
-          if (!(obj instanceof THREE.Mesh)) return
-          const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : []
-          for (const m of mats) {
-            if (m instanceof THREE.MeshStandardMaterial) {
-              m.emissive.set(isTarget ? '#00798c' : '#000000')
-              m.emissiveIntensity = isTarget ? 0.35 : 0
-            }
-          }
-        })
-      }
+      if (activeHighlightPartNode === partNodeName) return
+      activeHighlightPartNode = partNodeName
+      syncPartHighlightAndOpacity(activeStageEntry)
       needsRender = true
     },
+    focusExplosionPart: (partNodeName) => {
+      applyFocusExplosionPart(partNodeName)
+    },
     setTheme: applyTheme,
-    resetView,
+    resetView: () => {
+      focusedPartNodeName = null
+      resetView()
+    },
     dispose: () => {
       disposed = true
       for (const t of pendingEdgeTimers) window.clearTimeout(t)

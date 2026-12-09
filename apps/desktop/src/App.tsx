@@ -21,6 +21,9 @@ export function App() {
   const theme = useWorkbenchStore((s) => s.theme)
   const drawerOpen = useWorkbenchStore((s) => s.drawerOpen)
   const rightDockWidthPx = useWorkbenchStore((s) => s.rightDockWidthPx)
+  const activeTool = useWorkbenchStore((s) => s.activeTool)
+  const selectedWireId = useWorkbenchStore((s) => s.selectedWireId)
+  const bottomDockOpen = useWorkbenchStore((s) => s.bottomDockOpen)
   const activeProject = useWorkbenchStore((s) => s.activeProject)
   const activeFilePath = useWorkbenchStore((s) => s.activeFilePath)
   const loadProject = useWorkbenchStore((s) => s.loadProject)
@@ -125,6 +128,18 @@ export function App() {
             theme={theme}
             position="bottom-right"
             rightOffsetPx={surface === 'workbench' && drawerOpen ? rightDockWidthPx + 14 : 14}
+            bottomOffsetPx={
+              surface === 'workbench' &&
+              !bottomDockOpen &&
+              activeTool === 'wire' &&
+              !selectedWireId &&
+              !(
+                activeProject.sceneId.startsWith('A-') &&
+                activeProject.wiringMode === 'SOFT_IO_MAPPING'
+              )
+                ? 136
+                : 74
+            }
           />
           {surface === 'schematic-popout' ? (
             <SchematicPopoutView />

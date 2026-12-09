@@ -59,6 +59,8 @@ export function LadderPopoutView() {
             ioMappings={synced.ioMappings}
             savedProgramSource={synced.source}
             savedProgramMode={synced.mode}
+            savedDownloadedSource={synced.savedDownloadedSource ?? null}
+            savedSelfCheckPassedSource={synced.savedSelfCheckPassedSource ?? null}
             downloadedSourceOverride={synced.runningSource ?? null}
             externalPlcActive={synced.externalPlcActive}
             builtinPlcRunning={synced.builtinPlcRunning}
@@ -84,6 +86,14 @@ export function LadderPopoutView() {
                 ioMappings: synced.ioMappings,
                 cabinetWires: synced.cabinetWires,
                 cabinetComponents: synced.cabinetComponents,
+              })
+            }
+            onSelfCheckResult={(checkedSource, checkedMode, result) =>
+              sendLadderPopoutAction({
+                type: 'report_self_check_result',
+                mode: checkedMode,
+                source: checkedSource,
+                passed: result.passed,
               })
             }
             onSwitchToBuiltinPlc={() => sendLadderPopoutAction({ type: 'switch_to_builtin' })}

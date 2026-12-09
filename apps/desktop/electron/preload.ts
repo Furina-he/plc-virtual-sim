@@ -42,12 +42,20 @@ export interface AutosaveDraftIpcPayload {
   title: string
   wiringMode: WiringMode
   entryMode: 'guided' | 'autonomous' | 'demo' | 'troubleshoot'
+  plcProgramMode?: 'demo' | 'guided' | 'autonomous'
   wireCount: number
+  targetWireCount?: number
   completedSteps: number
   totalSteps: number
   updatedAtIso: string
   filePath?: string | null
+  hasSavedLadderProgram?: boolean
+  hasCustomParameters?: boolean
   projectSnapshot: PlcProject
+}
+
+export type AutosaveDraftSummaryIpc = Omit<AutosaveDraftIpcPayload, 'projectSnapshot'> & {
+  modeKey: string
 }
 
 export interface AutosaveLoadIpcResult {
@@ -176,6 +184,9 @@ export interface DesktopBridgeApi {
     save(draft: AutosaveDraftIpcPayload): Promise<{ ok: boolean; error?: string }>
     load(): Promise<AutosaveLoadIpcResult>
     clear(): Promise<{ ok: boolean; cleared: boolean }>
+    list?(): Promise<{ drafts: AutosaveDraftSummaryIpc[] }>
+    loadSlot?(sceneId: string, modeKey: string): Promise<AutosaveLoadIpcResult>
+    clearSlot?(sceneId: string, modeKey: string): Promise<{ ok: boolean; cleared: boolean }>
   }
   schematic: {
     openPopout(sceneId: string, theme: 'light' | 'dark'): Promise<{ ok: boolean }>
@@ -235,6 +246,9 @@ const bridge: DesktopBridgeApi = {
     save: (draft) => ipcRenderer.invoke('autosave:save', draft),
     load: () => ipcRenderer.invoke('autosave:load'),
     clear: () => ipcRenderer.invoke('autosave:clear'),
+    list: () => ipcRenderer.invoke('autosave:list'),
+    loadSlot: (sceneId, modeKey) => ipcRenderer.invoke('autosave:loadSlot', { sceneId, modeKey }),
+    clearSlot: (sceneId, modeKey) => ipcRenderer.invoke('autosave:clearSlot', { sceneId, modeKey }),
   },
   schematic: {
     openPopout: (sceneId, theme) => ipcRenderer.invoke('schematic:openPopout', { sceneId, theme }),

@@ -31,7 +31,7 @@ import {
   type HmiWidgetCatalogMeta,
   type HmiWidgetKind,
 } from './presets'
-import { HmiWidgetRenderer } from './HmiWidgetRenderer'
+import { HmiWidgetRenderer, type HmiTrendPoint } from './HmiWidgetRenderer'
 
 export interface HmiControllerStatusBadge {
   readonly label: string
@@ -104,6 +104,7 @@ function DraggableCanvasWidget({
   isSelected,
   rawValue,
   trendSamples,
+  trendPoints,
   externalAlarmMessage,
   onSelect,
   onWriteRegister,
@@ -115,6 +116,7 @@ function DraggableCanvasWidget({
   readonly isSelected: boolean
   readonly rawValue: number
   readonly trendSamples?: readonly number[]
+  readonly trendPoints?: readonly HmiTrendPoint[]
   readonly externalAlarmMessage?: string | null
   readonly onSelect: (widgetId: string) => void
   readonly onWriteRegister: (regIndex: number, value: number) => void
@@ -166,6 +168,7 @@ function DraggableCanvasWidget({
         mode={mode}
         rawValue={rawValue}
         trendSamples={trendSamples}
+        trendPoints={trendPoints}
         externalAlarmMessage={externalAlarmMessage}
         onWriteRegister={onWriteRegister}
         onSwitchScreen={onSwitchScreen}
@@ -213,7 +216,7 @@ export function HmiStudioCanvas({
   const [mode, setMode] = useState<'design' | 'runtime'>(initialMode)
   const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null)
   const [snapToGrid, setSnapToGrid] = useState(true)
-  const [trendHistory, setTrendHistory] = useState<Record<number, number[]>>({})
+  const [trendHistory, setTrendHistory] = useState<Record<number, HmiTrendPoint[]>>({})
   const [activePaletteDrag, setActivePaletteDrag] = useState<HmiWidgetCatalogMeta | null>(null)
 
   const canvasRef = useRef<HTMLDivElement | null>(null)
@@ -258,13 +261,20 @@ export function HmiStudioCanvas({
 
   useEffect(() => {
     if (trendRegIndices.length === 0) return
+    const nowMs = Date.now()
     setTrendHistory((prev) => {
       const next = { ...prev }
       let changed = false
       for (const idx of trendRegIndices) {
         const val = registers[idx] ?? 0
         const arr = prev[idx] ?? []
-        const updated = arr.length >= 48 ? [...arr.slice(1), val] : [...arr, val]
+        const last = arr[arr.length - 1]
+        // Sample at ~500 ms cadence (or immediately when value shifts) so X-axis spans a readable ~30-60s window
+        if (last && last.value === val && nowMs - last.tsMs < 500) continue
+        const point: HmiTrendPoint = { value: val, tsMs: nowMs }
+        const cutoffMs = nowMs - 60_000
+        const pruned = arr.filter((p) => p.tsMs >= cutoffMs)
+        const updated = pruned.length >= 120 ? [...pruned.slice(1), point] : [...pruned, point]
         next[idx] = updated
         changed = true
       }
@@ -562,7 +572,7 @@ export function HmiStudioCanvas({
                         bg: 'var(--card, #ffffff)',
                         fg: 'var(--muted-foreground, #52525b)',
                         dot: 'var(--muted-foreground, #71717a)',
-                        text: `操控画面 · ${st.label}（请先点击顶栏「运行」）`,
+                        text: `操控画面 · ${st.label}（请先点顶栏「运行标准示范」或下载程序）`,
                       }
             return (
               <span
@@ -890,7 +900,7 @@ export function HmiStudioCanvas({
                     mode={mode}
                     isSelected={mode === 'design' && selectedWidgetId === widget.id}
                     rawValue={registers[widget.hmiRegisterIndex] ?? 0}
-                    trendSamples={trendHistory[widget.hmiRegisterIndex]}
+                    trendPoints={trendHistory[widget.hmiRegisterIndex]}
                     externalAlarmMessage={widget.kind === 'alarm_banner' ? activeAlarmMessage : null}
                     onSelect={setSelectedWidgetId}
                     onWriteRegister={onWriteRegister}

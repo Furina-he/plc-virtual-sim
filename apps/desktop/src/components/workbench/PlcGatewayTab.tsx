@@ -274,7 +274,13 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                     ) : (
                       <Play className="size-3" />
                     )}
-                    <span>{automation.builtinPlcRunning ? '暂停扫描' : '启动示范'}</span>
+                    <span>
+                      {automation.builtinPlcRunning
+                        ? automation.builtinPlcProgramSource === 'student'
+                          ? '暂停我的程序'
+                          : '暂停示范'
+                        : '运行标准示范'}
+                    </span>
                   </Button>
                 </span>
               </TooltipTrigger>
@@ -821,6 +827,35 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
             </SelectContent>
           </Select>
         </div>
+
+        {!isExternal && automation && (
+          <div className="flex flex-col gap-1.5" data-testid="gateway-builtin-controls">
+            <Button
+              type="button"
+              size="xs"
+              variant={automation.builtinPlcRunning ? 'destructive' : 'default'}
+              className="w-full gap-1"
+              data-testid="gateway-builtin-run-btn"
+              onClick={() => props.onToggleBuiltinRun(!automation.builtinPlcRunning)}
+            >
+              {automation.builtinPlcRunning ? (
+                <Pause className="size-3" />
+              ) : (
+                <Play className="size-3" />
+              )}
+              <span>
+                {automation.builtinPlcRunning
+                  ? automation.builtinPlcProgramSource === 'student'
+                    ? '暂停我的程序'
+                    : '暂停标准示范'
+                  : '运行标准示范'}
+              </span>
+            </Button>
+            <p className="text-xs leading-snug text-muted-foreground">
+              免外部连接，在本地直接运行内置标准示范（与顶栏「运行标准示范」同步）；要运行自己的程序请在梯形图编辑器点「下载并运行我的程序」。
+            </p>
+          </div>
+        )}
 
         {profile.isPhysicalPlc && (
           <Alert

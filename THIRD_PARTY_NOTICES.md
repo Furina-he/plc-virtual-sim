@@ -208,8 +208,8 @@ The following production `.glb` models are converted from official manufacturer 
 
 1. **ETI Elektroelement d.o.o.** (`https://www.etigroup.eu`, `https://storage-api-pim.etigroup.eu/product_db/idents/...`)
    - `assets/cabinet/mcb-3p.glb`, `assets/pedia/mcb-3p.pedia.glb` — ETIMAT 6 3p MCB (`002145510_3DFile.stp`)
-   - `assets/cabinet/fuse-rt18.glb`, `assets/pedia/fuse-rt18.pedia.glb` — EFH 10 3p DIN Fuse Disconnector (`002540203_3DFile.stp`)
-   - `assets/cabinet/fuse-rt18-1p.glb` — EFH 10 1p DIN Fuse Disconnector (`002540201_3DFile.stp`)
+   - `assets/cabinet/fuse-rt18.glb`, `assets/pedia/fuse-rt18.pedia.glb` — EFD 10 3p DIN Fuse Disconnector (`002540004_3DFile.stp`), with 3× CH 10x38 gG 10A 500V Cylindrical Ceramic Fuse-Links (`002620007_3DFile.stp`) assembled into the pedia explosion asset
+   - `assets/cabinet/fuse-rt18-1p.glb`, `assets/pedia/fuse-rt18-1p.pedia.glb` — EFH 10 1p DIN Fuse Disconnector (`002540201_3DFile.stp`), with 1× CH 10x38 gG 10A 500V Cylindrical Ceramic Fuse-Link (`002620007_3DFile.stp`) assembled into the 1P pedia explosion asset
    - `assets/cabinet/contactor-ac.glb`, `assets/pedia/contactor-ac.pedia.glb` — ETICON CEC AC Motor Contactor (`004641051_3DFile.stp`)
    - `assets/cabinet/thermal-relay-fr.glb`, `assets/pedia/thermal-relay-fr.pedia.glb` — ETICON RE17D Thermal Overload Relay (`004641400_3DFile.stp`)
    - `assets/cabinet/timer-kt.glb`, `assets/pedia/timer-kt.pedia.glb` — CRM-2H UNI Time Relay (`002470003_3DFile.stp`)

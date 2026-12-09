@@ -880,3 +880,134 @@ export function syncComponentBridgeAndParams(
     }
   })
 }
+
+const TUNABLE_PARAM_KEYS = new Set<string>([
+  'ratedCurrentAmps',
+  'thermalResetMode',
+  'thermalTimeConstantS',
+  'timerMode',
+  'timerDelaySeconds',
+  'transformerRatio',
+  'resistanceOhm',
+])
+
+const BASELINE_ELECTRICAL_LAYOUT_CACHE = new Map<string, readonly MountedComponent[]>()
+
+function getBaselineElectricalComponents(sceneId: string): readonly MountedComponent[] | null {
+  if (BASELINE_ELECTRICAL_LAYOUT_CACHE.has(sceneId)) {
+    return BASELINE_ELECTRICAL_LAYOUT_CACHE.get(sceneId)!
+  }
+  if (!isStandardElectricalLabId(sceneId) && sceneId !== 'VFD-BENCH') {
+    return null
+  }
+  const built = buildProjectFromStandardLab(sceneId, {
+    includeReferenceWires: false,
+    initialBreakerClosed: false,
+  })
+  BASELINE_ELECTRICAL_LAYOUT_CACHE.set(sceneId, built.project.components)
+  return built.project.components
+}
+
+const DEFAULT_METER_POSITIONS_CHECK: Readonly<Record<'dmm' | 'clamp' | 'tacho', readonly [number, number, number]>> = {
+  dmm: [-0.46, 0.851, -1.62],
+  clamp: [-0.22, 0.851, -1.60],
+  tacho: [0.22, 0.851, -1.60],
+}
+
+function hasCustomBenchMeters(project: PlcProject): boolean {
+  const meters = project.benchMeters
+  if (!meters) return false
+  const dmm = meters.dmm
+  if (dmm) {
+    if (dmm.range && dmm.range !== 'VAC') return true
+    if (dmm.redJack && dmm.redJack !== 'V_OHM') return true
+    if (dmm.blackJack && dmm.blackJack !== 'COM') return true
+    if (dmm.deployed === false) return true
+    const defPos = DEFAULT_METER_POSITIONS_CHECK.dmm
+    if (
+      Math.hypot(
+        dmm.position[0] - defPos[0],
+        dmm.position[1] - defPos[1],
+        dmm.position[2] - defPos[2],
+      ) > 5e-3
+    ) {
+      return true
+    }
+  }
+  for (const id of ['clamp', 'tacho'] as const) {
+    const m = meters[id]
+    if (!m) continue
+    if (m.deployed === true) return true
+    const defPos = DEFAULT_METER_POSITIONS_CHECK[id]
+    if (
+      Math.hypot(
+        m.position[0] - defPos[0],
+        m.position[1] - defPos[1],
+        m.position[2] - defPos[2],
+      ) > 5e-3
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Returns true when an electrical project's mounted components, cabinet positions,
+ * benchtop meter settings (`range` / jacks / placement), or tunable parameters
+ * (`FR1` rated current / reset mode, `KT1` delay / mode, `M1` bridge, `VFD` parameters)
+ * diverge from the fresh factory baseline for its scene.
+ */
+export function hasElectricalProjectCustomizations(project: PlcProject): boolean {
+  if (project.sceneId.startsWith('A-')) return false
+  if (project.sceneId === 'FREE-CABINET') {
+    return project.components.length > 0 || hasCustomBenchMeters(project)
+  }
+  if (hasCustomBenchMeters(project)) return true
+  const defaultDevices = isStandardElectricalLabId(project.sceneId)
+    ? buildStandardElectricalLabNetlist(project.sceneId).devices
+    : project.sceneId === 'VFD-BENCH'
+      ? buildVfdTestBench().devices
+      : null
+  if (!defaultDevices) return false
+  if (project.components.length !== defaultDevices.length) return true
+
+  const baselineComps = getBaselineElectricalComponents(project.sceneId)
+  const baselineCompById = baselineComps
+    ? new Map<string, MountedComponent>(baselineComps.map((c) => [c.id, c]))
+    : null
+
+  const defaultById = new Map<string, CircuitDeviceSpec>(defaultDevices.map((d) => [d.id, d]))
+  for (const comp of project.components) {
+    const def = defaultById.get(comp.id)
+    if (!def) return true
+    const baseComp = baselineCompById?.get(comp.id)
+    if (baseComp) {
+      const posDist = Math.hypot(
+        comp.position[0] - baseComp.position[0],
+        comp.position[1] - baseComp.position[1],
+        comp.position[2] - baseComp.position[2],
+      )
+      if (posDist > 2e-3) return true
+      if (Math.abs((comp.rotationY ?? 0) - (baseComp.rotationY ?? 0)) > 1e-3) return true
+    }
+    const defaultBridge = def.kind === 'MOTOR_3P' ? (def.motorBridge ?? 'Y') : def.motorBridge
+    if (defaultBridge !== comp.motorBridge) return true
+    const defaultParams = encodeDeviceParams(def)
+    const allKeys = new Set<string>([
+      ...Object.keys(defaultParams),
+      ...Object.keys(comp.parameters ?? {}),
+    ])
+    for (const k of allKeys) {
+      if (!TUNABLE_PARAM_KEYS.has(k) && !k.startsWith('vfd_')) continue
+      const a = defaultParams[k]
+      const b = comp.parameters?.[k]
+      if (typeof a === 'number' && typeof b === 'number') {
+        if (Math.abs(a - b) > 1e-6) return true
+      } else if (a !== b) {
+        return true
+      }
+    }
+  }
+  return false
+}

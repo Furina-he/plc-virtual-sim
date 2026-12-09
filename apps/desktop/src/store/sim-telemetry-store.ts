@@ -41,6 +41,8 @@ export interface AutomationGuidanceSummary {
   readonly sceneId: string
   readonly builtinPlcRunning: boolean
   readonly anyMotionOrActive: boolean
+  /** Completed full process cycles reported by the automation scene (`>= 1` verifies real loop). */
+  readonly completedCycles?: number
   readonly alarmCount: number
   readonly firstAlarmMessage: string | null
 }
@@ -60,6 +62,7 @@ export interface SimTelemetryStoreState {
   readonly plcBridgeSummary: PlcBridgeDiscreteSummary | null
   readonly hasAutomation: boolean
   readonly builtinPlcRunning: boolean
+  readonly builtinPlcProgramSource: 'demo' | 'student'
   readonly automationGuidance: AutomationGuidanceSummary | null
   readonly motorBridges: Readonly<Record<string, MotorBridgeMode>>
   readonly motorBridgeSignature: string
@@ -366,6 +369,7 @@ function isSameAutomationGuidance(
     a.sceneId === b.sceneId &&
     a.builtinPlcRunning === b.builtinPlcRunning &&
     a.anyMotionOrActive === b.anyMotionOrActive &&
+    (a.completedCycles ?? 0) > 0 === (b.completedCycles ?? 0) > 0 &&
     a.alarmCount === b.alarmCount &&
     a.firstAlarmMessage === b.firstAlarmMessage
   )
@@ -427,7 +431,7 @@ function computeDiscreteEdgeSignature(
   const bridgeSig = `${snap.plcBridge.driver}:${snap.plcBridge.state}:${snap.plcBridge.sessionEpoch}:${snap.plcBridge.diagnosticCode}`
   const auto = snap.automation
   const autoSig = auto
-    ? `${auto.sceneSnapshot.sceneId}:${auto.builtinPlcRunning ? 1 : 0}:${auto.sceneSnapshot.safety.activeAlarms.length}:` +
+    ? `${auto.sceneSnapshot.sceneId}:${auto.builtinPlcRunning ? 1 : 0}:${auto.builtinPlcProgramSource ?? 'demo'}:${auto.sceneSnapshot.safety.activeAlarms.length}:` +
       `${auto.sceneSnapshot.metrics.phaseLabel}:${auto.sceneSnapshot.metrics.completedCycles}:` +
       `${auto.wiringMode}:${auto.ioMappings.length}:${JSON.stringify(auto.sceneSnapshot.operatorControls)}`
     : ''
@@ -492,6 +496,7 @@ export function createSimTelemetryStore(options: CreateSimTelemetryStoreOptions 
     plcBridgeSummary: null,
     hasAutomation: false,
     builtinPlcRunning: false,
+    builtinPlcProgramSource: 'demo',
     automationGuidance: null,
     motorBridges: {},
     motorBridgeSignature: '',
@@ -542,6 +547,7 @@ export function createSimTelemetryStore(options: CreateSimTelemetryStoreOptions 
         plcBridgeSummary: null,
         hasAutomation: false,
         builtinPlcRunning: false,
+        builtinPlcProgramSource: 'demo',
         automationGuidance: null,
         motorBridges: {},
         motorBridgeSignature: '',
@@ -598,6 +604,7 @@ export function createSimTelemetryStore(options: CreateSimTelemetryStoreOptions 
               autoSnap.emitters.some((e) => Object.values(e.channels).some(Boolean)) ||
               autoSnap.sensors.some((s) => s.triggered) ||
               autoSnap.metrics.completedCycles > 0,
+            completedCycles: autoSnap.metrics.completedCycles,
             alarmCount: autoSnap.safety.activeAlarms.length,
             firstAlarmMessage: autoSnap.safety.activeAlarms[0]?.message ?? null,
           }
@@ -674,6 +681,12 @@ export function createSimTelemetryStore(options: CreateSimTelemetryStoreOptions 
       const nextBuiltinRunning = Boolean(auto?.builtinPlcRunning)
       if (prev.builtinPlcRunning !== nextBuiltinRunning) {
         ;(patch as { builtinPlcRunning: boolean }).builtinPlcRunning = nextBuiltinRunning
+        hasLowFreqPatch = true
+      }
+      const nextProgramSource: 'demo' | 'student' = auto?.builtinPlcProgramSource ?? 'demo'
+      if (prev.builtinPlcProgramSource !== nextProgramSource) {
+        ;(patch as { builtinPlcProgramSource: 'demo' | 'student' }).builtinPlcProgramSource =
+          nextProgramSource
         hasLowFreqPatch = true
       }
       if (!isSameAutomationGuidance(prev.automationGuidance, nextAutoGuidance)) {

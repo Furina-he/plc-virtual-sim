@@ -103,4 +103,26 @@ describe('Built-in 800x480 15-widget Industrial HMI Studio (F-403 / AC-5)', () =
     expect(rev!.x + rev!.width).toBeLessThan(stop!.x)
     expect(stop!.x + stop!.width).toBeLessThanOrEqual(grp!.x + grp!.width)
   })
+
+  it('UX-Eval #11: aligns A-14 & A-10 navigation button labels with target screens and declares authoritative alarm thresholds', () => {
+    const a14 = createDefaultHmiProjectForScene('A-14')
+    const main = a14.screens.find((s) => s.id === 'main')!
+    const pressure = a14.screens.find((s) => s.id === 'pressure')!
+    const navBtn = main.widgets.find((w) => w.id === 'w_a14_to_trend')!
+    expect(navBtn.label).toContain('压力曲线')
+    expect(navBtn.label).not.toContain('液位')
+    expect(pressure.name).toBe('压力曲线监控')
+    const pTrend = pressure.widgets.find((w) => w.id === 'w_a14_p_trend')!
+    expect(pTrend.warnHigh).toBe(720)
+    expect(pTrend.alarmHigh).toBe(780)
+    const pAlarm = pressure.widgets.find((w) => w.id === 'w_a14_alarm2')!
+    expect(pAlarm.alarmCodeLabels?.['2']).toContain('超压')
+    const tTrend = main.widgets.find((w) => w.id === 'w_a14_temp_trend')!
+    expect(tTrend.alarmHigh).toBe(1450)
+
+    const a10 = createDefaultHmiProjectForScene('A-10')
+    const a10Nav = a10.screens[0]!.widgets.find((w) => w.id === 'w_a10_nav_detail')!
+    expect(a10Nav.label).toContain('趋势')
+    expect(a10Nav.label).not.toContain('编码表')
+  })
 })

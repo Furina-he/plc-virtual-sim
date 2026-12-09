@@ -73,6 +73,8 @@ export interface WorkbenchTopBarProps {
   readonly automation?: AutomationRuntimeStatus | null
   readonly hasAutomation?: boolean
   readonly builtinPlcRunning?: boolean
+  readonly builtinPlcProgramSource?: 'demo' | 'student'
+  readonly onRunStandardDemo?: () => void
   readonly show3dIoTags: boolean
   readonly show3dControlHint?: boolean
   readonly recordingStatus: RecordingStatus
@@ -504,7 +506,7 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
         <div className="flex items-center gap-1">
           {isSoftIoAutomationMode && hasAutomation ? (
             <>
-              {/* 4. Builtin PLC Run / Pause */}
+              {/* 4. Builtin Standard Demo Run / Pause (explicitly distinguished from student LD download) */}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span className="inline-flex">
@@ -513,7 +515,16 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                       size="sm"
                       variant={builtinPlcRunning ? 'destructive' : 'default'}
                       disabled={props.isExternalPlc}
-                      onClick={() => props.onToggleBuiltinRun(!builtinPlcRunning)}
+                      data-testid="topbar-builtin-run-btn"
+                      onClick={() => {
+                        if (builtinPlcRunning) {
+                          props.onToggleBuiltinRun(false)
+                        } else if (props.onRunStandardDemo) {
+                          props.onRunStandardDemo()
+                        } else {
+                          props.onToggleBuiltinRun(true)
+                        }
+                      }}
                       className="h-7 gap-1 px-2.5 text-xs"
                     >
                       {builtinPlcRunning ? (
@@ -521,7 +532,13 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                       ) : (
                         <Play className="size-3.5" />
                       )}
-                      <span>{builtinPlcRunning ? '暂停' : '运行'}</span>
+                      <span>
+                        {builtinPlcRunning
+                          ? (props.builtinPlcProgramSource ?? props.automation?.builtinPlcProgramSource) === 'student'
+                            ? '暂停我的程序'
+                            : '暂停示范'
+                          : '运行标准示范'}
+                      </span>
                     </Button>
                   </span>
                 </TooltipTrigger>
@@ -529,8 +546,10 @@ export function WorkbenchTopBar(props: WorkbenchTopBarProps) {
                   {props.isExternalPlc
                     ? '外联 PLC 模式下由外部控制器驱动运行'
                     : builtinPlcRunning
-                      ? '暂停内置软 PLC 扫描'
-                      : '启动内置示范程序运行'}
+                      ? (props.builtinPlcProgramSource ?? props.automation?.builtinPlcProgramSource) === 'student'
+                        ? '暂停当前正在运行的我的梯形图程序'
+                        : '暂停内置标准示范程序扫描'
+                      : '运行内置标准示范（不影响你的梯形图草稿）；要运行自己的程序请在梯形图编辑器点「下载并运行我的程序」'}
                 </TooltipContent>
               </Tooltip>
 

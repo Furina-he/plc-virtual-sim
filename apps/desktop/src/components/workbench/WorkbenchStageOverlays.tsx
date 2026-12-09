@@ -15,6 +15,7 @@ import type {
   KeyboardFocusItem,
   NearbyTerminalBadge,
   ProjectedAutomationTagAnchor,
+  ProjectedGuideWireHint,
   TerminalHoverInfo,
 } from '@plc-sim/scene-3d'
 import {
@@ -59,7 +60,13 @@ import { cn } from '@/lib/utils'
 import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 import type { ActiveWorkbenchTool, WorkbenchDrawerTab } from '@/store/workbench-store'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
-import { BenchInstrumentOverlayCard } from './BenchInstrumentOverlayCard'
+import {
+  BenchInstrumentOverlayCard,
+  type ClampHoldSnapshot,
+  type DmmHoldSnapshot,
+  type DmmRelReference,
+  type TachoHoldSnapshot,
+} from './BenchInstrumentOverlayCard'
 import { layoutNonOverlappingIoTags } from './io-tag-layout'
 import { QuickTargetWiringDock } from './QuickTargetWiringDock'
 import type { CameraPresetId } from './WorkbenchBottomBar'
@@ -77,6 +84,9 @@ export interface Resolved3dIoTag {
   readonly active: boolean
   readonly forced: boolean
   readonly analogText?: string
+  readonly signalTone?: 'red' | 'amber' | 'green' | 'off'
+  readonly hideAddress?: boolean
+  readonly customTooltip?: string
   readonly screenX: number
   readonly screenY: number
 }
@@ -109,8 +119,27 @@ export interface WorkbenchStageOverlaysProps {
   readonly quickTargetAutoOpen?: boolean
   readonly needsStrictWirePrep?: boolean
   readonly onOneClickWirePrep?: () => void
+  readonly onOneClickPrepAndSelectTarget?: (componentId: string, terminalId: string) => void
+  readonly projectedGuideHint?: ProjectedGuideWireHint | null
+  readonly unpreparedWirePrompt?: {
+    readonly fromCompId: string
+    readonly fromTermId: string
+    readonly toCompId: string
+    readonly toTermId: string
+    readonly toLabel: string
+    readonly screenX: number
+    readonly screenY: number
+  } | null
+  readonly onConfirmUnpreparedPrepAndWire?: () => void
+  readonly onDismissUnpreparedWirePrompt?: () => void
   readonly miniStepBadge: string
   readonly miniStepTitle: string
+  /** Always-visible PLC program source indicator alongside the 3D automation viewport (Item #2). */
+  readonly plcProgramSourcePill?: {
+    readonly label: string
+    readonly tone: 'ok' | 'warn' | 'idle'
+    readonly tooltip: string
+  } | null
   readonly hoverTerm: TerminalHoverInfo | null
   readonly nearbyTerminals?: readonly NearbyTerminalBadge[]
   readonly resolved3dIoTags?: readonly Resolved3dIoTag[]
@@ -141,6 +170,12 @@ export interface WorkbenchStageOverlaysProps {
   readonly probePinned?: boolean
   readonly clampWireId?: string
   readonly tachoMotorId?: string
+  readonly isTroubleshootingMode?: boolean
+  readonly dmmHold?: DmmHoldSnapshot | null
+  readonly dmmRelRef?: DmmRelReference | null
+  readonly clampHold?: ClampHoldSnapshot | null
+  readonly clampRelRef?: number | null
+  readonly tachoHold?: TachoHoldSnapshot | null
   readonly wireCountByTerminal: ReadonlyMap<string, number>
   readonly continuousWiring: boolean
   readonly showGuidedSuggestion: boolean
@@ -170,6 +205,12 @@ export interface WorkbenchStageOverlaysProps {
   readonly onSetRedProbe?: (key: string | null) => void
   readonly onSetBlackProbe?: (key: string | null) => void
   readonly onToggleProbePinned?: () => void
+  readonly onToggleDmmHold?: () => void
+  readonly onToggleDmmRel?: () => void
+  readonly onManualLogDmm?: () => void
+  readonly onToggleClampHold?: () => void
+  readonly onToggleClampRel?: () => void
+  readonly onToggleTachoHold?: () => void
   readonly onResetMultimeterFuse?: () => void
   readonly onSelectClampWire?: (wireId: string) => void
   readonly onSelectTachoMotor?: (motorId: string) => void
@@ -242,12 +283,14 @@ function Stage3dIoTagsOverlay(props: {
   readonly projectedAutoTags: readonly ProjectedAutomationTagAnchor[]
   readonly resolved3dIoTagsProp?: readonly Resolved3dIoTag[]
   readonly simSnapProp?: SerializedCircuitSnapshot | null
+  readonly showAddresses?: boolean
   readonly maxX: number
   readonly maxY: number
   readonly reserveTopLeftCapsule?: boolean
   readonly onToggle3dIoTagForce: WorkbenchStageOverlaysProps['onToggle3dIoTagForce']
   readonly onToggle3dIoAnalogForce?: WorkbenchStageOverlaysProps['onToggle3dIoAnalogForce']
 }) {
+  const showAddresses = props.showAddresses ?? true
   const needsStoreAuto =
     props.resolved3dIoTagsProp === undefined && props.simSnapProp === undefined
   const storeAuto = useSimTelemetryStore((s) => (needsStoreAuto ? (s.uiSnapshot?.automation ?? null) : null))
@@ -264,6 +307,90 @@ function Stage3dIoTagsOverlay(props: {
 
     for (const anchor of visibleAnchors) {
       if (results.length >= 10) break
+
+      // A-03 Traffic Light poles: ALWAYS report the honest current lamp state (`东西红`/`东西黄`/`东西绿`)
+      // AND preserve any forced output address on this pole so a forced-OFF lamp (e.g. Q0.2) can always
+      // be seen and released directly from the buoy without silently switching to another address.
+      if (auto.sceneId === 'A-03' && (anchor.key === 'ew_green' || anchor.key === 'ns_green')) {
+        const prefix = anchor.key === 'ew_green' ? 'ew' : 'ns'
+        const dirText = prefix === 'ew' ? '东西' : '南北'
+        const redPortId = `${prefix}_red`
+        const yellowPortId = `${prefix}_yellow`
+        const greenPortId = `${prefix}_green`
+        const redOn = Boolean(auto.doPortValues[redPortId])
+        const yellowOn = Boolean(auto.doPortValues[yellowPortId])
+        const greenOn = Boolean(auto.doPortValues[greenPortId])
+        const livePortId = redOn
+          ? redPortId
+          : yellowOn
+            ? yellowPortId
+            : greenOn
+              ? greenPortId
+              : redPortId
+        const liveStateLabel = redOn
+          ? `${dirText}红`
+          : yellowOn
+            ? `${dirText}黄`
+            : greenOn
+              ? `${dirText}绿`
+              : `${dirText}灭`
+        const forcedPortIds = [redPortId, yellowPortId, greenPortId].filter((pid) =>
+          Boolean(auto.forceDoPorts[pid]?.enabled),
+        )
+        const targetPortId = forcedPortIds[0] ?? livePortId
+        const isForced = forcedPortIds.length > 0
+        const targetColorText =
+          targetPortId === redPortId
+            ? `${dirText}红`
+            : targetPortId === yellowPortId
+              ? `${dirText}黄`
+              : `${dirText}绿`
+        const targetActive = Boolean(auto.doPortValues[targetPortId])
+        const displayStateLabel = isForced ? targetColorText : liveStateLabel
+        const signalTone: 'red' | 'amber' | 'green' | 'off' = isForced
+          ? targetActive
+            ? targetPortId === redPortId
+              ? 'red'
+              : targetPortId === yellowPortId
+                ? 'amber'
+                : 'green'
+            : 'off'
+          : redOn
+            ? 'red'
+            : yellowOn
+              ? 'amber'
+              : greenOn
+                ? 'green'
+                : 'off'
+        const rAddr = addrMap.get(redPortId) ?? redPortId
+        const yAddr = addrMap.get(yellowPortId) ?? yellowPortId
+        const gAddr = addrMap.get(greenPortId) ?? greenPortId
+        const targetAddr = addrMap.get(targetPortId) ?? targetPortId
+        const forcedSummary = forcedPortIds
+          .map((pid) => addrMap.get(pid) ?? pid)
+          .join(' / ')
+        usedPortIds.add(targetPortId)
+        results.push({
+          key: `${anchor.key}:${prefix}_state`,
+          portId: targetPortId,
+          label: showAddresses || isForced ? targetAddr : '',
+          address: displayStateLabel,
+          direction: 'DO',
+          active: isForced ? targetActive : redOn || yellowOn || greenOn,
+          forced: isForced,
+          signalTone,
+          hideAddress: !showAddresses && !isForced,
+          customTooltip: isForced
+            ? `${dirText}向当前灯态：${liveStateLabel}；已在线强制 ${forcedSummary}（红 ${rAddr} · 黄 ${yAddr} · 绿 ${gAddr}）— 单击解除 ${targetAddr} 强制`
+            : `${dirText}向灯态：${liveStateLabel}（红 ${rAddr} · 黄 ${yAddr} · 绿 ${gAddr}）— 单击切换 ${targetAddr} 在线强制`,
+          screenX: anchor.screenX,
+          screenY: anchor.screenY,
+        })
+        continue
+      }
+
+      if (!showAddresses) continue
+
       const matched = auto.ports.find(
         (p) => !usedPortIds.has(p.portId) && p.portId === anchor.key,
       )
@@ -309,7 +436,7 @@ function Stage3dIoTagsOverlay(props: {
       })
     }
     return results
-  }, [props.resolved3dIoTagsProp, auto, props.projectedAutoTags])
+  }, [props.resolved3dIoTagsProp, auto, props.projectedAutoTags, showAddresses])
 
   const placed = useMemo(
     () =>
@@ -320,6 +447,8 @@ function Stage3dIoTagsOverlay(props: {
           anchorY: t.screenY,
           address: t.address,
           label: t.label,
+          direction: t.direction,
+          active: t.active,
           analogText: t.analogText,
           forced: t.forced,
         })),
@@ -378,8 +507,8 @@ function Stage3dIoTagsOverlay(props: {
       )}
       {tags.map((tag) => {
         const pos = placedByKey.get(tag.key)
-        const leftPx = pos ? pos.x : clamp(Math.round(tag.screenX), 72, props.maxX - 72)
-        const topPx = pos ? pos.y : clamp(Math.round(tag.screenY), 16, props.maxY - 16)
+        const leftPx = pos ? pos.x : clamp(Math.round(tag.screenX), 72, Math.max(72, props.maxX - 72))
+        const topPx = pos ? pos.y : clamp(Math.round(tag.screenY), 16, Math.max(16, props.maxY - 16))
         const isCompact = pos?.compact ?? false
         const displayLabel = isCompact ? pos?.shortLabel ?? '' : tag.label
         return (
@@ -390,15 +519,21 @@ function Stage3dIoTagsOverlay(props: {
                 size="xs"
                 variant="secondary"
                 data-testid={`io-tag-${tag.portId}`}
+                data-collapsed-label={pos?.collapsedLabel ? 'true' : 'false'}
+                aria-label={tag.label ? `${tag.address} ${tag.label}` : tag.address}
                 style={{ left: `${leftPx}px`, top: `${topPx}px` }}
                 className={cn(
                   'mono pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-sm border text-xs shadow-sm',
                   isCompact ? 'h-[22px] gap-1 px-1.5' : 'h-6 gap-1.5 px-2',
                   tag.forced
                     ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]'
-                    : tag.active
-                      ? 'border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)] text-[var(--signal-ok-text)]'
-                      : 'border-border bg-card/95 text-foreground',
+                    : tag.signalTone === 'red'
+                      ? 'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err-text)]'
+                      : tag.signalTone === 'amber'
+                        ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]'
+                        : tag.active
+                          ? 'border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)] text-[var(--signal-ok-text)]'
+                          : 'border-border bg-card/95 text-foreground',
                 )}
                 onClick={() => {
                   if (tag.direction === 'DI' || tag.direction === 'DO') {
@@ -423,13 +558,28 @@ function Stage3dIoTagsOverlay(props: {
               >
                 <span
                   className={cn(
-                    'size-1.5 shrink-0 rounded-full',
-                    tag.active ? 'bg-[var(--signal-ok)]' : 'bg-muted-foreground/50',
+                    'size-2 shrink-0 rounded-full',
+                    tag.signalTone === 'red'
+                      ? 'bg-[var(--signal-err)]'
+                      : tag.signalTone === 'amber'
+                        ? 'bg-[var(--signal-warn)]'
+                        : tag.active
+                          ? 'bg-[var(--signal-ok)]'
+                          : 'bg-muted-foreground/50',
                   )}
                 />
-                <span className="shrink-0 font-bold">{tag.address}</span>
+                <span className={cn('shrink-0 font-bold', tag.signalTone && 'font-sans')}>
+                  {tag.address}
+                </span>
                 {displayLabel && (
-                  <span className="whitespace-nowrap font-sans font-normal">{displayLabel}</span>
+                  <span
+                    className={cn(
+                      'whitespace-nowrap font-normal',
+                      tag.signalTone ? 'mono opacity-80' : 'font-sans',
+                    )}
+                  >
+                    {displayLabel}
+                  </span>
                 )}
                 {tag.analogText && <span className="font-semibold">{tag.analogText}</span>}
                 {tag.forced && (
@@ -440,11 +590,13 @@ function Stage3dIoTagsOverlay(props: {
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top">
-              {tag.direction === 'DI' || tag.direction === 'DO'
-                ? `${tag.address} · ${tag.label} — 单击切换在线强制`
-                : props.onToggle3dIoAnalogForce
-                  ? `${tag.address} · ${tag.label} = ${tag.analogText} — 单击切换模拟量在线强制 (50% 测试值)`
-                  : `${tag.address} · ${tag.label} = ${tag.analogText}`}
+              {tag.customTooltip
+                ? tag.customTooltip
+                : tag.direction === 'DI' || tag.direction === 'DO'
+                  ? `${tag.address} · ${tag.label} — 单击切换在线强制`
+                  : props.onToggle3dIoAnalogForce
+                    ? `${tag.address} · ${tag.label} = ${tag.analogText} — 单击切换模拟量在线强制 (50% 测试值)`
+                    : `${tag.address} · ${tag.label} = ${tag.analogText}`}
             </TooltipContent>
           </Tooltip>
         )
@@ -1012,8 +1164,8 @@ export function WorkbenchStageTopBar(props: WorkbenchStageTopBarProps) {
 export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
   const { activeProject, tuningDeviceId, selectedWireObj, stageBounds } = props
 
-  const maxX = Math.max(320, stageBounds.width)
-  const maxY = Math.max(240, stageBounds.height)
+  const maxX = stageBounds.width > 0 ? Math.max(180, stageBounds.width) : 320
+  const maxY = stageBounds.height > 0 ? Math.max(110, stageBounds.height) : 240
 
   return (
     <>
@@ -1044,6 +1196,42 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
         </div>
       )}
 
+      {/* Top-Right (Automation): Persistent Active Program Source Indicator beside 3D Stage */}
+      {props.isSoftIoAutomationMode && props.plcProgramSourcePill && (
+        <div className="pointer-events-none absolute top-2.5 right-2.5 z-10 flex max-w-[min(320px,calc(100%-20px))] items-center">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span
+                data-testid="stage-program-source-badge"
+                className={cn(
+                  'pointer-events-auto inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium shadow-sm',
+                  props.plcProgramSourcePill.tone === 'ok'
+                    ? 'border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)] text-[var(--signal-ok-text)]'
+                    : props.plcProgramSourcePill.tone === 'warn'
+                      ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]'
+                      : 'border-border bg-background/95 text-muted-foreground',
+                )}
+              >
+                <span
+                  className={cn(
+                    'size-2 shrink-0 rounded-full',
+                    props.plcProgramSourcePill.tone === 'ok'
+                      ? 'bg-[var(--signal-ok)]'
+                      : props.plcProgramSourcePill.tone === 'warn'
+                        ? 'bg-[var(--signal-warn)]'
+                        : 'bg-muted-foreground/50',
+                  )}
+                />
+                <span className="truncate">{props.plcProgramSourcePill.label}</span>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" className="max-w-xs text-xs">
+              {props.plcProgramSourcePill.tooltip}
+            </TooltipContent>
+          </Tooltip>
+        </div>
+      )}
+
       {!props.webglReady && (
         <Badge
           variant="secondary"
@@ -1064,8 +1252,8 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             <span
               key={b.key}
               style={{
-                left: `${clamp(Math.round(b.screenX), 24, maxX - 24)}px`,
-                top: `${clamp(Math.round(b.screenY - 14), 44, maxY - 56)}px`,
+                left: `${clamp(Math.round(b.screenX), 24, Math.max(24, maxX - 24))}px`,
+                top: `${clamp(Math.round(b.screenY - 14), 44, Math.max(44, maxY - 56))}px`,
               }}
               className={cn(
                 'mono absolute -translate-x-1/2 -translate-y-1/2 rounded-sm border px-1 py-0.5 text-[10px] leading-none font-semibold shadow-xs',
@@ -1077,6 +1265,87 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
               {b.terminalId}
             </span>
           ))}
+        </div>
+      )}
+
+      {/* Guided Next-Wire Projected Endpoint Badges (`① 起点` / `② 终点`) */}
+      {props.projectedGuideHint && !props.isSoftIoAutomationMode && (() => {
+        const g = props.projectedGuideHint
+        const closeHorizontally =
+          g.startVisible && g.endVisible && Math.abs(g.startX - g.endX) < 180 && Math.abs(g.startY - g.endY) < 42
+        const placeEndBelow = closeHorizontally || g.endY < 76
+        const startLeft = clamp(g.startX - (closeHorizontally ? 14 : 0), 46, Math.max(46, maxX - 46))
+        const startTop = clamp(g.startY - 22, 30, Math.max(30, maxY - 24))
+        const endLeft = clamp(g.endX + (closeHorizontally ? 14 : 0), 46, Math.max(46, maxX - 46))
+        const endTop = placeEndBelow
+          ? clamp(g.endY + 14, 30, Math.max(30, maxY - 34))
+          : clamp(g.endY - 22, 30, Math.max(30, maxY - 24))
+        return (
+          <>
+            {g.startVisible && (
+              <span
+                data-testid="guide-hint-start-badge"
+                className="pointer-events-none absolute z-10 inline-flex -translate-x-1/2 -translate-y-full items-center gap-1 rounded-sm border border-primary/60 bg-background/95 px-1.5 py-0.5 text-xs font-semibold text-primary shadow-sm"
+                style={{ left: `${startLeft}px`, top: `${startTop}px` }}
+              >
+                ① 起点
+              </span>
+            )}
+            {g.endVisible && (
+              <span
+                data-testid="guide-hint-end-badge"
+                className={cn(
+                  'pointer-events-none absolute z-10 inline-flex -translate-x-1/2 items-center gap-1 rounded-sm border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-1.5 py-0.5 text-xs font-semibold text-[var(--signal-warn-text)] shadow-sm',
+                  !placeEndBelow && '-translate-y-full',
+                )}
+                style={{ left: `${endLeft}px`, top: `${endTop}px` }}
+              >
+                ② 终点
+              </span>
+            )}
+          </>
+        )
+      })()}
+
+      {/* Inline Near-Terminal One-Click Prepare & Wire Prompt (strict mode without prepped wire) */}
+      {props.unpreparedWirePrompt && props.onConfirmUnpreparedPrepAndWire && (
+        <div
+          data-testid="terminal-inline-prep-prompt"
+          className="pointer-events-auto absolute z-25 flex items-center gap-2 rounded-md border border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] px-2.5 py-1.5 text-xs text-[var(--signal-warn-text)] shadow-md"
+          style={{
+            left: `${clamp(Math.round(props.unpreparedWirePrompt.screenX - 110), 10, Math.max(10, maxX - 270))}px`,
+            top: `${clamp(Math.round(props.unpreparedWirePrompt.screenY + 18), 44, Math.max(44, maxY - 64))}px`,
+          }}
+          role="status"
+          aria-label="未备线快捷操作"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <span className="truncate font-medium">
+            缺少备线 · {props.unpreparedWirePrompt.toLabel}
+          </span>
+          <Button
+            type="button"
+            size="xs"
+            variant="default"
+            data-testid="terminal-inline-prep-and-wire-btn"
+            className="h-6 shrink-0 gap-1 px-2 text-xs"
+            onClick={props.onConfirmUnpreparedPrepAndWire}
+          >
+            <Wrench className="size-3" />
+            <span>一键预制并接线</span>
+          </Button>
+          {props.onDismissUnpreparedWirePrompt && (
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-label="关闭提示"
+              className="size-5 shrink-0"
+              onClick={props.onDismissUnpreparedWirePrompt}
+            >
+              <X className="size-3" />
+            </Button>
+          )}
         </div>
       )}
 
@@ -1103,8 +1372,8 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
         const tooltipTop =
           props.hoverTerm.screenY >= 108
             ? props.hoverTerm.screenY - 56
-            : Math.min(maxY - 84, props.hoverTerm.screenY + 18)
-        const tooltipLeft = clamp(Math.round(props.hoverTerm.screenX - 86), 10, maxX - 216)
+            : Math.min(Math.max(46, maxY - 84), props.hoverTerm.screenY + 18)
+        const tooltipLeft = clamp(Math.round(props.hoverTerm.screenX - 86), 10, Math.max(10, maxX - 216))
         return (
           <div
             data-testid="terminal-hover-tooltip"
@@ -1116,7 +1385,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             )}
             style={{
               left: `${tooltipLeft}px`,
-              top: `${clamp(Math.round(tooltipTop), 46, maxY - 84)}px`,
+              top: `${clamp(Math.round(tooltipTop), 46, Math.max(46, maxY - 84))}px`,
             }}
             role="tooltip"
           >
@@ -1129,12 +1398,23 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             {liveHasUnfastened ? (
               <span className="text-xs font-semibold">未紧固 · 按 E 键快捷拧紧</span>
             ) : props.activeTool === 'wire' ? (
-              <span className="text-xs text-muted-foreground">
+              <span
+                className={cn(
+                  'text-xs',
+                  props.wireStartTerm && !isHoveringStart && props.needsStrictWirePrep
+                    ? 'font-medium text-[var(--signal-warn-text)]'
+                    : 'text-muted-foreground',
+                )}
+              >
                 {isHoveringStart
                   ? '已选起点 · 点击终点或按 Esc 取消'
                   : props.wireStartTerm
-                    ? '点击完成接线'
-                    : '点击或按住拖动连线'}
+                    ? props.needsStrictWirePrep
+                      ? '未备线 · 点击可一键预制并接线'
+                      : '点击完成接线'
+                    : props.needsStrictWirePrep
+                      ? '点击选起点（规范档需先一键预制）'
+                      : '点击或按住拖动连线'}
               </span>
             ) : props.activeBenchMeter === 'dmm' ? (
               <span className="text-xs text-muted-foreground">
@@ -1145,14 +1425,15 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
         )
       })()}
 
-      {/* 3D I/O Tags for Automation Scenes (only mounted & subscribed when active) */}
+      {/* 3D I/O Tags for Automation Scenes (A-03 always displays honest live lamp state pills; addresses expand with 3D I/O) */}
       {props.isAutomationScene &&
-        props.show3dIoTags &&
+        (props.show3dIoTags || activeProject.sceneId === 'A-03') &&
         ((props.resolved3dIoTags?.length ?? 0) > 0 || (props.projectedAutoTags?.length ?? 0) > 0) && (
           <Stage3dIoTagsOverlay
             projectedAutoTags={props.projectedAutoTags ?? []}
             resolved3dIoTagsProp={props.resolved3dIoTags}
             simSnapProp={props.simSnap}
+            showAddresses={props.show3dIoTags}
             maxX={maxX}
             maxY={maxY}
             reserveTopLeftCapsule={!props.leftDockOpen}
@@ -1221,6 +1502,12 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
               probePinned={Boolean(props.probePinned)}
               clampWireId={props.clampWireId ?? ''}
               tachoMotorId={props.tachoMotorId ?? 'm1'}
+              isTroubleshootingMode={props.isTroubleshootingMode}
+              dmmHold={props.dmmHold}
+              dmmRelRef={props.dmmRelRef}
+              clampHold={props.clampHold}
+              clampRelRef={props.clampRelRef}
+              tachoHold={props.tachoHold}
               onSwitchMeter={props.onSwitchBenchMeter}
               onToggleCollapsed={props.onToggleBenchCardCollapsed}
               onSetZoomModalOpen={props.onSetBenchZoomModalOpen}
@@ -1233,6 +1520,12 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
               onSetRedProbe={props.onSetRedProbe}
               onSetBlackProbe={props.onSetBlackProbe}
               onToggleProbePinned={props.onToggleProbePinned}
+              onToggleDmmHold={props.onToggleDmmHold}
+              onToggleDmmRel={props.onToggleDmmRel}
+              onManualLogDmm={props.onManualLogDmm}
+              onToggleClampHold={props.onToggleClampHold}
+              onToggleClampRel={props.onToggleClampRel}
+              onToggleTachoHold={props.onToggleTachoHold}
               onResetMultimeterFuse={props.onResetMultimeterFuse}
               onSelectClampWire={props.onSelectClampWire}
               onSelectTachoMotor={props.onSelectTachoMotor}
@@ -1451,6 +1744,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             autoOpen={props.quickTargetAutoOpen}
             needsStrictWirePrep={props.needsStrictWirePrep}
             onOneClickWirePrep={props.onOneClickWirePrep}
+            onOneClickPrepAndSelectTarget={props.onOneClickPrepAndSelectTarget}
             onToggleAutoOpen={props.onToggleQuickTargetAutoOpen}
             onToggleContinuous={props.onToggleContinuousWiring}
             onHoverTarget={props.onHoverQuickTarget}
@@ -1481,7 +1775,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
             transition={{ duration: 0.15, ease: 'easeOut' }}
-            className="pointer-events-auto absolute bottom-14 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-md border border-border bg-popover/95 px-2.5 py-1.5 shadow-lg"
+            className="pointer-events-auto absolute bottom-14 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-md border border-border bg-popover/95 px-2.5 py-1.5 shadow-lg"
             role="toolbar"
             aria-label="导线快捷操作栏"
           >
@@ -1543,7 +1837,13 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
                       控红
                     </SelectItem>
                     <SelectItem value="CTRL_BLACK" className="text-xs">
-                      控黑
+                      黑线
+                    </SelectItem>
+                    <SelectItem value="DC24_BROWN" className="text-xs">
+                      棕 DC+
+                    </SelectItem>
+                    <SelectItem value="DC0_BLUE" className="text-xs">
+                      蓝 DC-
                     </SelectItem>
                   </SelectContent>
                 </Select>

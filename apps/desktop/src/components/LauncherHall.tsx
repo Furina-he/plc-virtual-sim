@@ -17,6 +17,7 @@ import {
 } from '@plc-sim/training-packs'
 import {
   Box,
+  ChevronDown,
   ClipboardList,
   Clock,
   Compass,
@@ -26,6 +27,7 @@ import {
   Gauge,
   Moon,
   Play,
+  RotateCcw,
   Search,
   Sun,
   Wrench,
@@ -34,6 +36,13 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   Empty,
   EmptyContent,
@@ -62,7 +71,12 @@ import {
   setGlobalOnboardingDisabled,
 } from '@/lib/onboarding-policy'
 import { cn } from '@/lib/utils'
-import { useWorkbenchStore, type ElectricalEntryMode } from '@/store/workbench-store'
+import {
+  makeSceneDraftKey,
+  useWorkbenchStore,
+  type ElectricalEntryMode,
+  type SceneDraftSummary,
+} from '@/store/workbench-store'
 import { AppTitleBar } from './AppTitleBar'
 import { CommandPalette } from './CommandPalette'
 import {
@@ -201,7 +215,9 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
   const theme = useWorkbenchStore((s) => s.theme)
   const machineDisableOnboarding = useWorkbenchStore((s) => s.machineDisableOnboarding)
   const recentSession = useWorkbenchStore((s) => s.recentSession)
-  const sceneProgressById = useWorkbenchStore((s) => s.sceneProgressById)
+  const sceneDraftsByKey = useWorkbenchStore((s) => s.sceneDraftsByKey)
+  const resumeSceneDraft = useWorkbenchStore((s) => s.resumeSceneDraft)
+  const clearSceneDraft = useWorkbenchStore((s) => s.clearSceneDraft)
   const commandPaletteOpen = useWorkbenchStore((s) => s.commandPaletteOpen)
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme)
   const setCommandPaletteOpen = useWorkbenchStore((s) => s.setCommandPaletteOpen)
@@ -269,24 +285,151 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
 
   const totalPediaCount = DEVICE_PEDIA_CATALOG.length
 
-  const launchElectrical = (labId: string, title: string, mode: ElectricalEntryMode) => {
+  const launchElectrical = (
+    labId: string,
+    title: string,
+    mode: ElectricalEntryMode,
+    options?: { readonly fresh?: boolean },
+  ) => {
     setPreviewTarget(null)
+    if (options?.fresh) {
+      void clearSceneDraft(labId, mode).finally(() => {
+        openScene(labId, title, 'FULL_CABINET_WIRING', mode)
+      })
+      return
+    }
+    const existing = sceneDraftsByKey[makeSceneDraftKey(labId, mode)]
+    if (
+      existing &&
+      (mode === 'guided' || mode === 'autonomous') &&
+      (existing.wireCount > 0 || existing.completedSteps > 1 || Boolean(existing.hasCustomParameters))
+    ) {
+      void resumeSceneDraft(labId, mode, {
+        title,
+        wiringMode: 'FULL_CABINET_WIRING',
+        entryMode: mode,
+      })
+      return
+    }
     openScene(labId, title, 'FULL_CABINET_WIRING', mode)
   }
 
-  const formatProgressText = (sceneId: string): string => {
-    const prog = sceneProgressById[sceneId]
-    if (prog && prog.totalSteps > 0) {
-      return `进度 ${prog.completedSteps}/${prog.totalSteps}`
+  const launchPlc = (
+    scene: AutomationSceneDescriptor,
+    mode: 'demo' | 'guided' | 'autonomous',
+    options?: { readonly openLadderCoding?: boolean; readonly fresh?: boolean },
+  ) => {
+    setPreviewTarget(null)
+    const openLadderCoding = options?.openLadderCoding ?? mode !== 'demo'
+    if (options?.fresh) {
+      void clearSceneDraft(scene.id, mode).finally(() => {
+        openScene(scene.id, scene.title, scene.defaultWiringMode, mode, {
+          plcMode: mode,
+          openLadderCoding,
+        })
+      })
+      return
     }
-    if (recentSession && recentSession.sceneId === sceneId && recentSession.totalSteps > 0) {
-      return `进度 ${recentSession.completedSteps}/${recentSession.totalSteps}`
-    }
-    return '未开始'
+    // Always restore any existing saved draft for `(scene.id, mode)` — including customized
+    // commissioning/demo drafts (e.g. Siemens/Mitsubishi physical PLC template or HMI presets)
+    // unless the user explicitly chose "重新开始".
+    void resumeSceneDraft(scene.id, mode, {
+      title: scene.title,
+      wiringMode: scene.defaultWiringMode,
+      entryMode: mode === 'demo' ? 'guided' : mode,
+      plcMode: mode,
+      openLadderCoding,
+    })
   }
 
+  const getResumableElectricalDraft = (
+    labId: string,
+    mode: ElectricalEntryMode,
+  ): SceneDraftSummary | null => {
+    const d = sceneDraftsByKey[makeSceneDraftKey(labId, mode)]
+    if (!d) return null
+    if (mode === 'guided' || mode === 'autonomous') {
+      return d.wireCount > 0 || d.completedSteps > 1 || Boolean(d.hasCustomParameters) ? d : null
+    }
+    return d.completedSteps > 0 || Boolean(d.hasCustomParameters) ? d : null
+  }
+
+  const getPrimaryElectricalDraft = (labId: string): SceneDraftSummary | null => {
+    const guided = getResumableElectricalDraft(labId, 'guided')
+    if (guided) return guided
+    return getResumableElectricalDraft(labId, 'autonomous')
+  }
+
+  const formatWireFraction = (draft: SceneDraftSummary): string => {
+    if (draft.wireCount === 0 && draft.hasCustomParameters) {
+      return '已调参数'
+    }
+    return draft.targetWireCount && draft.targetWireCount > 0
+      ? `${draft.wireCount}/${draft.targetWireCount}`
+      : `${draft.wireCount} 根`
+  }
+
+  const getPrimaryPlcDraft = (sceneId: string): SceneDraftSummary | null => {
+    const guided = sceneDraftsByKey[makeSceneDraftKey(sceneId, 'guided')]
+    const auto = sceneDraftsByKey[makeSceneDraftKey(sceneId, 'autonomous')]
+    const demo = sceneDraftsByKey[makeSceneDraftKey(sceneId, 'demo')]
+    const candidates = [guided, auto].filter(
+      (d): d is SceneDraftSummary =>
+        Boolean(d && (d.hasSavedLadderProgram || d.completedSteps > 0)),
+    )
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => b.updatedAtIso.localeCompare(a.updatedAtIso))
+      return candidates[0]!
+    }
+    return demo && (demo.completedSteps > 0 || Boolean(demo.hasCustomParameters)) ? demo : null
+  }
+
+  const isDraftMeaningful = (d: {
+    readonly sceneId: string
+    readonly wireCount: number
+    readonly completedSteps: number
+    readonly plcProgramMode?: string
+    readonly hasSavedLadderProgram?: boolean
+    readonly hasCustomParameters?: boolean
+  }): boolean =>
+    d.sceneId.startsWith('A-')
+      ? Boolean(
+          d.hasSavedLadderProgram ||
+            d.completedSteps > 0 ||
+            d.hasCustomParameters ||
+            (d.plcProgramMode && d.plcProgramMode !== 'demo'),
+        )
+      : d.wireCount > 0 || d.completedSteps > 1 || Boolean(d.hasCustomParameters)
+
+  const bannerSession = useMemo(() => {
+    if (recentSession && isDraftMeaningful(recentSession)) {
+      return { kind: 'recent' as const, item: recentSession }
+    }
+    const candidates = Object.values(sceneDraftsByKey).filter(isDraftMeaningful)
+    if (candidates.length === 0) return null
+    candidates.sort((a, b) => b.updatedAtIso.localeCompare(a.updatedAtIso))
+    return { kind: 'draft' as const, item: candidates[0]! }
+  }, [recentSession, sceneDraftsByKey])
+
+  const hasAnyResumableDraft = bannerSession !== null
+
+  const firstVisitHeroActive = onboardingPolicy.showLauncherCard && !hasAnyResumableDraft
+
   const renderElectricalRow = (lab: ElectricalLabDescriptor) => {
-    const progressText = formatProgressText(lab.id)
+    const guidedDraft = getResumableElectricalDraft(lab.id, 'guided')
+    const autoDraft = getResumableElectricalDraft(lab.id, 'autonomous')
+    const primaryDraft = getPrimaryElectricalDraft(lab.id)
+    const primaryMode: ElectricalEntryMode = primaryDraft?.entryMode ?? 'guided'
+    const primaryLabel = primaryDraft
+      ? primaryDraft.entryMode === 'autonomous'
+        ? `继续自主接线 · ${formatWireFraction(primaryDraft)}`
+        : `继续上次接线 · ${formatWireFraction(primaryDraft)}`
+      : '引导接线'
+    const progressText = primaryDraft
+      ? `进度 ${primaryDraft.completedSteps}/${primaryDraft.totalSteps}`
+      : '未开始'
+    const emphasizeRowPrimary = !firstVisitHeroActive
+
     return (
       <div
         key={lab.id}
@@ -320,52 +463,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <span className="mono mr-1.5 text-xs text-muted-foreground">{progressText}</span>
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={() => launchElectrical(lab.id, lab.title, 'autonomous')}
-                className="text-xs text-muted-foreground hover:text-foreground"
-              >
-                自主
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top">空线断电进入，不显示逐根接线提示</TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={() => launchElectrical(lab.id, lab.title, 'demo')}
-                className="text-xs text-muted-foreground hover:text-foreground"
-              >
-                示范
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top">载入标准参考满线，默认 QF1 分闸验机</TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={() => launchElectrical(lab.id, lab.title, 'troubleshoot')}
-                className="text-xs text-muted-foreground hover:text-foreground"
-              >
-                排故
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top">载入标准接线并随机注入 1 处隐藏故障</TooltipContent>
-          </Tooltip>
+          <span className="mono mr-1 text-xs text-muted-foreground">{progressText}</span>
 
           <Button
             type="button"
@@ -381,19 +479,87 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
           <Button
             type="button"
             size="sm"
-            variant="default"
-            onClick={() => launchElectrical(lab.id, lab.title, 'guided')}
+            variant={emphasizeRowPrimary ? 'default' : 'outline'}
+            data-testid={`launcher-row-primary-${lab.id}`}
+            onClick={() => launchElectrical(lab.id, lab.title, primaryMode)}
             className="text-xs"
           >
-            引导接线
+            {primaryLabel}
           </Button>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-label={`${lab.id} 更多练习模式`}
+                data-testid={`launcher-row-modes-${lab.id}`}
+                className="gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <span>模式</span>
+                <ChevronDown className="size-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              {primaryDraft && (
+                <>
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      launchElectrical(lab.id, lab.title, primaryMode, { fresh: true })
+                    }
+                    className="gap-2 text-xs"
+                  >
+                    <RotateCcw className="size-3.5" />
+                    <span>重新开始（清空草稿）</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuItem
+                onSelect={() => launchElectrical(lab.id, lab.title, 'guided')}
+                className="text-xs"
+              >
+                {guidedDraft
+                  ? `继续引导接线 · ${formatWireFraction(guidedDraft)}`
+                  : '引导接线（空线断电）'}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => launchElectrical(lab.id, lab.title, 'autonomous')}
+                className="text-xs"
+              >
+                {autoDraft
+                  ? `继续自主接线 · ${formatWireFraction(autoDraft)}`
+                  : '自主接线（无逐线提示）'}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => launchElectrical(lab.id, lab.title, 'demo')}
+                className="text-xs"
+              >
+                标准示范（满线验机）
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => launchElectrical(lab.id, lab.title, 'troubleshoot')}
+                className="text-xs"
+              >
+                排故练手（隐藏故障）
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
     )
   }
 
   const renderPlcRow = (scene: AutomationSceneDescriptor) => {
-    const progressText = formatProgressText(scene.id)
+    const draft = getPrimaryPlcDraft(scene.id)
+    const isCodingDraft = Boolean(
+      draft && (draft.modeKey === 'guided' || draft.modeKey === 'autonomous'),
+    )
+    const progressText = draft
+      ? `${draft.modeKey === 'guided' ? '引导编程' : draft.modeKey === 'autonomous' ? '自主编程' : '联调'} ${draft.completedSteps}/${draft.totalSteps}`
+      : '未开始'
+    const codingOpen = isPlcEditorOpenScene(scene.id)
     return (
       <div
         key={scene.id}
@@ -432,7 +598,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <span className="mono mr-1 text-xs text-muted-foreground">{progressText}</span>
           <Button
             type="button"
@@ -448,11 +614,86 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
             type="button"
             size="sm"
             variant="default"
-            onClick={() => openScene(scene.id, scene.title, scene.defaultWiringMode)}
+            onClick={() => {
+              if (draft && isCodingDraft) {
+                const mode = draft.modeKey as 'guided' | 'autonomous'
+                void resumeSceneDraft(scene.id, mode, {
+                  title: scene.title,
+                  wiringMode: scene.defaultWiringMode,
+                  entryMode: mode,
+                  plcMode: mode,
+                  openLadderCoding: true,
+                })
+                return
+              }
+              launchPlc(scene, 'demo', { openLadderCoding: false })
+            }}
             className="text-xs"
           >
-            进入实训
+            {isCodingDraft ? '继续上次编程' : draft ? '继续实训' : '进入实训'}
           </Button>
+          {codingOpen && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  aria-label={`${scene.id} 更多模式`}
+                  className="gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <span>模式</span>
+                  <ChevronDown className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                {draft && (
+                  <>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        const mode = (
+                          draft.modeKey === 'guided' || draft.modeKey === 'autonomous'
+                            ? draft.modeKey
+                            : 'demo'
+                        ) as 'demo' | 'guided' | 'autonomous'
+                        launchPlc(scene, mode, {
+                          openLadderCoding: mode !== 'demo',
+                          fresh: true,
+                        })
+                      }}
+                      className="gap-2 text-xs"
+                    >
+                      <RotateCcw className="size-3.5" />
+                      <span>重新开始（清空草稿）</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
+                <DropdownMenuItem
+                  onSelect={() => launchPlc(scene, 'demo', { openLadderCoding: true })}
+                  className="text-xs"
+                >
+                  标准示范（只读）
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => launchPlc(scene, 'guided', { openLadderCoding: true })}
+                  className="text-xs"
+                >
+                  {sceneDraftsByKey[makeSceneDraftKey(scene.id, 'guided')]?.hasSavedLadderProgram
+                    ? '继续引导编程（已暂存）'
+                    : '引导编程（填空）'}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => launchPlc(scene, 'autonomous', { openLadderCoding: true })}
+                  className="text-xs"
+                >
+                  {sceneDraftsByKey[makeSceneDraftKey(scene.id, 'autonomous')]?.hasSavedLadderProgram
+                    ? '继续自主编程（已暂存）'
+                    : '自主编程（从零构建）'}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       </div>
     )
@@ -655,7 +896,11 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
               variant="ghost"
               size="sm"
               onClick={() =>
-                openScene('FREE-CABINET', '自由配电柜装调', 'FULL_CABINET_WIRING', 'autonomous')
+                void resumeSceneDraft('FREE-CABINET', 'autonomous', {
+                  title: '自由配电柜装调',
+                  wiringMode: 'FULL_CABINET_WIRING',
+                  entryMode: 'autonomous',
+                })
               }
               className="h-8 w-full justify-start gap-2 px-2.5 text-xs font-normal"
             >
@@ -668,12 +913,11 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
               variant="ghost"
               size="sm"
               onClick={() =>
-                openScene(
-                  'VFD-BENCH',
-                  '通用变频器多段速与加减速调试台',
-                  'FULL_CABINET_WIRING',
-                  'guided',
-                )
+                void resumeSceneDraft('VFD-BENCH', 'guided', {
+                  title: '通用变频器多段速与加减速调试台',
+                  wiringMode: 'FULL_CABINET_WIRING',
+                  entryMode: 'guided',
+                })
               }
               className="h-8 w-full justify-start gap-2 px-2.5 text-xs font-normal"
             >
@@ -716,8 +960,8 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-background">
           <ScrollArea className="min-h-0 flex-1">
             <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-4 p-4 lg:p-5">
-              {/* First-Launch Non-Intrusive 3-Step Guide Card (dismissible & respects lab-policy.json) */}
-              {onboardingPolicy.showLauncherCard && (
+              {/* First-Launch Single Clear Entry Card (shown before any local draft; zero duplicate E-01 buttons) */}
+              {onboardingPolicy.showLauncherCard && !hasAnyResumableDraft && (
                 <Card
                   data-testid="launcher-onboarding-card"
                   className="gap-2.5 border-primary/25 bg-card py-3 shadow-none"
@@ -727,13 +971,13 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                       <div className="flex items-center gap-2">
                         <Compass className="size-4 text-primary" />
                         <span className="text-sm font-semibold text-foreground">
-                          实训三步上手路线
+                          首次上手 · 推荐从第一课开始
                         </span>
-                        <Badge variant="secondary" className="h-5 rounded-sm px-1.5 text-[11px] font-normal">
-                          首次启动导览
+                        <Badge variant="secondary" className="h-5 rounded-sm px-1.5 text-xs font-normal">
+                          三步路线
                         </Badge>
                       </div>
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1.5">
                         <Button
                           type="button"
                           variant="ghost"
@@ -757,44 +1001,35 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
-                      <div className="flex items-center justify-between gap-2 rounded-sm border border-border bg-muted/25 px-3 py-2">
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-foreground">
-                            1. 3D 拆解认识元器件
-                          </p>
-                          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                            爆炸拆解 38 项常见低压电器与 PLC 模块
-                          </p>
-                        </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-border bg-muted/25 px-3.5 py-2.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-foreground">
+                          <span className="mono font-semibold text-primary">E-01</span>{' '}
+                          {ELECTRICAL_LABS[0]!.title}（引导接线）
+                        </p>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          1. 拆解百科认识器件 → 2. 按步 3D 接线与万用表排故 → 3. PLC 梯形图编程与虚实联调
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <Button
                           type="button"
-                          size="xs"
+                          size="sm"
                           variant="outline"
                           onClick={() => {
                             dismissLauncherOnboarding()
                             setModuleTab('pedia')
                             setQuery('')
                           }}
-                          className="shrink-0 text-xs"
+                          className="text-xs"
                         >
-                          看百科
+                          先看 3D 百科
                         </Button>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 rounded-sm border border-border bg-muted/25 px-3 py-2">
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-foreground">
-                            2. 基础电工装调与排故
-                          </p>
-                          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                            按步骤 3D 接线、台面万用表排故与原理图联动
-                          </p>
-                        </div>
                         <Button
                           type="button"
-                          size="xs"
+                          size="sm"
                           variant="default"
+                          data-testid="launcher-start-first-lesson"
                           onClick={() => {
                             dismissLauncherOnboarding()
                             launchElectrical(
@@ -803,33 +1038,10 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                               'guided',
                             )
                           }}
-                          className="shrink-0 text-xs"
+                          className="gap-1.5 text-xs font-semibold"
                         >
-                          进 E-01
-                        </Button>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 rounded-sm border border-border bg-muted/25 px-3 py-2">
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-foreground">
-                            3. PLC 梯形图与虚实联调
-                          </p>
-                          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                            内置可视化梯形图编程、I/O 映射与博途/三菱联调
-                          </p>
-                        </div>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          onClick={() => {
-                            dismissLauncherOnboarding()
-                            setModuleTab('plc')
-                            setQuery('')
-                          }}
-                          className="shrink-0 text-xs"
-                        >
-                          看 PLC
+                          <Play className="size-3.5" />
+                          <span>开始第一课</span>
                         </Button>
                       </div>
                     </div>
@@ -837,77 +1049,79 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                 </Card>
               )}
 
-              {/* Top Row: Continue Recent Training Card (aligned with sister repo `virtual`) */}
-              <section
-                aria-label="继续上次实训"
-                data-testid="launcher-resume-bar"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card px-4 py-3"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <Clock className="size-4 shrink-0 text-primary" />
-                  {recentSession ? (
+              {/* Top Row: Continue Recent Training Card (ONLY shown once a real resumable draft exists) */}
+              {bannerSession && (
+                <section
+                  aria-label="继续上次实训"
+                  data-testid="launcher-resume-bar"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card px-4 py-3"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Clock className="size-4 shrink-0 text-primary" />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="truncate text-sm font-medium text-foreground">
                           继续上次实训：
                           <span className="mono font-semibold text-primary">
-                            {recentSession.sceneId}
+                            {bannerSession.item.sceneId}
                           </span>{' '}
-                          {recentSession.title}
+                          {bannerSession.item.title}
                         </p>
-                        {!recentSession.sceneId.startsWith('A-') && (
+                        {!bannerSession.item.sceneId.startsWith('A-') ? (
                           <Badge variant="secondary" className="rounded-sm text-xs font-normal">
-                            {formatEntryModeLabel(recentSession.entryMode)}
+                            {formatEntryModeLabel(bannerSession.item.entryMode)}
                           </Badge>
-                        )}
+                        ) : bannerSession.item.plcProgramMode &&
+                          bannerSession.item.plcProgramMode !== 'demo' ? (
+                          <Badge variant="secondary" className="rounded-sm text-xs font-normal">
+                            {bannerSession.item.plcProgramMode === 'guided'
+                              ? '引导编程'
+                              : '自主编程'}
+                          </Badge>
+                        ) : null}
                       </div>
                       <p className="mono mt-0.5 text-xs text-muted-foreground">
-                        已完成 {recentSession.completedSteps}/{recentSession.totalSteps} 步
-                        {recentSession.wireCount > 0 ? ` · ${recentSession.wireCount} 根导线` : ''}
+                        已完成 {bannerSession.item.completedSteps}/{bannerSession.item.totalSteps} 步
+                        {bannerSession.item.wireCount > 0
+                          ? bannerSession.item.targetWireCount &&
+                            bannerSession.item.targetWireCount > 0
+                            ? ` · ${bannerSession.item.wireCount}/${bannerSession.item.targetWireCount} 根导线`
+                            : ` · ${bannerSession.item.wireCount} 根导线`
+                          : ''}
                         {' · '}更新于{' '}
-                        {new Date(recentSession.updatedAtIso).toLocaleString('zh-CN', {
+                        {new Date(bannerSession.item.updatedAtIso).toLocaleString('zh-CN', {
                           hour12: false,
                         })}
                       </p>
                     </div>
-                  ) : (
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-foreground">继续上次实训</p>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        暂无本地实训进度，可从下方大纲点击任意课题进入，或点击「预览」先查阅原理图与 BOM。
-                      </p>
-                    </div>
-                  )}
-                </div>
+                  </div>
 
-                {recentSession ? (
                   <Button
                     type="button"
                     size="sm"
-                    onClick={() => resumeRecentSession()}
+                    onClick={() => {
+                      if (bannerSession.kind === 'recent') {
+                        void resumeRecentSession()
+                      } else {
+                        const d = bannerSession.item
+                        void resumeSceneDraft(d.sceneId, d.modeKey, {
+                          title: d.title,
+                          wiringMode: d.wiringMode,
+                          entryMode: d.entryMode,
+                          plcMode: d.plcProgramMode,
+                          openLadderCoding:
+                            d.sceneId.startsWith('A-') &&
+                            Boolean(d.plcProgramMode && d.plcProgramMode !== 'demo'),
+                        })
+                      }
+                    }}
                     className="gap-1.5 text-xs"
                   >
                     <Play className="size-3.5" />
                     <span>继续实训</span>
                   </Button>
-                ) : (
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() =>
-                      launchElectrical(
-                        ELECTRICAL_LABS[0]!.id,
-                        ELECTRICAL_LABS[0]!.title,
-                        'guided',
-                      )
-                    }
-                    className="gap-1.5 text-xs"
-                  >
-                    <Play className="size-3.5" />
-                    <span>开始 E-01 引导实训</span>
-                  </Button>
-                )}
-              </section>
+                </section>
+              )}
 
               {/* Same-Row Module Line Tabs + Front-and-Center Live Search Input */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-2">
@@ -1244,7 +1458,12 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                     </dd>
                     <dt className="text-muted-foreground">当前进度</dt>
                     <dd className="mono text-foreground">
-                      {formatProgressText(previewTarget.lab.id)}
+                      {(() => {
+                        const d = getPrimaryElectricalDraft(previewTarget.lab.id)
+                        return d
+                          ? `${formatEntryModeLabel(d.entryMode)} · 已接 ${formatWireFraction(d)}（${d.completedSteps}/${d.totalSteps} 步）`
+                          : '未开始'
+                      })()}
                     </dd>
                   </dl>
 
@@ -1300,17 +1519,47 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
               </ScrollArea>
 
               <SheetFooter className="border-t border-border bg-sidebar px-5 py-3.5">
-                <Button
-                  type="button"
-                  size="default"
-                  className="w-full gap-1.5 text-xs font-semibold"
-                  onClick={() =>
-                    launchElectrical(previewTarget.lab.id, previewTarget.lab.title, 'guided')
-                  }
-                >
-                  <Play className="size-3.5" />
-                  <span>进入引导接线（空线断电）</span>
-                </Button>
+                {(() => {
+                  const guidedDraft = getResumableElectricalDraft(previewTarget.lab.id, 'guided')
+                  return (
+                    <div className="flex w-full gap-2">
+                      <Button
+                        type="button"
+                        size="default"
+                        className="flex-1 gap-1.5 text-xs font-semibold"
+                        onClick={() =>
+                          launchElectrical(previewTarget.lab.id, previewTarget.lab.title, 'guided')
+                        }
+                      >
+                        <Play className="size-3.5" />
+                        <span>
+                          {guidedDraft
+                            ? `继续上次接线 · ${formatWireFraction(guidedDraft)}`
+                            : '进入引导接线（空线断电）'}
+                        </span>
+                      </Button>
+                      {guidedDraft && (
+                        <Button
+                          type="button"
+                          size="default"
+                          variant="outline"
+                          className="gap-1 text-xs"
+                          onClick={() =>
+                            launchElectrical(
+                              previewTarget.lab.id,
+                              previewTarget.lab.title,
+                              'guided',
+                              { fresh: true },
+                            )
+                          }
+                        >
+                          <RotateCcw className="size-3.5" />
+                          <span>重新开始</span>
+                        </Button>
+                      )}
+                    </div>
+                  )
+                })()}
                 <div className="grid w-full grid-cols-3 gap-2">
                   <Button
                     type="button"
@@ -1445,20 +1694,55 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
               </ScrollArea>
 
               <SheetFooter className="flex-col gap-2 border-t border-border bg-sidebar px-5 py-3.5">
-                <Button
-                  type="button"
-                  size="default"
-                  className="w-full gap-1.5 text-xs font-semibold"
-                  data-testid="plc-sheet-enter-primary"
-                  onClick={() => {
-                    const sc = previewTarget.scene
-                    setPreviewTarget(null)
-                    openScene(sc.id, sc.title, sc.defaultWiringMode)
-                  }}
-                >
-                  <Play className="size-3.5" />
-                  <span>进入实训</span>
-                </Button>
+                {(() => {
+                  const sc = previewTarget.scene
+                  const scDraft = getPrimaryPlcDraft(sc.id)
+                  const isCoding = Boolean(
+                    scDraft && (scDraft.modeKey === 'guided' || scDraft.modeKey === 'autonomous'),
+                  )
+                  return (
+                    <div className="flex w-full gap-2">
+                      <Button
+                        type="button"
+                        size="default"
+                        className="flex-1 gap-1.5 text-xs font-semibold"
+                        data-testid="plc-sheet-enter-primary"
+                        onClick={() => {
+                          if (scDraft && isCoding) {
+                            launchPlc(sc, scDraft.modeKey as 'guided' | 'autonomous', {
+                              openLadderCoding: true,
+                            })
+                          } else {
+                            launchPlc(sc, 'demo', { openLadderCoding: false })
+                          }
+                        }}
+                      >
+                        <Play className="size-3.5" />
+                        <span>{isCoding ? '继续上次编程' : scDraft ? '继续实训' : '进入实训'}</span>
+                      </Button>
+                      {scDraft && (
+                        <Button
+                          type="button"
+                          size="default"
+                          variant="outline"
+                          className="gap-1 text-xs"
+                          onClick={() => {
+                            const resetMode = (
+                              isCoding ? scDraft.modeKey : 'demo'
+                            ) as 'demo' | 'guided' | 'autonomous'
+                            launchPlc(sc, resetMode, {
+                              openLadderCoding: resetMode !== 'demo',
+                              fresh: true,
+                            })
+                          }}
+                        >
+                          <RotateCcw className="size-3.5" />
+                          <span>重新开始</span>
+                        </Button>
+                      )}
+                    </div>
+                  )
+                })()}
                 <div className="grid w-full grid-cols-3 gap-1.5">
                   <Button
                     type="button"
@@ -1466,14 +1750,9 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                     variant="outline"
                     className="text-xs"
                     data-testid="plc-sheet-mode-demo"
-                    onClick={() => {
-                      const sc = previewTarget.scene
-                      setPreviewTarget(null)
-                      openScene(sc.id, sc.title, sc.defaultWiringMode, 'demo', {
-                        plcMode: 'demo',
-                        openLadderCoding: true,
-                      })
-                    }}
+                    onClick={() =>
+                      launchPlc(previewTarget.scene, 'demo', { openLadderCoding: true })
+                    }
                   >
                     标准示范
                   </Button>
@@ -1485,14 +1764,9 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                         variant="outline"
                         className="text-xs"
                         data-testid="plc-sheet-mode-guided"
-                        onClick={() => {
-                          const sc = previewTarget.scene
-                          setPreviewTarget(null)
-                          openScene(sc.id, sc.title, sc.defaultWiringMode, 'guided', {
-                            plcMode: 'guided',
-                            openLadderCoding: true,
-                          })
-                        }}
+                        onClick={() =>
+                          launchPlc(previewTarget.scene, 'guided', { openLadderCoding: true })
+                        }
                       >
                         引导编程
                       </Button>
@@ -1502,14 +1776,9 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
                         variant="outline"
                         className="text-xs"
                         data-testid="plc-sheet-mode-autonomous"
-                        onClick={() => {
-                          const sc = previewTarget.scene
-                          setPreviewTarget(null)
-                          openScene(sc.id, sc.title, sc.defaultWiringMode, 'autonomous', {
-                            plcMode: 'autonomous',
-                            openLadderCoding: true,
-                          })
-                        }}
+                        onClick={() =>
+                          launchPlc(previewTarget.scene, 'autonomous', { openLadderCoding: true })
+                        }
                       >
                         自主编程
                       </Button>
@@ -1649,7 +1918,16 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
         }}
         onOpenAutomationScene={(id) => {
           const sc = AUTOMATION_SCENES.find((s) => s.id === id)
-          openScene(id, sc?.title ?? id, 'SOFT_IO_MAPPING')
+          if (sc) {
+            const scDraft = getPrimaryPlcDraft(sc.id)
+            if (scDraft && (scDraft.modeKey === 'guided' || scDraft.modeKey === 'autonomous')) {
+              launchPlc(sc, scDraft.modeKey, { openLadderCoding: true })
+            } else {
+              launchPlc(sc, 'demo', { openLadderCoding: false })
+            }
+          } else {
+            openScene(id, id, 'SOFT_IO_MAPPING')
+          }
         }}
         onOpenPediaDevice={(id) => openPedia(id)}
         onToggleTheme={toggleTheme}

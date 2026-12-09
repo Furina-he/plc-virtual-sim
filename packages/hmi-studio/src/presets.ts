@@ -186,6 +186,9 @@ export function createDefaultWidget(
     lampStates: overrides.lampStates,
     selectorOptions: overrides.selectorOptions,
     alarmCodeLabels: overrides.alarmCodeLabels,
+    ...(overrides.warnHigh !== undefined ? { warnHigh: overrides.warnHigh } : {}),
+    ...(overrides.alarmHigh !== undefined ? { alarmHigh: overrides.alarmHigh } : {}),
+    ...(overrides.alarmLow !== undefined ? { alarmLow: overrides.alarmLow } : {}),
   }
 
   if (kind === 'multi_state_lamp' && !base.lampStates) {
@@ -446,7 +449,7 @@ function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {
             }),
             createDefaultWidget('trend_chart', {
               id: 'w_a09_trend_mini',
-              label: '实时转速曲线 (rpm)',
+              label: '转速趋势',
               x: 408,
               y: 252,
               width: 360,
@@ -581,10 +584,10 @@ function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {
             }),
             createDefaultWidget('screen_switch_button', {
               id: 'w_a10_nav_detail',
-              label: '切至档位编码表',
-              x: 644,
+              label: '切至转速趋势页 →',
+              x: 636,
               y: 10,
-              width: 140,
+              width: 148,
               height: 32,
               hmiRegisterIndex: 0,
               targetScreenId: 'detail',
@@ -694,7 +697,7 @@ function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {
             }),
             createDefaultWidget('trend_chart', {
               id: 'w_a10_trend',
-              label: '阶梯转速实时曲线 (rpm)',
+              label: '转速趋势',
               x: 422,
               y: 240,
               width: 348,
@@ -810,7 +813,7 @@ function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {
             }),
             createDefaultWidget('screen_switch_button', {
               id: 'w_a14_to_trend',
-              label: '压力与液位页 →',
+              label: '压力曲线监控 →',
               x: 636,
               y: 10,
               width: 148,
@@ -860,7 +863,7 @@ function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {
             }),
             createDefaultWidget('level_bar', {
               id: 'w_a14_level',
-              label: '釜内液位',
+              label: '液位',
               x: 36,
               y: 224,
               width: 104,
@@ -923,7 +926,7 @@ function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {
             }),
             createDefaultWidget('trend_chart', {
               id: 'w_a14_temp_trend',
-              label: '反应釜温度实时趋势曲线 (℃)',
+              label: '温度趋势',
               x: 392,
               y: 232,
               width: 376,
@@ -934,6 +937,7 @@ function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {
               min: 0,
               max: 1500,
               scale: 0.1,
+              alarmHigh: 1450,
             }),
             createDefaultWidget('alarm_banner', {
               id: 'w_a14_alarm',
@@ -958,7 +962,7 @@ function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {
           widgets: [
             createDefaultWidget('text_label', {
               id: 'w_a14_p_title',
-              label: 'A-14 反应釜釜压趋势监控',
+              label: 'A-14 反应釜压力曲线监控',
               x: 16,
               y: 14,
               width: 360,
@@ -967,7 +971,7 @@ function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {
             }),
             createDefaultWidget('screen_switch_button', {
               id: 'w_a14_back',
-              label: '← 返回温控主屏',
+              label: '← 返回温压主控',
               x: 636,
               y: 10,
               width: 148,
@@ -988,6 +992,8 @@ function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {
               min: 0,
               max: 1000,
               scale: 1,
+              warnHigh: 720,
+              alarmHigh: 780,
             }),
             createDefaultWidget('alarm_banner', {
               id: 'w_a14_alarm2',
@@ -998,6 +1004,11 @@ function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {
               height: 36,
               hmiRegisterIndex: 14,
               targetPlcAddress: 'MW48',
+              alarmCodeLabels: {
+                0: '正常 · 釜内液位/温压均在安全联锁区间内',
+                1: '告警 [1] · 防干烧保护触发：低液位禁止加热！',
+                2: '告警 [2] · 反应釜超温/超压联锁触发！',
+              },
             }),
           ],
         },
@@ -1147,7 +1158,7 @@ function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {
             }),
             createDefaultWidget('trend_chart', {
               id: 'w_a15_press_trend',
-              label: '母管水压实时稳压曲线 (kPa)',
+              label: '水压趋势',
               x: 392,
               y: 232,
               width: 376,
@@ -1222,6 +1233,11 @@ function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {
               height: 36,
               hmiRegisterIndex: 13,
               targetPlcAddress: 'MW46',
+              alarmCodeLabels: {
+                0: '正常 · 多泵工变频互锁与水压闭环正常',
+                1: '告警 [1] · 吸水池低液位缺水保护！',
+                2: '告警 [2] · 接触器工变频互锁短路/安全违章！',
+              },
             }),
           ],
         },

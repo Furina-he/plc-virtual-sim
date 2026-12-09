@@ -28,6 +28,10 @@ export interface LadderPopoutSyncState {
   readonly source: string
   /** Exact source currently running inside SoftPlc so popout pauses power-flow on undownloaded edits. */
   readonly runningSource?: string
+  /** Normalized source version explicitly downloaded & run by the student for the active mode. */
+  readonly savedDownloadedSource?: string | null
+  /** Normalized source version that passed automated self-check for the active mode. */
+  readonly savedSelfCheckPassedSource?: string | null
   readonly externalPlcActive: boolean
   readonly builtinPlcRunning: boolean
   readonly watch: Readonly<Record<string, TagValue>> | null
@@ -54,6 +58,12 @@ export type LadderPopoutAction =
   | { readonly type: 'reset_scene' }
   | { readonly type: 'restore_demo' }
   | { readonly type: 'run_self_check'; readonly source: string }
+  | {
+      readonly type: 'report_self_check_result'
+      readonly mode: PlcProgramMode
+      readonly source: string
+      readonly passed: boolean
+    }
   | { readonly type: 'switch_to_builtin' }
 
 const CHANNEL_NAME = 'plc-sim-ladder-sync'

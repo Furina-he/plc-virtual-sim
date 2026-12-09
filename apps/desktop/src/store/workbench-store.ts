@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import {
   CURRENT_PLCPROJ_SCHEMA_VERSION,
+  resolveSavedLadderSourceForMode,
   type BenchMeterId,
   type BenchMeterLayout,
   type ConstructionMode,
@@ -28,6 +29,7 @@ import { AUTOMATION_SCENES, ELECTRICAL_LABS } from '@plc-sim/training-packs'
 import { benchAudio } from '../lib/bench-audio'
 import { notify } from '../lib/notify'
 import {
+  hasElectricalProjectCustomizations,
   isBenchmarkAutomationSceneId,
   reconcileAutomationSceneComponents,
 } from '../labs/lab-layouts'
@@ -48,7 +50,7 @@ export type BottomDockTab = 'schematic' | 'plc_io' | 'ladder'
 export type WorkbenchLayoutPreset = 'wiring' | 'schematic' | 'meter_fault' | 'focus_3d' | 'plc_coding'
 export type ElectricalEntryMode = 'guided' | 'autonomous' | 'demo' | 'troubleshoot'
 export type ActiveWorkbenchTool = WorkbenchElectricalTool
-export type WirePhaseCode = 'L1' | 'L2' | 'L3' | 'N' | 'PE' | 'CTRL_R' | 'CTRL_K'
+export type WirePhaseCode = 'L1' | 'L2' | 'L3' | 'N' | 'PE' | 'CTRL_R' | 'CTRL_K' | 'DC24' | 'DC0'
 export type MultimeterRange = MultimeterMode
 
 export const QUICK_TARGET_AUTO_OPEN_KEY = 'plc-sim-quick-target-full-auto-open-v2'
@@ -199,21 +201,71 @@ export interface RecentTrainingSession {
   readonly title: string
   readonly wiringMode: WiringMode
   readonly entryMode: ElectricalEntryMode
+  readonly plcProgramMode?: PlcProgramMode
   readonly wireCount: number
+  readonly targetWireCount?: number
   readonly completedSteps: number
   readonly totalSteps: number
   readonly updatedAtIso: string
   readonly filePath?: string | null
+  readonly hasSavedLadderProgram?: boolean
+  readonly hasCustomParameters?: boolean
   readonly projectSnapshot?: PlcProject
 }
 
 export const RECENT_SESSION_STORAGE_KEY = 'plc-sim-recent-session-v1'
 export const SCENE_PROGRESS_STORAGE_KEY = 'plc-sim-scene-progress-v1'
+export const SCENE_DRAFTS_STORAGE_KEY = 'plc-sim-scene-drafts-v1'
+const BROWSER_DRAFT_SNAP_PREFIX = 'plc-sim-draft-snap-v1::'
+
+export function resolveSessionModeKey(input: {
+  readonly sceneId: string
+  readonly entryMode: ElectricalEntryMode
+  readonly plcProgramMode?: PlcProgramMode
+  readonly projectSnapshot?: PlcProject
+}): string {
+  if (input.sceneId.startsWith('A-')) {
+    if (input.plcProgramMode) {
+      return input.plcProgramMode
+    }
+    const prog = input.projectSnapshot?.plcPrograms?.[input.sceneId]
+    if (prog) {
+      const hasAuto = Boolean(resolveSavedLadderSourceForMode(prog, 'autonomous'))
+      const hasGuided = Boolean(resolveSavedLadderSourceForMode(prog, 'guided'))
+      if (prog.mode === 'autonomous' || (hasAuto && !hasGuided)) return 'autonomous'
+      if (prog.mode === 'guided' || hasGuided) return 'guided'
+    }
+  }
+  return input.entryMode
+}
+
+export function makeSceneDraftKey(sceneId: string, modeKey: string): string {
+  return `${sceneId}::${modeKey}`
+}
+
+export interface SceneDraftSummary {
+  readonly sceneId: string
+  readonly modeKey: string
+  readonly title: string
+  readonly wiringMode: WiringMode
+  readonly entryMode: ElectricalEntryMode
+  readonly plcProgramMode?: PlcProgramMode
+  readonly wireCount: number
+  readonly targetWireCount?: number
+  readonly completedSteps: number
+  readonly totalSteps: number
+  readonly updatedAtIso: string
+  readonly filePath?: string | null
+  readonly hasSavedLadderProgram?: boolean
+  readonly hasCustomParameters?: boolean
+}
 
 export interface SceneProgressSummary {
   readonly completedSteps: number
   readonly totalSteps: number
   readonly wireCount: number
+  readonly targetWireCount?: number
+  readonly modeKey?: string
   readonly updatedAtIso: string
 }
 
@@ -225,6 +277,8 @@ export const WIRE_PHASE_TO_COLOR: Readonly<Record<WirePhaseCode, WireColor>> = {
   PE: 'PE_YELLOW_GREEN',
   CTRL_R: 'CTRL_RED',
   CTRL_K: 'CTRL_BLACK',
+  DC24: 'DC24_BROWN',
+  DC0: 'DC0_BLUE',
 }
 
 export interface InlineBannerNotice {
@@ -285,6 +339,7 @@ export interface WorkbenchStoreState {
   autosaveError: string | null
   recentSession: RecentTrainingSession | null
   sceneProgressById: Readonly<Record<string, SceneProgressSummary>>
+  sceneDraftsByKey: Readonly<Record<string, SceneDraftSummary>>
 
   setTheme(theme: ViewportTheme): void
   toggleTheme(): void
@@ -305,9 +360,26 @@ export interface WorkbenchStoreState {
   loadProject(
     project: PlcProject,
     filePath: string | null,
-    options?: { readonly entryMode?: ElectricalEntryMode },
+    options?: {
+      readonly entryMode?: ElectricalEntryMode
+      readonly plcMode?: PlcProgramMode
+      readonly openLadderCoding?: boolean
+    },
   ): void
   resumeRecentSession(): Promise<void>
+  loadScopedDraftSnapshot(sceneId: string, modeKey: string): Promise<PlcProject | null>
+  resumeSceneDraft(
+    sceneId: string,
+    modeKey: string,
+    fallback: {
+      readonly title: string
+      readonly wiringMode: WiringMode
+      readonly entryMode: ElectricalEntryMode
+      readonly plcMode?: PlcProgramMode
+      readonly openLadderCoding?: boolean
+    },
+  ): Promise<boolean>
+  clearSceneDraft(sceneId: string, modeKey: string): Promise<void>
   hydrateAutosaveDraft(): Promise<void>
   clearAutosaveDraft(): Promise<void>
   updateActiveProject(updater: (prev: PlcProject) => PlcProject, markDirty?: boolean): void
@@ -464,6 +536,10 @@ function readStoredSceneProgress(): Readonly<Record<string, SceneProgressSummary
           completedSteps: entry.completedSteps,
           totalSteps: entry.totalSteps,
           wireCount: typeof entry.wireCount === 'number' ? entry.wireCount : 0,
+          ...(typeof entry.targetWireCount === 'number'
+            ? { targetWireCount: entry.targetWireCount }
+            : {}),
+          ...(typeof entry.modeKey === 'string' ? { modeKey: entry.modeKey } : {}),
           updatedAtIso:
             typeof entry.updatedAtIso === 'string' ? entry.updatedAtIso : new Date().toISOString(),
         }
@@ -473,6 +549,96 @@ function readStoredSceneProgress(): Readonly<Record<string, SceneProgressSummary
   } catch {
     return {}
   }
+}
+
+function readStoredSceneDrafts(): Readonly<Record<string, SceneDraftSummary>> {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = window.localStorage.getItem(SCENE_DRAFTS_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, Partial<SceneDraftSummary>>
+    const result: Record<string, SceneDraftSummary> = {}
+    for (const [key, entry] of Object.entries(parsed)) {
+      if (
+        entry &&
+        typeof entry.sceneId === 'string' &&
+        typeof entry.modeKey === 'string' &&
+        typeof entry.title === 'string'
+      ) {
+        const entryMode: ElectricalEntryMode =
+          entry.entryMode === 'autonomous' ||
+          entry.entryMode === 'demo' ||
+          entry.entryMode === 'troubleshoot'
+            ? entry.entryMode
+            : 'guided'
+        const plcProgramMode: PlcProgramMode | undefined =
+          entry.plcProgramMode === 'demo' ||
+          entry.plcProgramMode === 'guided' ||
+          entry.plcProgramMode === 'autonomous'
+            ? entry.plcProgramMode
+            : undefined
+        result[key] = {
+          sceneId: entry.sceneId,
+          modeKey: entry.modeKey,
+          title: entry.title,
+          wiringMode:
+            entry.wiringMode === 'SOFT_IO_MAPPING' ? 'SOFT_IO_MAPPING' : 'FULL_CABINET_WIRING',
+          entryMode,
+          ...(plcProgramMode ? { plcProgramMode } : {}),
+          wireCount: typeof entry.wireCount === 'number' ? entry.wireCount : 0,
+          ...(typeof entry.targetWireCount === 'number'
+            ? { targetWireCount: entry.targetWireCount }
+            : {}),
+          completedSteps: typeof entry.completedSteps === 'number' ? entry.completedSteps : 0,
+          totalSteps: typeof entry.totalSteps === 'number' ? entry.totalSteps : 5,
+          updatedAtIso:
+            typeof entry.updatedAtIso === 'string' ? entry.updatedAtIso : new Date().toISOString(),
+          filePath: typeof entry.filePath === 'string' ? entry.filePath : null,
+          ...(typeof entry.hasSavedLadderProgram === 'boolean'
+            ? { hasSavedLadderProgram: entry.hasSavedLadderProgram }
+            : {}),
+          ...(typeof entry.hasCustomParameters === 'boolean'
+            ? { hasCustomParameters: entry.hasCustomParameters }
+            : {}),
+        }
+      }
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
+/** In-memory per-(sceneId, modeKey) snapshot cache for instantaneous cross-course switching. */
+const memoryDraftSnapshots = new Map<string, PlcProject>()
+
+function persistSceneDraftsIndex(drafts: Readonly<Record<string, SceneDraftSummary>>): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(SCENE_DRAFTS_STORAGE_KEY, JSON.stringify(drafts))
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function rebuildProgressFromDrafts(
+  drafts: Readonly<Record<string, SceneDraftSummary>>,
+): Record<string, SceneProgressSummary> {
+  const byScene: Record<string, SceneProgressSummary> = {}
+  for (const d of Object.values(drafts)) {
+    const prev = byScene[d.sceneId]
+    if (!prev || d.updatedAtIso > prev.updatedAtIso) {
+      byScene[d.sceneId] = {
+        completedSteps: d.completedSteps,
+        totalSteps: d.totalSteps,
+        wireCount: d.wireCount,
+        ...(d.targetWireCount !== undefined ? { targetWireCount: d.targetWireCount } : {}),
+        modeKey: d.modeKey,
+        updatedAtIso: d.updatedAtIso,
+      }
+    }
+  }
+  return byScene
 }
 
 function readStoredRecentSession(): RecentTrainingSession | null {
@@ -492,12 +658,26 @@ function readStoredRecentSession(): RecentTrainingSession | null {
           parsed.entryMode === 'troubleshoot'
             ? parsed.entryMode
             : 'guided',
+        ...(parsed.plcProgramMode === 'demo' ||
+        parsed.plcProgramMode === 'guided' ||
+        parsed.plcProgramMode === 'autonomous'
+          ? { plcProgramMode: parsed.plcProgramMode }
+          : {}),
         wireCount: typeof parsed.wireCount === 'number' ? parsed.wireCount : 0,
+        ...(typeof parsed.targetWireCount === 'number'
+          ? { targetWireCount: parsed.targetWireCount }
+          : {}),
         completedSteps: typeof parsed.completedSteps === 'number' ? parsed.completedSteps : 0,
         totalSteps: typeof parsed.totalSteps === 'number' ? parsed.totalSteps : 5,
         updatedAtIso:
           typeof parsed.updatedAtIso === 'string' ? parsed.updatedAtIso : new Date().toISOString(),
         filePath: typeof parsed.filePath === 'string' ? parsed.filePath : null,
+        ...(typeof parsed.hasSavedLadderProgram === 'boolean'
+          ? { hasSavedLadderProgram: parsed.hasSavedLadderProgram }
+          : {}),
+        ...(typeof parsed.hasCustomParameters === 'boolean'
+          ? { hasCustomParameters: parsed.hasCustomParameters }
+          : {}),
         projectSnapshot:
           parsed.projectSnapshot &&
           typeof parsed.projectSnapshot === 'object' &&
@@ -733,7 +913,7 @@ function clearStoredRecentIndex(): void {
   }
 }
 
-export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
+export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
   surface: boot.surface,
   theme: boot.theme,
   selectedPediaId: boot.selectedPediaId,
@@ -809,6 +989,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
   autosaveError: null,
   recentSession: readStoredRecentSession(),
   sceneProgressById: readStoredSceneProgress(),
+  sceneDraftsByKey: readStoredSceneDrafts(),
 
   setTheme: (theme) => set({ theme }),
   toggleTheme: () => set((s) => ({ theme: s.theme === 'light' ? 'dark' : 'light' })),
@@ -902,7 +1083,10 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
             })()
           : project
       const savedProgram = reconciledProject.plcPrograms?.[reconciledProject.sceneId]
-      const hasSavedLadder = Boolean(resolved.isAutomation && savedProgram)
+      const nextPlcMode: PlcProgramMode = options?.plcMode ?? savedProgram?.mode ?? 'demo'
+      const hasSavedLadder = Boolean(
+        resolved.isAutomation && (options?.openLadderCoding || savedProgram || nextPlcMode !== 'demo'),
+      )
       return {
         surface: 'workbench',
         activeProject: reconciledProject,
@@ -910,7 +1094,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
         activeFilePath: filePath,
         dirty: false,
         electricalEntryMode: nextEntryMode,
-        plcProgramMode: savedProgram?.mode ?? 'demo',
+        plcProgramMode: nextPlcMode,
         ladderDirty: false,
         layoutPreset: isTroubleshoot
           ? 'meter_fault'
@@ -959,6 +1143,10 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
     if (recent.projectSnapshot) {
       state.loadProject(recent.projectSnapshot, recent.filePath ?? null, {
         entryMode: recent.entryMode,
+        plcMode: recent.plcProgramMode,
+        openLadderCoding:
+          recent.sceneId.startsWith('A-') &&
+          Boolean(recent.plcProgramMode && recent.plcProgramMode !== 'demo'),
       })
       return
     }
@@ -970,7 +1158,13 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
             useWorkbenchStore.getState().loadProject(
               res.draft.projectSnapshot,
               res.draft.filePath ?? recent.filePath ?? null,
-              { entryMode: res.draft.entryMode },
+              {
+                entryMode: res.draft.entryMode,
+                plcMode: res.draft.plcProgramMode,
+                openLadderCoding:
+                  res.draft.sceneId.startsWith('A-') &&
+                  Boolean(res.draft.plcProgramMode && res.draft.plcProgramMode !== 'demo'),
+              },
             )
             return
           }
@@ -1022,10 +1216,267 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
     state.openScene(recent.sceneId, recent.title, recent.wiringMode, recent.entryMode)
   },
 
+  loadScopedDraftSnapshot: async (sceneId, modeKey): Promise<PlcProject | null> => {
+    const key = makeSceneDraftKey(sceneId, modeKey)
+    const memSnap = memoryDraftSnapshots.get(key)
+    if (memSnap) return memSnap
+    const state = get()
+    if (
+      state.recentSession?.projectSnapshot &&
+      state.recentSession.sceneId === sceneId &&
+      resolveSessionModeKey(state.recentSession) === modeKey
+    ) {
+      memoryDraftSnapshots.set(key, state.recentSession.projectSnapshot)
+      return state.recentSession.projectSnapshot
+    }
+    const autosaveApi = typeof window !== 'undefined' ? window.plcDesktop?.autosave : undefined
+    if (autosaveApi?.loadSlot) {
+      try {
+        const res = await autosaveApi.loadSlot(sceneId, modeKey)
+        if (res.draft?.projectSnapshot) {
+          memoryDraftSnapshots.set(key, res.draft.projectSnapshot)
+          return res.draft.projectSnapshot
+        }
+      } catch {
+        // Fall through to browser storage / null
+      }
+    } else if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem(`${BROWSER_DRAFT_SNAP_PREFIX}${key}`)
+        if (raw) {
+          const parsed = JSON.parse(raw) as PlcProject
+          if (parsed && parsed.sceneId === sceneId && Array.isArray(parsed.components)) {
+            memoryDraftSnapshots.set(key, parsed)
+            return parsed
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return null
+  },
+
+  resumeSceneDraft: async (sceneId, modeKey, fallback): Promise<boolean> => {
+    const key = makeSceneDraftKey(sceneId, modeKey)
+    const state = get()
+    const summary = state.sceneDraftsByKey[key]
+    const applyLoaded = (
+      snap: PlcProject,
+      filePath: string | null,
+      entryMode: ElectricalEntryMode,
+      plcMode?: PlcProgramMode,
+    ): boolean => {
+      get().loadProject(snap, filePath, {
+        entryMode,
+        plcMode: plcMode ?? fallback.plcMode,
+        openLadderCoding:
+          fallback.openLadderCoding ??
+          (sceneId.startsWith('A-') && Boolean((plcMode ?? fallback.plcMode) && (plcMode ?? fallback.plcMode) !== 'demo')),
+      })
+      return true
+    }
+
+    const memSnap = memoryDraftSnapshots.get(key)
+    if (memSnap) {
+      return applyLoaded(
+        memSnap,
+        summary?.filePath ?? null,
+        summary?.entryMode ?? fallback.entryMode,
+        summary?.plcProgramMode,
+      )
+    }
+
+    if (
+      state.recentSession?.projectSnapshot &&
+      state.recentSession.sceneId === sceneId &&
+      resolveSessionModeKey(state.recentSession) === modeKey
+    ) {
+      memoryDraftSnapshots.set(key, state.recentSession.projectSnapshot)
+      return applyLoaded(
+        state.recentSession.projectSnapshot,
+        state.recentSession.filePath ?? null,
+        state.recentSession.entryMode,
+        state.recentSession.plcProgramMode,
+      )
+    }
+
+    const autosaveApi = typeof window !== 'undefined' ? window.plcDesktop?.autosave : undefined
+    if (autosaveApi?.loadSlot) {
+      try {
+        const res = await autosaveApi.loadSlot(sceneId, modeKey)
+        if (res.draft?.projectSnapshot) {
+          memoryDraftSnapshots.set(key, res.draft.projectSnapshot)
+          return applyLoaded(
+            res.draft.projectSnapshot,
+            res.draft.filePath ?? summary?.filePath ?? null,
+            res.draft.entryMode,
+            res.draft.plcProgramMode,
+          )
+        }
+      } catch {
+        // Fall through to clean open below
+      }
+    } else if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem(`${BROWSER_DRAFT_SNAP_PREFIX}${key}`)
+        if (raw) {
+          const parsed = JSON.parse(raw) as PlcProject
+          if (parsed && parsed.sceneId === sceneId && Array.isArray(parsed.components)) {
+            memoryDraftSnapshots.set(key, parsed)
+            return applyLoaded(
+              parsed,
+              summary?.filePath ?? null,
+              summary?.entryMode ?? fallback.entryMode,
+              summary?.plcProgramMode,
+            )
+          }
+        }
+      } catch {
+        // Ignore corrupt browser snapshot
+      }
+    }
+
+    // No recoverable snapshot exists: prune stale index key so lobby never displays phantom progress!
+    if (summary) {
+      set((s) => {
+        const nextDrafts = { ...s.sceneDraftsByKey }
+        delete nextDrafts[key]
+        const nextProgress = rebuildProgressFromDrafts(nextDrafts)
+        persistSceneDraftsIndex(nextDrafts)
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.setItem(SCENE_PROGRESS_STORAGE_KEY, JSON.stringify(nextProgress))
+          } catch {
+            // ignore
+          }
+        }
+        return { sceneDraftsByKey: nextDrafts, sceneProgressById: nextProgress }
+      })
+    }
+
+    get().openScene(
+      sceneId,
+      fallback.title,
+      fallback.wiringMode,
+      fallback.entryMode,
+      {
+        plcMode: fallback.plcMode,
+        openLadderCoding: fallback.openLadderCoding,
+      },
+    )
+    return false
+  },
+
+  clearSceneDraft: async (sceneId, modeKey) => {
+    const key = makeSceneDraftKey(sceneId, modeKey)
+    memoryDraftSnapshots.delete(key)
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(`${BROWSER_DRAFT_SNAP_PREFIX}${key}`)
+      } catch {
+        // ignore
+      }
+      await window.plcDesktop?.autosave?.clearSlot?.(sceneId, modeKey).catch(() => {})
+    }
+    set((s) => {
+      const nextDrafts = { ...s.sceneDraftsByKey }
+      delete nextDrafts[key]
+      const nextProgress = rebuildProgressFromDrafts(nextDrafts)
+      persistSceneDraftsIndex(nextDrafts)
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(SCENE_PROGRESS_STORAGE_KEY, JSON.stringify(nextProgress))
+        } catch {
+          // ignore
+        }
+      }
+      const clearRecent =
+        s.recentSession !== null &&
+        s.recentSession.sceneId === sceneId &&
+        resolveSessionModeKey(s.recentSession) === modeKey
+      let nextRecent = s.recentSession
+      if (clearRecent) {
+        const remaining = Object.values(nextDrafts).sort((a, b) =>
+          b.updatedAtIso.localeCompare(a.updatedAtIso),
+        )
+        const top = remaining[0]
+        nextRecent = top
+          ? {
+              sceneId: top.sceneId,
+              title: top.title,
+              wiringMode: top.wiringMode,
+              entryMode: top.entryMode,
+              plcProgramMode: top.plcProgramMode,
+              wireCount: top.wireCount,
+              targetWireCount: top.targetWireCount,
+              completedSteps: top.completedSteps,
+              totalSteps: top.totalSteps,
+              updatedAtIso: top.updatedAtIso,
+              filePath: top.filePath ?? null,
+              projectSnapshot: memoryDraftSnapshots.get(
+                makeSceneDraftKey(top.sceneId, top.modeKey),
+              ),
+            }
+          : null
+        if (nextRecent) persistLightweightRecentIndex(nextRecent)
+        else clearStoredRecentIndex()
+      }
+      return {
+        sceneDraftsByKey: nextDrafts,
+        sceneProgressById: nextProgress,
+        recentSession: nextRecent,
+      }
+    })
+  },
+
   hydrateAutosaveDraft: async () => {
     if (typeof window === 'undefined' || !window.plcDesktop?.autosave) return
     try {
-      const res = await window.plcDesktop.autosave.load()
+      const [res, listed] = await Promise.all([
+        window.plcDesktop.autosave.load(),
+        window.plcDesktop.autosave.list
+          ? window.plcDesktop.autosave.list().catch(() => null)
+          : Promise.resolve(null),
+      ])
+      if (listed && Array.isArray(listed.drafts)) {
+        const diskDrafts: Record<string, SceneDraftSummary> = {}
+        for (const item of listed.drafts) {
+          const k = makeSceneDraftKey(item.sceneId, item.modeKey)
+          diskDrafts[k] = {
+            sceneId: item.sceneId,
+            modeKey: item.modeKey,
+            title: item.title,
+            wiringMode: item.wiringMode,
+            entryMode: item.entryMode,
+            ...(item.plcProgramMode ? { plcProgramMode: item.plcProgramMode } : {}),
+            wireCount: item.wireCount,
+            ...(item.targetWireCount !== undefined
+              ? { targetWireCount: item.targetWireCount }
+              : {}),
+            completedSteps: item.completedSteps,
+            totalSteps: item.totalSteps,
+            updatedAtIso: item.updatedAtIso,
+            filePath: item.filePath ?? null,
+            ...(item.hasSavedLadderProgram ? { hasSavedLadderProgram: true } : {}),
+            ...(item.hasCustomParameters ? { hasCustomParameters: true } : {}),
+          }
+        }
+        const reconciledProgress = rebuildProgressFromDrafts(diskDrafts)
+        persistSceneDraftsIndex(diskDrafts)
+        try {
+          window.localStorage.setItem(
+            SCENE_PROGRESS_STORAGE_KEY,
+            JSON.stringify(reconciledProgress),
+          )
+        } catch {
+          // ignore
+        }
+        set({
+          sceneDraftsByKey: diskDrafts,
+          sceneProgressById: reconciledProgress,
+        })
+      }
       if (res.corrupted) {
         clearStoredRecentIndex()
         const msg = '检测到上次自动保存草稿已损坏，已隔离损坏文件；请使用手动工程文件或重新进入场景。'
@@ -1048,27 +1499,59 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
         return
       }
       const draft = res.draft
+      const draftModeKey = resolveSessionModeKey(draft)
+      const draftHasSavedLadder = Boolean(
+        draft.hasSavedLadderProgram ||
+          (draft.sceneId.startsWith('A-') &&
+            (draftModeKey === 'guided' || draftModeKey === 'autonomous') &&
+            resolveSavedLadderSourceForMode(
+              draft.projectSnapshot.plcPrograms?.[draft.sceneId],
+              draftModeKey,
+            )),
+      )
+      const draftHasCustomParams = Boolean(
+        draft.hasCustomParameters ||
+          hasElectricalProjectCustomizations(draft.projectSnapshot) ||
+          (draft.sceneId.startsWith('A-') && draft.projectSnapshot.driver !== 'BUILTIN_IEC'),
+      )
       const diskSession: RecentTrainingSession = {
         sceneId: draft.sceneId,
         title: draft.title,
         wiringMode: draft.wiringMode,
         entryMode: draft.entryMode,
+        ...(draft.plcProgramMode ? { plcProgramMode: draft.plcProgramMode } : {}),
         wireCount: draft.wireCount,
+        ...(draft.targetWireCount !== undefined ? { targetWireCount: draft.targetWireCount } : {}),
         completedSteps: draft.completedSteps,
         totalSteps: draft.totalSteps,
         updatedAtIso: draft.updatedAtIso,
         filePath: draft.filePath ?? null,
+        ...(draftHasSavedLadder ? { hasSavedLadderProgram: true } : {}),
+        ...(draftHasCustomParams ? { hasCustomParameters: true } : {}),
         projectSnapshot: draft.projectSnapshot,
       }
+      const modeKey = resolveSessionModeKey(diskSession)
+      memoryDraftSnapshots.set(makeSceneDraftKey(draft.sceneId, modeKey), draft.projectSnapshot)
       set((s) => {
+        const nextDrafts = { ...s.sceneDraftsByKey }
+        const diskKey = makeSceneDraftKey(draft.sceneId, modeKey)
+        if (nextDrafts[diskKey]) {
+          nextDrafts[diskKey] = {
+            ...nextDrafts[diskKey]!,
+            ...(draftHasSavedLadder ? { hasSavedLadderProgram: true } : {}),
+            ...(draftHasCustomParams ? { hasCustomParameters: true } : {}),
+          }
+          persistSceneDraftsIndex(nextDrafts)
+        }
         const cur = s.recentSession
         // Keep in-memory session only if it already holds a newer committed snapshot
         if (cur && cur.updatedAtIso > draft.updatedAtIso && cur.projectSnapshot) {
-          return s
+          return { sceneDraftsByKey: nextDrafts }
         }
         persistLightweightRecentIndex(diskSession)
         return {
           recentSession: diskSession,
+          sceneDraftsByKey: nextDrafts,
           autosaveError: null,
         }
       })
@@ -1378,17 +1861,71 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
     set({ recordingElapsedMs, recordingBytes }),
   setNotice: (notice) => set({ notice }),
   saveRecentSession: async (recentSession) => {
+    const modeKey = resolveSessionModeKey(recentSession)
+    const draftKey = makeSceneDraftKey(recentSession.sceneId, modeKey)
+    const hasSavedLadderProgram = Boolean(
+      recentSession.hasSavedLadderProgram ||
+        (recentSession.sceneId.startsWith('A-') &&
+          (modeKey === 'guided' || modeKey === 'autonomous') &&
+          resolveSavedLadderSourceForMode(
+            recentSession.projectSnapshot?.plcPrograms?.[recentSession.sceneId],
+            modeKey,
+          )),
+    )
+    const hasCustomParameters = Boolean(
+      recentSession.hasCustomParameters ||
+        (recentSession.projectSnapshot &&
+          (hasElectricalProjectCustomizations(recentSession.projectSnapshot) ||
+            (recentSession.sceneId.startsWith('A-') &&
+              recentSession.projectSnapshot.driver !== 'BUILTIN_IEC'))),
+    )
+    const enrichedSession: RecentTrainingSession = {
+      ...recentSession,
+      ...(hasSavedLadderProgram ? { hasSavedLadderProgram: true } : {}),
+      ...(hasCustomParameters ? { hasCustomParameters: true } : {}),
+    }
     const commitSessionIndex = (): void => {
+      if (enrichedSession.projectSnapshot) {
+        memoryDraftSnapshots.set(draftKey, enrichedSession.projectSnapshot)
+      }
       set((s) => {
-        const nextProgress: Record<string, SceneProgressSummary> = {
-          ...s.sceneProgressById,
-          [recentSession.sceneId]: {
-            completedSteps: recentSession.completedSteps,
-            totalSteps: recentSession.totalSteps,
-            wireCount: recentSession.wireCount,
-            updatedAtIso: recentSession.updatedAtIso,
+        const nextDrafts: Record<string, SceneDraftSummary> = {
+          ...s.sceneDraftsByKey,
+          [draftKey]: {
+            sceneId: enrichedSession.sceneId,
+            modeKey,
+            title: enrichedSession.title,
+            wiringMode: enrichedSession.wiringMode,
+            entryMode: enrichedSession.entryMode,
+            ...(enrichedSession.plcProgramMode
+              ? { plcProgramMode: enrichedSession.plcProgramMode }
+              : {}),
+            wireCount: enrichedSession.wireCount,
+            ...(enrichedSession.targetWireCount !== undefined
+              ? { targetWireCount: enrichedSession.targetWireCount }
+              : {}),
+            completedSteps: enrichedSession.completedSteps,
+            totalSteps: enrichedSession.totalSteps,
+            updatedAtIso: enrichedSession.updatedAtIso,
+            filePath: enrichedSession.filePath ?? null,
+            ...(hasSavedLadderProgram ? { hasSavedLadderProgram: true } : {}),
+            ...(hasCustomParameters ? { hasCustomParameters: true } : {}),
           },
         }
+        const nextProgress: Record<string, SceneProgressSummary> = {
+          ...s.sceneProgressById,
+          [enrichedSession.sceneId]: {
+            completedSteps: enrichedSession.completedSteps,
+            totalSteps: enrichedSession.totalSteps,
+            wireCount: enrichedSession.wireCount,
+            ...(enrichedSession.targetWireCount !== undefined
+              ? { targetWireCount: enrichedSession.targetWireCount }
+              : {}),
+            modeKey,
+            updatedAtIso: enrichedSession.updatedAtIso,
+          },
+        }
+        persistSceneDraftsIndex(nextDrafts)
         if (typeof window !== 'undefined') {
           try {
             window.localStorage.setItem(SCENE_PROGRESS_STORAGE_KEY, JSON.stringify(nextProgress))
@@ -1396,17 +1933,22 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
             // Ignore storage quota errors
           }
         }
-        return { recentSession, sceneProgressById: nextProgress, autosaveError: null }
+        return {
+          recentSession: enrichedSession,
+          sceneDraftsByKey: nextDrafts,
+          sceneProgressById: nextProgress,
+          autosaveError: null,
+        }
       })
     }
 
     const autosaveApi = typeof window !== 'undefined' ? window.plcDesktop?.autosave : undefined
     if (autosaveApi) {
-      if (!recentSession.projectSnapshot) {
+      if (!enrichedSession.projectSnapshot) {
         // Without a full snapshot to commit to disk, only update progress if it matches the already-committed scene
         const cur = useWorkbenchStore.getState().recentSession
-        if (cur && cur.sceneId === recentSession.sceneId) {
-          persistLightweightRecentIndex({ ...recentSession, projectSnapshot: cur.projectSnapshot })
+        if (cur && cur.sceneId === enrichedSession.sceneId) {
+          persistLightweightRecentIndex({ ...enrichedSession, projectSnapshot: cur.projectSnapshot })
           commitSessionIndex()
           return true
         }
@@ -1415,22 +1957,30 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
       const seq = ++latestAutosaveSeq
       try {
         const result = await autosaveApi.save({
-          sceneId: recentSession.sceneId,
-          title: recentSession.title,
-          wiringMode: recentSession.wiringMode,
-          entryMode: recentSession.entryMode,
-          wireCount: recentSession.wireCount,
-          completedSteps: recentSession.completedSteps,
-          totalSteps: recentSession.totalSteps,
-          updatedAtIso: recentSession.updatedAtIso,
-          filePath: recentSession.filePath ?? null,
-          projectSnapshot: recentSession.projectSnapshot,
+          sceneId: enrichedSession.sceneId,
+          title: enrichedSession.title,
+          wiringMode: enrichedSession.wiringMode,
+          entryMode: enrichedSession.entryMode,
+          ...(enrichedSession.plcProgramMode
+            ? { plcProgramMode: enrichedSession.plcProgramMode }
+            : {}),
+          wireCount: enrichedSession.wireCount,
+          ...(enrichedSession.targetWireCount !== undefined
+            ? { targetWireCount: enrichedSession.targetWireCount }
+            : {}),
+          completedSteps: enrichedSession.completedSteps,
+          totalSteps: enrichedSession.totalSteps,
+          updatedAtIso: enrichedSession.updatedAtIso,
+          filePath: enrichedSession.filePath ?? null,
+          ...(hasSavedLadderProgram ? { hasSavedLadderProgram: true } : {}),
+          ...(hasCustomParameters ? { hasCustomParameters: true } : {}),
+          projectSnapshot: enrichedSession.projectSnapshot,
         })
         if (seq !== latestAutosaveSeq) {
           return false
         }
         if (result?.ok) {
-          persistLightweightRecentIndex(recentSession)
+          persistLightweightRecentIndex(enrichedSession)
           commitSessionIndex()
           return true
         }
@@ -1459,13 +2009,19 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set) => ({
 
     if (typeof window !== 'undefined') {
       try {
-        window.localStorage.setItem(RECENT_SESSION_STORAGE_KEY, JSON.stringify(recentSession))
+        window.localStorage.setItem(RECENT_SESSION_STORAGE_KEY, JSON.stringify(enrichedSession))
+        if (enrichedSession.projectSnapshot) {
+          window.localStorage.setItem(
+            `${BROWSER_DRAFT_SNAP_PREFIX}${draftKey}`,
+            JSON.stringify(enrichedSession.projectSnapshot),
+          )
+        }
         commitSessionIndex()
         return true
       } catch {
         // Fallback: if full project snapshot exceeds browser storage quota, persist lightweight metadata
         try {
-          persistLightweightRecentIndex(recentSession)
+          persistLightweightRecentIndex(enrichedSession)
           commitSessionIndex()
           return true
         } catch (err) {

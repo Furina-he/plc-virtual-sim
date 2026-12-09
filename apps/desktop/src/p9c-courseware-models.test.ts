@@ -202,8 +202,9 @@ describe('P9c courseware, 3D model fidelity, schematics & physical telemetry rem
     const powerStep = snap.steps.find((s) => s.id === 'el_power_wiring')!
     const ctrlStep = snap.steps.find((s) => s.id === 'el_control_wiring')!
     expect(powerStep.detail).toContain('UF1 (R/S/T)')
+    expect(powerStep.detail).toContain('UF1 (U/V/W) → M1')
     expect(powerStep.detail).not.toContain('KM → FR')
-    expect(ctrlStep.detail).toContain('UF1 (U/V/W) → M1')
+    expect(ctrlStep.detail).toContain('FU2')
     expect(ctrlStep.detail).not.toContain('热继常闭')
   })
 

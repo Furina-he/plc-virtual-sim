@@ -340,6 +340,14 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
 
   const [zoom, setZoom] = useState(1)
   const [fitMode, setFitMode] = useState<SchematicFitMode>(props.defaultFitMode ?? 'auto')
+  const prevDefaultFitModeRef = useRef<SchematicFitMode | undefined>(props.defaultFitMode)
+  useEffect(() => {
+    if (props.defaultFitMode && props.defaultFitMode !== prevDefaultFitModeRef.current) {
+      prevDefaultFitModeRef.current = props.defaultFitMode
+      setFitMode(props.defaultFitMode)
+      setZoom(1)
+    }
+  }, [props.defaultFitMode])
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
     width: 1024,
@@ -412,8 +420,6 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
     () =>
       evaluateElectricalTopologyEquivalence(docRefWires, props.wires, {
         devices: topologyDevices,
-        classifyReferenceWire: (rw) =>
-          (rw.crossSectionMm2 ?? 1.0) >= 2.0 ? 'power' : 'control',
       }),
     [docRefWires, props.wires, topologyDevices],
   )
@@ -729,7 +735,7 @@ export function InteractiveSchematicView(props: InteractiveSchematicViewProps) {
                 data-testid="schematic-focus-step-btn"
               >
                 <Crosshair className="size-3" />
-                <span>聚焦步骤</span>
+                <span>聚焦当前两端</span>
               </Button>
             )}
           </div>

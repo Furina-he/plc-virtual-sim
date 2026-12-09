@@ -753,4 +753,103 @@ describe('P3 Benchmark Automation Scenes, Free I/O, Built-in ST & External PLC G
     expect(m1.piledCount).toBeGreaterThan(0)
     expect(m1.spilledItems.length).toBeGreaterThan(0)
   })
+
+  it('restores SIMULATOR baseline I0.0+ mappings when returning to BUILTIN_IEC after applying Siemens PHYSICAL_PLC offset template', () => {
+    const kernel = new SimKernel()
+    kernel.loadAutomationScene('A-01', {
+      brand: 'SIEMENS',
+      targetProfile: 'SIMULATOR',
+      autoStartBuiltinDemo: false,
+    })
+
+    // User switches to Siemens physical PLC and explicitly applies the anti-overwrite I10.0+ template
+    const physMappings = kernel.automation.setBrandAndProfile('SIEMENS', 'PHYSICAL_PLC', true)
+    expect(physMappings.find((m) => m.portId === 'btn_start')?.plcAddress).toBe('I10.0')
+
+    // Even across a 2-hop return (PHYSICAL_PLC -> SIMULATOR without regenerateTemplate=true),
+    // the physical offset must reset back to I0.0+ so the built-in soft PLC receives button inputs.
+    const simMappings = kernel.automation.setBrandAndProfile('SIEMENS', 'SIMULATOR')
+    expect(simMappings.find((m) => m.portId === 'btn_start')?.plcAddress).toBe('I0.0')
+
+    kernel.automation.setBuiltinPlcRunning(true)
+    kernel.automation.setOperatorControl('btn_start', true)
+    for (let i = 0; i < 10; i++) kernel.stepOnce()
+    expect(kernel.getAutomationStatus()!.doPortValues['seg_dp']).toBe(true)
+  })
+
+  it('P1-6: restores SIMULATOR I0.0+ mappings when switching to BUILTIN_IEC after reloading a saved project that had PHYSICAL_PLC offset mappings', () => {
+    const kernel = new SimKernel()
+    kernel.loadAutomationScene('A-01', {
+      brand: 'SIEMENS',
+      targetProfile: 'PHYSICAL_PLC',
+      autoStartBuiltinDemo: false,
+    })
+    const savedPhysMappings = kernel.automation.getIoMappings().map((m) => ({ ...m }))
+    expect(savedPhysMappings.find((m) => m.portId === 'btn_start')?.plcAddress).toBe('I10.0')
+
+    // Simulate returning to Launcher Hall & resuming the saved project (passes non-empty ioMappings)
+    const resumedKernel = new SimKernel()
+    resumedKernel.loadAutomationScene('A-01', {
+      brand: 'SIEMENS',
+      targetProfile: 'PHYSICAL_PLC',
+      ioMappings: savedPhysMappings,
+      autoStartBuiltinDemo: false,
+    })
+
+    // Switching back to built-in soft PLC (SIEMENS / SIMULATOR) without regenerateTemplate=true
+    const simMappings = resumedKernel.automation.setBrandAndProfile('SIEMENS', 'SIMULATOR')
+    expect(simMappings.find((m) => m.portId === 'btn_start')?.plcAddress).toBe('I0.0')
+
+    resumedKernel.automation.setBuiltinPlcRunning(true)
+    resumedKernel.automation.setOperatorControl('btn_start', true)
+    for (let i = 0; i < 10; i++) resumedKernel.stepOnce()
+    expect(resumedKernel.getAutomationStatus()!.doPortValues['seg_dp']).toBe(true)
+  })
+
+  it('P1-7: starting/resuming already-loaded standard demo preserves student HMI setpoints on A-14 while explicit reset restores defaults', () => {
+    const kernel = new SimKernel()
+    kernel.loadAutomationScene('A-14', {
+      brand: 'SIEMENS',
+      targetProfile: 'SIMULATOR',
+      autoStartBuiltinDemo: false,
+    })
+
+    // Student edits target temperature from 85.0 °C (850) to 100.0 °C (1000) in HMI while standby
+    kernel.automation.setHmiRegister(0, 1000)
+    expect(kernel.getAutomationStatus()!.hmiRegisters[0]).toBe(1000)
+
+    // Clicking "运行标准示范" when demo is already loaded MUST preserve 100.0 °C
+    kernel.automation.restoreDemoProgram(true)
+    expect(kernel.getAutomationStatus()!.builtinPlcRunning).toBe(true)
+    expect(kernel.getAutomationStatus()!.hmiRegisters[0]).toBe(1000)
+
+    // Explicit Reset still restores factory default 85.0 °C (850)
+    kernel.automation.resetSceneAndBuiltinPlc()
+    expect(kernel.getAutomationStatus()!.hmiRegisters[0]).toBe(850)
+  })
+
+  it('3D-18: A-03 vehicles brake cleanly behind the painted white stop line instead of creeping onto crosswalk stripes', () => {
+    const kernel = new SimKernel()
+    kernel.loadAutomationScene('A-03', {
+      brand: 'SIEMENS',
+      targetProfile: 'SIMULATOR',
+      autoStartBuiltinDemo: true,
+    })
+    // Trigger emergency all-red and run long enough for all approaching vehicles to reach the stop line
+    kernel.automation.setOperatorControl('btn_emergency_red', true)
+    for (let i = 0; i < 400; i++) kernel.stepOnce()
+
+    const vehicles =
+      (kernel.getAutomationStatus()!.sceneSnapshot.metrics.vehicles as
+        | readonly { id: string; axis: 'EW' | 'NS'; pos: number; stopped: boolean }[]
+        | undefined) ?? []
+    expect(vehicles.length).toBe(4)
+    for (const v of vehicles) {
+      expect(v.stopped, v.id).toBe(true)
+      // Vehicle center distance from intersection center must leave front bumper behind outer stop line (0.1405 m)
+      const centerDistM = Math.abs(v.pos) * 0.29
+      const frontBumperDistM = centerDistM - 0.105 / 2
+      expect(frontBumperDistM, v.id).toBeGreaterThan(0.141)
+    }
+  })
 })

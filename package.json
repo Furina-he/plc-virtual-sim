@@ -1,6 +1,6 @@
 {
   "name": "plc-virtual-sim",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "3D Low-Voltage Electrical Control & PLC Virtual Simulation Teaching Software",

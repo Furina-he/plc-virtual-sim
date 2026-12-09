@@ -12,6 +12,22 @@ export interface DeviceTerminalMeta {
   readonly terminalId: string
   readonly label: string
   readonly ratedCurrentAmps: number
+  /** Optional variant tag when a single catalog item covers multiple physical forms (e.g. `3P` / `1P` fuse). */
+  readonly variant?: string
+}
+
+export interface DevicePediaModelVariant {
+  readonly id: string
+  readonly label: string
+  readonly shortLabel: string
+  readonly modelGlbPath: string
+  readonly terminalIds: readonly string[]
+  readonly supportsExplosion: boolean
+  readonly supportsActionPreview: boolean
+  /** Optional variant-specific structural description (falls back to entry.structureDesc). */
+  readonly structureDesc?: string
+  /** Optional variant-specific explosion part labels/offsets (falls back to entry.explosionParts). */
+  readonly explosionParts?: readonly DeviceExplosionPartMeta[]
 }
 
 export interface DeviceExplosionPartMeta {
@@ -31,6 +47,7 @@ export interface DevicePediaEntry {
   readonly specsTable: readonly DeviceSpecRow[]
   readonly applicationScope: string
   readonly terminals: readonly DeviceTerminalMeta[]
+  readonly modelVariants?: readonly DevicePediaModelVariant[]
   readonly supportsExplosion: boolean
   readonly explosionParts: readonly DeviceExplosionPartMeta[]
   readonly supportsActionPreview: boolean
@@ -43,12 +60,14 @@ function t(
   terminalId: string,
   label: string,
   ratedCurrentAmps = 16,
+  variant?: string,
 ): DeviceTerminalMeta {
   return {
     anchorName: `TERM__${terminalId}`,
     terminalId,
     label,
     ratedCurrentAmps,
+    ...(variant ? { variant } : {}),
   }
 }
 
@@ -118,33 +137,62 @@ export const DEVICE_PEDIA_CATALOG: readonly DevicePediaEntry[] = [
     gbSymbol: 'FU',
     typicalModel: 'RT18-32X 3P/1P',
     structureDesc:
-      '包含导轨绝缘底座、可翻开式载熔盖、石英砂灭弧陶瓷熔芯与熔断状态指示窗口，拆装熔芯无需接触带电铜排。',
+      '实物由导轨绝缘底座、上下铜质接线夹排、6 颗端子紧固螺钉及 3 支内置 CH10×38（RO15）gG 石英砂灭弧陶瓷熔芯装配构成，拔插熔芯时与带电铜排物理隔离。点击「爆炸拆解」「外壳透视」或「模拟动作」可直观观察陶瓷熔芯与底座腔体的嵌套配合。',
     specsTable: [
       { label: '额定电压', value: 'AC 500V / DC 250V' },
-      { label: '熔芯规格', value: 'RO15（10×38mm）6A / 20A' },
+      { label: '熔芯规格', value: 'RO15 / CH10×38（10×38mm）6A / 10A / 20A' },
       { label: '额定分断能力', value: '50 kA' },
       { label: '熔断特性', value: 'gG 全范围通用保护' },
     ],
     applicationScope:
-      '串联于控制回路及主回路分支前端，为接触器线圈、变压器及线路提供低成本短路后备保护。',
+      '串联于主回路三相（3P：L1/L2/L3–T1/T2/T3）及控制回路单相（1P 独立底座：1–2）分支前端，为变频器、接触器线圈、变压器及线路提供低成本短路后备保护。',
     terminals: [
-      t('1', '1P 进线端 1', 20),
-      t('2', '1P 出线端 2', 20),
-      t('L1', '3P L1 进线相', 20),
-      t('T1', '3P T1 出线相', 20),
-      t('L2', '3P L2 进线相', 20),
-      t('T2', '3P T2 出线相', 20),
-      t('L3', '3P L3 进线相', 20),
-      t('T3', '3P T3 出线相', 20),
+      t('1', '1P 熔断器进线', 10, '1P'),
+      t('2', '1P 熔断器出线', 10, '1P'),
+      t('L1', '3P L1 进线相', 20, '3P'),
+      t('T1', '3P T1 出线相', 20, '3P'),
+      t('L2', '3P L2 进线相', 20, '3P'),
+      t('T2', '3P T2 出线相', 20, '3P'),
+      t('L3', '3P L3 进线相', 20, '3P'),
+      t('T3', '3P T3 出线相', 20, '3P'),
+    ],
+    modelVariants: [
+      {
+        id: '3P',
+        label: '3P 三极主回路 (L1–T3)',
+        shortLabel: '3P',
+        modelGlbPath: 'assets/pedia/fuse-rt18.pedia.glb',
+        terminalIds: ['L1', 'T1', 'L2', 'T2', 'L3', 'T3'],
+        supportsExplosion: true,
+        supportsActionPreview: true,
+      },
+      {
+        id: '1P',
+        label: '1P 单极控制回路 (1–2)',
+        shortLabel: '1P',
+        modelGlbPath: 'assets/pedia/fuse-rt18-1p.pedia.glb',
+        terminalIds: ['1', '2'],
+        supportsExplosion: true,
+        supportsActionPreview: true,
+        structureDesc:
+          '实物由单极导轨绝缘底座（18 mm 模数）、上下 2 组铜质接线夹排、2 颗端子紧固螺钉及 1 支内置 CH10×38（RO15）gG 石英砂灭弧陶瓷熔芯装配构成，专用于控制回路单相保护，拔插熔芯时与带电铜排物理隔离。点击「爆炸拆解」「外壳透视」或「模拟动作」可直观观察单支陶瓷熔芯与底座腔体的嵌套配合。',
+        explosionParts: [
+          p(0, 'HOLDER_BASE', '绝缘壳体与导轨底座', [0, 0, -0.018]),
+          p(1, 'CONTACT_CLAMPS', '铜质接线夹与导电排', [0, 0.004, 0.014]),
+          p(2, 'TERMINAL_SCREWS', '上下端子紧固螺钉', [0, 0.006, 0.032]),
+          p(3, 'CERAMIC_FUSE_LINK', '陶瓷熔芯 ×1', [0, 0.006, 0.078]),
+        ],
+      },
     ],
     supportsExplosion: true,
     explosionParts: [
-      p(0, 'HOLDER_BASE', '导轨绝缘底座与夹簧', [0, 0, -0.03]),
-      p(1, 'FUSE_LINK', '石英砂陶瓷熔芯', [0, 0.01, 0.02]),
-      p(2, 'FLIP_CARRIER', '翻盖式载熔抽屉', [0, 0.02, 0.06]),
+      p(0, 'HOLDER_BASE', '绝缘壳体与导轨底座', [0, 0, -0.018]),
+      p(1, 'CONTACT_CLAMPS', '铜质接线夹与导电排', [0, 0.004, 0.014]),
+      p(2, 'TERMINAL_SCREWS', '上下端子紧固螺钉', [0, 0.006, 0.032]),
+      p(3, 'CERAMIC_FUSE_LINK', '陶瓷熔芯 ×3', [0, 0.006, 0.078]),
     ],
     supportsActionPreview: true,
-    actionLabel: '翻盖退芯预览',
+    actionLabel: '拔出 / 插入陶瓷熔芯',
     cabinetGlbPath: 'assets/cabinet/fuse-rt18.glb',
     pediaGlbPath: 'assets/pedia/fuse-rt18.pedia.glb',
   },

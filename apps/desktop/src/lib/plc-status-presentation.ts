@@ -29,13 +29,20 @@ export function resolvePlcConnectionPresentation(input: {
   readonly driver: PlcDriverKind
   readonly bridgeState?: string | null
   readonly builtinPlcRunning?: boolean
+  readonly builtinPlcProgramSource?: 'demo' | 'student'
   readonly rttUs?: number
   readonly diagnosticMessage?: string | null
 }): PlcConnectionPresentation {
   if (input.driver === 'BUILTIN_IEC') {
     if (input.builtinPlcRunning) {
+      const sourceSuffix =
+        input.builtinPlcProgramSource === 'student'
+          ? ' · 我的程序'
+          : input.builtinPlcProgramSource === 'demo'
+            ? ' · 标准示范'
+            : ''
       return {
-        label: '内置软 PLC 运行中',
+        label: `内置软 PLC 运行中${sourceSuffix}`,
         shortLed: 'RUN',
         ledState: 'run',
         tone: 'ok',

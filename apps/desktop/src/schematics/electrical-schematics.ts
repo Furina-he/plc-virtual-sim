@@ -1,4 +1,9 @@
-import { terminalKey, type WireColor, type WireInstance } from '@plc-sim/core'
+import {
+  defaultClassifyCircuitWireGroup,
+  terminalKey,
+  type WireColor,
+  type WireInstance,
+} from '@plc-sim/core'
 import {
   buildStandardElectricalLabNetlist,
   buildVfdTestBench,
@@ -326,13 +331,7 @@ function addLamp(
 }
 
 function isPowerGroup(w: WireInstance): boolean {
-  return (
-    w.color === 'L1_YELLOW' ||
-    w.color === 'L2_GREEN' ||
-    w.color === 'L3_RED' ||
-    w.color === 'PE_YELLOW_GREEN' ||
-    w.crossSectionMm2 >= 1.5
-  )
+  return defaultClassifyCircuitWireGroup(w) === 'power'
 }
 
 /**

@@ -400,6 +400,78 @@ export interface WireRouteOptions {
   readonly obstacles?: readonly DeviceObstacleBox[]
   readonly ignoreComponentIds?: readonly string[]
   readonly bounds?: Partial<WireClampBounds>
+  /**
+   * Optional extra vertical pass-through X columns (typically clear inter-device DIN-rail
+   * gaps from `computeInterDeviceRiserXs`) so wires ascend between adjacent devices rather
+   * than backtracking to the center riser behind a mounted component.
+   */
+  readonly dynamicRiserXs?: readonly number[]
+  /**
+   * Optional parallel Y-lane offset (meters, clamped to `[-0.014, 0.014]`) inside horizontal
+   * PVC wire ducts so multi-phase bundles stay visually separable instead of overlapping.
+   */
+  readonly ductLaneOffsetM?: number
+  /**
+   * Optional parallel X-lane offset (meters, dynamically clamped inside each clear gap) on
+   * vertical riser climbs so ascending 3-phase wires maintain crisp side-by-side spacing.
+   */
+  readonly riserLaneOffsetM?: number
+}
+
+/**
+ * Extracts clean vertical pass-through X midpoints from clear gaps between mounted
+ * DIN-rail devices (ignoring bench-mounted motors below `minRailY`).
+ */
+export function computeInterDeviceRiserXs(
+  obstacles: readonly DeviceObstacleBox[],
+  options: { readonly minGapM?: number; readonly minRailY?: number } = {},
+): number[] {
+  const minGapM = options.minGapM ?? 0.014
+  const minRailY = options.minRailY ?? 1.05
+  const railBoxes = obstacles.filter((b) => b.minY >= minRailY && b.maxX > b.minX)
+  if (railBoxes.length === 0) return []
+
+  // Partition into horizontal rail bands (devices whose vertical spans overlap).
+  const sortedByY = [...railBoxes].sort((a, b) => (a.minY + a.maxY) * 0.5 - (b.minY + b.maxY) * 0.5)
+  const bands: DeviceObstacleBox[][] = []
+  for (const box of sortedByY) {
+    const last = bands[bands.length - 1]
+    if (!last) {
+      bands.push([box])
+      continue
+    }
+    const bandMinY = Math.min(...last.map((b) => b.minY))
+    const bandMaxY = Math.max(...last.map((b) => b.maxY))
+    if (box.minY <= bandMaxY && box.maxY >= bandMinY) {
+      last.push(box)
+    } else {
+      bands.push([box])
+    }
+  }
+
+  const candidates: number[] = []
+  const pushUnique = (x: number): void => {
+    const rounded = Math.round(x * 10_000) / 10_000
+    if (rounded < -0.58 || rounded > 0.58) return
+    if (!candidates.some((prev) => Math.abs(prev - rounded) < 0.004)) {
+      candidates.push(rounded)
+    }
+  }
+
+  for (const band of bands) {
+    const sorted = [...band].sort((a, b) => a.minX - b.minX)
+    let prevMaxX = sorted[0]!.maxX
+    for (let i = 1; i < sorted.length; i++) {
+      const curr = sorted[i]!
+      const gap = curr.minX - prevMaxX
+      if (gap >= minGapM) {
+        pushUnique((prevMaxX + curr.minX) * 0.5)
+      }
+      if (curr.maxX > prevMaxX) prevMaxX = curr.maxX
+    }
+  }
+
+  return candidates.sort((a, b) => a - b)
 }
 
 export const DEFAULT_CABINET_DUCT_LAYOUT: WireDuctLayout = {
@@ -836,11 +908,14 @@ export function routeWireThroughDucts(
   options: WireRouteOptions = {},
 ): Vec3[] {
   const bounds = resolveClampBounds(options.bounds)
+  const allObstacles = options.obstacles ?? []
   const ignored = new Set(options.ignoreComponentIds ?? [])
-  const obstacles = (options.obstacles ?? []).filter((o) => !ignored.has(o.componentId))
+  const obstacles = allObstacles.filter((o) => !ignored.has(o.componentId))
 
+  const extraRisers = options.dynamicRiserXs ?? []
+  const combinedRiserXs = [...new Set([...layout.verticalRiserXs, ...extraRisers])]
   const ys = [...layout.horizontalDuctYs].sort((a, b) => a - b)
-  const xs = [...new Set([...layout.verticalRiserXs, fromPos[0], toPos[0]])].sort((a, b) => a - b)
+  const xs = [...new Set([...combinedRiserXs, fromPos[0], toPos[0]])].sort((a, b) => a - b)
 
   const nodes: DuctGraphNode[] = []
   const gridIndex = new Map<string, number>()
@@ -867,8 +942,8 @@ export function routeWireThroughDucts(
     }
   }
 
-  // Connect vertical risers only at actual vertical duct X columns
-  const riserSet = new Set(layout.verticalRiserXs)
+  // Connect vertical risers at cabinet vertical ducts and clear inter-device gaps
+  const riserSet = new Set(combinedRiserXs)
   for (let xi = 0; xi < xs.length; xi++) {
     if (!riserSet.has(xs[xi]!)) continue
     for (let yi = 0; yi + 1 < ys.length; yi++) {
@@ -879,14 +954,54 @@ export function routeWireThroughDucts(
     }
   }
 
-  const findNearestHorizontalEntry = (p: Vec3): number => {
+  const measureVerticalCorridor = (
+    x: number,
+    yLow: number,
+    yHigh: number,
+  ): { readonly leftWall: number; readonly rightWall: number; readonly hitsOwnDevice: boolean; readonly hitsOtherDevice: boolean } => {
+    let leftWall = -0.64
+    let rightWall = 0.64
+    let hitsOwnDevice = false
+    let hitsOtherDevice = false
+    for (const box of allObstacles) {
+      if (box.maxY <= yLow || box.minY >= yHigh) continue
+      const isOwn = ignored.has(box.componentId)
+      if (x >= box.minX - bounds.obstacleMarginM && x <= box.maxX + bounds.obstacleMarginM) {
+        if (isOwn) hitsOwnDevice = true
+        else hitsOtherDevice = true
+      }
+      if (box.maxX <= x) {
+        leftWall = Math.max(leftWall, box.maxX)
+      } else if (box.minX >= x) {
+        rightWall = Math.min(rightWall, box.minX)
+      }
+    }
+    return { leftWall, rightWall, hitsOwnDevice, hitsOtherDevice }
+  }
+
+  const findNearestHorizontalEntry = (p: Vec3, ownerComponentId?: string): number => {
     let bestYIdx = 0
     let bestScore = Infinity
     const xi = xs.indexOf(p[0])
+    const ownBox = ownerComponentId
+      ? allObstacles.find((box) => box.componentId === ownerComponentId)
+      : undefined
+    const ownCenterY = ownBox ? (ownBox.minY + ownBox.maxY) * 0.5 : null
+    const isOwnTopTerminal = ownCenterY !== null && p[1] > ownCenterY + 0.004
+    const isOwnBottomTerminal = ownCenterY !== null && p[1] < ownCenterY - 0.004
+
     for (let yi = 0; yi < ys.length; yi++) {
-      const dy = Math.abs(p[1] - ys[yi]!)
-      const targetPos: Vec3 = [p[0], ys[yi]!, Math.max(layout.ductZ, bounds.backplaneMinZ)]
+      const ductY = ys[yi]!
+      const dy = Math.abs(p[1] - ductY)
+      const targetPos: Vec3 = [p[0], ductY, Math.max(layout.ductZ, bounds.backplaneMinZ)]
       let blockedPenalty = 0
+      // Top terminals exit upward into the duct above their device; bottom terminals exit downward
+      // so wires never route straight back through their own housing when upper rail sits near midpoint.
+      if (isOwnTopTerminal && ductY < p[1]) {
+        blockedPenalty += 0.85
+      } else if (isOwnBottomTerminal && ductY > p[1]) {
+        blockedPenalty += 0.85
+      }
       for (const box of obstacles) {
         if (segmentIntersectsObstacleBox(p, targetPos, box, bounds.obstacleMarginM)) {
           blockedPenalty += 0.35
@@ -901,8 +1016,8 @@ export function routeWireThroughDucts(
     return gridIndex.get(`${xi},${bestYIdx}`)!
   }
 
-  const startId = findNearestHorizontalEntry(fromPos)
-  const goalId = findNearestHorizontalEntry(toPos)
+  const startId = findNearestHorizontalEntry(fromPos, options.ignoreComponentIds?.[0])
+  const goalId = findNearestHorizontalEntry(toPos, options.ignoreComponentIds?.[1])
   const goalPos = nodes[goalId]!.pos
 
   // A* search over compact duct graph with obstacle detour penalties
@@ -929,7 +1044,23 @@ export function routeWireThroughDucts(
     for (const nb of nodes[current]!.neighbors) {
       const nbPos = nodes[nb]!.pos
       let obstaclePenalty = 0
-      if (obstacles.length > 0) {
+      const isVerticalEdge = Math.abs(curPos[0] - nbPos[0]) < 1e-6 && Math.abs(curPos[1] - nbPos[1]) > 1e-5
+      if (isVerticalEdge && allObstacles.length > 0) {
+        const yLow = Math.min(curPos[1], nbPos[1])
+        const yHigh = Math.max(curPos[1], nbPos[1])
+        const corridor = measureVerticalCorridor(curPos[0], yLow, yHigh)
+        if (corridor.hitsOtherDevice) {
+          obstaclePenalty += 1.5
+        } else if (corridor.hitsOwnDevice) {
+          // Strongly discourage routing a vertical climb directly behind the endpoint's own body
+          // when a clear inter-device gap exists on the rail.
+          obstaclePenalty += 0.85
+        } else if (extraRisers.length > 0) {
+          // Gentle tie-breaker favoring wider inter-device gaps on equal-length Manhattan routes.
+          const gapWidth = Math.max(0, corridor.rightWall - corridor.leftWall)
+          obstaclePenalty += Math.max(0, 0.08 - gapWidth) * 0.15
+        }
+      } else if (obstacles.length > 0) {
         for (const box of obstacles) {
           if (segmentIntersectsObstacleBox(curPos, nbPos, box, bounds.obstacleMarginM)) {
             obstaclePenalty += 1.5
@@ -950,13 +1081,79 @@ export function routeWireThroughDucts(
   const ductPath: Vec3[] = []
   let cur: number | undefined = goalId
   while (cur !== undefined) {
-    ductPath.push(nodes[cur]!.pos)
+    const p = nodes[cur]!.pos
+    ductPath.push([p[0], p[1], p[2]])
     if (cur === startId) break
     cur = cameFrom.get(cur)
   }
   ductPath.reverse()
 
-  const rawPoints: Vec3[] = [fromPos, ...ductPath, toPos]
+  // Apply optional parallel lane offsets inside horizontal ducts (Y) and vertical risers (X)
+  // while keeping every shifted vertical column strictly clear of adjacent device obstacle margins.
+  const rawLaneY = options.ductLaneOffsetM ?? 0
+  const laneY = Math.max(-0.014, Math.min(0.014, rawLaneY))
+  const laneX = options.riserLaneOffsetM ?? 0
+
+  if (Math.abs(laneX) > 1e-5 && ductPath.length >= 2) {
+    const xShifts = new Map<number, number>()
+    for (let i = 0; i < ductPath.length - 1; i++) {
+      const a = ductPath[i]!
+      const b = ductPath[i + 1]!
+      if (Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) > 1e-5) {
+        const yLow = Math.min(a[1], b[1])
+        const yHigh = Math.max(a[1], b[1])
+        const corridor = measureVerticalCorridor(a[0], yLow, yHigh)
+        let targetX = a[0] + laneX
+        if (!corridor.hitsOtherDevice && !corridor.hitsOwnDevice) {
+          const minSafe = corridor.leftWall + bounds.obstacleMarginM
+          const maxSafe = corridor.rightWall - bounds.obstacleMarginM
+          targetX = minSafe <= maxSafe ? Math.max(minSafe, Math.min(maxSafe, targetX)) : a[0]
+        } else {
+          targetX = a[0]
+        }
+        xShifts.set(i, targetX)
+        xShifts.set(i + 1, targetX)
+      }
+    }
+    for (const [idx, shiftedX] of xShifts.entries()) {
+      const pt = ductPath[idx]!
+      ductPath[idx] = [shiftedX, pt[1], pt[2]]
+    }
+  }
+
+  if (Math.abs(laneY) > 1e-5) {
+    for (let i = 0; i < ductPath.length; i++) {
+      const pt = ductPath[i]!
+      ductPath[i] = [pt[0], pt[1] + laneY, pt[2]]
+    }
+  }
+
+  // Collapse collinear intermediate horizontal duct points so phase offsets produce crisp 90-degree bends
+  const simplifiedDuct: Vec3[] = []
+  for (const pt of ductPath) {
+    const n = simplifiedDuct.length
+    if (n >= 2) {
+      const p0 = simplifiedDuct[n - 2]!
+      const p1 = simplifiedDuct[n - 1]!
+      const sameHorizontal =
+        Math.abs(p0[1] - p1[1]) < 1e-6 &&
+        Math.abs(p1[1] - pt[1]) < 1e-6 &&
+        Math.abs(p0[2] - p1[2]) < 1e-6 &&
+        Math.abs(p1[2] - pt[2]) < 1e-6
+      const sameVertical =
+        Math.abs(p0[0] - p1[0]) < 1e-6 &&
+        Math.abs(p1[0] - pt[0]) < 1e-6 &&
+        Math.abs(p0[2] - p1[2]) < 1e-6 &&
+        Math.abs(p1[2] - pt[2]) < 1e-6
+      if (sameHorizontal || sameVertical) {
+        simplifiedDuct[n - 1] = pt
+        continue
+      }
+    }
+    simplifiedDuct.push(pt)
+  }
+
+  const rawPoints: Vec3[] = [fromPos, ...simplifiedDuct, toPos]
   // Remove redundant consecutive identical points
   const deduped: Vec3[] = []
   for (const pt of rawPoints) {

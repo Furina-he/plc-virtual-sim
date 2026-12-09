@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "materialPipelineVersion": "p7c-v1",
-  "generatedAt": "2026-12-08T07:54:23.374Z",
+  "generatedAt": "2026-12-09T05:12:05.940Z",
   "environment": {
     "outputPath": "assets/env/studio_small_09_1k.hdr",
     "sourceVendor": "Poly Haven (Sergej Majboroda)",
@@ -43,12 +43,12 @@
       "catalogId": "fuse-rt18",
       "engineKind": "FUSE",
       "sourceVendor": "ETI Elektroelement d.o.o.",
-      "sourceModel": "EFH 10 3p 10x38mm DIN Fuse Disconnector (Code 002540203)",
-      "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002540203/en-GB/3DFile/002540203_3DFile.stp",
+      "sourceModel": "EFD 10 3p 10x38mm DIN Fuse Disconnector (Code 002540004)",
+      "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002540004/en-GB/3DFile/002540004_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
-      "sourceSha256": "9885c72b7061256354e2ad02807ef1b441449240e5c02e9337fb37dc7dece089",
-      "outputSha256": "be894c3b5c3a6cbe0c30b0f2001dc1b023b6b575583d0a6f15a0927e445ef560",
-      "triangleCount": 5604
+      "sourceSha256": "b0bd35db01f8e15d547e73f237b37000b270c22f3d7db28e2d73abde8e1555b7",
+      "outputSha256": "e52005cf17d025c180b32c62253c7fcdb10c3bb8a5a77465ec60196d6adf138e",
+      "triangleCount": 6788
     },
     {
       "outputPath": "assets/pedia/fuse-rt18.pedia.glb",
@@ -56,24 +56,38 @@
       "catalogId": "fuse-rt18",
       "engineKind": "FUSE",
       "sourceVendor": "ETI Elektroelement d.o.o.",
-      "sourceModel": "EFH 10 3p 10x38mm DIN Fuse Disconnector (Code 002540203)",
-      "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002540203/en-GB/3DFile/002540203_3DFile.stp",
+      "sourceModel": "EFD 10 3p 10x38mm DIN Fuse Disconnector (Code 002540004)",
+      "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002540004/en-GB/3DFile/002540004_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
-      "sourceSha256": "9885c72b7061256354e2ad02807ef1b441449240e5c02e9337fb37dc7dece089",
-      "outputSha256": "18476e9586998f1703a9ea50c3b6fd77208791e88c2edfa5eb8d65ef9a5fe516",
-      "triangleCount": 8896
+      "sourceSha256": "b0bd35db01f8e15d547e73f237b37000b270c22f3d7db28e2d73abde8e1555b7",
+      "outputSha256": "fe80623aa43fc979d3878aa40d697e7629a4f4c835edbc5b7830f2ad7a6604fc",
+      "triangleCount": 17622
     },
     {
       "outputPath": "assets/cabinet/fuse-rt18-1p.glb",
       "mode": "cabinet",
+      "catalogId": "fuse-rt18",
       "engineKind": "FUSE",
       "sourceVendor": "ETI Elektroelement d.o.o.",
       "sourceModel": "EFH 10 1p 10x38mm DIN Fuse Disconnector (Code 002540201)",
       "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002540201/en-GB/3DFile/002540201_3DFile.stp",
       "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
       "sourceSha256": "d9a0fa985b4b1b477ca33f5bee50631a93cd1b43117391144191ec0b08d220fb",
-      "outputSha256": "89029c9948a20cb8925fffe2283532a30203fb3a39a13abca30e2d3740859133",
+      "outputSha256": "f2d91647c07cbe789c2d5afdafff46a0342910a11910b4221ec429fe58d78213",
       "triangleCount": 4820
+    },
+    {
+      "outputPath": "assets/pedia/fuse-rt18-1p.pedia.glb",
+      "mode": "pedia",
+      "catalogId": "fuse-rt18",
+      "engineKind": "FUSE",
+      "sourceVendor": "ETI Elektroelement d.o.o.",
+      "sourceModel": "EFH 10 1p 10x38mm DIN Fuse Disconnector (Code 002540201)",
+      "sourceUrl": "https://storage-api-pim.etigroup.eu/product_db/idents/002540201/en-GB/3DFile/002540201_3DFile.stp",
+      "license": "Manufacturer Public 3D CAD (ETI Elektroelement)",
+      "sourceSha256": "d9a0fa985b4b1b477ca33f5bee50631a93cd1b43117391144191ec0b08d220fb",
+      "outputSha256": "ff122807bb9a2206966f84cb067af8151226568047c3b7ddcb0b606e8b3d4517",
+      "triangleCount": 8172
     },
     {
       "outputPath": "assets/cabinet/contactor-ac.glb",

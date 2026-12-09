@@ -121,6 +121,9 @@ export interface DmmBenchVisualState {
   readonly fuseBlown: boolean
   readonly jackError: string | null
   readonly continuityBeep: boolean
+  readonly displayHold?: boolean
+  readonly relActive?: boolean
+  readonly relRefText?: string | null
   readonly redTerminalPos: Vec3 | null
   readonly blackTerminalPos: Vec3 | null
 }
@@ -129,6 +132,9 @@ export interface ClampBenchVisualState {
   readonly deployed: boolean
   readonly position: Vec3
   readonly currentA: number | null
+  readonly displayText?: string
+  readonly displayHold?: boolean
+  readonly relActive?: boolean
   readonly clampedWireId: string | null
   readonly clampedPoint: Vec3 | null
   readonly jawOpen01?: number
@@ -138,6 +144,9 @@ export interface TachoBenchVisualState {
   readonly deployed: boolean
   readonly position: Vec3
   readonly rpm: number | null
+  readonly displayHold?: boolean
+  /** Designator painted on the 3D LCD (stays on sampled motor while HOLD is active). */
+  readonly displayMotorLabel?: string | null
   readonly targetMotorId: string | null
   readonly targetShaftPos: Vec3 | null
 }
@@ -296,52 +305,145 @@ function createBananaPlugBoot(color: 'red' | 'black'): {
   return { group, cordExit }
 }
 
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rad = Math.min(r, w / 2, h / 2)
+  ctx.beginPath()
+  ctx.moveTo(x + rad, y)
+  ctx.lineTo(x + w - rad, y)
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad)
+  ctx.lineTo(x + w, y + h - rad)
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h)
+  ctx.lineTo(x + rad, y + h)
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad)
+  ctx.lineTo(x, y + rad)
+  ctx.quadraticCurveTo(x, y, x + rad, y)
+  ctx.closePath()
+}
+
+function drawCanvasBargraph(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  segCount: number,
+  ratio: number,
+  litColor: string,
+  trackColor: string,
+): void {
+  const clamped = Math.max(0, Math.min(1, ratio))
+  const lit = Math.round(clamped * segCount)
+  const gap = 3
+  const segW = (w - gap * (segCount - 1)) / segCount
+  for (let i = 0; i < segCount; i++) {
+    const isMajor = i === 0 || i === segCount - 1 || i === Math.floor(segCount / 2) || i % 5 === 0
+    const sh = isMajor ? h : Math.round(h * 0.68)
+    const sy = y + (h - sh)
+    ctx.fillStyle = i < lit ? litColor : trackColor
+    ctx.fillRect(x + i * (segW + gap), sy, segW, sh)
+  }
+}
+
 function createDialScaleDecal(maxAnisotropy: number): THREE.Mesh | null {
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
-  canvas.width = 256
-  canvas.height = 256
+  canvas.width = 512
+  canvas.height = 512
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
 
   const paint = (): void => {
-    ctx.clearRect(0, 0, 256, 256)
+    ctx.clearRect(0, 0, 512, 512)
+    const cx = 256
+    const cy = 256
+
+    // Outer recessed matte charcoal dial fascia
     ctx.beginPath()
-    ctx.arc(128, 128, 118, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(24, 28, 34, 0.88)'
+    ctx.arc(cx, cy, 240, 0, Math.PI * 2)
+    ctx.fillStyle = '#181d23'
     ctx.fill()
-    ctx.lineWidth = 4
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)'
+    ctx.lineWidth = 6
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)'
     ctx.stroke()
+
+    // Subtle inner concentric machined ring for the rotating 3D pointer ridge
+    ctx.beginPath()
+    ctx.arc(cx, cy, 146, 0, Math.PI * 2)
+    ctx.fillStyle = '#242b34'
+    ctx.fill()
+    ctx.lineWidth = 3
+    ctx.strokeStyle = 'rgba(203, 213, 225, 0.35)'
+    ctx.stroke()
+
+    // Color-coded industrial function sector arcs framing the pointer track
+    const drawSectorArc = (a1: number, a2: number, color: string): void => {
+      const r1 = -Math.PI / 2 - a1
+      const r2 = -Math.PI / 2 - a2
+      ctx.beginPath()
+      ctx.arc(cx, cy, 160, Math.min(r1, r2), Math.max(r1, r2))
+      ctx.strokeStyle = color
+      ctx.lineWidth = 8
+      ctx.lineCap = 'round'
+      ctx.stroke()
+    }
+    drawSectorArc(0.84, 0.28, '#f59e0b') // V~
+    drawSectorArc(0.20, -0.20, '#38bdf8') // V=
+    drawSectorArc(-0.28, -0.82, '#10b981') // OHM
+    drawSectorArc(-0.90, -1.32, '#f97316') // CONT
+
+    // Fine minor graduation ticks around upper hemisphere
+    for (let deg = -76; deg <= 76; deg += 4) {
+      const rad = ((deg - 90) * Math.PI) / 180
+      ctx.beginPath()
+      ctx.moveTo(cx + Math.cos(rad) * 149, cy + Math.sin(rad) * 149)
+      ctx.lineTo(cx + Math.cos(rad) * 155, cy + Math.sin(rad) * 155)
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.4)'
+      ctx.lineWidth = 2
+      ctx.stroke()
+    }
 
     const ticks: readonly { label: string; angleRad: number; color: string }[] = [
       { label: 'OFF', angleRad: DMM_DIAL_ANGLE_BY_MODE.OFF, color: '#f8fafc' },
       { label: 'V~', angleRad: DMM_DIAL_ANGLE_BY_MODE.VAC, color: '#fbbf24' },
       { label: 'V=', angleRad: DMM_DIAL_ANGLE_BY_MODE.VDC, color: '#38bdf8' },
       { label: 'Ω', angleRad: DMM_DIAL_ANGLE_BY_MODE.OHM, color: '#34d399' },
-      { label: ')))', angleRad: DMM_DIAL_ANGLE_BY_MODE.CONT, color: '#f97316' },
+      { label: ')))', angleRad: DMM_DIAL_ANGLE_BY_MODE.CONT, color: '#fb923c' },
     ]
-    ctx.font = `700 22px ${SILKSCREEN_MONO_FONT}`
+    ctx.font = `700 42px ${SILKSCREEN_MONO_FONT}`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     for (const t of ticks) {
       // Canvas Y is downward; Three.js Z rotation +angle moves top (+Y) left (-X)
       const rad = -Math.PI / 2 - t.angleRad
-      const rx = 128 + Math.cos(rad) * 90
-      const ry = 128 + Math.sin(rad) * 90
+      const rx = cx + Math.cos(rad) * 204
+      const ry = cy + Math.sin(rad) * 204
       ctx.fillStyle = t.color
       ctx.fillText(t.label, rx, ry)
-      const tx1 = 128 + Math.cos(rad) * 66
-      const ty1 = 128 + Math.sin(rad) * 66
-      const tx2 = 128 + Math.cos(rad) * 74
-      const ty2 = 128 + Math.sin(rad) * 74
-      ctx.strokeStyle = t.color
-      ctx.lineWidth = 3
+
+      // Detent dot + major radial tick
       ctx.beginPath()
-      ctx.moveTo(tx1, ty1)
-      ctx.lineTo(tx2, ty2)
+      ctx.moveTo(cx + Math.cos(rad) * 148, cy + Math.sin(rad) * 148)
+      ctx.lineTo(cx + Math.cos(rad) * 172, cy + Math.sin(rad) * 172)
+      ctx.strokeStyle = t.color
+      ctx.lineWidth = 7
+      ctx.lineCap = 'round'
       ctx.stroke()
     }
+
+    // Bottom safety legend
+    ctx.fillStyle = 'rgba(203, 213, 225, 0.85)'
+    ctx.font = `700 22px ${SILKSCREEN_MONO_FONT}`
+    ctx.fillText('TRUE RMS', cx, 424)
+    ctx.font = `600 18px ${SILKSCREEN_MONO_FONT}`
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.72)'
+    ctx.fillText('CAT III 600V', cx, 454)
   }
   paint()
 
@@ -354,7 +456,7 @@ function createDialScaleDecal(maxAnisotropy: number): THREE.Mesh | null {
     transparent: true,
     depthWrite: false,
   })
-  const mesh = new THREE.Mesh(new THREE.CircleGeometry(0.031, 32), mat)
+  const mesh = new THREE.Mesh(new THREE.CircleGeometry(0.026, 48), mat)
   mesh.renderOrder = 2
   return mesh
 }
@@ -362,22 +464,23 @@ function createDialScaleDecal(maxAnisotropy: number): THREE.Mesh | null {
 function createJackLabelDecal(text: string, colorHex: string, maxAnisotropy: number): THREE.Mesh | null {
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
-  canvas.width = 96
-  canvas.height = 40
+  canvas.width = 192
+  canvas.height = 72
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
   const paint = (): void => {
-    ctx.clearRect(0, 0, 96, 40)
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)'
-    ctx.fillRect(2, 2, 92, 36)
+    ctx.clearRect(0, 0, 192, 72)
+    drawRoundedRectPath(ctx, 4, 4, 184, 64, 12)
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.94)'
+    ctx.fill()
     ctx.strokeStyle = colorHex
-    ctx.lineWidth = 2.5
-    ctx.strokeRect(3, 3, 90, 34)
+    ctx.lineWidth = 4
+    ctx.stroke()
     ctx.fillStyle = colorHex
-    ctx.font = `700 20px ${SILKSCREEN_MONO_FONT}`
+    ctx.font = `700 34px ${SILKSCREEN_MONO_FONT}`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText(text, 48, 21)
+    ctx.fillText(text, 96, 38)
   }
   paint()
   const tex = new THREE.CanvasTexture(canvas)
@@ -385,7 +488,7 @@ function createJackLabelDecal(text: string, colorHex: string, maxAnisotropy: num
   tex.anisotropy = resolveSilkscreenAnisotropy(maxAnisotropy)
   scheduleCanvasTextureFontRedraw(tex, paint)
   const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true })
-  return new THREE.Mesh(new THREE.PlaneGeometry(0.020, 0.0085), mat)
+  return new THREE.Mesh(new THREE.PlaneGeometry(0.021, 0.0085), mat)
 }
 
 /**
@@ -518,40 +621,83 @@ export interface PowerMeter3pDisplayHandle {
 }
 
 export function createPowerMeter3pDisplayHandle(maxAnisotropy: number): PowerMeter3pDisplayHandle | null {
-  const surface = createLiveScreenSurface(256, 192, 0.056, 0.044, maxAnisotropy)
+  const surface = createLiveScreenSurface(512, 384, 0.056, 0.044, maxAnisotropy)
   if (!surface) return null
 
   const paint = (uab: number, ubc: number, uca: number, powered: boolean): void => {
     const { ctx, canvas } = surface
-    ctx.fillStyle = '#0c1015'
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    const w = canvas.width
+    const h = canvas.height
+    ctx.fillStyle = '#090d12'
+    ctx.fillRect(0, 0, w, h)
     ctx.strokeStyle = '#334155'
-    ctx.lineWidth = 4
-    ctx.strokeRect(3, 3, canvas.width - 6, canvas.height - 6)
+    ctx.lineWidth = 6
+    ctx.strokeRect(5, 5, w - 10, h - 10)
+    // Subtle inner dark glass bevel
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)'
+    ctx.lineWidth = 2
+    ctx.strokeRect(14, 14, w - 28, h - 28)
 
-    const rows: readonly [string, number][] = [
-      ['Uab', uab],
-      ['Ubc', ubc],
-      ['Uca', uca],
+    const rows: readonly { label: string; dot: string; val: number }[] = [
+      { label: 'Uab', dot: '#facc15', val: uab },
+      { label: 'Ubc', dot: '#22c55e', val: ubc },
+      { label: 'Uca', dot: '#ef4444', val: uca },
     ]
-    rows.forEach(([label, val], idx) => {
-      const y = 38 + idx * 56
+    rows.forEach((row, idx) => {
+      const y = 72 + idx * 96
+      if (idx > 0) {
+        ctx.strokeStyle = 'rgba(71, 85, 105, 0.35)'
+        ctx.lineWidth = 1.5
+        ctx.beginPath()
+        ctx.moveTo(24, y - 48)
+        ctx.lineTo(w - 24, y - 48)
+        ctx.stroke()
+      }
+
+      // Phase color dot
+      ctx.beginPath()
+      ctx.arc(36, y, 6.5, 0, Math.PI * 2)
+      ctx.fillStyle = powered ? row.dot : '#334155'
+      ctx.fill()
+
       ctx.fillStyle = '#94a3b8'
-      ctx.font = `700 18px ${SILKSCREEN_MONO_FONT}`
+      ctx.font = `700 28px ${SILKSCREEN_MONO_FONT}`
       ctx.textAlign = 'left'
       ctx.textBaseline = 'middle'
-      ctx.fillText(label, 14, y)
+      ctx.fillText(row.label, 52, y)
 
-      ctx.fillStyle = powered ? '#ef4444' : '#3f1d22'
-      ctx.font = `700 32px ${DSEG7_FONT}`
+      // Faint ghosted 888.8 LED segments
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.10)'
+      ctx.font = `700 62px ${DSEG7_FONT}`
       ctx.textAlign = 'right'
-      ctx.fillText(powered ? val.toFixed(1) : '---.-', canvas.width - 36, y)
+      ctx.fillText('888.8', w - 68, y + 2)
 
-      ctx.fillStyle = powered ? '#fca5a5' : '#475569'
-      ctx.font = `700 16px ${SILKSCREEN_MONO_FONT}`
+      // Live DSEG7 red LED value
+      ctx.fillStyle = powered ? '#f43f5e' : '#3f1d22'
+      ctx.fillText(powered ? row.val.toFixed(1) : '---.-', w - 68, y + 2)
+
+      ctx.fillStyle = powered ? '#fda4af' : '#475569'
+      ctx.font = `700 26px ${SILKSCREEN_MONO_FONT}`
       ctx.textAlign = 'right'
-      ctx.fillText('V', canvas.width - 12, y + 4)
+      ctx.fillText('V', w - 26, y + 10)
     })
+
+    // Bottom status strip (50.0 Hz + PWR LED)
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.65)'
+    ctx.fillRect(16, h - 54, w - 32, 38)
+    ctx.beginPath()
+    ctx.arc(38, h - 35, 6, 0, Math.PI * 2)
+    ctx.fillStyle = powered ? '#22c55e' : '#475569'
+    ctx.fill()
+    ctx.fillStyle = powered ? '#86efac' : '#64748b'
+    ctx.font = `700 20px ${SILKSCREEN_MONO_FONT}`
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(powered ? 'PWR ON · 50.0 Hz' : 'STANDBY', 54, h - 35)
+    ctx.textAlign = 'right'
+    ctx.fillStyle = '#94a3b8'
+    ctx.fillText('3P4W RMS', w - 28, h - 35)
+
     surface.texture.needsUpdate = true
   }
 
@@ -791,10 +937,10 @@ export class BenchInstrumentsController {
         }
       })
 
-      // Dial scale decal & proud invisible hit cylinder covering the entire visible rotary knob face
+      // Dial scale decal flush on the front dial face (Cylinder zMax=0.03108, pointer zMax=0.03223)
       const scaleDecal = createDialScaleDecal(this.maxAnisotropy)
       if (scaleDecal) {
-        scaleDecal.position.set(0, -0.0063, 0.0256)
+        scaleDecal.position.set(0, -0.0063, 0.03128)
         scaleDecal.userData.meterId = 'dmm'
         scaleDecal.userData.meterPart = 'dial'
         asset.root.add(scaleDecal)
@@ -811,8 +957,8 @@ export class BenchInstrumentsController {
       asset.root.add(dialHitCyl)
       this.dmmJackDecals.push(dialHitCyl)
 
-      // Live DSEG7 LCD screen mounted squarely on the DMM glass window
-      const screen = createLiveScreenSurface(384, 240, 0.055, 0.035, this.maxAnisotropy)
+      // Live HiDPI DSEG7 LCD screen mounted squarely on the DMM glass window
+      const screen = createLiveScreenSurface(512, 320, 0.055, 0.035, this.maxAnisotropy)
       if (screen) {
         screen.mesh.position.set(0, 0.0555, 0.0266)
         screen.mesh.userData.meterId = 'dmm'
@@ -919,7 +1065,7 @@ export class BenchInstrumentsController {
         tagInteractiveSubtree(jawPivot, 'clamp', 'jaw')
       }
 
-      const screen = createLiveScreenSurface(224, 256, 0.026, 0.033, this.maxAnisotropy)
+      const screen = createLiveScreenSurface(384, 384, 0.026, 0.033, this.maxAnisotropy)
       if (screen) {
         screen.mesh.position.set(0.0034, -0.0017, 0.0112)
         screen.mesh.userData.meterId = 'clamp'
@@ -958,9 +1104,9 @@ export class BenchInstrumentsController {
       asset.root.position.set(0, 0.0278, 0)
       this.tachoContainer.add(asset.root)
 
-      const screen = createLiveScreenSurface(320, 144, 0.082, 0.032, this.maxAnisotropy)
+      const screen = createLiveScreenSurface(512, 224, 0.082, 0.029, this.maxAnisotropy)
       if (screen) {
-        screen.mesh.position.set(0.0002, 0.004, 0.0496)
+        screen.mesh.position.set(0.0002, 0.0075, 0.0498)
         screen.mesh.userData.meterId = 'tacho'
         screen.mesh.userData.meterPart = 'screen'
         asset.root.add(screen.mesh)
@@ -1014,18 +1160,11 @@ export class BenchInstrumentsController {
       this.clampJawPivot.rotation.z = this.clampJawRestRotZ - open01 * 0.28
     }
 
-    // 3. Tachometer position & laser beam
+    // 3. Tachometer position & laser beam (keep crimson front LED panel readable toward student)
     const tacho = this.state.tacho
     this.tachoContainer.visible = tacho.deployed
     this.tachoContainer.position.set(tacho.position[0], tacho.position[1], tacho.position[2])
-    if (tacho.deployed && tacho.targetShaftPos) {
-      const dx = tacho.targetShaftPos[0] - tacho.position[0]
-      const dz = tacho.targetShaftPos[2] - tacho.position[2]
-      // Face front (+Z) toward user while aiming slightly toward motor shaft, or aim emitter directly
-      this.tachoContainer.rotation.set(0, Math.atan2(dx, dz) * 0.35 - 0.35, 0)
-    } else {
-      this.tachoContainer.rotation.set(0, -0.42, 0)
-    }
+    this.tachoContainer.rotation.set(0, -0.18, 0)
 
     this.root.updateMatrixWorld(true)
     this.updateDmmPlugsProbesAndLeads()
@@ -1205,7 +1344,7 @@ export class BenchInstrumentsController {
     const s = this.dmmScreen
     if (!s) return
     const dmm = this.state.dmm
-    const sig = `${dmm.mode}|${dmm.readingText}|${dmm.unitText}|${dmm.fuseBlown ? 1 : 0}|${dmm.jackError ?? ''}|${dmm.continuityBeep ? 1 : 0}|${dmm.redJack}|${dmm.blackJack}`
+    const sig = `${dmm.mode}|${dmm.readingText}|${dmm.unitText}|${dmm.fuseBlown ? 1 : 0}|${dmm.jackError ?? ''}|${dmm.continuityBeep ? 1 : 0}|${dmm.displayHold ? 1 : 0}|${dmm.relActive ? 1 : 0}|${dmm.relRefText ?? ''}|${dmm.redJack}|${dmm.blackJack}`
     if (sig === s.lastSignature) return
     if (nowMs - s.lastPaintMs < LCD_REDRAW_MIN_MS && s.lastSignature !== '') return
     s.lastSignature = sig
@@ -1216,99 +1355,218 @@ export class BenchInstrumentsController {
     const h = canvas.height
 
     if (dmm.mode === 'OFF') {
-      ctx.fillStyle = '#4c5749'
+      ctx.fillStyle = '#4f5a4d'
       ctx.fillRect(0, 0, w, h)
-      ctx.fillStyle = 'rgba(20, 28, 20, 0.35)'
-      ctx.font = `700 28px ${SILKSCREEN_MONO_FONT}`
-      ctx.textAlign = 'center'
+      ctx.strokeStyle = '#252f25'
+      ctx.lineWidth = 6
+      ctx.strokeRect(4, 4, w - 8, h - 8)
+      // Faint unpowered 8888.8 LCD glass ghost
+      ctx.fillStyle = 'rgba(20, 30, 20, 0.08)'
+      ctx.font = `700 94px ${DSEG7_FONT}`
+      ctx.textAlign = 'right'
       ctx.textBaseline = 'middle'
-      ctx.fillText('OFF', w / 2, h / 2)
+      ctx.fillText('8888.8', w - 120, h * 0.50)
+      ctx.fillStyle = 'rgba(20, 28, 20, 0.42)'
+      ctx.font = `700 32px ${SILKSCREEN_MONO_FONT}`
+      ctx.textAlign = 'center'
+      ctx.fillText('POWER OFF', w / 2, h * 0.80)
       s.texture.needsUpdate = true
       return
     }
 
     if (dmm.fuseBlown) {
-      ctx.fillStyle = '#7f1d1d'
+      ctx.fillStyle = '#6f181c'
       ctx.fillRect(0, 0, w, h)
       ctx.strokeStyle = '#fca5a5'
-      ctx.lineWidth = 6
-      ctx.strokeRect(4, 4, w - 8, h - 8)
+      ctx.lineWidth = 8
+      ctx.strokeRect(6, 6, w - 12, h - 12)
       ctx.fillStyle = '#fecaca'
-      ctx.font = `700 22px ${SILKSCREEN_MONO_FONT}`
+      ctx.font = `700 26px ${SILKSCREEN_MONO_FONT}`
       ctx.textAlign = 'left'
       ctx.textBaseline = 'top'
-      ctx.fillText('ALARM · 200mA FUSE', 16, 14)
+      ctx.fillText('ALARM · 200mA FUSE', 22, 18)
       ctx.fillStyle = '#ffffff'
-      ctx.font = `700 54px ${DSEG7_FONT}`
+      ctx.font = `700 74px ${DSEG7_FONT}`
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      ctx.fillText('FUSE ERR', w / 2, h * 0.56)
+      ctx.fillText('FUSE ERR', w / 2, h * 0.54)
       ctx.fillStyle = '#fde68a'
-      ctx.font = `700 18px ${SILKSCREEN_MONO_FONT}`
+      ctx.font = `700 22px ${SILKSCREEN_MONO_FONT}`
       ctx.textAlign = 'center'
       ctx.textBaseline = 'bottom'
-      ctx.fillText('严禁带电测电阻 · 请断电换熔丝', w / 2, h - 12)
+      ctx.fillText('严禁带电测电阻 · 请断电换熔丝', w / 2, h - 18)
       s.texture.needsUpdate = true
       return
     }
 
-    // Authentic backlit industrial gray-green LCD
-    ctx.fillStyle = '#a8bc9f'
+    // Authentic backlit industrial sage-green reflective LCD
+    ctx.fillStyle = '#a8bda0'
     ctx.fillRect(0, 0, w, h)
-    ctx.strokeStyle = '#334232'
-    ctx.lineWidth = 4
-    ctx.strokeRect(3, 3, w - 6, h - 6)
+    // Recessed inner glass shadow bevel
+    ctx.strokeStyle = '#2d3c2d'
+    ctx.lineWidth = 8
+    ctx.strokeRect(4, 4, w - 8, h - 8)
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)'
+    ctx.lineWidth = 2
+    ctx.strokeRect(12, 12, w - 24, h - 24)
 
-    // Top status bar
-    ctx.fillStyle = '#182419'
-    ctx.font = `700 22px ${SILKSCREEN_MONO_FONT}`
-    ctx.textAlign = 'left'
-    ctx.textBaseline = 'top'
+    // Top LCD annunciator strip
     const modeTitle =
       dmm.mode === 'VAC'
-        ? 'AC VOLT'
+        ? 'AC TRUE RMS'
         : dmm.mode === 'VDC'
           ? 'DC VOLT'
           : dmm.mode === 'OHM'
             ? 'OHM Ω'
             : 'CONT )))'
-    ctx.fillText(modeTitle, 16, 14)
+    drawRoundedRectPath(ctx, 20, 18, 178, 34, 6)
+    ctx.fillStyle = '#182419'
+    ctx.fill()
+    ctx.fillStyle = '#d8ead0'
+    ctx.font = `700 21px ${SILKSCREEN_MONO_FONT}`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(modeTitle, 109, 36)
+
+    let badgeX = 208
+    if (dmm.displayHold && !dmm.jackError) {
+      drawRoundedRectPath(ctx, badgeX, 18, 76, 34, 6)
+      ctx.fillStyle = '#182419'
+      ctx.fill()
+      ctx.fillStyle = '#d8ead0'
+      ctx.font = `700 20px ${SILKSCREEN_MONO_FONT}`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText('HOLD', badgeX + 38, 36)
+      badgeX += 84
+    }
+    if (dmm.relActive && !dmm.jackError) {
+      drawRoundedRectPath(ctx, badgeX, 18, 78, 34, 6)
+      ctx.strokeStyle = '#182419'
+      ctx.lineWidth = 3
+      ctx.stroke()
+      ctx.fillStyle = '#182419'
+      ctx.font = `700 20px ${SILKSCREEN_MONO_FONT}`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText('REL Δ', badgeX + 39, 36)
+    }
 
     ctx.textAlign = 'right'
     if (dmm.jackError) {
       ctx.fillStyle = '#991b1b'
-      ctx.fillText('CHK JACK', w - 16, 14)
+      ctx.font = `700 24px ${SILKSCREEN_MONO_FONT}`
+      ctx.fillText('CHK JACK', w - 22, 36)
     } else if (dmm.continuityBeep) {
       ctx.fillStyle = '#0f3d22'
-      ctx.fillText('BEEP )))', w - 16, 14)
+      ctx.font = `700 24px ${SILKSCREEN_MONO_FONT}`
+      ctx.fillText('BEEP )))', w - 22, 36)
     } else {
-      ctx.fillStyle = '#2c3d2e'
-      ctx.fillText('AUTO', w - 16, 14)
+      ctx.fillStyle = '#263628'
+      ctx.font = `700 22px ${SILKSCREEN_MONO_FONT}`
+      ctx.fillText('AUTO', w - 22, 36)
     }
 
-    // Main DSEG7 digits
+    // Ghosted 8888.8 7-segment underlay + live main DSEG7 reading
     const displayNum = dmm.jackError ? '----' : dmm.readingText || '0.0'
-    ctx.fillStyle = '#111a12'
-    ctx.font = `700 72px ${DSEG7_FONT}`
+    ctx.font = `700 94px ${DSEG7_FONT}`
     ctx.textAlign = 'right'
     ctx.textBaseline = 'middle'
-    ctx.fillText(displayNum, w - 98, h * 0.57)
+    ctx.fillStyle = 'rgba(17, 26, 18, 0.09)'
+    ctx.fillText('8888.8', w - 122, h * 0.48)
+    ctx.fillStyle = '#101911'
+    ctx.fillText(displayNum, w - 122, h * 0.48)
 
     // SI Unit
-    ctx.font = `700 28px ${SILKSCREEN_MONO_FONT}`
+    ctx.font = `700 36px ${SILKSCREEN_MONO_FONT}`
     ctx.textAlign = 'left'
-    ctx.fillText(dmm.jackError ? '' : dmm.unitText, w - 88, h * 0.63)
+    ctx.fillText(dmm.jackError ? '' : dmm.unitText, w - 110, h * 0.55)
 
-    // Bottom jack indicator bar
-    ctx.fillStyle = '#2c3d2e'
-    ctx.font = `700 17px ${SILKSCREEN_MONO_FONT}`
-    ctx.textAlign = 'left'
-    ctx.textBaseline = 'bottom'
+    // Live 24-segment LCD analog bargraph (unified with 2D DMM_RANGES; hidden on FUSE ERR / jack mismatch)
+    const parsedNum = Number.parseFloat(dmm.readingText)
+    const suppressBargraph = dmm.fuseBlown || Boolean(dmm.jackError)
+    if (suppressBargraph) {
+      ctx.fillStyle = dmm.fuseBlown ? '#8c1d18' : '#243526'
+      ctx.font = `700 18px ${SILKSCREEN_MONO_FONT}`
+      ctx.textBaseline = 'middle'
+      ctx.textAlign = 'center'
+      ctx.fillText(
+        dmm.fuseBlown ? 'FUSE BLOWN · CUT POWER' : 'CHECK PROBE JACKS',
+        w / 2,
+        h - 78,
+      )
+    } else {
+      let barRatio = 0
+      let scaleLabels: readonly [string, string, string] = ['0', '250', '500V']
+      if (dmm.mode === 'VAC') {
+        barRatio = Number.isFinite(parsedNum) ? Math.abs(parsedNum) / 500 : 0
+        scaleLabels = ['0', '250', '500V']
+      } else if (dmm.mode === 'VDC') {
+        barRatio = Number.isFinite(parsedNum) ? Math.abs(parsedNum) / 50 : 0
+        scaleLabels = ['0', '25', '50V']
+      } else if (dmm.mode === 'CONT') {
+        barRatio = dmm.continuityBeep ? 1 : 0
+        scaleLabels = ['OL', '50Ω', 'BEEP']
+      } else if (dmm.mode === 'OHM') {
+        const ohms = Number.isFinite(parsedNum)
+          ? dmm.unitText.includes('k')
+            ? parsedNum * 1000
+            : parsedNum
+          : NaN
+        barRatio = Number.isFinite(ohms) ? Math.log10(Math.max(0, ohms) + 1) / 5 : 0
+        scaleLabels = ['0', '1k', '100kΩ']
+      }
+      drawCanvasBargraph(ctx, 22, h - 98, w - 44, 24, 24, barRatio, '#152216', 'rgba(21, 34, 22, 0.14)')
+
+      ctx.fillStyle = '#243526'
+      ctx.font = `700 16px ${SILKSCREEN_MONO_FONT}`
+      ctx.textBaseline = 'top'
+      ctx.textAlign = 'left'
+      ctx.fillText(scaleLabels[0], 22, h - 70)
+      ctx.textAlign = 'center'
+      ctx.fillText(scaleLabels[1], w / 2, h - 70)
+      ctx.textAlign = 'right'
+      ctx.fillText(scaleLabels[2], w - 22, h - 70)
+    }
+
+    // Bottom jack status strip with crisp filled/hollow socket circles
+    ctx.strokeStyle = 'rgba(24, 36, 25, 0.28)'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(20, h - 46)
+    ctx.lineTo(w - 20, h - 46)
+    ctx.stroke()
+
+    const drawJackIndicator = (x: number, label: string, active: boolean): void => {
+      ctx.beginPath()
+      ctx.arc(x, h - 25, 7, 0, Math.PI * 2)
+      ctx.lineWidth = 2.5
+      ctx.strokeStyle = '#182419'
+      ctx.stroke()
+      if (active) {
+        ctx.fillStyle = '#182419'
+        ctx.fill()
+      }
+      ctx.fillStyle = '#182419'
+      ctx.font = `700 18px ${SILKSCREEN_MONO_FONT}`
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(label, x + 13, h - 24)
+    }
+    drawJackIndicator(32, '10A', dmm.redJack === 'A10')
+    drawJackIndicator(122, 'COM', dmm.blackJack === 'COM')
+    drawJackIndicator(216, 'VΩ', dmm.redJack === 'V_OHM')
+
+    ctx.fillStyle = '#293a2b'
+    ctx.font = `700 16px ${SILKSCREEN_MONO_FONT}`
+    ctx.textAlign = 'right'
+    ctx.textBaseline = 'middle'
     ctx.fillText(
-      `RED:${dmm.redJack === 'UNPLUGGED' ? '未插' : dmm.redJack}  BLK:${dmm.blackJack === 'UNPLUGGED' ? '未插' : dmm.blackJack}`,
-      16,
-      h - 10,
+      dmm.relActive && dmm.relRefText ? `REF ${dmm.relRefText}` : 'CAT III 600V',
+      w - 22,
+      h - 24,
     )
+
     s.texture.needsUpdate = true
   }
 
@@ -1316,8 +1574,9 @@ export class BenchInstrumentsController {
     const s = this.clampScreen
     if (!s) return
     const clamp = this.state.clamp
-    const valStr = clamp.currentA !== null ? clamp.currentA.toFixed(2) : '0.00'
-    const sig = `${valStr}|${clamp.clampedWireId ?? ''}`
+    const amps = clamp.currentA !== null ? Math.abs(clamp.currentA) : 0
+    const valStr = clamp.displayText ?? amps.toFixed(2)
+    const sig = `${valStr}|${clamp.clampedWireId ?? ''}|${clamp.displayHold ? 1 : 0}|${clamp.relActive ? 1 : 0}`
     if (sig === s.lastSignature) return
     if (nowMs - s.lastPaintMs < LCD_REDRAW_MIN_MS && s.lastSignature !== '') return
     s.lastSignature = sig
@@ -1326,29 +1585,87 @@ export class BenchInstrumentsController {
     const { ctx, canvas } = s
     const w = canvas.width
     const h = canvas.height
-    ctx.fillStyle = '#9db5a4'
+    ctx.fillStyle = '#9db7a4'
     ctx.fillRect(0, 0, w, h)
     ctx.strokeStyle = '#1e3528'
-    ctx.lineWidth = 4
-    ctx.strokeRect(3, 3, w - 6, h - 6)
+    ctx.lineWidth = 8
+    ctx.strokeRect(4, 4, w - 8, h - 8)
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)'
+    ctx.lineWidth = 2
+    ctx.strokeRect(12, 12, w - 24, h - 24)
 
+    // Top annunciators
+    drawRoundedRectPath(ctx, 20, 20, 122, 36, 6)
     ctx.fillStyle = '#102418'
-    ctx.font = `700 20px ${SILKSCREEN_MONO_FONT}`
-    ctx.textAlign = 'left'
-    ctx.textBaseline = 'top'
-    ctx.fillText('AC RMS', 12, 14)
-    ctx.textAlign = 'right'
-    ctx.fillText(clamp.clampedWireId ? 'CLAMP' : 'IDLE', w - 12, 14)
-
-    ctx.font = `700 56px ${DSEG7_FONT}`
+    ctx.fill()
+    ctx.fillStyle = '#d3e8d9'
+    ctx.font = `700 21px ${SILKSCREEN_MONO_FONT}`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText(valStr, w / 2, h * 0.54)
+    ctx.fillText('AC RMS', 81, 39)
 
-    ctx.font = `700 26px ${SILKSCREEN_MONO_FONT}`
+    let cxBadge = 150
+    if (clamp.displayHold) {
+      drawRoundedRectPath(ctx, cxBadge, 20, 64, 36, 6)
+      ctx.fillStyle = '#102418'
+      ctx.fill()
+      ctx.fillStyle = '#d3e8d9'
+      ctx.font = `700 18px ${SILKSCREEN_MONO_FONT}`
+      ctx.fillText('HOLD', cxBadge + 32, 39)
+      cxBadge += 70
+    }
+    if (clamp.relActive) {
+      drawRoundedRectPath(ctx, cxBadge, 20, 44, 36, 6)
+      ctx.strokeStyle = '#102418'
+      ctx.lineWidth = 3
+      ctx.stroke()
+      ctx.fillStyle = '#102418'
+      ctx.font = `700 20px ${SILKSCREEN_MONO_FONT}`
+      ctx.fillText('Δ', cxBadge + 22, 39)
+    }
+
+    ctx.fillStyle = clamp.clampedWireId ? '#0b3b20' : '#2a4234'
+    ctx.font = `700 22px ${SILKSCREEN_MONO_FONT}`
     ctx.textAlign = 'right'
-    ctx.textBaseline = 'bottom'
-    ctx.fillText('A', w - 16, h - 18)
+    ctx.fillText(clamp.clampedWireId ? 'CLAMP' : 'IDLE', w - 22, 39)
+
+    // Ghosted 88.88 + live DSEG7 current readout
+    ctx.font = `700 90px ${DSEG7_FONT}`
+    ctx.textAlign = 'right'
+    ctx.textBaseline = 'middle'
+    ctx.fillStyle = 'rgba(16, 36, 24, 0.10)'
+    ctx.fillText('88.88', w - 66, h * 0.48)
+    ctx.fillStyle = '#0d1f14'
+    ctx.fillText(valStr, w - 66, h * 0.48)
+
+    ctx.font = `700 42px ${SILKSCREEN_MONO_FONT}`
+    ctx.textAlign = 'left'
+    ctx.fillText('A', w - 54, h * 0.54)
+
+    // Live 18-segment current bargraph (0..20 A)
+    drawCanvasBargraph(ctx, 22, h - 114, w - 44, 28, 18, amps / 20, '#0f2418', 'rgba(15, 36, 24, 0.14)')
+    ctx.fillStyle = '#1c3325'
+    ctx.font = `700 18px ${SILKSCREEN_MONO_FONT}`
+    ctx.textBaseline = 'top'
+    ctx.textAlign = 'left'
+    ctx.fillText('0', 22, h - 80)
+    ctx.textAlign = 'center'
+    ctx.fillText('10', w / 2, h - 80)
+    ctx.textAlign = 'right'
+    ctx.fillText('20A', w - 22, h - 80)
+
+    ctx.strokeStyle = 'rgba(16, 36, 24, 0.25)'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(20, h - 50)
+    ctx.lineTo(w - 20, h - 50)
+    ctx.stroke()
+
+    ctx.fillStyle = '#1c3325'
+    ctx.font = `700 18px ${SILKSCREEN_MONO_FONT}`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('50 Hz · CAT III 600V', w / 2, h - 26)
     s.texture.needsUpdate = true
   }
 
@@ -1357,7 +1674,9 @@ export class BenchInstrumentsController {
     if (!s) return
     const tacho = this.state.tacho
     const rpmVal = tacho.rpm !== null ? Math.round(Math.abs(tacho.rpm)) : 0
-    const sig = `${rpmVal}|${tacho.targetMotorId ?? ''}`
+    const screenMotorLabel =
+      tacho.displayMotorLabel ?? (tacho.targetMotorId ? tacho.targetMotorId.toUpperCase() : null)
+    const sig = `${rpmVal}|${screenMotorLabel ?? ''}|${tacho.displayHold ? 1 : 0}`
     if (sig === s.lastSignature) return
     if (nowMs - s.lastPaintMs < LCD_REDRAW_MIN_MS && s.lastSignature !== '') return
     s.lastSignature = sig
@@ -1366,28 +1685,69 @@ export class BenchInstrumentsController {
     const { ctx, canvas } = s
     const w = canvas.width
     const h = canvas.height
-    ctx.fillStyle = '#110a0c'
+    ctx.fillStyle = '#12090b'
     ctx.fillRect(0, 0, w, h)
-    ctx.strokeStyle = '#4c1d24'
-    ctx.lineWidth = 4
-    ctx.strokeRect(3, 3, w - 6, h - 6)
+    ctx.strokeStyle = '#5a1f28'
+    ctx.lineWidth = 6
+    ctx.strokeRect(4, 4, w - 8, h - 8)
+    ctx.strokeStyle = 'rgba(251, 113, 133, 0.16)'
+    ctx.lineWidth = 2
+    ctx.strokeRect(12, 12, w - 24, h - 24)
 
-    ctx.fillStyle = tacho.targetMotorId ? '#fb7185' : '#64748b'
-    ctx.font = `700 18px ${SILKSCREEN_MONO_FONT}`
+    // Laser active indicator dot + target badge (freezes sampled motor label while HOLD is active)
+    ctx.beginPath()
+    ctx.arc(30, 32, 7, 0, Math.PI * 2)
+    ctx.fillStyle = screenMotorLabel ? '#ff2d46' : '#475569'
+    ctx.fill()
+    ctx.fillStyle = screenMotorLabel ? '#fda4af' : '#64748b'
+    ctx.font = `700 22px ${SILKSCREEN_MONO_FONT}`
     ctx.textAlign = 'left'
-    ctx.textBaseline = 'top'
-    ctx.fillText(tacho.targetMotorId ? `LASER · ${tacho.targetMotorId.toUpperCase()}` : 'OPTICAL', 12, 10)
+    ctx.textBaseline = 'middle'
+    ctx.fillText(
+      screenMotorLabel ? `LASER LOCK · ${screenMotorLabel}` : 'OPTICAL STANDBY',
+      46,
+      33,
+    )
+    if (tacho.displayHold) {
+      drawRoundedRectPath(ctx, w - 196, 17, 74, 32, 6)
+      ctx.fillStyle = '#ff304d'
+      ctx.fill()
+      ctx.fillStyle = '#12090b'
+      ctx.font = `700 18px ${SILKSCREEN_MONO_FONT}`
+      ctx.textAlign = 'center'
+      ctx.fillText('HOLD', w - 159, 34)
+    }
+    ctx.textAlign = 'right'
+    ctx.fillStyle = '#94a3b8'
+    ctx.font = `700 18px ${SILKSCREEN_MONO_FONT}`
+    ctx.fillText('SYNC 1500', w - 22, 33)
 
-    ctx.fillStyle = tacho.targetMotorId ? '#ff2d46' : '#5f1e26'
-    ctx.font = `700 58px ${DSEG7_FONT}`
+    // Ghosted 8888 + crisp crimson DSEG7 RPM digits
+    ctx.font = `700 84px ${DSEG7_FONT}`
     ctx.textAlign = 'right'
     ctx.textBaseline = 'middle'
-    ctx.fillText(String(rpmVal).padStart(4, '0'), w - 74, h * 0.60)
+    ctx.fillStyle = 'rgba(255, 45, 70, 0.11)'
+    ctx.fillText('8888', w - 114, h * 0.54)
+    ctx.fillStyle = screenMotorLabel ? '#ff304d' : '#5f1e26'
+    ctx.fillText(String(rpmVal).padStart(4, '0'), w - 114, h * 0.54)
 
     ctx.fillStyle = '#fda4af'
-    ctx.font = `700 20px ${SILKSCREEN_MONO_FONT}`
+    ctx.font = `700 28px ${SILKSCREEN_MONO_FONT}`
     ctx.textAlign = 'left'
-    ctx.fillText('rpm', w - 66, h * 0.66)
+    ctx.fillText('rpm', w - 100, h * 0.61)
+
+    // Live 20-segment crimson RPM bargraph (0..3000 rpm)
+    drawCanvasBargraph(
+      ctx,
+      22,
+      h - 42,
+      w - 44,
+      20,
+      20,
+      rpmVal / 3000,
+      '#ff304d',
+      'rgba(255, 45, 70, 0.14)',
+    )
     s.texture.needsUpdate = true
   }
 

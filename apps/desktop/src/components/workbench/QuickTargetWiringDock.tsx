@@ -27,6 +27,7 @@ export interface QuickTargetWiringDockProps {
   readonly autoOpen?: boolean
   readonly needsStrictWirePrep?: boolean
   readonly onOneClickWirePrep?: () => void
+  readonly onOneClickPrepAndSelectTarget?: (componentId: string, terminalId: string) => void
   readonly onToggleAutoOpen?: () => void
   readonly onToggleContinuous: () => void
   readonly onHoverTarget: (terminalKeyOrNull: string | null) => void
@@ -143,16 +144,31 @@ export function QuickTargetWiringDock(props: QuickTargetWiringDockProps) {
                 className="mono h-6 shrink-0 gap-1 px-2 text-xs"
                 onMouseEnter={() => props.onHoverTarget(recommendedItem.id)}
                 onMouseLeave={() => props.onHoverTarget(null)}
-                onClick={() =>
-                  recommendedItem.terminalId &&
-                  props.onSelectTarget(recommendedItem.componentId, recommendedItem.terminalId)
-                }
+                onClick={() => {
+                  if (!recommendedItem.terminalId) return
+                  if (props.needsStrictWirePrep && props.onOneClickPrepAndSelectTarget) {
+                    props.onOneClickPrepAndSelectTarget(
+                      recommendedItem.componentId,
+                      recommendedItem.terminalId,
+                    )
+                  } else {
+                    props.onSelectTarget(recommendedItem.componentId, recommendedItem.terminalId)
+                  }
+                }}
               >
                 <Sparkles className="size-3" />
-                <span>→ {recommendedItem.label}</span>
+                <span>
+                  {props.needsStrictWirePrep && props.onOneClickPrepAndSelectTarget
+                    ? `预制并接 → ${recommendedItem.label}`
+                    : `→ ${recommendedItem.label}`}
+                </span>
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="bottom">引导建议终点 · 单击直接落线</TooltipContent>
+            <TooltipContent side="bottom">
+              {props.needsStrictWirePrep
+                ? '一键完成剥线压接并连线至推荐终点'
+                : '引导建议终点 · 单击直接落线'}
+            </TooltipContent>
           </Tooltip>
         ) : null}
 

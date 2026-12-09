@@ -59,6 +59,7 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
     driver: props.driver,
     bridgeState: props.plcBridgeState,
     builtinPlcRunning: Boolean(automation?.builtinPlcRunning),
+    builtinPlcProgramSource: automation?.builtinPlcProgramSource,
     rttUs: plcRttUs,
     diagnosticMessage: plcDiagnosticMessage,
   })

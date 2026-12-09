@@ -10,12 +10,68 @@ export interface RegisteredAssetSource {
   readonly filename: string
   readonly format: 'step' | 'zip-step' | 'zip-brep' | 'glb' | 'hdr' | 'texture'
   readonly zipEntryChain?: readonly string[]
+  readonly companionSourceKeys?: readonly string[]
   readonly targetRelativeRawPath?: string
   readonly url: string
   readonly vendor: string
   readonly model: string
   readonly license: string
   readonly sha256: string
+}
+
+/**
+ * Expands a `--only` source key filter to transitively include any declared
+ * `companionSourceKeys` (e.g. `fuse-rt18-3p` -> `fuse-link-10x38`) alongside
+ * companion textures so single-asset rebuilds succeed cleanly from an empty cache.
+ */
+export function selectSourcesForReproduction(
+  sources: readonly RegisteredAssetSource[],
+  onlySet: ReadonlySet<string> | null,
+): RegisteredAssetSource[] {
+  const companionTextures = sources.filter((s) => s.format === 'texture')
+  if (!onlySet) {
+    return [...companionTextures, ...sources.filter((s) => s.format !== 'texture')]
+  }
+  const byKey = new Map(sources.map((s) => [s.key, s]))
+  const requiredKeys = new Set<string>()
+  const queue: string[] = [...onlySet]
+  while (queue.length > 0) {
+    const key = queue.shift()!
+    if (requiredKeys.has(key)) continue
+    const src = byKey.get(key)
+    if (!src) continue
+    requiredKeys.add(key)
+    for (const dep of src.companionSourceKeys ?? []) {
+      if (!requiredKeys.has(dep)) queue.push(dep)
+    }
+  }
+  return [
+    ...companionTextures,
+    ...sources.filter((s) => s.format !== 'texture' && requiredKeys.has(s.key)),
+  ]
+}
+
+export function buildRawCacheStamp(source: RegisteredAssetSource): string {
+  const chain = source.zipEntryChain?.join('>') ?? ''
+  return `${source.sha256.toLowerCase()}|${source.format}|${chain}`
+}
+
+export function isCachedRawGlbFresh(
+  rawOutPath: string,
+  source: RegisteredAssetSource,
+): boolean {
+  if (!existsSync(rawOutPath)) return false
+  const stampPath = `${rawOutPath}.sha256`
+  if (!existsSync(stampPath)) return false
+  try {
+    return readFileSync(stampPath, 'utf-8').trim() === buildRawCacheStamp(source)
+  } catch {
+    return false
+  }
+}
+
+export function writeRawCacheStamp(rawOutPath: string, source: RegisteredAssetSource): void {
+  writeFileSync(`${rawOutPath}.sha256`, `${buildRawCacheStamp(source)}\n`, 'utf-8')
 }
 
 function sha256Hex(data: Buffer): string {
@@ -167,13 +223,7 @@ async function main(): Promise<void> {
 
   const sourcesPath = resolve(pipelineDir, 'sources-manifest.json')
   const sources = JSON.parse(readFileSync(sourcesPath, 'utf-8')) as RegisteredAssetSource[]
-  const companionTextures = sources.filter((s) => s.format === 'texture')
-  const selected = onlySet
-    ? [
-        ...companionTextures,
-        ...sources.filter((s) => s.format !== 'texture' && onlySet.has(s.key)),
-      ]
-    : [...companionTextures, ...sources.filter((s) => s.format !== 'texture')]
+  const selected = selectSourcesForReproduction(sources, onlySet)
 
   if (selected.filter((s) => s.format !== 'texture').length === 0) {
     throw new Error(
@@ -220,13 +270,14 @@ async function main(): Promise<void> {
     }
 
     const rawOut = resolve(rawDir, `${src.key}.raw.glb`)
-    if (!forceRaw && existsSync(rawOut)) {
-      console.log(`[reproduce] Using cached raw GLB: ${src.key}.raw.glb`)
+    if (!forceRaw && isCachedRawGlbFresh(rawOut, src)) {
+      console.log(`[reproduce] Using verified cached raw GLB: ${src.key}.raw.glb`)
       continue
     }
 
     if (src.format === 'glb') {
       copyFileSync(dlPath, rawOut)
+      writeRawCacheStamp(rawOut, src)
       console.log(`[reproduce] Staged upstream GLB -> ${src.key}.raw.glb`)
       continue
     }
@@ -262,6 +313,7 @@ async function main(): Promise<void> {
         ],
         { stdio: 'inherit' },
       )
+      writeRawCacheStamp(rawOut, src)
       continue
     }
 
@@ -289,6 +341,7 @@ async function main(): Promise<void> {
       [stepScript, '--input', stepPath, '--output', rawOut, '--converter-dir', stepConverterDir],
       { stdio: 'inherit' },
     )
+    writeRawCacheStamp(rawOut, src)
   }
 
   if (stageOnly) {
@@ -311,7 +364,13 @@ async function main(): Promise<void> {
   execFileSync(process.execPath, processArgs, { cwd: pipelineDir, stdio: 'inherit' })
 }
 
-void main().catch((err) => {
-  console.error('[reproduce-assets] ERROR:', err)
-  process.exitCode = 1
-})
+const isDirectEntry =
+  process.argv[1] !== undefined &&
+  resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
+
+if (isDirectEntry) {
+  void main().catch((err) => {
+    console.error('[reproduce-assets] ERROR:', err)
+    process.exitCode = 1
+  })
+}

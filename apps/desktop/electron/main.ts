@@ -5,8 +5,11 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, sessi
 import type { PlcProject } from '@plc-sim/core'
 import {
   clearAutosaveDraft,
+  clearScopedAutosaveDraft,
+  listAutosaveDraftSummaries,
   loadAutosaveDraft,
   loadPlcProjectFile,
+  loadScopedAutosaveDraft,
   saveAutosaveDraft,
   savePlcProjectFile,
   type AutosaveDraftRecord,
@@ -775,6 +778,24 @@ function registerIpcHandlers(): void {
     ok: true,
     cleared: clearAutosaveDraft(app.getPath('userData')),
   }))
+
+  ipcMain.handle('autosave:list', () => ({
+    drafts: listAutosaveDraftSummaries(app.getPath('userData')),
+  }))
+
+  ipcMain.handle(
+    'autosave:loadSlot',
+    (_evt, req: { sceneId: string; modeKey: string }) =>
+      loadScopedAutosaveDraft(app.getPath('userData'), req.sceneId, req.modeKey),
+  )
+
+  ipcMain.handle(
+    'autosave:clearSlot',
+    (_evt, req: { sceneId: string; modeKey: string }) => ({
+      ok: true,
+      cleared: clearScopedAutosaveDraft(app.getPath('userData'), req.sceneId, req.modeKey),
+    }),
+  )
 }
 
 function resolveAppIcon(): Electron.NativeImage | undefined {

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { scheduleCanvasTextureFontRedraw, SILKSCREEN_MONO_FONT } from './industrial-polish'
 
 type ViewportTheme = 'light' | 'dark'
 
@@ -426,11 +427,12 @@ function createOverheadMeterFasciaController(maxAnisotropy: number): {
   if (typeof document === 'undefined') {
     return { texture: null, render: () => {}, dispose: () => {} }
   }
-  const w = 1024
-  const h = 112
+  const logicalW = 1024
+  const logicalH = 112
+  const scale = 1.5
   const canvas = document.createElement('canvas')
-  canvas.width = w
-  canvas.height = h
+  canvas.width = Math.round(logicalW * scale)
+  canvas.height = Math.round(logicalH * scale)
   const ctx = canvas.getContext('2d')
   if (!ctx) return { texture: null, render: () => {}, dispose: () => {} }
 
@@ -439,14 +441,23 @@ function createOverheadMeterFasciaController(maxAnisotropy: number): {
   texture.anisotropy = Math.min(8, Math.max(1, maxAnisotropy))
 
   let lastSig = ''
+  let lastTheme: ViewportTheme = 'light'
+  let lastReading: OverheadMeterReading = { uabV: 0, ubcV: 0, ucaV: 0, powered: false }
 
   const render = (theme: ViewportTheme, reading: OverheadMeterReading): void => {
+    lastTheme = theme
+    lastReading = reading
     const uab = reading.powered ? reading.uabV.toFixed(1) : '---.-'
     const ubc = reading.powered ? reading.ubcV.toFixed(1) : '---.-'
     const uca = reading.powered ? reading.ucaV.toFixed(1) : '---.-'
     const sig = `${theme}|${reading.powered ? 1 : 0}|${uab}|${ubc}|${uca}`
     if (sig === lastSig) return
     lastSig = sig
+
+    const w = logicalW
+    const h = logicalH
+    ctx.save()
+    ctx.setTransform(scale, 0, 0, scale, 0, 0)
 
     const dark = theme === 'dark'
     // Matte control fascia background matching `virtual` upper instrument shelf
@@ -476,74 +487,105 @@ function createOverheadMeterFasciaController(maxAnisotropy: number): {
       ctx.fillText(label, x + mw / 2, 26)
     }
 
-    // 1. Left: Three-Phase Supply Indicator Panel
+    // 1. Left: Three-Phase Supply Indicator Panel (faceted jewel lenses + chrome collars)
     drawModuleFrame(18, 178, '三相电源指示')
     const phases: readonly { label: string; lit: string; dim: string; cx: number }[] = [
-      { label: 'L1', lit: '#facc15', dim: '#524b28', cx: 60 },
-      { label: 'L2', lit: '#22c55e', dim: '#1f442c', cx: 107 },
-      { label: 'L3', lit: '#ef4444', dim: '#4b2325', cx: 154 },
+      { label: 'L1', lit: '#facc15', dim: '#4d4623', cx: 60 },
+      { label: 'L2', lit: '#22c55e', dim: '#1c3e27', cx: 107 },
+      { label: 'L3', lit: '#ef4444', dim: '#482022', cx: 154 },
     ]
     for (const ph of phases) {
       if (reading.powered) {
-        const glow = ctx.createRadialGradient(ph.cx, 58, 2, ph.cx, 58, 17)
+        const glow = ctx.createRadialGradient(ph.cx, 58, 2, ph.cx, 58, 18)
         glow.addColorStop(0, `${ph.lit}cc`)
         glow.addColorStop(1, `${ph.lit}00`)
         ctx.fillStyle = glow
         ctx.beginPath()
-        ctx.arc(ph.cx, 58, 17, 0, Math.PI * 2)
+        ctx.arc(ph.cx, 58, 18, 0, Math.PI * 2)
         ctx.fill()
       }
+      // Outer metallic bezel collar
       ctx.beginPath()
-      ctx.arc(ph.cx, 58, 9.5, 0, Math.PI * 2)
+      ctx.arc(ph.cx, 58, 11.2, 0, Math.PI * 2)
+      ctx.fillStyle = dark ? '#475569' : '#94a3b8'
+      ctx.fill()
+      // Lens body
+      ctx.beginPath()
+      ctx.arc(ph.cx, 58, 8.8, 0, Math.PI * 2)
       ctx.fillStyle = reading.powered ? ph.lit : ph.dim
       ctx.fill()
-      ctx.lineWidth = 2
-      ctx.strokeStyle = dark ? '#0f172a' : '#64748b'
+      ctx.lineWidth = 1.4
+      ctx.strokeStyle = dark ? '#0f172a' : '#475569'
       ctx.stroke()
+      // Specular glass highlight dot
+      ctx.beginPath()
+      ctx.arc(ph.cx - 3, 55, 2.5, 0, Math.PI * 2)
+      ctx.fillStyle = reading.powered ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.22)'
+      ctx.fill()
 
       ctx.fillStyle = dark ? '#94a3b8' : '#475569'
-      ctx.font = '600 12px "JetBrains Mono Variable", monospace'
+      ctx.font = `600 12px ${SILKSCREEN_MONO_FONT}`
       ctx.textAlign = 'center'
-      ctx.fillText(ph.label, ph.cx, 82)
+      ctx.fillText(ph.label, ph.cx, 83)
     }
 
-    // 2-4. Center: Three Recessed Digital Line Voltmeters (Uab / Ubc / Uca)
-    const meters: readonly { x: number; title: string; value: string; unit: string }[] = [
-      { x: 214, title: '交流电压表 · Uab', value: uab, unit: 'V' },
-      { x: 404, title: '交流电压表 · Ubc', value: ubc, unit: 'V' },
-      { x: 594, title: '交流电压表 · Uca', value: uca, unit: 'V' },
+    // 2-4. Center: Three Recessed DSEG7 Digital Line Voltmeters (Uab / Ubc / Uca)
+    const meters: readonly { x: number; title: string; value: string; num: number; unit: string }[] = [
+      { x: 214, title: '交流电压表 · Uab', value: uab, num: reading.powered ? reading.uabV : 0, unit: 'V' },
+      { x: 404, title: '交流电压表 · Ubc', value: ubc, num: reading.powered ? reading.ubcV : 0, unit: 'V' },
+      { x: 594, title: '交流电压表 · Uca', value: uca, num: reading.powered ? reading.ucaV : 0, unit: 'V' },
     ]
+    const dseg7Font = `'DSEG7 Classic', ${SILKSCREEN_MONO_FONT}`
     for (const m of meters) {
       drawModuleFrame(m.x, 174, m.title)
       // Recessed dark LCD window
-      const lx = m.x + 18
-      const ly = 39
-      const lw = 138
-      const lh = 40
-      ctx.fillStyle = '#0f1b1f'
+      const lx = m.x + 16
+      const ly = 37
+      const lw = 142
+      const lh = 44
+      ctx.fillStyle = '#0d181c'
       ctx.fillRect(lx, ly, lw, lh)
-      ctx.strokeStyle = dark ? '#475569' : '#475569'
+      ctx.strokeStyle = dark ? '#475569' : '#64748b'
       ctx.lineWidth = 1.8
       ctx.strokeRect(lx, ly, lw, lh)
-      // Value
-      ctx.font = '700 23px "JetBrains Mono Variable", monospace'
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)'
+      ctx.lineWidth = 1
+      ctx.strokeRect(lx + 2, ly + 2, lw - 4, lh - 4)
+
+      // Faint ghosted 888.8 7-segment LCD underlay
+      ctx.font = `700 22px ${dseg7Font}`
       ctx.textAlign = 'right'
       ctx.textBaseline = 'middle'
-      ctx.fillStyle = reading.powered ? '#34d399' : '#4a646b'
-      ctx.fillText(m.value, lx + lw - 28, ly + lh / 2 + 1)
-      ctx.font = '600 13px "JetBrains Mono Variable", monospace'
+      ctx.fillStyle = 'rgba(52, 211, 153, 0.11)'
+      ctx.fillText('888.8', lx + lw - 26, ly + 18)
+
+      // Live DSEG7 voltage value
+      ctx.fillStyle = reading.powered ? '#34d399' : '#466068'
+      ctx.fillText(m.value, lx + lw - 26, ly + 18)
+
+      ctx.font = `600 12px ${SILKSCREEN_MONO_FONT}`
       ctx.fillStyle = reading.powered ? '#99f6e4' : '#5f767d'
-      ctx.fillText(m.unit, lx + lw - 9, ly + lh / 2 + 3)
+      ctx.fillText(m.unit, lx + lw - 8, ly + 21)
+
+      // Micro 14-segment voltage bargraph along bottom of LCD window
+      const segs = 14
+      const litSegs = Math.round(Math.max(0, Math.min(1, m.num / 450)) * segs)
+      const bw = lw - 16
+      const sw = (bw - (segs - 1) * 2) / segs
+      for (let i = 0; i < segs; i++) {
+        ctx.fillStyle = i < litSegs ? '#34d399' : 'rgba(52, 211, 153, 0.14)'
+        ctx.fillRect(lx + 8 + i * (sw + 2), ly + lh - 8, sw, 4)
+      }
+
       // Bottom micro legend
-      ctx.font = '500 10.5px "JetBrains Mono Variable", monospace'
+      ctx.font = `500 10.5px ${SILKSCREEN_MONO_FONT}`
       ctx.textAlign = 'center'
-      ctx.fillStyle = dark ? '#64748b' : '#64748b'
-      ctx.fillText('AC RMS · 0-500 V', m.x + 87, 90)
+      ctx.fillStyle = '#64748b'
+      ctx.fillText('TRUE RMS · 0-500 V', m.x + 87, 91)
     }
 
     // 5. Right: Frequency / DC Control & Safety Module
     drawModuleFrame(786, 220, '系统状态 · 50 Hz')
-    // Status pill
     ctx.fillStyle = reading.powered
       ? dark
         ? 'rgba(16, 185, 129, 0.2)'
@@ -569,8 +611,14 @@ function createOverheadMeterFasciaController(maxAnisotropy: number): {
     ctx.textAlign = 'center'
     ctx.fillText('操作规程：断电拆装 · 螺钉紧固', 896, 82)
 
+    ctx.restore()
     texture.needsUpdate = true
   }
+
+  scheduleCanvasTextureFontRedraw(texture, () => {
+    lastSig = ''
+    render(lastTheme, lastReading)
+  })
 
   return {
     texture,

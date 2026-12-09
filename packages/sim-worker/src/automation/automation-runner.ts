@@ -57,6 +57,7 @@ export interface AutomationRuntimeStatus {
   readonly targetProfile: PlcTargetProfile
   readonly builtinPlcRunning: boolean
   readonly builtinPlcSource: string
+  readonly builtinPlcProgramSource: 'demo' | 'student'
   readonly builtinWatch: Readonly<Record<string, TagValue>>
   readonly ports: readonly SceneSignalPort[]
   readonly hmiBindings: readonly HmiRegisterBindingSpec[]
@@ -85,6 +86,7 @@ export class AutomationSceneCoordinator {
   private wiringMode: WiringMode = 'SOFT_IO_MAPPING'
   private brand: PlcBrand = 'SIEMENS'
   private targetProfile: PlcTargetProfile = 'SIMULATOR'
+  private activePhysicalOffsetTemplate = false
 
   private softIoMappings: IoMappingEntry[] = []
   private cabinetDerivedIoMappings: IoMappingEntry[] = []
@@ -96,6 +98,7 @@ export class AutomationSceneCoordinator {
 
   private builtinPlc: SoftPlc | null = null
   private builtinPlcSource = ''
+  private builtinPlcProgramSource: 'demo' | 'student' = 'demo'
   private builtinPlcRunning = false
   private builtinWatch: Record<string, TagValue> = {}
 
@@ -156,6 +159,7 @@ export class AutomationSceneCoordinator {
     this.wiringMode = options.wiringMode ?? 'SOFT_IO_MAPPING'
     this.brand = options.brand ?? 'SIEMENS'
     this.targetProfile = options.targetProfile ?? 'SIMULATOR'
+    this.activePhysicalOffsetTemplate = this.targetProfile === 'PHYSICAL_PLC'
     this.emergencyFrozen = false
     this.cabinetWires = options.cabinetWires ?? []
     this.cabinetComponents = options.cabinetComponents ?? []
@@ -232,10 +236,15 @@ export class AutomationSceneCoordinator {
         : defaultTemplate.map((t) => ({ portId: t.portId, plcAddress: t.plcAddress }))
 
     this.softIoMappings = initialSoftMappings.map((e) => ({ portId: e.portId, plcAddress: e.plcAddress.trim() }))
+    this.activePhysicalOffsetTemplate = this.matchesPhysicalOffsetTemplate(
+      this.brand,
+      this.softIoMappings,
+    )
     this.rebuildCabinetDerivedMappings()
     this.recompileRoutes()
 
     this.builtinPlcSource = def.demoStSource
+    this.builtinPlcProgramSource = 'demo'
     this.builtinPlc = new SoftPlc(def.demoStSource)
     this.builtinPlcRunning = Boolean(options.autoStartBuiltinDemo)
     this.builtinWatch = this.builtinPlc.watch()
@@ -268,6 +277,7 @@ export class AutomationSceneCoordinator {
     this.runtime = null
     this.builtinPlc = null
     this.builtinPlcRunning = false
+    this.activePhysicalOffsetTemplate = false
     this.emergencyFrozen = false
     this.routes = []
     this.softIoMappings = []
@@ -389,14 +399,55 @@ export class AutomationSceneCoordinator {
       }
     }
 
-    // Cross-brand switches (Siemens <-> Mitsubishi) MUST re-template because prior-brand addresses are syntactically invalid.
-    const shouldRegenerate = regenerateTemplate ?? brandChanged
+    // Cross-brand switches (Siemens <-> Mitsubishi) MUST re-template because prior-brand addresses
+    // are syntactically invalid. Returning to SIMULATOR after applying a PHYSICAL_PLC offset
+    // template (e.g., I10.0+ / IW96+) must also restore baseline I0.0+ slots so the built-in soft
+    // PLC stays aligned with field buttons and sensors.
+    const shouldRegenerate =
+      regenerateTemplate ??
+      (brandChanged ||
+        (targetProfile === 'SIMULATOR' &&
+          (this.activePhysicalOffsetTemplate ||
+            this.matchesPhysicalOffsetTemplate(this.brand, this.softIoMappings))))
     if (shouldRegenerate) {
       this.softIoMappings = template.map((t) => ({ portId: t.portId, plcAddress: t.plcAddress }))
+      this.activePhysicalOffsetTemplate = targetProfile === 'PHYSICAL_PLC'
     }
     this.rebuildCabinetDerivedMappings()
     this.recompileRoutes()
     return [...this.getIoMappings()]
+  }
+
+  private matchesPhysicalOffsetTemplate(
+    brand: PlcBrand,
+    mappings: readonly IoMappingEntry[],
+  ): boolean {
+    if (!this.def || mappings.length === 0) return false
+    const portSpecs = this.def.ports.map((p) => ({
+      portId: p.portId,
+      kind: p.direction,
+      upiChannel: p.upiChannel,
+    }))
+    const candidates =
+      brand === 'MITSUBISHI'
+        ? [
+            generateDefaultIoTemplate('MITSUBISHI', 'PHYSICAL_PLC', portSpecs, {
+              mitsubishiPhysicalInputArea: 'M',
+            }),
+            generateDefaultIoTemplate('MITSUBISHI', 'PHYSICAL_PLC', portSpecs, {
+              mitsubishiPhysicalInputArea: 'X_EXT',
+            }),
+          ]
+        : [generateDefaultIoTemplate(brand, 'PHYSICAL_PLC', portSpecs)]
+
+    const byPort = new Map(
+      mappings.map((m) => [m.portId, m.plcAddress.trim().toUpperCase()]),
+    )
+    return candidates.some(
+      (tpl) =>
+        tpl.length > 0 &&
+        tpl.every((row) => byPort.get(row.portId) === row.plcAddress.trim().toUpperCase()),
+    )
   }
 
   /**
@@ -419,6 +470,10 @@ export class AutomationSceneCoordinator {
       this.cabinetDerivedIoMappings = normalized
     } else {
       this.softIoMappings = normalized
+      this.activePhysicalOffsetTemplate = this.matchesPhysicalOffsetTemplate(
+        this.brand,
+        this.softIoMappings,
+      )
     }
     this.recompileRoutes()
     return { ok: true }
@@ -512,6 +567,7 @@ export class AutomationSceneCoordinator {
       const compiled = new SoftPlc(source)
       this.builtinPlc = compiled
       this.builtinPlcSource = source
+      this.builtinPlcProgramSource = 'student'
       this.builtinWatch = compiled.watch()
       return { ok: true }
     } catch (err) {
@@ -535,10 +591,19 @@ export class AutomationSceneCoordinator {
     return { ok: true }
   }
 
-  /** Restores the active scene's factory standard LD demo program and resets state. */
+  /**
+   * Restores the active scene's factory standard LD demo program and runs it.
+   * When the standard demo is ALREADY loaded (standby / paused), resumes scanning
+   * directly without resetting HMI setpoints or process parameters.
+   */
   restoreDemoProgram(autoRun = true): void {
     if (!this.def) return
+    if (this.builtinPlcProgramSource === 'demo' && this.builtinPlc !== null) {
+      this.setBuiltinPlcRunning(autoRun)
+      return
+    }
     this.builtinPlcSource = this.def.demoStSource
+    this.builtinPlcProgramSource = 'demo'
     this.resetSceneAndBuiltinPlc()
     this.setBuiltinPlcRunning(autoRun)
   }
@@ -867,6 +932,7 @@ export class AutomationSceneCoordinator {
       targetProfile: this.targetProfile,
       builtinPlcRunning: this.builtinPlcRunning,
       builtinPlcSource: this.builtinPlcSource,
+      builtinPlcProgramSource: this.builtinPlcProgramSource,
       builtinWatch: { ...this.builtinWatch },
       ports: this.def.ports,
       hmiBindings: this.def.hmiBindings,

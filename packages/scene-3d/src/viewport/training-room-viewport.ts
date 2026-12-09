@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import {
   buildObstacleClearedWirePolyline,
+  computeInterDeviceRiserXs,
   DEFAULT_CABINET_DIN35_RAILS,
   DEFAULT_CABINET_DUCT_LAYOUT,
   isWireEndpointTightened,
@@ -507,6 +508,9 @@ export interface BenchMetersSyncInput {
     readonly fuseBlown: boolean
     readonly jackError: string | null
     readonly continuityBeep: boolean
+    readonly displayHold?: boolean
+    readonly relActive?: boolean
+    readonly relRefText?: string | null
     readonly redTerminalKey: string | null
     readonly blackTerminalKey: string | null
   }
@@ -514,12 +518,17 @@ export interface BenchMetersSyncInput {
     readonly deployed: boolean
     readonly position?: Vec3
     readonly currentA: number | null
+    readonly displayText?: string
+    readonly displayHold?: boolean
+    readonly relActive?: boolean
     readonly clampedWireId: string | null
   }
   readonly tacho: {
     readonly deployed: boolean
     readonly position?: Vec3
     readonly rpm: number | null
+    readonly displayHold?: boolean
+    readonly displayMotorLabel?: string | null
     readonly targetMotorId: string | null
   }
 }
@@ -561,6 +570,17 @@ export interface GuidedWireHintSpec {
   readonly fromKey: string
   readonly toKey: string
   readonly label?: string
+}
+
+export interface ProjectedGuideWireHint {
+  readonly fromKey: string
+  readonly toKey: string
+  readonly startX: number
+  readonly startY: number
+  readonly endX: number
+  readonly endY: number
+  readonly startVisible: boolean
+  readonly endVisible: boolean
 }
 
 export interface DinRailPlaceEvent {
@@ -618,6 +638,7 @@ export interface TrainingRoomViewportOptions {
   readonly onTerminalPick?: (evt: TerminalPickEvent) => void
   readonly onTerminalHover?: (info: TerminalHoverInfo | null) => void
   readonly onNearbyTerminalsChange?: (badges: readonly NearbyTerminalBadge[]) => void
+  readonly onGuideHintProjected?: (hint: ProjectedGuideWireHint | null) => void
   readonly onContextualTighten?: (evt: TerminalPickEvent) => void
   readonly onWireClick?: (wireId: string) => void
   readonly onWireDragStateChange?: (dragging: boolean) => void
@@ -1920,7 +1941,9 @@ export function mountTrainingRoomViewport(
   guideEndRing.visible = false
   scene.add(guideStartRing, guideEndRing)
 
-  let guideArcMesh: THREE.Mesh | null = null
+  let guideArcGroup: THREE.Group | null = null
+  let lastGuideHintEmitMs = 0
+  let lastGuideHintEmittedSig = ''
   let rubberBandMesh: THREE.Mesh | null = null
 
   // Probe & 3D neon voltage test pencil markers + Scheme B 3D Bench Instruments
@@ -2101,16 +2124,27 @@ export function mountTrainingRoomViewport(
     markersGroup.add(rubberBandMesh)
   }
 
+  const disposeGuideArcGroup = (): void => {
+    if (!guideArcGroup) return
+    markersGroup.remove(guideArcGroup)
+    guideArcGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose()
+        if (obj.material instanceof THREE.Material) obj.material.dispose()
+      }
+    })
+    guideArcGroup = null
+  }
+
   const rebuildGuideHintVisuals = (): void => {
-    if (guideArcMesh) {
-      markersGroup.remove(guideArcMesh)
-      guideArcMesh.geometry.dispose()
-      if (guideArcMesh.material instanceof THREE.Material) guideArcMesh.material.dispose()
-      guideArcMesh = null
-    }
+    disposeGuideArcGroup()
     if (!activeGuideHint) {
       guideStartRing.visible = false
       guideEndRing.visible = false
+      if (lastGuideHintEmittedSig !== '') {
+        lastGuideHintEmittedSig = ''
+        options.onGuideHintProjected?.(null)
+      }
       return
     }
     const fromPos = terminalWorldPos.get(activeGuideHint.fromKey)
@@ -2118,22 +2152,58 @@ export function mountTrainingRoomViewport(
     if (!fromPos || !toPos) {
       guideStartRing.visible = false
       guideEndRing.visible = false
+      if (lastGuideHintEmittedSig !== '') {
+        lastGuideHintEmittedSig = ''
+        options.onGuideHintProjected?.(null)
+      }
       return
     }
-    const a = fromPos.clone().add(new THREE.Vector3(0, 0, 0.009))
-    const b = toPos.clone().add(new THREE.Vector3(0, 0, 0.009))
+    const a = fromPos.clone().add(new THREE.Vector3(0, 0, 0.011))
+    const b = toPos.clone().add(new THREE.Vector3(0, 0, 0.011))
+    const dist = a.distanceTo(b)
     const mid = a.clone().lerp(b, 0.5)
-    mid.z += Math.min(0.11, 0.035 + a.distanceTo(b) * 0.2)
+    mid.z += Math.min(0.11, 0.032 + dist * 0.2)
     const curve = new THREE.QuadraticBezierCurve3(a, mid, b)
-    const geo = new THREE.TubeGeometry(curve, 28, 0.0026, 8, false)
-    const mat = new THREE.MeshBasicMaterial({
-      color: '#00a8b5',
-      transparent: true,
-      opacity: 0.65,
-    })
-    guideArcMesh = new THREE.Mesh(geo, mat)
-    guideArcMesh.raycast = () => {}
-    markersGroup.add(guideArcMesh)
+    const arcLen = Math.max(0.02, curve.getLength())
+
+    // Build crisp discrete dashed capsule segments along the curve (never a solid tube,
+    // so an unwired step at 0/23 cannot be mistaken for an already-installed cyan wire).
+    const group = new THREE.Group()
+    const startColor = new THREE.Color('#00a8b5')
+    const endColor = new THREE.Color('#f59e0b')
+    const dashLen = 0.0085
+    const gapLen = 0.0095
+    const stride = dashLen + gapLen
+    const upAxis = new THREE.Vector3(0, 1, 0)
+    const segmentCount = Math.max(3, Math.floor((arcLen - 0.014) / stride))
+    const marginT = Math.min(0.12, 0.008 / arcLen)
+
+    for (let i = 0; i < segmentCount; i++) {
+      const tMid = marginT + ((i + 0.5) / segmentCount) * (1 - marginT * 2)
+      const p0 = curve.getPointAt(Math.max(0, tMid - (dashLen * 0.48) / arcLen))
+      const p1 = curve.getPointAt(Math.min(1, tMid + (dashLen * 0.48) / arcLen))
+      const dir = p1.clone().sub(p0)
+      const segLen = dir.length()
+      if (segLen < 0.001) continue
+      const isLast = i === segmentCount - 1
+      const geo = isLast
+        ? new THREE.ConeGeometry(0.0034, Math.max(0.008, segLen * 1.15), 8)
+        : new THREE.CylinderGeometry(0.0016, 0.0016, segLen, 6)
+      const segColor = startColor.clone().lerp(endColor, tMid)
+      const mat = new THREE.MeshBasicMaterial({
+        color: segColor,
+        transparent: true,
+        opacity: isLast ? 0.92 : 0.72,
+      })
+      const mesh = new THREE.Mesh(geo, mat)
+      mesh.position.copy(p0).lerp(p1, 0.5)
+      mesh.quaternion.setFromUnitVectors(upAxis, dir.normalize())
+      mesh.raycast = () => {}
+      group.add(mesh)
+    }
+
+    guideArcGroup = group
+    markersGroup.add(guideArcGroup)
   }
 
   const refreshTerminalScrewTightness = (): void => {
@@ -2396,6 +2466,9 @@ export function mountTrainingRoomViewport(
         fuseBlown: inp.dmm.fuseBlown,
         jackError: inp.dmm.jackError,
         continuityBeep: inp.dmm.continuityBeep,
+        displayHold: inp.dmm.displayHold,
+        relActive: inp.dmm.relActive,
+        relRefText: inp.dmm.relRefText,
         redTerminalPos: redVec ? [redVec.x, redVec.y, redVec.z] : null,
         blackTerminalPos: blkVec ? [blkVec.x, blkVec.y, blkVec.z] : null,
       },
@@ -2403,6 +2476,9 @@ export function mountTrainingRoomViewport(
         deployed: inp.clamp.deployed,
         position: clampPos,
         currentA: inp.clamp.currentA,
+        displayText: inp.clamp.displayText,
+        displayHold: inp.clamp.displayHold,
+        relActive: inp.clamp.relActive,
         clampedWireId: inp.clamp.clampedWireId,
         clampedPoint:
           dragMode === 'clamp-drag'
@@ -2414,6 +2490,8 @@ export function mountTrainingRoomViewport(
         deployed: inp.tacho.deployed,
         position: tachoPos,
         rpm: inp.tacho.rpm,
+        displayHold: inp.tacho.displayHold,
+        displayMotorLabel: inp.tacho.displayMotorLabel,
         targetMotorId: inp.tacho.targetMotorId,
         targetShaftPos: resolveMotorShaftWorldPos(inp.tacho.targetMotorId),
       },
@@ -2560,14 +2638,40 @@ export function mountTrainingRoomViewport(
         ignoreComponentIds: endpointIds,
       })
     } else {
+      const dynamicRiserXs = computeInterDeviceRiserXs(deviceObstacles)
+      const goingRight = toTuple[0] >= fromTuple[0]
+      let ductLaneOffsetM: number
+      let riserLaneOffsetM: number
+      if (wire.color === 'L1_YELLOW') {
+        ductLaneOffsetM = -0.006
+        riserLaneOffsetM = goingRight ? 0.005 : -0.005
+      } else if (wire.color === 'L2_GREEN') {
+        ductLaneOffsetM = 0
+        riserLaneOffsetM = 0
+      } else if (wire.color === 'L3_RED') {
+        ductLaneOffsetM = 0.006
+        riserLaneOffsetM = goingRight ? -0.005 : 0.005
+      } else {
+        const laneSlot = (idx % 5) - 2
+        ductLaneOffsetM = laneSlot * 0.0038
+        riserLaneOffsetM = laneSlot * 0.0028
+      }
       const routed = routeWireThroughDucts(fromTuple, toTuple, DEFAULT_CABINET_DUCT_LAYOUT, {
         obstacles: deviceObstacles,
         ignoreComponentIds: endpointIds,
+        dynamicRiserXs,
+        ductLaneOffsetM,
+        riserLaneOffsetM,
       })
-      const zJitter = ((idx % 7) - 3) * 0.0018
-      waypoints = routed.map((pt, pIdx) =>
-        pIdx === 0 || pIdx === routed.length - 1 ? pt : [pt[0], pt[1], pt[2] + zJitter],
-      )
+      // Keep duct trunks just proud of the slotted PVC duct front plane (-2.020 m) with subtle per-wire depth relief
+      // so individual L1/L2/L3 phase runs stay legible instead of sinking behind the opaque duct face.
+      const baseDuctFrontZ = -2.0185
+      const zJitter = ((idx % 5) - 2) * 0.0008
+      waypoints = routed.map((pt, pIdx) => {
+        if (pIdx === 0 || pIdx === routed.length - 1) return pt
+        const z = pt[2] <= -2.02 ? baseDuctFrontZ + zJitter : pt[2] + zJitter
+        return [pt[0], pt[1], z] as Vec3
+      })
     }
 
     if (waypoints.length < 2) return null
@@ -5277,42 +5381,50 @@ export function mountTrainingRoomViewport(
         guideEndRing.position.set(toPos.x, toPos.y, toPos.z + 0.007)
         guideEndRing.scale.setScalar(pulse)
         guideEndRing.lookAt(threeCamera.position)
+
+        if (options.onGuideHintProjected && nowMs - lastGuideHintEmitMs >= 50) {
+          lastGuideHintEmitMs = nowMs
+          const w = Math.max(1, container.clientWidth)
+          const h = Math.max(1, container.clientHeight)
+          const pA = fromPos.clone().add(new THREE.Vector3(0, 0, 0.012)).project(threeCamera)
+          const pB = toPos.clone().add(new THREE.Vector3(0, 0, 0.012)).project(threeCamera)
+          const startX = Math.round(((pA.x + 1) * 0.5) * w)
+          const startY = Math.round(((-pA.y + 1) * 0.5) * h)
+          const endX = Math.round(((pB.x + 1) * 0.5) * w)
+          const endY = Math.round(((-pB.y + 1) * 0.5) * h)
+          const startVisible = pA.z >= -1 && pA.z <= 1 && startX >= 0 && startX <= w && startY >= 0 && startY <= h
+          const endVisible = pB.z >= -1 && pB.z <= 1 && endX >= 0 && endX <= w && endY >= 0 && endY <= h
+          const sig = `${activeGuideHint.fromKey}|${activeGuideHint.toKey}|${startX},${startY},${startVisible ? 1 : 0}|${endX},${endY},${endVisible ? 1 : 0}`
+          if (sig !== lastGuideHintEmittedSig) {
+            lastGuideHintEmittedSig = sig
+            options.onGuideHintProjected({
+              fromKey: activeGuideHint.fromKey,
+              toKey: activeGuideHint.toKey,
+              startX,
+              startY,
+              endX,
+              endY,
+              startVisible,
+              endVisible,
+            })
+          }
+        }
       }
+    } else if (options.onGuideHintProjected && lastGuideHintEmittedSig !== '') {
+      lastGuideHintEmittedSig = ''
+      options.onGuideHintProjected(null)
     }
 
     renderer.render(scene, threeCamera)
 
-    // Project 3D I/O tag anchors for Factory I/O-style overlays at ~16Hz with safe viewport clamping & wide anti-overlap
+    // Project true 3D I/O tag anchors at ~16Hz (DOM `layoutNonOverlappingIoTags` owns clamping & anti-overlap
+    // so leader anchor dots remain pinned to the actual 3D signal head / pushbutton instead of pre-shifted coords).
     if (options.onAutomationTagsUpdate && nowMs - lastTagEmitMs >= 64) {
       lastTagEmitMs = nowMs
       const w = Math.max(1, container.clientWidth)
       const h = Math.max(1, container.clientHeight)
       const rawTags = automationStage.projectTagAnchors(threeCamera, w, h)
-      const padX = Math.min(96, w * 0.16)
-      const placed = rawTags.map((t) => ({
-        ...t,
-        screenX: Math.max(padX, Math.min(w - padX, t.screenX)),
-        screenY: Math.max(38, Math.min(h - 88, t.screenY)),
-      }))
-      for (let pass = 0; pass < 3; pass++) {
-        for (let i = 0; i < placed.length; i++) {
-          const a = placed[i]!
-          if (!a.visible) continue
-          for (let j = i + 1; j < placed.length; j++) {
-            const b = placed[j]!
-            if (!b.visible) continue
-            const dx = Math.abs(a.screenX - b.screenX)
-            const dy = a.screenY - b.screenY
-            if (dx < 168 && Math.abs(dy) < 28) {
-              const push = (28 - Math.abs(dy)) * 0.54
-              const sign = dy >= 0 ? 1 : -1
-              a.screenY = Math.max(38, Math.min(h - 88, a.screenY + sign * push))
-              b.screenY = Math.max(38, Math.min(h - 88, b.screenY - sign * push))
-            }
-          }
-        }
-      }
-      automationTagsEmitter.emit(placed)
+      automationTagsEmitter.emit(rawTags)
     }
 
     rafId = requestAnimationFrame(animate)
@@ -5341,8 +5453,13 @@ export function mountTrainingRoomViewport(
       return
     }
     const isLowStrip = container.clientHeight > 0 && container.clientHeight <= 270
+    const isTrafficIntersection = automationStage.getActiveSceneId() === 'A-03'
     const framedBox = box.clone()
-    if (isLowStrip) {
+    if (isTrafficIntersection) {
+      // Elevate and zoom closely onto the flat crossroad deck + field console, cropping away drawers, desk edge & rear rail
+      framedBox.min.y = Math.max(0.84, framedBox.min.y)
+      framedBox.expandByVector(new THREE.Vector3(0.02, 0.03, 0.02))
+    } else if (isLowStrip) {
       // In `plc_coding` wide low-height strips, focus tightly on tabletop + active mechanism
       // so compact scenes (e.g. A-01 7-segment display) stay large and crisp instead of shrinking.
       framedBox.min.y = Math.max(0.83, Math.min(framedBox.min.y, 0.855))
@@ -5358,19 +5475,33 @@ export function mountTrainingRoomViewport(
       framedBox.expandByVector(new THREE.Vector3(0.025, 0.025, 0.025))
     }
     const center = framedBox.getCenter(new THREE.Vector3())
-    const azimuth = isLowStrip ? 0.12 : 0.15
-    const elevation = isLowStrip ? 0.30 : 0.41
-    const dist = isLowStrip
+    const azimuth = isTrafficIntersection ? 0.04 : isLowStrip ? 0.12 : 0.15
+    const elevation = isTrafficIntersection
+      ? isLowStrip
+        ? 0.56
+        : 0.68
+      : isLowStrip
+        ? 0.30
+        : 0.41
+    const dist = isTrafficIntersection
       ? Math.max(
-          0.74,
-          Math.min(1.56, computeTightFramingDistance(framedBox, azimuth, elevation, 0.88, 0.24)),
+          0.95,
+          Math.min(
+            isLowStrip ? 1.38 : 1.46,
+            computeTightFramingDistance(framedBox, azimuth, elevation, 0.88, 0.22),
+          ),
         )
-      : Math.max(
-          1.18,
-          Math.min(1.92, computeTightFramingDistance(framedBox, azimuth, elevation, 0.85, 0.24)),
-        )
+      : isLowStrip
+        ? Math.max(
+            0.74,
+            Math.min(1.56, computeTightFramingDistance(framedBox, azimuth, elevation, 0.88, 0.24)),
+          )
+        : Math.max(
+            1.18,
+            Math.min(1.92, computeTightFramingDistance(framedBox, azimuth, elevation, 0.85, 0.24)),
+          )
     const cosE = Math.cos(elevation)
-    const lookY = center.y + (isLowStrip ? 0.02 : 0.05)
+    const lookY = isTrafficIntersection ? center.y - 0.02 : center.y + (isLowStrip ? 0.02 : 0.05)
     enterWorkstationFocus({
       id: 'automation-stage-fit',
       label: '工艺岛台视角',
@@ -5600,10 +5731,7 @@ export function mountTrainingRoomViewport(
       neonVoltagePencil.dispose()
       benchInstruments.dispose()
       disposeRubberBand()
-      if (guideArcMesh) {
-        guideArcMesh.geometry.dispose()
-        if (guideArcMesh.material instanceof THREE.Material) guideArcMesh.material.dispose()
-      }
+      disposeGuideArcGroup()
       automationStage.dispose()
       for (const rt of mountedDevices.values()) {
         disposeMountedDevice(rt)

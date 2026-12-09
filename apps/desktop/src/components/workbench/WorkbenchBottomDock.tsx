@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import {
+  resolveLadderProgressForMode,
   resolveSavedLadderSourceForMode,
   type PlcProgramMode,
   type PlcProject,
@@ -11,13 +12,13 @@ import {
   type LadderCompileResult,
   type LadderSelfCheckResult,
 } from '@plc-sim/sim-worker'
-import { ChevronDown, Code2, Cpu, ExternalLink, Network } from 'lucide-react'
+import { ChevronDown, Code2, Cpu, ExternalLink, Maximize2, Minimize2, Network } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { GuidedNextWireHint } from '@/guidance/guidance-engine'
+import type { GuidedNextWireHint, PlcCodingGuidanceStatus } from '@/guidance/guidance-engine'
 import { cn } from '@/lib/utils'
 import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 import type { BottomDockTab } from '@/store/workbench-store'
@@ -45,6 +46,8 @@ export interface WorkbenchBottomDockProps {
   readonly antiSpoilerLocked: boolean
   readonly wrongWireIds: readonly string[]
   readonly popoutOpen: boolean
+  readonly schematicMaximized?: boolean
+  readonly onToggleSchematicMaximized?: () => void
   readonly ladderPopoutOpen?: boolean
   readonly ladderDraftScopeKey?: string
   readonly plcProgramMode?: PlcProgramMode
@@ -74,6 +77,7 @@ export interface WorkbenchBottomDockProps {
   readonly onChangePlcProgramMode?: (mode: PlcProgramMode) => void
   readonly onLadderDirtyChange?: (dirty: boolean) => void
   readonly onLadderDraftChange?: (source: string, mode: PlcProgramMode) => void
+  readonly onLadderCodingStatusChange?: (status: PlcCodingGuidanceStatus) => void
   readonly onSaveLadderProgram?: (mode: PlcProgramMode, source: string) => void
   readonly onCompileLadderSource?: (source: string) => Promise<LadderCompileResult>
   readonly onDownloadLadderProgram?: (
@@ -83,6 +87,11 @@ export interface WorkbenchBottomDockProps {
   readonly onResetAutomationScene?: () => void
   readonly onRestoreDemoProgram?: () => void
   readonly onRunLadderSelfCheck?: (source: string) => Promise<LadderSelfCheckResult>
+  readonly onLadderSelfCheckResult?: (
+    source: string,
+    mode: PlcProgramMode,
+    result: LadderSelfCheckResult,
+  ) => void
   readonly onSwitchToBuiltinPlc?: () => void
   readonly onOpenPopoutLadder?: () => void
 }
@@ -131,10 +140,18 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
     [automation?.ports],
   )
 
+  const isMaximizedSchematic = Boolean(
+    props.schematicMaximized && effectiveTab === 'schematic' && !isSoftIoAutomationMode,
+  )
+
   return (
     <section
-      className="flex h-full w-full flex-col overflow-clip border-t border-border bg-card"
+      className={cn(
+        'flex h-full w-full flex-col overflow-clip border-t border-border bg-card',
+        isMaximizedSchematic && 'fixed inset-x-0 top-10 bottom-[26px] z-35 h-auto w-auto',
+      )}
       data-testid="workbench-bottom-dock"
+      data-maximized={isMaximizedSchematic ? 'true' : 'false'}
       aria-label="底部宽幅工作坞"
     >
       {/* Unified Single-Row Line Tabs Header */}
@@ -171,21 +188,49 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
 
         <div className="flex shrink-0 items-center gap-1.5">
           {effectiveTab === 'schematic' && !isSoftIoAutomationMode && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={props.popoutOpen ? 'default' : 'outline'}
-                  className="gap-1 text-xs"
-                  onClick={props.onOpenPopoutSchematic}
-                >
-                  <ExternalLink className="size-3.5" />
-                  <span>独立对照窗</span>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top">在独立窗口弹出原理图，双屏实时同步</TooltipContent>
-            </Tooltip>
+            <>
+              {props.onToggleSchematicMaximized && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant={isMaximizedSchematic ? 'default' : 'secondary'}
+                      className="gap-1 text-xs font-medium"
+                      data-testid="schematic-maximize-btn"
+                      onClick={props.onToggleSchematicMaximized}
+                    >
+                      {isMaximizedSchematic ? (
+                        <Minimize2 className="size-3.5" />
+                      ) : (
+                        <Maximize2 className="size-3.5" />
+                      )}
+                      <span>{isMaximizedSchematic ? '返回 3D' : '图纸最大化'}</span>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">
+                    {isMaximizedSchematic
+                      ? '还原分栏并返回 3D（快捷键 Esc，保留当前选中导线与视角）'
+                      : '单屏全幅展开原理图，看清全图与端号（保留 3D 视角）'}
+                  </TooltipContent>
+                </Tooltip>
+              )}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={props.popoutOpen ? 'default' : 'outline'}
+                    className="gap-1 text-xs"
+                    onClick={props.onOpenPopoutSchematic}
+                  >
+                    <ExternalLink className="size-3.5" />
+                    <span>独立对照窗</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top">在独立窗口弹出原理图，双屏实时同步</TooltipContent>
+              </Tooltip>
+            </>
           )}
 
           {effectiveTab === 'plc_io' && (
@@ -226,7 +271,7 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
             wires={wires}
             simSnap={simSnap}
             showCurrentFlow={props.showCurrentFlow}
-            defaultFitMode="auto"
+            defaultFitMode="contain"
             activeInteractionMode={props.activeInteractionMode}
             highlightedComponentId={props.highlightedComponentId}
             hoveredTerminalKey={props.hoveredTerminalKey}
@@ -270,12 +315,25 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
                 props.plcProgramMode ?? 'demo',
               )}
               savedProgramMode={props.plcProgramMode ?? 'demo'}
+              savedDownloadedSource={
+                resolveLadderProgressForMode(
+                  activeProject.plcPrograms?.[activeProject.sceneId],
+                  props.plcProgramMode ?? 'demo',
+                ).downloadedSource ?? null
+              }
+              savedSelfCheckPassedSource={
+                resolveLadderProgressForMode(
+                  activeProject.plcPrograms?.[activeProject.sceneId],
+                  props.plcProgramMode ?? 'demo',
+                ).selfCheckPassedSource ?? null
+              }
               externalPlcActive={Boolean(props.externalPlcActive)}
               builtinPlcRunning={automation.builtinPlcRunning}
               popoutOpen={props.ladderPopoutOpen}
               onChangeMode={(m) => props.onChangePlcProgramMode?.(m)}
               onDirtyChange={props.onLadderDirtyChange}
               onDraftSourceChange={props.onLadderDraftChange}
+              onCodingStatusChange={props.onLadderCodingStatusChange}
               onSaveProgramToProject={(m, src) => props.onSaveLadderProgram?.(m, src)}
               onCompileSource={(src) =>
                 props.onCompileLadderSource
@@ -307,6 +365,7 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
                       summary: '自检通道未就绪',
                     })
               }
+              onSelfCheckResult={props.onLadderSelfCheckResult}
               onSwitchToBuiltinPlc={() => props.onSwitchToBuiltinPlc?.()}
               onOpenPopout={props.onOpenPopoutLadder}
             />

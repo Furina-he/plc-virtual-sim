@@ -3,11 +3,17 @@ import { useState } from 'react'
 import type { HmiWidgetConfig } from '@plc-sim/core'
 import { HmiButton, HmiSlider } from './components/ui/hmi-primitives'
 
+export interface HmiTrendPoint {
+  readonly value: number
+  readonly tsMs: number
+}
+
 export interface HmiWidgetRendererProps {
   readonly widget: HmiWidgetConfig
   readonly mode: 'design' | 'runtime'
   readonly rawValue: number
   readonly trendSamples?: readonly number[]
+  readonly trendPoints?: readonly HmiTrendPoint[]
   readonly externalAlarmMessage?: string | null
   readonly onWriteRegister: (regIndex: number, value: number) => void
   readonly onSwitchScreen: (screenId: string) => void
@@ -26,6 +32,7 @@ export function HmiWidgetRenderer({
   mode,
   rawValue,
   trendSamples = [],
+  trendPoints,
   externalAlarmMessage,
   onWriteRegister,
   onSwitchScreen,
@@ -188,6 +195,7 @@ export function HmiWidgetRenderer({
             {widget.label}
           </span>
           <span
+            data-testid={`hmi-toggle-state-${widget.id}`}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -195,12 +203,13 @@ export function HmiWidgetRenderer({
               fontFamily:
                 "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
               fontSize: '12px',
+              fontWeight: 700,
               lineHeight: 1.05,
-              padding: useStackedFaceplate ? '0 5px' : '1px 5px',
+              padding: useStackedFaceplate ? '1px 6px' : '1px 6px',
               borderRadius: '4px',
               flexShrink: 0,
-              background: isOn ? 'rgba(255,255,255,0.22)' : 'var(--muted, #f4f4f5)',
-              color: isOn ? 'var(--primary-foreground, #fafafa)' : 'var(--muted-foreground, #71717a)',
+              background: isOn ? 'var(--card, #ffffff)' : 'var(--muted, #f4f4f5)',
+              color: isOn ? 'var(--foreground, #09090b)' : 'var(--muted-foreground, #71717a)',
             }}
           >
             {isOn ? 'ON' : 'OFF'}
@@ -777,19 +786,90 @@ export function HmiWidgetRenderer({
 
     case 'trend_chart': {
       const span = Math.max(1e-6, maxRaw - minRaw)
-      const pts = trendSamples.length > 0 ? trendSamples : [rawValue]
-      const count = Math.max(2, pts.length)
-      const polylinePoints = pts
-        .map((val, idx) => {
-          const x = (idx / (count - 1)) * 280 + 10
-          const norm = Math.max(0, Math.min(1, (val - minRaw) / span))
-          const y = 92 - norm * 78
-          return `${x.toFixed(1)},${y.toFixed(1)}`
-        })
-        .join(' ')
+      const nowMs =
+        trendPoints && trendPoints.length > 0
+          ? trendPoints[trendPoints.length - 1]!.tsMs
+          : Date.now()
+      const points: readonly HmiTrendPoint[] =
+        trendPoints && trendPoints.length > 0
+          ? trendPoints
+          : trendSamples.length > 0
+            ? trendSamples.map((value, i) => ({
+                value,
+                tsMs: nowMs - (trendSamples.length - 1 - i) * 500,
+              }))
+            : [{ value: rawValue, tsMs: nowMs }]
+
+      const compactChart = widget.height < 190
+      const yPctOf = (raw: number): number => {
+        const norm = Math.max(0, Math.min(1, (raw - minRaw) / span))
+        return (1 - norm) * 100
+      }
+
+      const firstTs = points[0]!.tsMs
+      const lastTs = points[points.length - 1]!.tsMs
+      const elapsedSec = Math.max(0, (lastTs - firstTs) / 1000)
+      const windowSec = Math.max(10, Math.ceil(elapsedSec / 5) * 5)
+      const formatRelSec = (secAgo: number): string => {
+        if (secAgo <= 0.1) return '现在'
+        if (secAgo >= 60) {
+          const m = Math.floor(secAgo / 60)
+          const s = Math.round(secAgo % 60)
+          return s > 0 ? `-${m}m${s}s` : `-${m}m`
+        }
+        return `-${Math.round(secAgo)}s`
+      }
+
+      const polylinePoints =
+        points.length === 1
+          ? `92.0,${yPctOf(points[0]!.value).toFixed(2)} 100.0,${yPctOf(points[0]!.value).toFixed(2)}`
+          : points
+              .map((pt, idx) => {
+                const ageSec = Math.max(0, (lastTs - pt.tsMs) / 1000)
+                const frac =
+                  elapsedSec >= 1
+                    ? 1 - Math.min(1, ageSec / windowSec)
+                    : 0.9 + 0.1 * (idx / Math.max(1, points.length - 1))
+                const x = frac * 100
+                return `${x.toFixed(2)},${yPctOf(pt.value).toFixed(2)}`
+              })
+              .join(' ')
+
+      const yTickSteps = compactChart ? [1, 0] : [1, 0.5, 0]
+      const xTickFracs = compactChart ? [0, 1] : [0, 0.5, 1]
+      const deltaRaw = points.length >= 2 ? points[points.length - 1]!.value - points[0]!.value : 0
+      const deltaScaled = deltaRaw * scale
+      const deltaSign = deltaScaled > 0 ? '+' : ''
+      const deltaStr =
+        points.length >= 2 && elapsedSec >= 1
+          ? `Δ ${deltaSign}${Math.abs(scale) < 1 ? deltaScaled.toFixed(1) : Math.round(deltaScaled)} ${unit} / ${Math.round(elapsedSec)}s`
+          : null
+
+      const hasWarn =
+        widget.warnHigh !== undefined &&
+        widget.warnHigh >= minRaw &&
+        widget.warnHigh <= maxRaw
+      const hasAlarm =
+        widget.alarmHigh !== undefined &&
+        widget.alarmHigh >= minRaw &&
+        widget.alarmHigh <= maxRaw
+      const warnYPct = hasWarn ? yPctOf(widget.warnHigh!) : 0
+      const alarmYPct = hasAlarm ? yPctOf(widget.alarmHigh!) : 0
+      const lastYPct = yPctOf(points[points.length - 1]!.value)
+      const alarmLabelTopPct = Math.min(72, Math.max(6, alarmYPct + (alarmYPct < 22 ? 5 : -20)))
+      const warnLabelTopPct = (() => {
+        const rawTop = Math.min(76, Math.max(6, warnYPct + (warnYPct < 22 ? 5 : -20)))
+        if (hasAlarm && Math.abs(rawTop - alarmLabelTopPct) < 22) {
+          return Math.min(78, alarmLabelTopPct + 24)
+        }
+        return rawTop
+      })()
+      const monoFamily =
+        "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)"
 
       return (
         <div
+          data-testid={`hmi-trend-chart-${widget.id}`}
           style={{
             ...baseBox,
             display: 'flex',
@@ -800,7 +880,17 @@ export function HmiWidgetRenderer({
             border: '1px solid var(--input, #e4e4e7)',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', gap: '4px' }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              fontSize: '12px',
+              gap: '8px',
+              marginBottom: '3px',
+              flexShrink: 0,
+            }}
+          >
             <span
               style={{
                 fontWeight: 600,
@@ -812,47 +902,247 @@ export function HmiWidgetRenderer({
             >
               {widget.label}
             </span>
-            <span
-              style={{
-                fontFamily:
-                  "var(--font-mono, 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace)",
-                fontWeight: 700,
-                color: 'var(--primary, #007296)',
-                flexShrink: 0,
-              }}
-            >
-              {formatScaledValue(rawValue, scale)} {unit}
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+              {deltaStr && (
+                <span
+                  style={{
+                    fontFamily: monoFamily,
+                    fontSize: '12px',
+                    color: 'var(--muted-foreground, #71717a)',
+                  }}
+                >
+                  {deltaStr}
+                </span>
+              )}
+              <span
+                style={{
+                  fontFamily: monoFamily,
+                  fontWeight: 700,
+                  color:
+                    hasAlarm && rawValue >= widget.alarmHigh!
+                      ? 'var(--signal-err, #dc2626)'
+                      : hasWarn && rawValue >= widget.warnHigh!
+                        ? 'var(--signal-warn, #d97706)'
+                        : 'var(--primary, #007296)',
+                }}
+              >
+                {formatScaledValue(rawValue, scale)} {unit}
+              </span>
             </span>
           </div>
-          <svg viewBox="0 0 300 104" style={{ flex: 1, width: '100%' }}>
-            {[14, 40, 66, 92].map((y) => (
-              <line
-                key={y}
-                x1="10"
-                y1={y}
-                x2="290"
-                y2={y}
-                stroke="var(--bp-grid, #e4e4e7)"
-                strokeWidth="1"
+
+          {/* HTML-labeled axis + non-scaling vector plot guarantees >= 12px actual CSS text at 1280x720 */}
+          <div
+            style={{
+              flex: 1,
+              minHeight: 0,
+              display: 'grid',
+              gridTemplateColumns: 'auto 1fr',
+              gridTemplateRows: '1fr auto',
+              columnGap: '6px',
+              rowGap: '2px',
+            }}
+          >
+            {/* Y-axis ticks (exact 12px HTML mono text) */}
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                alignItems: 'flex-end',
+                minWidth: '34px',
+              }}
+            >
+              {yTickSteps.map((frac) => (
+                <span
+                  key={`y-${frac}`}
+                  data-axis-tick="y"
+                  style={{
+                    fontSize: '12px',
+                    lineHeight: 1,
+                    fontFamily: monoFamily,
+                    color: 'var(--muted-foreground, #71717a)',
+                  }}
+                >
+                  {formatScaledValue(minRaw + span * frac, scale)}
+                </span>
+              ))}
+            </div>
+
+            {/* Vector plot surface + unscaled 12px HTML threshold badges */}
+            <div
+              style={{
+                position: 'relative',
+                minHeight: 0,
+                border: '1px solid var(--border, #e4e4e7)',
+                borderRadius: '2px',
+                overflow: 'hidden',
+                background: 'var(--bp-bg, #ffffff)',
+              }}
+            >
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                style={{ width: '100%', height: '100%', display: 'block' }}
+                role="img"
+                aria-label={`${widget.label}，当前 ${formatScaledValue(rawValue, scale)} ${unit}，量程 ${formatScaledValue(minRaw, scale)} 至 ${formatScaledValue(maxRaw, scale)} ${unit}`}
+              >
+                {yTickSteps.map((frac) => {
+                  const y = (1 - frac) * 100
+                  return (
+                    <line
+                      key={`gy-${frac}`}
+                      x1="0"
+                      y1={y}
+                      x2="100"
+                      y2={y}
+                      stroke="var(--bp-grid, #e4e4e7)"
+                      strokeWidth="1"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  )
+                })}
+                {xTickFracs.map((frac) => {
+                  const x = frac * 100
+                  return (
+                    <line
+                      key={`gx-${frac}`}
+                      x1={x}
+                      y1="0"
+                      x2={x}
+                      y2="100"
+                      stroke="var(--bp-grid, #e4e4e7)"
+                      strokeWidth="1"
+                      strokeDasharray={frac > 0 && frac < 1 ? '3 3' : undefined}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  )
+                })}
+                {hasWarn && (
+                  <line
+                    x1="0"
+                    y1={warnYPct}
+                    x2="100"
+                    y2={warnYPct}
+                    stroke="var(--signal-warn, #d97706)"
+                    strokeWidth="1.25"
+                    strokeDasharray="5 3"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
+                {hasAlarm && (
+                  <line
+                    x1="0"
+                    y1={alarmYPct}
+                    x2="100"
+                    y2={alarmYPct}
+                    stroke="var(--signal-err, #dc2626)"
+                    strokeWidth="1.5"
+                    strokeDasharray="5 3"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
+                <polyline
+                  fill="none"
+                  stroke="var(--primary, #007296)"
+                  strokeWidth="2.2"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
+                  points={polylinePoints}
+                />
+              </svg>
+
+              {/* Circular live sample dot */}
+              <span
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  right: '0px',
+                  top: `${lastYPct.toFixed(2)}%`,
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '50%',
+                  background: 'var(--primary, #007296)',
+                  transform: 'translate(35%, -50%)',
+                  pointerEvents: 'none',
+                }}
               />
-            ))}
-            <rect
-              x="10"
-              y="14"
-              width="280"
-              height="78"
-              fill="none"
-              stroke="var(--border, #e4e4e7)"
-              strokeWidth="1"
-            />
-            <polyline
-              fill="none"
-              stroke="var(--primary, #007296)"
-              strokeWidth="2"
-              strokeLinejoin="round"
-              points={polylinePoints}
-            />
-          </svg>
+
+              {hasWarn && (
+                <span
+                  data-threshold="warn"
+                  style={{
+                    position: 'absolute',
+                    right: '4px',
+                    top: `${warnLabelTopPct.toFixed(1)}%`,
+                    fontSize: '12px',
+                    lineHeight: 1.15,
+                    fontFamily: monoFamily,
+                    fontWeight: 600,
+                    color: 'var(--signal-warn-text, #b45309)',
+                    background: 'var(--bp-bg, #ffffff)',
+                    padding: '0 3px',
+                    borderRadius: '2px',
+                    pointerEvents: 'none',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  预警 {formatScaledValue(widget.warnHigh!, scale)} {unit}
+                </span>
+              )}
+
+              {hasAlarm && (
+                <span
+                  data-threshold="alarm"
+                  style={{
+                    position: 'absolute',
+                    right: '4px',
+                    top: `${alarmLabelTopPct.toFixed(1)}%`,
+                    fontSize: '12px',
+                    lineHeight: 1.15,
+                    fontFamily: monoFamily,
+                    fontWeight: 700,
+                    color: 'var(--signal-err-text, #b91c1c)',
+                    background: 'var(--bp-bg, #ffffff)',
+                    padding: '0 3px',
+                    borderRadius: '2px',
+                    pointerEvents: 'none',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  报警 {formatScaledValue(widget.alarmHigh!, scale)} {unit}
+                </span>
+              )}
+            </div>
+
+            {/* Bottom-left spacer under Y-axis */}
+            <div />
+
+            {/* X-axis relative time ticks (exact 12px HTML mono text) */}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              {xTickFracs.map((frac) => (
+                <span
+                  key={`x-${frac}`}
+                  data-axis-tick="x"
+                  style={{
+                    fontSize: '12px',
+                    lineHeight: 1.1,
+                    fontFamily: monoFamily,
+                    color: 'var(--muted-foreground, #71717a)',
+                  }}
+                >
+                  {formatRelSec(windowSec * (1 - frac))}
+                </span>
+              ))}
+            </div>
+          </div>
         </div>
       )
     }

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   buildStandardElectricalLabNetlist,
@@ -43,10 +45,12 @@ describe('device pedia and circuit-engine terminal contract', () => {
       const spec: CircuitDeviceSpec = { id: pediaId, designator: pediaId, kind }
       const engineTerminalIds =
         kind === 'FUSE'
-          ? [...new Set([
-              ...listDeviceTerminalIds({ ...spec, fusePoles: 1 }),
-              ...listDeviceTerminalIds({ ...spec, fusePoles: 3 }),
-            ])]
+          ? Array.from(
+              new Set([
+                ...listDeviceTerminalIds({ ...spec, fusePoles: 1 }),
+                ...listDeviceTerminalIds({ ...spec, fusePoles: 3 }),
+              ]),
+            )
           : listDeviceTerminalIds(spec)
       const entry = getDevicePediaById(pediaId)
 
@@ -89,8 +93,46 @@ describe('device pedia and circuit-engine terminal contract', () => {
             entry?.terminals.find((terminal) => terminal.terminalId === terminalId)?.anchorName,
             context,
           ).toBe(`TERM__${terminalId}`)
+          if (device.kind === 'FUSE') {
+            const expectedVariantId = (device.fusePoles ?? 1) === 1 ? '1P' : '3P'
+            const variant = entry?.modelVariants?.find((v) => v.id === expectedVariantId)
+            expect(variant, context).toBeDefined()
+            expect(variant?.terminalIds, context).toContain(terminalId)
+          }
         }
       }
     })
   }
+
+  it('fuse-rt18 cabinet and pedia GLBs represent a true 3-pole fuse with exact aligned L1-L3/T1-T3 anchors and no 1/2 terminals', () => {
+    const repoRoot = resolve(import.meta.dirname, '../../..')
+    for (const relPath of ['assets/cabinet/fuse-rt18.glb', 'assets/pedia/fuse-rt18.pedia.glb']) {
+      const buf = readFileSync(resolve(repoRoot, relPath))
+      const jsonLen = buf.readUInt32LE(12)
+      const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as {
+        meshes?: Array<{ name?: string }>
+        nodes?: Array<{ name?: string; translation?: [number, number, number] }>
+      }
+      const poleBodies = (gltf.meshes ?? []).filter((m) => m.name?.startsWith('EFD10_1P_'))
+      expect(poleBodies.length, relPath).toBe(3)
+
+      const termNodes = (gltf.nodes ?? []).filter((n) => n.name?.startsWith('TERM__'))
+      const termNames = termNodes.map((n) => n.name!).sort()
+      expect(termNames, relPath).toEqual([
+        'TERM__L1',
+        'TERM__L2',
+        'TERM__L3',
+        'TERM__T1',
+        'TERM__T2',
+        'TERM__T3',
+      ])
+      const byName = new Map(termNodes.map((n) => [n.name!, n.translation ?? [0, 0, 0]]))
+      expect(byName.get('TERM__L1')![0]).toBeCloseTo(-0.018, 3)
+      expect(byName.get('TERM__L2')![0]).toBeCloseTo(0, 3)
+      expect(byName.get('TERM__L3')![0]).toBeCloseTo(0.018, 3)
+      expect(byName.get('TERM__T1')![0]).toBeCloseTo(-0.018, 3)
+      expect(byName.get('TERM__T2')![0]).toBeCloseTo(0, 3)
+      expect(byName.get('TERM__T3')![0]).toBeCloseTo(0.018, 3)
+    }
+  })
 })

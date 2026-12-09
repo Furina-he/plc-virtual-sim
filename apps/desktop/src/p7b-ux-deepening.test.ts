@@ -9,10 +9,17 @@ import {
 } from './components/workbench/IoMappingModal'
 import { shouldTriggerGuidedContextWiringPick } from './guidance/guided-pick-guard'
 import {
+  appendManualDmmMeasurementLog,
   appendMeasurementLog,
   formatTerminalKeyHuman,
   setMeasurementEntryVerdict,
 } from './guidance/measurement-log'
+import {
+  resolveClampEffectiveDisplay,
+  resolveDmmEffectiveDisplay,
+  resolveTachoEffectiveDisplay,
+} from './components/workbench/BenchInstrumentOverlayCard'
+import { getDevicePediaById } from '@plc-sim/training-packs'
 import {
   evaluateOnboardingPolicy,
   markOnboardingSurfaceDone,
@@ -310,5 +317,148 @@ describe('Phase P7b: Full-Chain UX Deepening', () => {
     // Student verdict annotation toggles purely locally (never leaks exam truth)
     log = setMeasurementEntryVerdict(log, log[0]!.id, 'abnormal')
     expect(log[0]!.verdict).toBe('abnormal')
+
+    // Manual one-click log supports HOLD / REL Δ readings and skips OFF/FUSE states
+    const manualLog = appendManualDmmMeasurementLog(log, {
+      redKey: 'qf1:2',
+      blackKey: 'km1:1',
+      mode: 'VAC',
+      displayText: '+12.4 V~',
+      noteTag: 'HOLD · REL Δ',
+      components,
+      wires,
+      nowIso: '2026-12-08T00:01:00.000Z',
+    })
+    expect(manualLog).toHaveLength(2)
+    expect(manualLog[0]!.modeLabel).toBe('V~ · HOLD · REL Δ')
+    expect(manualLog[0]!.displayText).toBe('+12.4 V~')
+    expect(manualLog[0]!.suggestedTargetId).toBe('w_l1_qf_km')
+    expect(
+      appendManualDmmMeasurementLog(manualLog, {
+        redKey: 'qf1:2',
+        blackKey: 'km1:1',
+        mode: 'OFF',
+        displayText: 'OFF',
+        components,
+        wires,
+      }),
+    ).toBe(manualLog)
+  })
+
+  it('resolves DMM/Clamp/Tacho HOLD and REL Δ displays with safety override precedence', () => {
+    const live220 = {
+      mode: 'VAC' as const,
+      numericValue: 220.0,
+      unit: 'V~',
+      displayText: '220.0 V~',
+      continuityBeep: false,
+      fuseBlown: false,
+    }
+    const live207 = {
+      mode: 'VAC' as const,
+      numericValue: 207.6,
+      unit: 'V~',
+      displayText: '207.6 V~',
+      continuityBeep: false,
+      fuseBlown: false,
+    }
+
+    // REL Δ calculates signed voltage drop against reference
+    const relRes = resolveDmmEffectiveDisplay({
+      reading: live207,
+      range: 'VAC',
+      fuseBlown: false,
+      jackError: null,
+      redProbeKey: 'km1:1',
+      blackProbeKey: 'src:N',
+      holdSnapshot: null,
+      relRef: { range: 'VAC', baseNumeric: 220.0, baseDisplay: '220.0 V~' },
+    })
+    expect(relRes.relActive).toBe(true)
+    expect(relRes.value).toBe('-12.4')
+    expect(relRes.unit).toBe('V~')
+    expect(relRes.relRefText).toBe('220.0 V~')
+    expect(relRes.logNoteTag).toBe('REL Δ')
+
+    // HOLD retains frozen reading & probe pair even after probes are lifted to holster
+    const holdRes = resolveDmmEffectiveDisplay({
+      reading: null,
+      range: 'VAC',
+      fuseBlown: false,
+      jackError: null,
+      redProbeKey: null,
+      blackProbeKey: null,
+      holdSnapshot: {
+        value: '220.0',
+        unit: 'V~',
+        range: 'VAC',
+        numericValue: 220.0,
+        continuityBeep: false,
+        redProbeKey: 'src:L1',
+        blackProbeKey: 'src:N',
+        relActive: false,
+        relRefText: null,
+        bargraph: { ratio: 0.49, ticks: ['0', '220', '450 V'] },
+      },
+      relRef: null,
+    })
+    expect(holdRes.displayHold).toBe(true)
+    expect(holdRes.value).toBe('220.0')
+    expect(holdRes.canLog).toBe(true)
+    expect(holdRes.logRedKey).toBe('src:L1')
+    expect(holdRes.logNoteTag).toBe('HOLD')
+
+    // Blown fuse always overrides active HOLD
+    const fuseOverride = resolveDmmEffectiveDisplay({
+      reading: live220,
+      range: 'OHM',
+      fuseBlown: true,
+      jackError: null,
+      redProbeKey: 'src:L1',
+      blackProbeKey: 'src:N',
+      holdSnapshot: {
+        value: '0.4',
+        unit: 'Ω',
+        range: 'OHM',
+        numericValue: 0.4,
+        continuityBeep: false,
+        redProbeKey: 'src:L1',
+        blackProbeKey: 'src:N',
+        relActive: false,
+        relRefText: null,
+        bargraph: { ratio: 0.1, ticks: ['0', '1k', '100kΩ'] },
+      },
+      relRef: null,
+    })
+    expect(fuseOverride.displayHold).toBe(false)
+    expect(fuseOverride.value).toBe('FUSE')
+    expect(fuseOverride.canLog).toBe(false)
+
+    // Clamp REL Δ + Tacho HOLD
+    const clampDelta = resolveClampEffectiveDisplay({
+      liveAmps: 4.85,
+      holdSnapshot: null,
+      relRefAmps: 4.10,
+    })
+    expect(clampDelta.relActive).toBe(true)
+    expect(clampDelta.value).toBe('+0.75')
+    expect(clampDelta.relRefText).toBe('4.10 A')
+
+    const tachoHeld = resolveTachoEffectiveDisplay({
+      liveRpm: 0,
+      liveDirLabel: '停转',
+      holdSnapshot: { rpm: 1480, motorId: 'm1', dirLabel: '正转' },
+    })
+    expect(tachoHeld.displayHold).toBe(true)
+    expect(tachoHeld.value).toBe('1480')
+    expect(tachoHeld.dirLabel).toBe('正转')
+  })
+
+  it('fuse-rt18 pedia metadata exposes 4 real OEM sub-assemblies including CH10x38 ceramic fuse-links', () => {
+    const fu = getDevicePediaById('fuse-rt18')
+    expect(fu).toBeDefined()
+    expect(fu?.explosionParts).toHaveLength(4)
+    expect(fu?.explosionParts[3]?.nodeName).toBe('PART__L3_CERAMIC_FUSE_LINK')
+    expect(fu?.supportsActionPreview).toBe(true)
   })
 })

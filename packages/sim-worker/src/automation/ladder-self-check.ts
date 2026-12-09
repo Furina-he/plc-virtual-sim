@@ -49,6 +49,7 @@ export interface LadderCompileResult {
   readonly diagnostics: readonly LadderDiagnosticEntry[]
   readonly doubleCoilOperands: readonly string[]
   readonly rungCount: number
+  readonly instructionCount?: number
   readonly hasUnreadableText: boolean
 }
 
@@ -269,6 +270,7 @@ export function compileAndDiagnoseLadder(source: string): LadderCompileResult {
       diagnostics,
       doubleCoilOperands: [],
       rungCount: 0,
+      instructionCount: 0,
       hasUnreadableText: true,
     }
   }
@@ -330,9 +332,10 @@ export function compileAndDiagnoseLadder(source: string): LadderCompileResult {
     })
   }
 
-  // Walk rungs for blank '?' operands (if parser allowed them) and normal-coil double-coil conflicts
+  // Walk rungs for blank '?' operands (if parser allowed them), valid instructions, and double-coil conflicts
   const normalCoilHits = new Map<string, Array<{ rungIndex: number; trail: number[]; operand: string }>>()
   const blankVisited = new Set<string>()
+  let instructionCount = 0
 
   const walkRung = (rIdx: number, list: readonly RungElement[], home: number[]): void => {
     list.forEach((el, idx) => {
@@ -341,6 +344,7 @@ export function compileAndDiagnoseLadder(source: string): LadderCompileResult {
         el.paths.forEach((path, pIdx) => walkRung(rIdx, path, [...trail, pIdx]))
         return
       }
+      instructionCount += 1
       if (el.type === 'contact') {
         if (!el.operand.trim() || el.operand.trim() === '?') {
           const key = `${rIdx}:${trail.join('.')}`
@@ -436,6 +440,7 @@ export function compileAndDiagnoseLadder(source: string): LadderCompileResult {
     diagnostics,
     doubleCoilOperands,
     rungCount: routine.rungs.length,
+    instructionCount,
     hasUnreadableText,
   }
 }

@@ -123,6 +123,11 @@ export interface ExplicitPresetRule {
  * Evaluated top-to-bottom before physical fallback heuristics.
  */
 export const EXPLICIT_MATERIAL_PRESET_RULES: readonly ExplicitPresetRule[] = [
+  {
+    assetStem: /^fuse-rt18(?:-1p)?$/,
+    materialName: /^fuse_link_logo_crimson$/i,
+    preset: 'nameplate_silkscreen',
+  },
   // Transparent lenses that previously used KHR_materials_transmission (stripped cleanly)
   {
     assetStem: /^traffic-(car|taxi)$/,

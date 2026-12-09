@@ -165,6 +165,9 @@ describe('Workbench Pedagogical Guidance Engine (R2)', () => {
         },
       }),
       constructionMode: 'strict',
+      schematicOpenedOnce: true,
+      faultObservedWithPower: true,
+      suspectBranchMeasuredOnce: true,
       meterMeasuredOnce: true,
       repairedOnce: false,
     })
@@ -194,6 +197,9 @@ describe('Workbench Pedagogical Guidance Engine (R2)', () => {
         },
       }),
       constructionMode: 'strict',
+      schematicOpenedOnce: true,
+      faultObservedWithPower: true,
+      suspectBranchMeasuredOnce: true,
       meterMeasuredOnce: true,
       repairedOnce: true,
     })
@@ -568,5 +574,142 @@ describe('Workbench Pedagogical Guidance Engine (R2)', () => {
     expect(ev.heroAction.kind).toBe('wire_remove')
     expect(ev.heroAction.badge).toContain('2/2')
     expect(ev.wrongWireIds).toContain('w_student_closed_triangle')
+  })
+
+  it('UX-Eval #1: removing E-01 FR1:2->M1:U1 drops power circuit count (14/15, not control) and recommends 主回路黑线; E-02 copy omits FR', () => {
+    const { project: e01 } = buildProjectFromStandardLab('E-01', { includeReferenceWires: true })
+    const withoutU1 = e01.wires.filter(
+      (w) => !(w.fromComponentId === 'fr1' && w.fromTerminalId === '2' && w.toComponentId === 'm1' && w.toTerminalId === 'U1'),
+    )
+    expect(withoutU1).toHaveLength(e01.wires.length - 1)
+    const ev = evaluateWorkbenchGuidance({
+      project: { ...e01, wires: withoutU1 },
+      discreteState: { wires: withoutU1, mainPowerEnergized: false },
+      constructionMode: 'strict',
+      electricalEntryMode: 'guided',
+    })
+    expect(ev.powerTotalCount).toBe(15)
+    expect(ev.powerMatchedCount).toBe(14)
+    expect(ev.controlTotalCount).toBe(8)
+    expect(ev.controlMatchedCount).toBe(8)
+    expect(ev.heroAction.badge).toBe('主回路接线')
+    expect(ev.heroAction.title).toContain('FR1:2')
+    expect(ev.heroAction.title).toContain('M1:U1')
+    expect(ev.heroAction.detail).toContain('主回路黑线')
+    expect(ev.heroAction.detail).not.toContain('控制黑线')
+
+    // E-02 jog control has NO thermal relay FR, direct KM1 -> M1
+    const { project: e02 } = buildProjectFromStandardLab('E-02', { includeReferenceWires: false })
+    const ev2 = evaluateWorkbenchGuidance({
+      project: e02,
+      discreteState: { wires: [], mainPowerEnergized: false },
+      constructionMode: 'strict',
+      electricalEntryMode: 'guided',
+    })
+    expect(ev2.powerTotalCount).toBe(12)
+    expect(ev2.controlTotalCount).toBe(4)
+    const pwrStep = ev2.steps.find((s) => s.id === 'el_power_wiring')
+    expect(pwrStep?.detail).toContain('无热继电器')
+    expect(pwrStep?.detail).not.toContain('KM → FR → M1')
+  })
+
+  it('UX-Eval #2: PLC guided coding stays 0/4 with warning when demo runs while student draft has 0/4 blanks & 4 errors', () => {
+    const { project } = buildProjectFromStandardLab('E-01', { includeReferenceWires: false })
+    const a03Proj = { ...project, sceneId: 'A-03', name: '十字路口交通灯控制实训', wiringMode: 'SOFT_IO_MAPPING' as const }
+    const ev = evaluateWorkbenchGuidance({
+      project: a03Proj,
+      discreteState: {
+        automationSummary: {
+          sceneId: 'A-03',
+          builtinPlcRunning: true,
+          anyMotionOrActive: true,
+          alarmCount: 0,
+          firstAlarmMessage: null,
+        },
+        builtinPlcProgramSource: 'demo',
+      },
+      plcCodingStatus: {
+        mode: 'guided',
+        blanksFilled: 0,
+        blanksTotal: 4,
+        compileStatus: 'error',
+        errorCount: 4,
+        downloadedSynced: false,
+        selfCheckPassed: false,
+      },
+      constructionMode: 'strict',
+    })
+    expect(ev.completedCount).toBe(0)
+    expect(ev.totalCount).toBe(4)
+    expect(ev.heroAction.tone).toBe('warn')
+    expect(ev.heroAction.title).toContain('标准示范')
+  })
+
+  it('UX-Eval #4: mid-wiring tightening does NOT jump 1/5 -> 2/5 -> 1/5; source-only L1-N check with QF1 open does NOT jump to 3/5', () => {
+    const { project: e01 } = buildProjectFromStandardLab('E-01', { includeReferenceWires: true })
+    const oneTight = [{ ...e01.wires[0]!, screwTightened: true }]
+    const twoOneLoose = [oneTight[0]!, { ...e01.wires[1]!, screwTightened: false }]
+    const ev1 = evaluateWorkbenchGuidance({
+      project: { ...e01, wires: oneTight },
+      discreteState: { wires: oneTight, mainPowerEnergized: false },
+      constructionMode: 'strict',
+    })
+    const ev2 = evaluateWorkbenchGuidance({
+      project: { ...e01, wires: twoOneLoose },
+      discreteState: { wires: twoOneLoose, mainPowerEnergized: false },
+      constructionMode: 'strict',
+    })
+    expect(ev1.completedCount).toBe(1)
+    expect(ev1.steps.find((s) => s.id === 'el_tighten_screws')?.status).toBe('pending')
+    expect(ev2.completedCount).toBe(1)
+
+    // Troubleshooting with QF1 open, measuring only PWR:L1-N = 220V -> stays 0/5, guides power-on observation
+    const evFault = evaluateWorkbenchGuidance({
+      project: e01,
+      discreteState: {
+        wires: e01.wires,
+        mainPowerEnergized: false,
+        audit: {
+          hasActiveAssessment: true,
+          totalFaultCount: 1,
+          remainingFaultCount: 1,
+          allFaultsCleared: false,
+          hasEffectiveRepair: false,
+          hasPostRepairMeasurement: false,
+          liveSafetyViolationCount: 0,
+          multimeterFuseBlown: false,
+          hasPostEditMeasurement: false,
+          examMode: 'practice',
+          examLocked: false,
+          canSubmitTicket: true,
+          canInjectPracticeFault: true,
+        },
+      },
+      constructionMode: 'strict',
+      sourceOnlyMeasuredOnce: true,
+      suspectBranchMeasuredOnce: false,
+      faultObservedWithPower: false,
+      schematicOpenedOnce: false,
+    })
+    expect(evFault.completedCount).toBe(0)
+    expect(evFault.heroAction.title).toContain('合闸观察故障现象')
+  })
+
+  it('UX-Eval #5: when QF1 is open but bench upstream supply is live and next wire touches PWR:L2, hero asks to cut bench supply', () => {
+    const { project: e01 } = buildProjectFromStandardLab('E-01', { includeReferenceWires: false })
+    const ev = evaluateWorkbenchGuidance({
+      project: e01,
+      discreteState: {
+        wires: [],
+        benchSupplyOn: true,
+        upstreamSupplyLive: true,
+        mainPowerEnergized: false,
+      },
+      constructionMode: 'strict',
+      electricalEntryMode: 'guided',
+    })
+    expect(ev.heroAction.kind).toBe('bench_power_off')
+    expect(ev.heroAction.title).toBe('QF1 已分闸，进线侧仍带电')
+    expect(ev.heroAction.ctaLabel).toBe('切断实训台总电源')
   })
 })

@@ -21,6 +21,7 @@ import {
   freshInstanceName,
   insertItem,
   insertRungs,
+  isBranch,
   moveRung,
   newItem,
   readLadder,
@@ -33,6 +34,7 @@ import {
   type LadderSel,
   type NewItem,
   type Rung,
+  type RungElement,
   type RungItem,
   type TagValue,
 } from '@plc-sim/plc-runtime'
@@ -108,13 +110,17 @@ import {
   clearLadderSessionDraft,
   ensureLadderHistorySession,
   getLadderHistoryCounts,
+  getLadderSelfCheckPassedSource,
   getLadderSessionDraft,
+  normalizeLadderSourceForCompare,
   pushLadderHistorySource,
   redoLadderHistory,
   resetLadderHistory,
+  setLadderSelfCheckPassedSource,
   setLadderSessionDraft,
   undoLadderHistory,
 } from '@/store/ladder-history'
+import type { PlcCodingGuidanceStatus } from '@/guidance/guidance-engine'
 import { useSimTelemetryStore } from '@/store/sim-telemetry-store'
 import { LadderCanvas } from './LadderCanvas'
 import { LadderVariableTable } from './LadderVariableTable'
@@ -145,6 +151,10 @@ export interface LadderEditorViewProps {
   readonly savedProgramSource?: string | null
   /** Mode tag of `savedProgramSource` when known; mismatched saved sources are ignored. */
   readonly savedProgramMode?: PlcProgramMode | null
+  /** Normalized ladder source version explicitly downloaded & run by the student for `mode`. */
+  readonly savedDownloadedSource?: string | null
+  /** Normalized ladder source version that passed automated self-check for `mode`. */
+  readonly savedSelfCheckPassedSource?: string | null
   readonly externalPlcActive: boolean
   readonly builtinPlcRunning: boolean
   readonly popoutOpen?: boolean
@@ -161,6 +171,7 @@ export interface LadderEditorViewProps {
   readonly onChangeMode: (nextMode: PlcProgramMode) => void
   readonly onDirtyChange?: (dirty: boolean) => void
   readonly onDraftSourceChange?: (source: string, mode: PlcProgramMode) => void
+  readonly onCodingStatusChange?: (status: PlcCodingGuidanceStatus) => void
   readonly onSaveProgramToProject: (mode: PlcProgramMode, source: string) => void
   readonly onCompileSource: (source: string) => Promise<LadderCompileResult>
   readonly onDownloadAndRun: (source: string) => Promise<{ readonly ok: boolean; readonly error?: string }>
@@ -168,6 +179,11 @@ export interface LadderEditorViewProps {
   readonly onResetScene: () => void
   readonly onRestoreDemoProgram: () => void
   readonly onRunSelfCheck: (source: string) => Promise<LadderSelfCheckResult>
+  readonly onSelfCheckResult?: (
+    source: string,
+    mode: PlcProgramMode,
+    result: LadderSelfCheckResult,
+  ) => void
   readonly onSwitchToBuiltinPlc: () => void
   readonly onOpenPopout?: () => void
 }
@@ -256,6 +272,38 @@ const EMPTY_POWER_FLOW: LadderPowerFlowSnapshot = {
   rungOutputFlow: [],
 }
 
+function countElementsInList(elements: readonly RungElement[]): number {
+  let count = 0
+  for (const el of elements) {
+    if (isBranch(el)) {
+      for (const path of el.paths) {
+        count += countElementsInList(path)
+      }
+    } else {
+      count += 1
+    }
+  }
+  return count
+}
+
+function countRungInstructions(rungs: readonly Rung[]): number {
+  let total = 0
+  for (const r of rungs) {
+    total += countElementsInList(r.elements)
+  }
+  return total
+}
+
+function resolveCompileStatusFromResult(
+  res: LadderCompileResult,
+  source: string,
+): LadderEditorStatus {
+  const instrCount =
+    res.instructionCount ?? countRungInstructions(readLadder(source)[0]?.rungs ?? [])
+  if (res.rungCount === 0 || instrCount === 0) return 'empty'
+  return res.ok ? 'compiled' : 'error'
+}
+
 export function LadderEditorView(props: LadderEditorViewProps) {
   const {
     sceneId,
@@ -303,13 +351,30 @@ export function LadderEditorView(props: LadderEditorViewProps) {
   // Compile & self-check states
   const [compileStatus, setCompileStatus] = useState<LadderEditorStatus>(() => {
     const initRes = compileAndDiagnoseLadder(source)
-    return initRes.rungCount === 0 ? 'empty' : initRes.ok ? 'compiled' : 'error'
+    return resolveCompileStatusFromResult(initRes, source)
   })
   const [compileResult, setCompileResult] = useState<LadderCompileResult>(() =>
     compileAndDiagnoseLadder(source),
   )
   const [selfChecking, setSelfChecking] = useState(false)
   const [selfCheckResult, setSelfCheckResult] = useState<LadderSelfCheckResult | null>(null)
+  const [selfCheckCardDismissed, setSelfCheckCardDismissed] = useState(false)
+  const [selfCheckPassedSource, setSelfCheckPassedSource] = useState<string | null>(() =>
+    effectiveMode === 'demo'
+      ? null
+      : (props.savedSelfCheckPassedSource ?? getLadderSelfCheckPassedSource(sessionKey)),
+  )
+
+  useEffect(() => {
+    if (effectiveMode === 'demo') return
+    if (props.savedSelfCheckPassedSource) {
+      setSelfCheckPassedSource(props.savedSelfCheckPassedSource)
+      setLadderSelfCheckPassedSource(sessionKey, props.savedSelfCheckPassedSource)
+    } else if (props.savedSelfCheckPassedSource === '') {
+      setSelfCheckPassedSource(null)
+      setLadderSelfCheckPassedSource(sessionKey, null)
+    }
+  }, [effectiveMode, props.savedSelfCheckPassedSource, sessionKey])
 
   // AlertDialogs (unsaved mode switch & re-download while running)
   const [pendingModeSwitch, setPendingModeSwitch] = useState<PlcProgramMode | null>(null)
@@ -362,12 +427,22 @@ export function LadderEditorView(props: LadderEditorViewProps) {
     setDirty(nextDirty)
     props.onDirtyChange?.(nextDirty)
     setSelfCheckResult(null)
+    setSelfCheckCardDismissed(false)
+    const persistedPassed =
+      effectiveMode === 'demo'
+        ? null
+        : (props.savedSelfCheckPassedSource || getLadderSelfCheckPassedSource(sessionKey))
+    setSelfCheckPassedSource(
+      persistedPassed && persistedPassed === normalizeLadderSourceForCompare(nextSource)
+        ? persistedPassed
+        : null,
+    )
     ensureLadderHistorySession(sessionKey, nextSource)
     setHistoryCounts(getLadderHistoryCounts())
 
     const res = compileAndDiagnoseLadder(nextSource)
     setCompileResult(res)
-    setCompileStatus(res.rungCount === 0 ? 'empty' : res.ok ? 'compiled' : 'error')
+    setCompileStatus(resolveCompileStatusFromResult(res, nextSource))
     props.onDraftSourceChange?.(nextSource, effectiveMode)
   }, [sessionKey, sceneId, effectiveMode, ports, props.savedProgramSource, props.savedProgramMode])
 
@@ -489,14 +564,17 @@ export function LadderEditorView(props: LadderEditorViewProps) {
         clearTimeout(compileTimerRef.current)
       }
       const routines = readLadder(nextSource)
-      const count = routines[0]?.rungs.length ?? 0
-      if (count === 0) {
+      const nextRungs = routines[0]?.rungs ?? []
+      const count = nextRungs.length
+      const instrCount = countRungInstructions(nextRungs)
+      if (count === 0 || instrCount === 0) {
         setCompileStatus('empty')
         setCompileResult({
           ok: false,
           diagnostics: [],
           doubleCoilOperands: [],
-          rungCount: 0,
+          rungCount: count,
+          instructionCount: instrCount,
           hasUnreadableText: false,
         })
         return
@@ -508,7 +586,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
         void props.onCompileSource(nextSource).then((res) => {
           if (seq !== compileSeqRef.current) return
           setCompileResult(res)
-          setCompileStatus(res.rungCount === 0 ? 'empty' : res.ok ? 'compiled' : 'error')
+          setCompileStatus(resolveCompileStatusFromResult(res, nextSource))
         })
       }, compileDebounceMs)
     },
@@ -531,10 +609,28 @@ export function LadderEditorView(props: LadderEditorViewProps) {
         setHistoryCounts(getLadderHistoryCounts())
       }
       setSelfCheckResult(null)
+      setSelfCheckCardDismissed(false)
+      if (
+        selfCheckPassedSource &&
+        selfCheckPassedSource !== normalizeLadderSourceForCompare(nextSource)
+      ) {
+        setSelfCheckPassedSource(null)
+        if (effectiveMode !== 'demo') {
+          setLadderSelfCheckPassedSource(sessionKey, null)
+        }
+      }
       props.onDraftSourceChange?.(nextSource, effectiveMode)
       scheduleOffThreadCompile(nextSource)
     },
-    [source, sessionKey, dirty, effectiveMode, props, scheduleOffThreadCompile],
+    [
+      source,
+      sessionKey,
+      dirty,
+      effectiveMode,
+      selfCheckPassedSource,
+      props,
+      scheduleOffThreadCompile,
+    ],
   )
 
   const applyRungMutation = useCallback(
@@ -803,11 +899,20 @@ export function LadderEditorView(props: LadderEditorViewProps) {
     }
     if (nextMode === 'demo') {
       props.onRestoreDemoProgram()
+    } else if (effectiveMode === 'demo' && builtinPlcRunning) {
+      // Leaving read-only demo into student coding stops the auto-running demo so lights/motors
+      // aren't mistaken for the student's unfilled template running.
+      props.onStopBuiltinPlc()
     }
     props.onChangeMode(nextMode)
   }
 
   const executeDownloadAndRun = async () => {
+    if (effectiveMode === 'demo') {
+      props.onRestoreDemoProgram()
+      setOnlineMonitorEnabled(true)
+      return
+    }
     const res = await props.onDownloadAndRun(source)
     if (!res.ok) {
       notify(`下载失败：${res.error ?? '程序编译未通过'}`, {
@@ -816,12 +921,10 @@ export function LadderEditorView(props: LadderEditorViewProps) {
       })
       return
     }
-    if (effectiveMode !== 'demo') {
-      props.onSaveProgramToProject(effectiveMode, source)
-      clearLadderSessionDraft(sessionKey)
-      setDirty(false)
-      props.onDirtyChange?.(false)
-    }
+    props.onSaveProgramToProject(effectiveMode, source)
+    clearLadderSessionDraft(sessionKey)
+    setDirty(false)
+    props.onDirtyChange?.(false)
     setOnlineMonitorEnabled(true)
   }
 
@@ -836,10 +939,25 @@ export function LadderEditorView(props: LadderEditorViewProps) {
 
   const handleClickSelfCheck = async () => {
     if (selfChecking) return
+    const checkedSource = source
     setSelfChecking(true)
     try {
-      const res = await props.onRunSelfCheck(source)
+      const res = await props.onRunSelfCheck(checkedSource)
       setSelfCheckResult(res)
+      setSelfCheckCardDismissed(false)
+      const normalizedChecked = normalizeLadderSourceForCompare(checkedSource)
+      if (res.passed) {
+        setSelfCheckPassedSource(normalizedChecked)
+        if (effectiveMode !== 'demo') {
+          setLadderSelfCheckPassedSource(sessionKey, normalizedChecked)
+        }
+      } else {
+        setSelfCheckPassedSource(null)
+        if (effectiveMode !== 'demo') {
+          setLadderSelfCheckPassedSource(sessionKey, null)
+        }
+      }
+      props.onSelfCheckResult?.(checkedSource, effectiveMode, res)
     } finally {
       setSelfChecking(false)
     }
@@ -859,7 +977,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
     : compileStatus === 'editing'
       ? '正在增量编译，请稍候…'
       : compileStatus === 'empty'
-        ? '程序为空，请先添加至少一个网络'
+        ? '程序为空，请先在网络中添加至少一条有效指令（触点、线圈或功能块）'
         : compileStatus === 'error'
           ? '存在编译错误，请先修复标红元素'
           : null
@@ -873,6 +991,59 @@ export function LadderEditorView(props: LadderEditorViewProps) {
       ? compileResult.diagnostics.filter((d) => d.code === 'blank_operand').length
       : 0
   const guidedBlanksFilled = Math.max(0, guidedBlanksTotal - guidedBlanksRemaining)
+  const onCodingStatusChangeRef = useRef(props.onCodingStatusChange)
+  onCodingStatusChangeRef.current = props.onCodingStatusChange
+  const instructionCount = useMemo(() => countRungInstructions(rungs), [rungs])
+  const hasEffectiveInstructions = instructionCount > 0
+  const runningSourceSnapshot = useSimTelemetryStore(
+    (s) => s.uiSnapshot?.automation?.builtinPlcSource ?? null,
+  )
+  const normalizedCurrentSource = useMemo(
+    () => normalizeLadderSourceForCompare(source),
+    [source],
+  )
+  const effectiveRunningSource =
+    props.downloadedSourceOverride !== undefined
+      ? props.downloadedSourceOverride
+      : runningSourceSnapshot
+  const explicitDownloadedMatch = Boolean(
+    props.savedDownloadedSource && props.savedDownloadedSource === normalizedCurrentSource,
+  )
+  const liveRunningMatch = Boolean(
+    (props.runningOverride ?? builtinPlcRunning) &&
+      isLadderSourceSyncedWithRunning(source, effectiveRunningSource),
+  )
+  // For coding modes, require either an explicit persisted download stamp for this exact
+  // source version OR live running sync (or direct prop override in isolated unit tests).
+  const downloadedSynced =
+    props.savedDownloadedSource !== undefined
+      ? explicitDownloadedMatch || liveRunningMatch
+      : isLadderSourceSyncedWithRunning(source, effectiveRunningSource)
+  const selfCheckPassed = Boolean(
+    selfCheckPassedSource && selfCheckPassedSource === normalizedCurrentSource,
+  )
+
+  useEffect(() => {
+    onCodingStatusChangeRef.current?.({
+      mode: effectiveMode,
+      blanksFilled: guidedBlanksFilled,
+      blanksTotal: guidedBlanksTotal,
+      compileStatus,
+      errorCount: errorDiags.length,
+      hasEffectiveInstructions,
+      downloadedSynced,
+      selfCheckPassed,
+    })
+  }, [
+    effectiveMode,
+    guidedBlanksFilled,
+    guidedBlanksTotal,
+    compileStatus,
+    errorDiags.length,
+    hasEffectiveInstructions,
+    downloadedSynced,
+    selfCheckPassed,
+  ])
 
   return (
     <DndContext
@@ -970,12 +1141,17 @@ export function LadderEditorView(props: LadderEditorViewProps) {
                     className="gap-1 text-xs"
                   >
                     <Download className="size-3.5" />
-                    <span>下载并运行</span>
+                    <span>
+                      {effectiveMode === 'demo' ? '运行标准示范' : '下载并运行我的程序'}
+                    </span>
                   </Button>
                 </span>
               </TooltipTrigger>
               <TooltipContent side="bottom" className="text-xs">
-                {downloadDisabledReason ?? '下载至内置软 PLC 并从初始状态开始运行'}
+                {downloadDisabledReason ??
+                  (effectiveMode === 'demo'
+                    ? '载入并运行当前场景的标准示范梯形图'
+                    : '将当前编辑的我的程序下载至内置软 PLC 并从初始状态开始运行')}
               </TooltipContent>
             </Tooltip>
 
@@ -1044,7 +1220,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
                   </Badge>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" className="max-w-64 text-xs">
-                  当前画布与软 PLC 正在运行的程序不一致，已暂停梯级通电着色以免误导；点击「下载并运行」后恢复实时能流。
+                  当前画布与软 PLC 正在运行的程序不一致，已暂停梯级通电着色以免误导；点击「{effectiveMode === 'demo' ? '运行标准示范' : '下载并运行我的程序'}」后恢复实时能流。
                 </TooltipContent>
               </Tooltip>
             )}
@@ -1308,7 +1484,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
         )}
 
         {/* Inline Self-Check Verdict Card (`feature-plc-editor.md` §7 & AC-6) */}
-        {selfCheckResult && (
+        {selfCheckResult && !selfCheckCardDismissed && (
           <div
             data-testid="ladder-self-check-card"
             data-self-check-status={selfCheckResult.status}
@@ -1331,7 +1507,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
               type="button"
               size="icon-xs"
               variant="ghost"
-              onClick={() => setSelfCheckResult(null)}
+              onClick={() => setSelfCheckCardDismissed(true)}
               aria-label="关闭自检结果"
             >
               <X className="size-3.5" />
