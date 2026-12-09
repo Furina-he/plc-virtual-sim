@@ -232,9 +232,10 @@ export function HmiWidgetRenderer({
       ]
       const matched = states.find((s) => s.value === rawValue) ?? states[0]!
       const dotColor = staleOffline ? '#71717a' : matched.color
-      const statusText = staleOffline ? `离线 · 上次:${matched.label}` : matched.label
+      const statusText = staleOffline ? `缓存:${matched.label}` : matched.label
       return (
         <div
+          title={staleOffline ? `已断开 · 最后有效读数：${matched.label}` : matched.label}
           style={{
             ...baseBox,
             display: 'flex',

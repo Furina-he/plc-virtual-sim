@@ -1180,6 +1180,7 @@ export class SimKernel {
     this.automation.setEmergencyFrozen(false)
     this.automation.clearPendingExternalHmiDeltas()
     this.automation.clearAllOutputForces()
+    this.automation.releaseLatchedStartControls()
     this.freezeOutputs()
     this.upi.writeFrame((w) => {
       w.setSimSpeedPermille(this.getEffectiveSpeed() * 1000)
@@ -1197,6 +1198,7 @@ export class SimKernel {
       this.automation.setEmergencyFrozen(true)
       this.automation.clearPendingExternalHmiDeltas()
       this.automation.clearAllOutputForces()
+      this.automation.releaseLatchedStartControls()
       this.freezeOutputs()
     }
     this.upi.writeFrame((w) => {
@@ -1217,6 +1219,7 @@ export class SimKernel {
       this.connectionState = 'DisconnectedFrozen'
       this.automation.setEmergencyFrozen(true)
       this.automation.clearAllOutputForces()
+      this.automation.releaseLatchedStartControls()
       this.freezeOutputs()
     }
     this.upi.writeFrame((w) => {
@@ -1244,6 +1247,7 @@ export class SimKernel {
     this.automation.setEmergencyFrozen(true)
     this.automation.clearPendingExternalHmiDeltas()
     this.automation.clearAllOutputForces()
+    this.automation.releaseLatchedStartControls()
     this.freezeOutputs()
     this.upi.writeFrame((w) => {
       w.setSimSpeedPermille(this.getEffectiveSpeed() * 1000)

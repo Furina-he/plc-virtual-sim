@@ -3873,6 +3873,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const handleSelectDriver = useCallback(
     (driver: PlcDriverKind) => {
       setLastConnectedConfigSig(null)
+      const switchedFromBuiltinToExternal =
+        activeProject.driver === 'BUILTIN_IEC' && driver !== 'BUILTIN_IEC'
+      const switchedSceneId = activeProject.sceneId
       updateActiveProject((prev) => {
         const curCfg = prev.plcConfig ?? effectivePlcConfig
         const curHost = curCfg.host?.trim() ?? ''
@@ -3998,9 +4001,22 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         connectAttemptIdRef.current += 1
         setSidecarLaunchState({ status: 'idle' })
         void simClientRef.current?.disconnectExternalPlc(true)
+      } else if (switchedFromBuiltinToExternal && isBenchmarkAutomationSceneId(switchedSceneId)) {
+        const sceneDef = getBenchmarkSceneDefinition(switchedSceneId)
+        const curCtrls =
+          simClientRef.current?.getLatestSnapshot()?.automation?.sceneSnapshot.operatorControls
+        for (const ctrl of sceneDef?.operatorControls ?? []) {
+          if (
+            ctrl.kind === 'toggle' &&
+            (ctrl.id === 'btn_start' || ctrl.id === 'btn_auto_start') &&
+            Boolean(curCtrls?.[ctrl.id] ?? ctrl.defaultValue)
+          ) {
+            void simClientRef.current?.setAutomationOperatorControl(ctrl.id, false)
+          }
+        }
       }
     },
-    [effectivePlcConfig, updateActiveProject],
+    [activeProject.driver, activeProject.sceneId, effectivePlcConfig, updateActiveProject],
   )
 
   const handleApplyRecommendedTemplate = useCallback(
@@ -4400,14 +4416,22 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   const handleDisconnectKeepConfig = useCallback(async () => {
     connectAttemptIdRef.current += 1
+    const prevCtrls =
+      simClientRef.current?.getLatestSnapshot()?.automation?.sceneSnapshot.operatorControls
+    const hadLatchedStart = Boolean(prevCtrls?.btn_start || prevCtrls?.btn_auto_start)
     await window.plcDesktop?.sidecar.stop().catch(() => {})
     await simClientRef.current?.disconnectExternalPlcKeepConfig('ok').catch(() => {})
     setSidecarLaunchState({ status: 'idle' })
     setLastConnectedConfigSig(null)
-    notify('已断开外部 PLC 连接（已保留驱动参数与 I/O 映射，可随时重新连接）', {
-      id: 'plc-disconnect-keep',
-      severity: 'info',
-    })
+    notify(
+      hadLatchedStart
+        ? '已断开外部 PLC 连接并复位启动开关（已保留驱动参数与 I/O 映射，可随时重新连接）'
+        : '已断开外部 PLC 连接（已保留驱动参数与 I/O 映射，可随时重新连接）',
+      {
+        id: 'plc-disconnect-keep',
+        severity: 'info',
+      },
+    )
   }, [])
 
   const handleDisconnectToBuiltin = useCallback(async () => {
@@ -5136,13 +5160,27 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     const client = simClientRef.current
     if (!client) return
     const snap = client.getLatestSnapshot()
+    if (isBenchmarkAutomationSceneId(activeProject.sceneId)) {
+      const sceneDef = getBenchmarkSceneDefinition(activeProject.sceneId)
+      const curCtrls = snap?.automation?.sceneSnapshot.operatorControls
+      for (const ctrl of sceneDef?.operatorControls ?? []) {
+        if (
+          ctrl.kind === 'toggle' &&
+          (ctrl.id === 'btn_start' || ctrl.id === 'btn_auto_start') &&
+          ctrl.defaultValue === true &&
+          curCtrls?.[ctrl.id] === false
+        ) {
+          void client.setAutomationOperatorControl(ctrl.id, true)
+        }
+      }
+    }
     const loadedSource = snap?.automation?.builtinPlcProgramSource ?? builtinPlcProgramSource
     if (loadedSource === 'demo') {
       void client.setBuiltinPlcRunning(true)
       return
     }
     void client.restoreAutomationDemoProgram(true)
-  }, [builtinPlcProgramSource])
+  }, [activeProject.sceneId, builtinPlcProgramSource])
 
   // Bidirectional sync for independent Ladder Pop-out Window (`feature-plc-editor.md` §5)
   useEffect(() => {

@@ -475,6 +475,9 @@ describe('Real-PLC Native & Generic Modbus TCP Experience Hardening', () => {
     const afterDisconnect = k6.getAutomationStatus()!
     expect(afterDisconnect.forceDoPorts.motor_m1?.enabled).toBe(false)
     expect(afterDisconnect.doPortValues.motor_m1).toBe(false)
+    // Latched start toggle (SB1) is safely released on external PLC disconnect (zero-voltage reset)
+    expect(afterDisconnect.sceneSnapshot.operatorControls.btn_start).toBe(false)
+    expect(afterDisconnect.diPortValues.btn_start).toBe(false)
     await k6.disconnectExternalPlc(true)
 
     // 3. P1-4: Rebinding A-06 motor_m1 from Q0.0 -> DB1.DBX0.0 while built-in SoftPlc runs MUST keep M1 OFF

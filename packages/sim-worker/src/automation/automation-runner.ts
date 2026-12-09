@@ -713,6 +713,28 @@ export class AutomationSceneCoordinator {
   }
 
   /**
+   * Releases latched start/auto-run operator toggle switches (`btn_start` / `btn_auto_start`)
+   * to `false` (zero-voltage safety reset / 失压复位) when an external PLC disconnects or freezes,
+   * preventing stale start commands from auto-firing immediately upon the next reconnect.
+   */
+  releaseLatchedStartControls(): readonly string[] {
+    if (!this.def || !this.runtime) return []
+    const current = this.runtime.getOperatorControls()
+    const released: string[] = []
+    for (const ctrl of this.def.operatorControls) {
+      if (
+        ctrl.kind === 'toggle' &&
+        (ctrl.id === 'btn_start' || ctrl.id === 'btn_auto_start') &&
+        Boolean(current[ctrl.id])
+      ) {
+        this.runtime.setOperatorControl(ctrl.id, false)
+        released.push(ctrl.label)
+      }
+    }
+    return released
+  }
+
+  /**
    * Drops any queued outgoing HMI writes so commands cannot leak across disconnect/reconnect.
    */
   clearPendingExternalHmiDeltas(): void {
