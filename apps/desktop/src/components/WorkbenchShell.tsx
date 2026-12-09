@@ -12,6 +12,7 @@ import {
   assignDynamicIoSlots,
   DEFAULT_CABINET_DIN35_RAILS,
   detectIoMappingConflicts,
+  generateDefaultIoTemplate,
   isWireFullyTightened,
   parsePlcProbeTarget,
   resolveDriverIoProfile,
@@ -3928,11 +3929,39 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         const cfgChanged =
           nextHost !== curCfg.host || nextPort !== curPort || Object.keys(patch).length > 0
         const nextCfg = cfgChanged ? { ...curCfg, ...patch, host: nextHost, port: nextPort } : curCfg
+        const prevProf = resolveDriverIoProfile(prev.driver)
         const nextProf = resolveDriverIoProfile(driver)
+        const syncIoMappings =
+          nextProf.brand !== prevProf.brand && isBenchmarkAutomationSceneId(prev.sceneId)
+            ? (() => {
+                const sceneDef = getBenchmarkSceneDefinition(prev.sceneId)
+                if (!sceneDef) return undefined
+                return generateDefaultIoTemplate(
+                  nextProf.brand,
+                  nextProf.targetProfile,
+                  sceneDef.ports.map((p) => ({
+                    portId: p.portId,
+                    kind: p.direction,
+                    upiChannel: p.upiChannel,
+                  })),
+                  {
+                    modbusPreset:
+                      driver === 'GENERIC_MODBUS_TCP'
+                        ? (nextCfg.modbusPreset ?? 'STANDARD')
+                        : undefined,
+                    modbusZeroBased:
+                      driver === 'GENERIC_MODBUS_TCP'
+                        ? (nextCfg.modbusZeroBased ?? true)
+                        : undefined,
+                  },
+                ).map((t) => ({ portId: t.portId, plcAddress: t.plcAddress }))
+              })()
+            : undefined
         return {
           ...prev,
           driver,
           plcConfig: cfgChanged ? nextCfg : prev.plcConfig,
+          ...(syncIoMappings ? { ioMappings: syncIoMappings } : {}),
           ...(prev.hmiProject
             ? {
                 hmiProject: rebaseHmiProjectForBrand(

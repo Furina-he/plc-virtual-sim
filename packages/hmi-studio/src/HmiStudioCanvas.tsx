@@ -782,7 +782,15 @@ export function HmiStudioCanvas({
                   fontSize: '12px',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    minWidth: 0,
+                    flexShrink: 1,
+                  }}
+                >
                   <span
                     style={{
                       fontFamily:
@@ -790,15 +798,33 @@ export function HmiStudioCanvas({
                       fontWeight: 700,
                       letterSpacing: '0.06em',
                       color: '#fafafa',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
                     }}
                   >
                     TP700 · 7″ HMI
                   </span>
-                  <span style={{ color: '#a1a1aa' }}>
+                  <span
+                    style={{
+                      color: '#a1a1aa',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      minWidth: 0,
+                    }}
+                  >
                     {activeScreen.name}
                   </span>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    flexShrink: 0,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
                   {/* Screen Operation Mode Pill (separated from truthful PLC controller status) */}
                   <span
                     data-testid="hmi-screen-mode-badge"
@@ -810,6 +836,8 @@ export function HmiStudioCanvas({
                       borderRadius: '999px',
                       fontSize: '12px',
                       fontWeight: 600,
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
                       background:
                         mode === 'runtime' ? 'rgba(113, 113, 122, 0.25)' : 'rgba(0, 171, 202, 0.22)',
                       color: mode === 'runtime' ? '#e4e4e7' : '#7dd3fc',
@@ -867,6 +895,11 @@ export function HmiStudioCanvas({
                           borderRadius: '999px',
                           fontSize: '12px',
                           fontWeight: 600,
+                          whiteSpace: 'nowrap',
+                          flexShrink: 0,
+                          maxWidth: '220px',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
                           background: palette.bg,
                           color: palette.fg,
                           border: palette.border,
@@ -878,10 +911,13 @@ export function HmiStudioCanvas({
                             width: '6px',
                             height: '6px',
                             borderRadius: '50%',
+                            flexShrink: 0,
                             background: palette.dot,
                           }}
                         />
-                        {st.label}
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {st.label}
+                        </span>
                       </span>
                     )
                   })()}

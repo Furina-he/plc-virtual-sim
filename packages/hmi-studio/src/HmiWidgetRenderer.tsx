@@ -185,7 +185,8 @@ export function HmiWidgetRenderer({
             fontSize: '12px',
             lineHeight: 1.1,
             fontWeight: 600,
-            opacity: 1,
+            opacity: staleOffline ? 0.62 : 1,
+            filter: staleOffline ? 'saturate(0.35)' : undefined,
             cursor: interactive ? 'pointer' : 'grab',
           }}
         >
@@ -316,7 +317,7 @@ export function HmiWidgetRenderer({
               textOverflow: 'ellipsis',
             }}
           >
-            {staleOffline ? `${widget.label}（离线缓存）` : widget.label}
+            {staleOffline ? `${widget.label} · 缓存` : widget.label}
           </span>
           <div
             style={{
