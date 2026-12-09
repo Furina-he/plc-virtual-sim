@@ -1,7 +1,7 @@
 # PLC-Virtual-Sim 真机硬件在环（HIL）与体验测试执行手册（Agent-Ready Runbook）
 
-> **目标读者：** 持有西门子 / 三菱真机 PLC 或原厂仿真软件的测试工程师，以及辅助执行采集、断言与汇报的本地 AI Agent。  
-> **测试环境定位：** 常规 Windows 10/11 硬件联调测试机（非受限学校机房）；重点验证离线包完整性、四路 PLC 外部通讯闭环、安全急停、HMI 双向同步及整体 3D/UI 体验，并回收结构化优化反馈。
+> **目标读者：** 持有西门子 / 三菱 / 通用 Modbus TCP 真机 PLC 或原厂仿真软件的测试工程师，以及辅助执行采集、断言与汇报的本地 AI Agent。  
+> **测试环境定位：** 常规 Windows 10/11 硬件联调测试机（非受限学校机房）；重点验证离线包完整性、五路外部 PLC 通讯闭环（含 IP 自动识别与通用 Modbus TCP 兜底）、安全急停、HMI 双向同步及整体 3D/UI 体验，并回收结构化优化反馈。
 
 ---
 
@@ -33,7 +33,7 @@
     app.asar                                # 前端 UI、3D 视口与 100Hz SimWorker 仿真内核
     assets\                                 # 108 项离线压缩 .glb 模型与 studio HDRI
     sidecar\
-      plc-bridge-x64.exe                    # .NET 10 自包含 x64 桥接服务（S7 / PLCSIM / MC / MX v5）
+      plc-bridge-x64.exe                    # .NET 10 自包含 x64 桥接服务（S7 / PLCSIM / MC / MX v5 / Generic Modbus TCP）
       plc-bridge-mx86.exe                   # .NET 10 自包含 x86 STA 专用桥接（32 位 MX Component v4）
     HIL-AGENT-RUNBOOK.md                    # 本测试手册
     THIRD_PARTY_NOTICES.md                  # 开源许可证声明
@@ -52,6 +52,9 @@ $AppDir = "<填写解压或安装目录，例如 D:\plc-sim-test>"
 & "$AppDir\resources\sidecar\plc-bridge-x64.exe" --probe-env
 & "$AppDir\resources\sidecar\plc-bridge-mx86.exe" --probe-env
 
+# 1b. （可选，真机已接入同一网段时）纯只读并发探测目标 PLC IP 协议（102 / 5000 / 502，零写帧）
+# & "$AppDir\resources\sidecar\plc-bridge-x64.exe" --probe-plc 192.168.0.1
+
 # 2. 离线打包态自检（验证 app:// COI、SharedArrayBuffer、WASM、108 项资产、双 Sidecar 与 3D 百科切换耗时）
 $p = Start-Process -FilePath "$AppDir\plc-virtual-sim.exe" -ArgumentList "--verify-coi" -NoNewWindow -Wait -PassThru
 Write-Host "VERIFY_COI_EXIT_CODE=$($p.ExitCode)"
@@ -68,7 +71,7 @@ Write-Host "VERIFY_COI_EXIT_CODE=$($p.ExitCode)"
 
 ---
 
-## 3. Phase 1 ~ Phase 4 — 四路 PLC 真机 / 原厂仿真 HIL 测试剧本
+## 3. Phase 1 ~ Phase 5 — 五路 PLC 真机 / 原厂仿真 HIL 测试剧本
 
 推荐先用 **`A-01 数码显示控制实训`**（纯开关量 `3 DI / 8 DO`，最容易肉眼核对点位）跑通基础读写与断线急停，再用 **`A-09 基于触摸屏的变频器控制电机正反转实训`**（含 `DO + AO + 内置 HMI 双向寄存器`）验证模拟量与触摸屏同步。
 
@@ -188,6 +191,16 @@ Y007 := X002;
 
 ---
 
+### Suite S5 — IP 自动识别与通用 Modbus TCP 兜底（`GENERIC_MODBUS_TCP`）
+
+- **适用环境：** 任意开启标准 Modbus TCP 从站（默认端口 `502`）的第三方或国产 PLC（汇川 H5U/AM/Easy、信捷 XD/XL、台达 AS/DVP、施耐德 M221/M241、CODESYS、欧姆龙或西门子/三菱 Modbus TCP 服务端），亦可先对任一已知 IP 校验只读自动探测能力。
+- **执行步骤与 Pass/Fail 断言：**
+  1. **断言 S5-1（只读自动识别与兜底推荐）：** 在「PLC 通讯」面板顶部的 **「自动识别 PLC」** 栏输入目标 IP 并点击 **「识别」**（或命令行运行 `plc-bridge-x64.exe --probe-plc <IP>`）；若目标为西门子/三菱 PLC 应推荐对应原生协议，若仅开放 Modbus TCP `502` 应自动推荐 **`通用 Modbus TCP（兜底）`** 并支持一键套用；
+  2. **断言 S5-2（预设模板与读写闭环）：** 通道切至 `通用 Modbus TCP（兜底）`，选择对应品牌地址预设（如 `标准通用`、`汇川`、`信捷`、`台达`、`CODESYS` 等），填写 IP / 端口（`502`）/ 从站号 `Unit ID`（默认 `1`）与 `0-based / 1-based` 选项；在 `A-01` 验证 `C0..C2`（DI）与 `C100..C107`（DO，或预设基址）双向实时联动，确认状态栏显示 **`Modbus 在线同步 · <RTT> ms`**（若填写可选 RUN 状态监测线圈并置 0，应如实退回琥珀色 `等待 PLC 切至 RUN`）；
+  3. **断言 S5-3（断开保留配置与拔线急停）：** 点击 **「断开（保留配置）」** 确认 IP/端口/预设与 I/O 映射原样保留，点 **「重新连接」** 可直接恢复同步；运行态物理拔网线验证立即进入 `DisconnectedFrozen` 并清零输出。
+
+---
+
 ## 4. Phase 5 — 通用功能、3D 交互与打包体验顺手巡检（选测但建议覆盖）
 
 测试人员在有空余时间时，建议顺手抽测以下核心体验，有任何不顺手、卡顿、遮挡或改进建议均记录进反馈表：
@@ -219,7 +232,8 @@ Y007 := X002;
 | `plc_not_reachable` | TCP 建链失败 / 超时 | 检查 `firstError.rawError`、`handshakeDurationMs` 与 `diagnosticDetail`：`ping` 目标 IP、核对端口（S7=`102` / MC 3E=`5000` / Modbus=`502`）、Windows 防火墙、机架/槽位（1200/1500=`0/1`，300=`0/2`） |
 | `transport_disconnected` | 本机 Sidecar WebSocket 断开或进程退出触发即时安全急停（非连续丢帧） | 检查 `firstError.rawError`（如 `sidecar_ws_closed(code=1006)`）与 `sidecarLogs.logs`，确认 NetToPLCSim / Sidecar 未被关闭或杀软拦截 |
 | `watchdog_timeout_frozen` | 运行中实际连续 3 周期（`60ms`）无响应或单轮周期超 `60ms` 触发安全急停 | 查看 `freezeCause`（`consecutive_missed_cycles` vs `wall_clock_watchdog`）、`firstError`、`missedCycles` 与 `p95RttUs`，定位是网络抖动、PLC 扫描过重还是单轮读写耗时偏高 |
-| `connection_failed` | 驱动层执行期异常（如 S7 读写被拒或 COM `Open()` 返回非零错误码） | 直接读取 `plcBridge.failureStage`、`plcBridge.firstError.rawError` 与 `sidecarLogs.logs` 末 20 行定位原始错误码 |
+| `connection_cancelled` | 用户在握手等待期间点击了「取消连接」 | 正常用户中断；确认目标参数无误后重新点击连接即可 |
+| `connection_failed` | 驱动层执行期异常（如 S7 读写被拒、Modbus 异常码或 COM `Open()` 返回非零错误码） | 直接读取 `plcBridge.failureStage`、`plcBridge.firstError.rawError` 与 `sidecarLogs.logs` 末 20 行定位原始错误码 |
 | `live_plc_hardware_forbidden_in_test_mode` | 进程环境变量带 `PLC_SIM_MODE=mock` 或 `NODE_ENV=test` | 清除上述环境变量后重新启动 `plc-virtual-sim.exe` |
 
 ---
@@ -273,6 +287,14 @@ Y007 := X002;
       "suiteId": "S4_MITSUBISHI_MC_TCP",
       "status": "PASS | FAIL | SKIPPED_NO_HARDWARE",
       "hardwareModel": "FX5U / FX3U-ENET",
+      "observedRttMs": null,
+      "notes": "",
+      "diagnosticFiles": []
+    },
+    {
+      "suiteId": "S5_GENERIC_MODBUS_TCP",
+      "status": "PASS | FAIL | SKIPPED_NO_HARDWARE",
+      "hardwareModel": "汇川 / 信捷 / 台达 / CODESYS / 通用 Modbus TCP",
       "observedRttMs": null,
       "notes": "",
       "diagnosticFiles": []

@@ -58,10 +58,10 @@
 
 ### 3.2 `SimWorker` ↔ `.NET Sidecar` 二进制帧契约
 
-- **本机鉴权握手：** Sidecar 仅绑定 `127.0.0.1:0`，从 `stdin` 读取主进程注入的 `32-byte sessionToken`，将动态端口回传主进程并转交 `SimWorker` 建立 WebSocket（无匹配 Token 立即 `403` 断开）。
-- **周期同步二进制帧（默认 `20ms`）：**
-  1. `0x01 IO_CYCLE_FRAME`：`[1B Type=0x01][4B Epoch][4B Tick][32B BitPayload][128B AnalogPayload]`（周期双向同步 `DI/AI` 与 `DO/AO`）；
-  2. `0x02 HMI_REG_DELTA_FRAME`：`[1B Type=0x02][4B Epoch][2B EntryCount][N × (2B RegIndex + 2B Int16Value)]`（双向增量同步内置触摸屏与外部 PLC `MW/DB/D` 寄存器）。
+- **本机鉴权握手：** Sidecar 仅绑定 `127.0.0.1:0`，从 `stdin` 读取主进程注入的 `32-byte sessionToken`，将动态端口回传主进程并转交 `SimWorker` 建立 WebSocket（无匹配 Token 立即 `403` 断开）；握手阶段超时（`8000ms`）与周期帧超时解耦，支持 `SIEMENS_PLCSIM / SIEMENS_S7_TCP / MITSUBISHI_GX_SIM2 / MITSUBISHI_MC_TCP / GENERIC_MODBUS_TCP` 五路外部驱动及 `--probe-env / --probe-plc <host>` 只读命令行探测。
+- **周期同步二进制帧（默认 `20ms`，可切 `50 / 100ms`）：**
+  1. `0x01 IO_CYCLE_FRAME`：`[1B Type=0x01][4B Epoch][4B Tick][32B BitPayload][128B AnalogPayload]`（周期双向同步 `DI/AI` 与 `DO/AO`；支持 `assignDynamicIoSlots` 动态紧凑 `frameSlot` 映射与 Sidecar 侧连续地址块合并批量读 + 变化写优化）；
+  2. `0x02 HMI_REG_DELTA_FRAME`：`[1B Type=0x02][4B Epoch][2B EntryCount][N × (2B RegIndex + 2B Int16Value)]`（双向增量同步内置触摸屏与外部 PLC `MW/DB/D/HR/C` 寄存器，无 HMI 绑定时跳过空轮询）。
 
 ---
 

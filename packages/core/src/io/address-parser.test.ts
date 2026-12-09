@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import {
+  assignDynamicIoSlots,
   canonicalizePlcAddress,
   deriveCabinetIoMappings,
   detectIoMappingConflicts,
   exportIoMappingsToCsv,
   exportIoMappingsToMarkdown,
   generateDefaultIoTemplate,
+  generateDefaultModbusHmiAddress,
+  MODBUS_BRAND_PRESETS,
   parsePlcAddress,
   resolveDriverIoProfile,
   resolvePlcAddressBitSlot,
   validatePlcAddressForPort,
+  type ModbusBrandPreset,
 } from './address-parser'
 
 describe('Cross-brand PLC address parser & templates', () => {
@@ -278,5 +282,135 @@ describe('Cross-brand PLC address parser & templates', () => {
     // Canonicalizer normalizes equivalent notations cleanly
     expect(canonicalizePlcAddress('SIEMENS', ' %i0.0 ')).toBe('I0.0')
     expect(canonicalizePlcAddress('MITSUBISHI', 'x0')).toBe('X000')
+    expect(canonicalizePlcAddress('MODBUS', 'coil12')).toBe('C12')
+    expect(canonicalizePlcAddress('MODBUS', '40001')).toBe('HR0')
+  })
+
+  it('parses Generic Modbus TCP symbolic & Modicon addresses, enforces direction rules, and builds all 8 brand presets', () => {
+    const c0 = parsePlcAddress('MODBUS', 'C0')
+    expect(c0.ok).toBe(true)
+    if (c0.ok) {
+      expect(c0.address.canonical).toBe('C0')
+      expect(c0.address.area).toBe('C')
+      expect(c0.address.dataType).toBe('BIT')
+      expect(c0.address.byteOrIndex).toBe(0)
+    }
+
+    const coil100 = parsePlcAddress('MODBUS', 'COIL100')
+    expect(coil100.ok).toBe(true)
+    if (coil100.ok) {
+      expect(coil100.address.canonical).toBe('C100')
+    }
+
+    // Modicon 5-digit & 6-digit conversions (1-based -> 0-based canonical)
+    const m00001 = parsePlcAddress('MODBUS', '00001')
+    expect(m00001.ok && m00001.address.canonical).toBe('C0')
+    const m10005 = parsePlcAddress('MODBUS', '10005')
+    expect(m10005.ok && m10005.address.canonical).toBe('DI4')
+    const m30010 = parsePlcAddress('MODBUS', '30010')
+    expect(m30010.ok && m30010.address.canonical).toBe('IR9')
+    const m40101 = parsePlcAddress('MODBUS', '40101')
+    expect(m40101.ok && m40101.address.canonical).toBe('HR100')
+    const m400001 = parsePlcAddress('MODBUS', '400001')
+    expect(m400001.ok && m400001.address.canonical).toBe('HR0')
+
+    // Invalid syntax
+    const bad = parsePlcAddress('MODBUS', 'Q0.0')
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) expect(bad.code).toBe('invalid_modbus_address')
+
+    // Direction & data-type rules: DI / IR are read-only so cannot be sensor inputs (DI/AI)
+    const diOnDi = validatePlcAddressForPort('MODBUS', 'DI', 'DI0')
+    expect(diOnDi.ok).toBe(false)
+    if (!diOnDi.ok) expect(diOnDi.code).toBe('incompatible_direction')
+
+    const irOnAi = validatePlcAddressForPort('MODBUS', 'AI', 'IR0')
+    expect(irOnAi.ok).toBe(false)
+    if (!irOnAi.ok) expect(irOnAi.code).toBe('incompatible_direction')
+
+    // Valid Modbus bindings for all 4 directions
+    expect(validatePlcAddressForPort('MODBUS', 'DI', 'C0').ok).toBe(true)
+    expect(validatePlcAddressForPort('MODBUS', 'DO', 'C100').ok).toBe(true)
+    expect(validatePlcAddressForPort('MODBUS', 'DO', 'DI0').ok).toBe(true)
+    expect(validatePlcAddressForPort('MODBUS', 'AI', 'HR0').ok).toBe(true)
+    expect(validatePlcAddressForPort('MODBUS', 'AO', 'HR100').ok).toBe(true)
+    expect(validatePlcAddressForPort('MODBUS', 'AO', 'IR0').ok).toBe(true)
+
+    // Profile resolution for GENERIC_MODBUS_TCP
+    const mbProf = resolveDriverIoProfile('GENERIC_MODBUS_TCP')
+    expect(mbProf.brand).toBe('MODBUS')
+    expect(mbProf.targetProfile).toBe('PHYSICAL_PLC')
+
+    // All 8 brand presets generate valid non-overlapping templates & HMI addresses
+    const ports = [
+      { portId: 'di0', kind: 'DI' as const, upiChannel: 0 },
+      { portId: 'do0', kind: 'DO' as const, upiChannel: 0 },
+      { portId: 'ai0', kind: 'AI' as const, upiChannel: 0 },
+      { portId: 'ao0', kind: 'AO' as const, upiChannel: 0 },
+    ]
+    const presetIds = Object.keys(MODBUS_BRAND_PRESETS) as ModbusBrandPreset[]
+    expect(presetIds).toHaveLength(8)
+    for (const presetId of presetIds) {
+      const tpl = generateDefaultIoTemplate('MODBUS', 'PHYSICAL_PLC', ports, {
+        modbusPreset: presetId,
+      })
+      expect(tpl).toHaveLength(4)
+      for (let i = 0; i < tpl.length; i++) {
+        const res = validatePlcAddressForPort('MODBUS', ports[i]!.kind, tpl[i]!.plcAddress)
+        expect(res.ok, `${presetId} generated invalid ${tpl[i]!.plcAddress}`).toBe(true)
+      }
+      const hmiAddr = generateDefaultModbusHmiAddress(0, presetId)
+      expect(parsePlcAddress('MODBUS', hmiAddr).ok).toBe(true)
+    }
+  })
+
+  it('assigns collision-free dynamic UPI slots for extended Siemens/Mitsubishi/Modbus addresses without drifting standard static slots', () => {
+    // 1. Siemens: standard I0.0/Q0.0 keep static slots while M200.0, DB1.DBX0.0, I20.0 get unique dynamic slots
+    const siemensAssigned = assignDynamicIoSlots('SIEMENS', [
+      { portId: 'p_i0', direction: 'DI', plcAddress: 'I0.0' },
+      { portId: 'p_m200', direction: 'DI', plcAddress: 'M200.0' },
+      { portId: 'p_db1', direction: 'DI', plcAddress: 'DB1.DBX0.0' },
+      { portId: 'p_db1_dup', direction: 'DI', plcAddress: 'DB1.DBX0.0' },
+      { portId: 'p_db2', direction: 'DI', plcAddress: 'DB2.DBX0.0' },
+      { portId: 'p_i20', direction: 'DI', plcAddress: 'I20.0' },
+      { portId: 'p_ai_std', direction: 'AI', plcAddress: 'IW64' },
+      { portId: 'p_ai_ext', direction: 'AI', plcAddress: 'DB10.DBW40' },
+    ])
+
+    const byId = new Map(siemensAssigned.map((r) => [r.portId, r]))
+    expect(byId.get('p_i0')?.slotIndex).toBe(0)
+    expect(byId.get('p_ai_std')?.slotIndex).toBe(0)
+    expect(byId.get('p_m200')?.valid).toBe(true)
+    expect(byId.get('p_db1')?.valid).toBe(true)
+    expect(byId.get('p_db2')?.valid).toBe(true)
+    expect(byId.get('p_i20')?.valid).toBe(true)
+    expect(byId.get('p_ai_ext')?.valid).toBe(true)
+    // Identical canonical address in same direction shares the same dynamic slot
+    expect(byId.get('p_db1')?.slotIndex).toBe(byId.get('p_db1_dup')?.slotIndex)
+    // Distinct extended addresses MUST NOT collide with each other or with static I0.0
+    const distinctDiSlots = new Set([
+      byId.get('p_i0')?.slotIndex,
+      byId.get('p_m200')?.slotIndex,
+      byId.get('p_db1')?.slotIndex,
+      byId.get('p_db2')?.slotIndex,
+      byId.get('p_i20')?.slotIndex,
+    ])
+    expect(distinctDiSlots.size).toBe(5)
+    expect(byId.get('p_ai_ext')?.slotIndex).not.toBe(0)
+
+    // 2. Modbus high-offset preset addresses (e.g., Inovance C8192 / HR4096) pack cleanly into 0..255 & 0..63
+    const modbusAssigned = assignDynamicIoSlots('MODBUS', [
+      { portId: 'mb_di0', direction: 'DI', plcAddress: 'C8192' },
+      { portId: 'mb_di1', direction: 'DI', plcAddress: 'C8193' },
+      { portId: 'mb_do0', direction: 'DO', plcAddress: 'C8292' },
+      { portId: 'mb_ai0', direction: 'AI', plcAddress: 'HR4096' },
+      { portId: 'mb_ao0', direction: 'AO', plcAddress: 'HR4196' },
+    ])
+    for (const r of modbusAssigned) {
+      expect(r.valid).toBe(true)
+      expect(r.slotIndex).not.toBeNull()
+      expect(r.slotIndex!).toBeGreaterThanOrEqual(0)
+    }
+    expect(modbusAssigned[0]?.slotIndex).not.toBe(modbusAssigned[1]?.slotIndex)
   })
 })

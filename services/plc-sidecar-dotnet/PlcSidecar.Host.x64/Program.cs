@@ -7,12 +7,13 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using PlcSidecar.Host.x64;
 using PlcSidecar.Protocol;
 
-// P3/P5 x64 Sidecar host:
+// P3/P5/P10 x64 Sidecar host:
 // - Supports read-only `--probe-env` JSON diagnostic mode (no live PLC/COM activation)
+// - Supports read-only `--probe-plc <host>` auto-detection + Generic Modbus fallback recommendation
 // - Binds strictly to 127.0.0.1:0 (dynamic ephemeral port)
 // - Reads 32-byte hex sessionToken from stdin; rejects mismatched WebSocket clients with HTTP 403
 // - Reassembles fragmented WebSocket messages (EndOfMessage) and handles JSON handshake + mock control
-// - Routes S7NetPlus / PLCSIM / IoTClient MC 3E & Modbus TCP / MX Component v5 x64 / LoopbackMockPlcAdapter
+// - Routes S7NetPlus / PLCSIM / IoTClient MC 3E / Generic Modbus TCP / MX Component v5 x64 / LoopbackMockPlcAdapter
 // - Exits cleanly when parent Electron process closes stdin
 
 var mockMode = HardwareIsolationGuard.IsTestOrMockEnvironment(args);
@@ -20,6 +21,22 @@ if (args.Any(a => string.Equals(a, "--probe-env", StringComparison.OrdinalIgnore
 {
     var report = SidecarEnvProbe.Collect("x64", mockMode);
     Console.Out.WriteLine(JsonSerializer.Serialize(report, SidecarJson.Options));
+    Console.Out.Flush();
+    return 0;
+}
+
+var probePlcIdx = Array.FindIndex(args, a => string.Equals(a, "--probe-plc", StringComparison.OrdinalIgnoreCase));
+if (probePlcIdx >= 0)
+{
+    if (mockMode || HardwareIsolationGuard.IsTestOrMockEnvironment())
+    {
+        Console.Error.WriteLine(SidecarDiagnosticCodes.LivePlcHardwareForbiddenInTestMode);
+        return 2;
+    }
+    var targetHost = probePlcIdx + 1 < args.Length ? args[probePlcIdx + 1] : "127.0.0.1";
+    using var probeCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var probeReport = await PlcAutoProber.ProbeHostAsync(targetHost, probeCts.Token);
+    Console.Out.WriteLine(JsonSerializer.Serialize(probeReport, SidecarJson.Options));
     Console.Out.Flush();
     return 0;
 }
@@ -97,11 +114,12 @@ app.Map("/ws", async context =>
                     var cfg = JsonSerializer.Deserialize<SidecarHandshakeConfig>(message.Payload, SidecarJson.Options);
                     if (cfg is not null)
                     {
-                        evt = driver.ApplyHandshake(cfg);
+                        // Execute potentially blocking socket/COM open off the Kestrel IO thread with request cancellation
+                        evt = await Task.Run(() => driver.ApplyHandshake(cfg, context.RequestAborted), context.RequestAborted);
                     }
                 }
 
-                if (evt is not null)
+                if (evt is not null && ws.State == WebSocketState.Open)
                 {
                     var evtBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(evt, SidecarJson.Options));
                     await ws.SendAsync(evtBytes, WebSocketMessageType.Text, true, context.RequestAborted);

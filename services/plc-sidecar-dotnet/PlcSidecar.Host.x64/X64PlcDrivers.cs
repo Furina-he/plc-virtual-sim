@@ -1,8 +1,7 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
-using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
-using IoTClient.Clients.Modbus;
 using IoTClient.Clients.PLC;
 using IoTClient.Enums;
 using PlcSidecar.Protocol;
@@ -11,25 +10,38 @@ using S7.Net;
 namespace PlcSidecar.Host.x64;
 
 /// <summary>
-/// Routes x64 Sidecar sessions across S7NetPlus (SIEMENS_S7_TCP), PLCSIM Adv / NetToPLCSim
-/// (SIEMENS_PLCSIM), IoTClient MC 3E / Modbus TCP (MITSUBISHI_MC_TCP), dynamic-reflection
-/// MX Component v5 x64 (MITSUBISHI_GX_SIM2), and deterministic LoopbackMockPlcAdapter.
-/// Strictly honors HardwareIsolationGuard and never bundles proprietary Siemens/Mitsubishi DLLs.
+/// Routes x64 Sidecar sessions across:
+/// - Siemens S7 TCP (S7-1200 / S7-1500 / S7-200 SMART / S7-300 / S7-400 via S7NetPlus)
+/// - Siemens PLCSIM (S7-1200 G1 NetToPLCSim & S7-1500 / 1200 G2 PLCSIM Advanced)
+/// - Mitsubishi MC 3E SLMP (FX5U / FX3U-ENET / Q / iQ-R via IoTClient)
+/// - Mitsubishi MX Component v5 x64 (dynamic reflection COM)
+/// - Generic Modbus TCP (first-class fallback for Inovance / Xinje / Delta / Schneider / CODESYS / any Modbus PLC)
+/// - Deterministic LoopbackMockPlcAdapter in mock/test mode.
+///
+/// Key P0/P1 real-hardware optimizations:
+/// - Coalesced block reads (`ReadBytes` on S7, `FC01/02/03/04` batch on Modbus) + write-on-change DI/AI caching
+/// - Bounded TCP pre-connect timeout (3.5s) preventing 21s Windows SYN stalls
+/// - Strict error-code propagation on MC 3E, MX COM, and Modbus TCP so cable unplugs freeze safely instead of mimicking CPU STOP
+/// - Strictly honors HardwareIsolationGuard and never bundles proprietary Siemens/Mitsubishi DLLs.
 /// </summary>
 public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
 {
     private readonly bool _mockMode;
     private readonly LoopbackMockPlcAdapter _mockAdapter = new();
     private readonly Dictionary<ushort, short> _hmiCache = new();
+    private readonly WriteOnChangeCache _writeCache = new(fullRefreshIntervalCycles: 25);
     private readonly Queue<SidecarConnectionEvent> _pendingStateEvents = new();
 
     private PlcDriverKind _activeDriver = PlcDriverKind.BuiltinIec;
     private SidecarHandshakeConfig? _activeConfig;
     private Plc? _s7Client;
     private MitsubishiClient? _mcClient;
-    private ModbusTcpClient? _modbusClient;
+    private ModbusTcpFrameClient? _modbusClient;
+    private PlcAddressBrand _modbusBrand = PlcAddressBrand.Modbus;
+    private bool _modbusZeroBased = true;
     private object? _mx64ComObject;
     private Type? _mx64ComType;
+    private string? _cachedMitsubishiRunDevice;
     private int _cyclesSinceCpuPoll;
     private string? _lastStatusPollError;
 
@@ -87,10 +99,18 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
 
     public SidecarConnectionEvent ApplyHandshake(SidecarHandshakeConfig config)
     {
+        return ApplyHandshake(config, CancellationToken.None);
+    }
+
+    public SidecarConnectionEvent ApplyHandshake(SidecarHandshakeConfig config, CancellationToken cancellationToken)
+    {
         CloseLiveClients();
         SessionEpoch = config.SessionEpoch;
         _activeConfig = config;
         _lastStatusPollError = null;
+        _hmiCache.Clear();
+        _writeCache.Clear();
+        _cachedMitsubishiRunDevice = null;
 
         if (!PlcDriverKindParser.TryParse(config.Driver, out var parsedDriver))
         {
@@ -124,10 +144,11 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
 
         return parsedDriver switch
         {
-            PlcDriverKind.SiemensS7Tcp => ConnectSiemensS7Tcp(config),
-            PlcDriverKind.SiemensPlcSim => ConnectSiemensPlcSim(config),
-            PlcDriverKind.MitsubishiMcTcp => ConnectMitsubishiMcTcp(config),
+            PlcDriverKind.SiemensS7Tcp => ConnectSiemensS7Tcp(config, cancellationToken: cancellationToken),
+            PlcDriverKind.SiemensPlcSim => ConnectSiemensPlcSim(config, cancellationToken),
+            PlcDriverKind.MitsubishiMcTcp => ConnectMitsubishiMcTcp(config, cancellationToken),
             PlcDriverKind.MitsubishiGxSim2 => ConnectMitsubishiMx64(config),
+            PlcDriverKind.GenericModbusTcp => ConnectGenericModbusTcp(config, cancellationToken),
             _ => _mockAdapter.ApplyHandshake(config),
         };
     }
@@ -157,24 +178,84 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         State = PlcConnectionState.DisconnectedFrozen;
     }
 
+    internal static CpuType ResolveSiemensCpuType(string? cpuModel, short slot)
+    {
+        return cpuModel?.Trim().ToUpperInvariant() switch
+        {
+            "S7_1200" => CpuType.S71200,
+            "S7_1500" => CpuType.S71500,
+            "S7_200_SMART" => CpuType.S7200Smart,
+            "S7_300" => CpuType.S7300,
+            "S7_400" => CpuType.S7400,
+            _ => slot == 2 ? CpuType.S7300 : CpuType.S71200,
+        };
+    }
+
+    private static string? TryEnsureTcpReachable(string host, int port, int timeoutMs, CancellationToken ct)
+    {
+        try
+        {
+            using var tcp = new TcpClient();
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            linkedCts.CancelAfter(Math.Max(300, timeoutMs));
+            tcp.ConnectAsync(host, port, linkedCts.Token).AsTask().GetAwaiter().GetResult();
+            return null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return "connection_cancelled";
+        }
+        catch (OperationCanceledException)
+        {
+            return $"tcp_connect_timeout({timeoutMs}ms):{host}:{port}";
+        }
+        catch (Exception ex)
+        {
+            return SidecarDetailFormatter.FormatException(ex);
+        }
+    }
+
     private SidecarConnectionEvent ConnectSiemensS7Tcp(
         SidecarHandshakeConfig config,
-        Port102ProbeSummary? port102Probe = null)
+        Port102ProbeSummary? port102Probe = null,
+        CancellationToken cancellationToken = default)
     {
         var host = string.IsNullOrWhiteSpace(config.Host) ? "192.168.0.1" : config.Host.Trim();
+        var port = config.Port ?? 102;
         var rack = (short)(config.Rack ?? 0);
         var slot = (short)(config.Slot ?? 1);
-        var cpuType = slot == 2 ? CpuType.S7300 : CpuType.S71200;
+        var cpuType = ResolveSiemensCpuType(config.SiemensCpuModel, slot);
         var sw = Stopwatch.StartNew();
+
+        // Fast bounded TCP connect check so unreachable LAN IPs fail in <=3.5s instead of 21s
+        var tcpErr = TryEnsureTcpReachable(host, port, timeoutMs: 3500, cancellationToken);
+        if (tcpErr is not null)
+        {
+            sw.Stop();
+            State = PlcConnectionState.Configured;
+            var code = tcpErr == "connection_cancelled"
+                ? SidecarDiagnosticCodes.ConnectionCancelled
+                : SidecarDiagnosticCodes.PlcNotReachable;
+            return new SidecarConnectionEvent(
+                SessionEpoch,
+                State,
+                code,
+                Detail: tcpErr == "connection_cancelled" ? "已取消连接" : $"{host}:{port} ({tcpErr})",
+                FailureStage: SidecarConnectionStages.PlcHandshake,
+                RawError: tcpErr,
+                HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1),
+                Port102Probe: port102Probe);
+        }
 
         try
         {
-            var plc = new Plc(cpuType, host, rack, slot)
-            {
-                ReadTimeout = 1500,
-                WriteTimeout = 1500,
-            };
+            var plc = port == 102
+                ? new Plc(cpuType, host, rack, slot)
+                : new Plc(cpuType, host, port, rack, slot);
+            plc.ReadTimeout = 1500;
+            plc.WriteTimeout = 1500;
             plc.Open();
+
             if (!plc.IsConnected)
             {
                 plc.Close();
@@ -184,9 +265,9 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                     SessionEpoch,
                     State,
                     SidecarDiagnosticCodes.PlcNotReachable,
-                    Detail: $"{host}:102 (Rack={rack}, Slot={slot}) 未能建立 S7 连接",
+                    Detail: $"{host}:{port} ({cpuType}, Rack={rack}, Slot={slot}) 未能建立 S7 连接",
                     FailureStage: SidecarConnectionStages.PlcHandshake,
-                    RawError: $"s7_open_not_connected:{host}:102(rack={rack},slot={slot})",
+                    RawError: $"s7_open_not_connected:{host}:{port}(cpu={cpuType},rack={rack},slot={slot})",
                     HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1),
                     Port102Probe: port102Probe);
             }
@@ -205,7 +286,7 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                     SessionEpoch,
                     State,
                     SidecarDiagnosticCodes.PlcCpuStopped,
-                    Detail: $"S7 握手已通 ({host}, Rack={rack}, Slot={slot})，但读取 CPU 运行状态失败（常见原因：博途未勾选允许 PUT/GET 通信访问）",
+                    Detail: $"S7 握手已通 ({cpuType} · {host}, Rack={rack}, Slot={slot})，但读取 CPU 运行状态失败（常见原因：博途未勾选允许 PUT/GET 通信访问）",
                     FailureStage: SidecarConnectionStages.CpuStatusPoll,
                     RawError: $"s7_read_status_failed: {statusError}",
                     HandshakeDurationMs: handshakeMs,
@@ -219,7 +300,7 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 SessionEpoch,
                 State,
                 cpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
-                Detail: $"S7 TCP {host} (Rack={rack}, Slot={slot}, CPU={statusLabel})",
+                Detail: $"S7 TCP {cpuType} · {host}:{port} (Rack={rack}, Slot={slot}, CPU={statusLabel})",
                 HandshakeDurationMs: handshakeMs,
                 Port102Probe: port102Probe);
         }
@@ -227,13 +308,13 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         {
             sw.Stop();
             var errText = SidecarDetailFormatter.FormatException(ex);
-            Console.Error.WriteLine($"[x64] s7_connect_error host={host} rack={rack} slot={slot} elapsedMs={sw.Elapsed.TotalMilliseconds:F1}: {errText}");
+            Console.Error.WriteLine($"[x64] s7_connect_error cpu={cpuType} host={host}:{port} rack={rack} slot={slot} elapsedMs={sw.Elapsed.TotalMilliseconds:F1}: {errText}");
             State = PlcConnectionState.Configured;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
                 SidecarDiagnosticCodes.PlcNotReachable,
-                Detail: $"{host}:102 ({errText})",
+                Detail: $"{cpuType} · {host}:{port} ({errText})",
                 FailureStage: SidecarConnectionStages.PlcHandshake,
                 RawError: errText,
                 HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1),
@@ -241,27 +322,58 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         }
     }
 
-    private SidecarConnectionEvent ConnectSiemensPlcSim(SidecarHandshakeConfig config)
+    private SidecarConnectionEvent ConnectSiemensPlcSim(
+        SidecarHandshakeConfig config,
+        CancellationToken cancellationToken)
     {
         var variant = config.PlcsimVariant?.Trim().ToUpperInvariant() ?? "S7_1200_G1_NETTOPLCSIM";
         if (variant == "S7_1500_ADV")
         {
-            // Dynamic reflection probe for host-installed PLCSIM Advanced API (never bundled!)
-            var apiAssembly = TryProbePlcSimAdvancedAssembly();
-            if (apiAssembly is null)
+            var advHost = string.IsNullOrWhiteSpace(config.Host) ? "127.0.0.1" : config.Host.Trim();
+            var apiPath = SidecarEnvProbe.FindPlcSimAdvancedApiPath();
+            var isLoopback = string.Equals(advHost, "127.0.0.1", StringComparison.Ordinal) ||
+                             string.Equals(advHost, "localhost", StringComparison.OrdinalIgnoreCase);
+
+            // If user provided a Virtual Eth Adapter IP (non-loopback, e.g. 192.168.0.1), allow direct
+            // S7 TCP handshake even when PLCSIM Adv is installed in a custom directory or older API version.
+            var advConfig = config with
+            {
+                Host = advHost,
+                Rack = config.Rack ?? 0,
+                Slot = config.Slot ?? 1,
+                SiemensCpuModel = config.SiemensCpuModel ?? "S7_1500",
+            };
+
+            if (!isLoopback)
+            {
+                var tcpEvt = ConnectSiemensS7Tcp(advConfig, cancellationToken: cancellationToken);
+                if (tcpEvt.State is PlcConnectionState.BridgeReady or PlcConnectionState.PlcRunSynced)
+                {
+                    return tcpEvt;
+                }
+                if (apiPath is null)
+                {
+                    return tcpEvt with
+                    {
+                        Detail = $"{tcpEvt.Detail}（提示：PLCSIM Advanced 需启用 PLCSIM Virtual Eth. Adapter 虚拟网卡模式并填写虚拟 PLC IP；未在标准目录检出官方 API DLL）",
+                    };
+                }
+                return tcpEvt;
+            }
+
+            if (apiPath is null)
             {
                 State = PlcConnectionState.Configured;
                 return new SidecarConnectionEvent(
                     SessionEpoch,
                     State,
                     SidecarDiagnosticCodes.PlcSimAdvMissing,
-                    Detail: "Siemens.Simatic.Simulation.Runtime.Api.x64.dll not found on host",
+                    Detail: "未在标准目录检出 PLCSIM Advanced API，且当前目标为 127.0.0.1；若已开启虚拟网卡模式请改填虚拟 PLC IP，经典 S7-1200 (G1) 请切回 NetToPLCSim 通道",
                     FailureStage: SidecarConnectionStages.BridgeCheck,
                     RawError: "plcsim_adv_api_dll_not_found");
             }
 
-            var advHost = string.IsNullOrWhiteSpace(config.Host) ? "127.0.0.1" : config.Host.Trim();
-            return ConnectSiemensS7Tcp(config with { Host = advHost, Rack = config.Rack ?? 0, Slot = config.Slot ?? 1 });
+            return ConnectSiemensS7Tcp(advConfig, cancellationToken: cancellationToken);
         }
 
         // Standard S7-1200 (G1) · NetToPLCSim bridges over a local NetToPLCSim listening address (typically 127.0.0.1:102)
@@ -290,85 +402,146 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
 
         return ConnectSiemensS7Tcp(
             config with { Host = host, Rack = config.Rack ?? 0, Slot = config.Slot ?? 1 },
-            port102Probe);
+            port102Probe,
+            cancellationToken);
     }
 
-    private SidecarConnectionEvent ConnectMitsubishiMcTcp(SidecarHandshakeConfig config)
+    private SidecarConnectionEvent ConnectGenericModbusTcp(
+        SidecarHandshakeConfig config,
+        CancellationToken cancellationToken)
+    {
+        var host = string.IsNullOrWhiteSpace(config.Host) ? "192.168.1.10" : config.Host.Trim();
+        var port = config.Port ?? 502;
+        var unitId = (byte)Math.Clamp(config.ModbusUnitId ?? 1, 1, 247);
+        var zeroBased = config.ModbusZeroBased ?? true;
+        var sw = Stopwatch.StartNew();
+
+        try
+        {
+            var client = new ModbusTcpFrameClient(host, port, unitId, ioTimeoutMs: 1500);
+            client.Connect(connectTimeoutMs: 3500, cancellationToken);
+
+            var probeOk = ModbusMappedIoSynchronizer.TryProbeConnection(
+                client,
+                PlcAddressBrand.Modbus,
+                zeroBased,
+                config.IoMappings,
+                config.HmiBindings);
+
+            if (!probeOk)
+            {
+                client.Close();
+                sw.Stop();
+                State = PlcConnectionState.Configured;
+                return new SidecarConnectionEvent(
+                    SessionEpoch,
+                    State,
+                    SidecarDiagnosticCodes.PlcNotReachable,
+                    Detail: $"通用 Modbus TCP {host}:{port} (Unit #{unitId}) 建链成功但只读地址探测失败，请检查站号、映射地址范围与 0/1 起步设置",
+                    FailureStage: SidecarConnectionStages.CpuStatusPoll,
+                    RawError: $"generic_modbus_probe_failed:{host}:{port}(unit={unitId})",
+                    HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+            }
+
+            _modbusClient = client;
+            _modbusBrand = PlcAddressBrand.Modbus;
+            _modbusZeroBased = zeroBased;
+            _cyclesSinceCpuPoll = 0;
+
+            var runCoilAddr = config.ModbusRunCoilAddress?.Trim();
+            if (!string.IsNullOrEmpty(runCoilAddr))
+            {
+                var (commOk, isRun) = ModbusMappedIoSynchronizer.TryReadRunStatus(client, runCoilAddr, zeroBased);
+                sw.Stop();
+                if (!commOk)
+                {
+                    client.Close();
+                    _modbusClient = null;
+                    State = PlcConnectionState.Configured;
+                    return new SidecarConnectionEvent(
+                        SessionEpoch,
+                        State,
+                        SidecarDiagnosticCodes.ConnectionFailed,
+                        Detail: $"通用 Modbus TCP 无法读取自定义运行状态位 {runCoilAddr}",
+                        FailureStage: SidecarConnectionStages.CpuStatusPoll,
+                        RawError: $"modbus_run_coil_read_failed:{runCoilAddr}",
+                        HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+                }
+
+                State = isRun ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
+                return new SidecarConnectionEvent(
+                    SessionEpoch,
+                    State,
+                    isRun ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
+                    Detail: $"通用 Modbus TCP {host}:{port} (Unit #{unitId}, RUN={runCoilAddr}:{(isRun ? "ON" : "OFF")})",
+                    HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+            }
+
+            var (mbState, mbCode) = ModbusMappedIoSynchronizer.EvaluateSessionState(config.CpuRunning, probeOk);
+            sw.Stop();
+            State = mbState;
+            return new SidecarConnectionEvent(
+                SessionEpoch,
+                State,
+                mbCode,
+                Detail: $"通用 Modbus TCP 在线同步 {host}:{port} (Unit #{unitId}, {(zeroBased ? "0-based" : "1-based")})",
+                HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            sw.Stop();
+            State = PlcConnectionState.Configured;
+            return new SidecarConnectionEvent(
+                SessionEpoch,
+                State,
+                SidecarDiagnosticCodes.ConnectionCancelled,
+                Detail: "已取消通用 Modbus TCP 连接",
+                FailureStage: SidecarConnectionStages.PlcHandshake,
+                RawError: "connection_cancelled",
+                HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            var errText = SidecarDetailFormatter.FormatException(ex);
+            Console.Error.WriteLine($"[x64] generic_modbus_connect_error host={host}:{port} unit={unitId}: {errText}");
+            State = PlcConnectionState.Configured;
+            return new SidecarConnectionEvent(
+                SessionEpoch,
+                State,
+                SidecarDiagnosticCodes.PlcNotReachable,
+                Detail: $"通用 Modbus TCP {host}:{port} ({errText})",
+                FailureStage: SidecarConnectionStages.PlcHandshake,
+                RawError: errText,
+                HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+        }
+    }
+
+    private SidecarConnectionEvent ConnectMitsubishiMcTcp(
+        SidecarHandshakeConfig config,
+        CancellationToken cancellationToken)
     {
         var host = string.IsNullOrWhiteSpace(config.Host) ? "192.168.3.39" : config.Host.Trim();
         var protocol = config.McProtocol?.Trim().ToUpperInvariant() ?? "MC_3E";
         var port = config.Port ?? (protocol == "MODBUS_TCP" ? 502 : 5000);
         var sw = Stopwatch.StartNew();
 
-        try
+        if (protocol == "MODBUS_TCP")
         {
-            if (protocol == "MODBUS_TCP")
+            var unitId = (byte)Math.Clamp(config.ModbusUnitId ?? 1, 1, 247);
+            try
             {
-                var modbus = new ModbusTcpClient(host, port);
-                var openRes = modbus.Open();
-                if (!openRes.IsSucceed)
-                {
-                    modbus.Close();
-                    sw.Stop();
-                    var rawErr = SidecarDetailFormatter.Sanitize(openRes.Err) is { Length: > 0 } e
-                        ? e
-                        : $"modbus_open_failed:{host}:{port}";
-                    State = PlcConnectionState.Configured;
-                    return new SidecarConnectionEvent(
-                        SessionEpoch,
-                        State,
-                        SidecarDiagnosticCodes.PlcNotReachable,
-                        Detail: $"Modbus TCP {host}:{port} ({rawErr})",
-                        FailureStage: SidecarConnectionStages.PlcHandshake,
-                        RawError: rawErr,
-                        HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
-                }
-
-                _modbusClient = modbus;
-            }
-            else
-            {
-                var mc = new MitsubishiClient(MitsubishiVersion.Qna_3E, host, port);
-                var openRes = mc.Open();
-                if (!openRes.IsSucceed)
-                {
-                    mc.Close();
-                    sw.Stop();
-                    var rawErr = SidecarDetailFormatter.Sanitize(openRes.Err) is { Length: > 0 } e
-                        ? e
-                        : $"mc3e_open_failed:{host}:{port}";
-                    State = PlcConnectionState.Configured;
-                    return new SidecarConnectionEvent(
-                        SessionEpoch,
-                        State,
-                        SidecarDiagnosticCodes.PlcNotReachable,
-                        Detail: $"MC 3E SLMP {host}:{port} ({rawErr})",
-                        FailureStage: SidecarConnectionStages.PlcHandshake,
-                        RawError: rawErr,
-                        HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
-                }
-
-                _mcClient = mc;
-            }
-
-            _cyclesSinceCpuPoll = 0;
-            bool cpuRunning;
-            if (_mcClient is not null)
-            {
-                cpuRunning = ProbeMitsubishiMcCpuRunning(_mcClient);
-            }
-            else if (_modbusClient is not null)
-            {
-                // Verify live Modbus TCP responsiveness on an explicitly mapped address (read-only)
-                // without touching unassigned coils/registers.
+                var client = new ModbusTcpFrameClient(host, port, unitId, ioTimeoutMs: 1500);
+                client.Connect(connectTimeoutMs: 3500, cancellationToken);
                 var probeOk = ModbusMappedIoSynchronizer.TryProbeConnection(
-                    new IoTModbusTransport(_modbusClient),
+                    client,
+                    PlcAddressBrand.Mitsubishi,
+                    zeroBased: true,
                     config.IoMappings,
                     config.HmiBindings);
                 if (!probeOk)
                 {
-                    _modbusClient.Close();
-                    _modbusClient = null;
+                    client.Close();
                     sw.Stop();
                     State = PlcConnectionState.Configured;
                     return new SidecarConnectionEvent(
@@ -380,30 +553,105 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                         RawError: $"modbus_mapped_read_probe_failed:{host}:{port}",
                         HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
                 }
-                var (mbState, mbCode) = ModbusMappedIoSynchronizer.EvaluateSessionState(
-                    config.CpuRunning,
-                    probeOk);
+                _modbusClient = client;
+                _modbusBrand = PlcAddressBrand.Mitsubishi;
+                _modbusZeroBased = true;
+                _cyclesSinceCpuPoll = 0;
+
+                var (mbState, mbCode) = ModbusMappedIoSynchronizer.EvaluateSessionState(config.CpuRunning, probeOk);
                 sw.Stop();
                 State = mbState;
                 return new SidecarConnectionEvent(
                     SessionEpoch,
                     State,
                     mbCode,
-                    Detail: $"{protocol} {host}:{port}",
+                    Detail: $"MODBUS_TCP {host}:{port}",
                     HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
             }
-            else
+            catch (Exception ex)
             {
-                cpuRunning = false;
+                sw.Stop();
+                var errText = SidecarDetailFormatter.FormatException(ex);
+                Console.Error.WriteLine($"[x64] mc_modbus_connect_error host={host}:{port}: {errText}");
+                State = PlcConnectionState.Configured;
+                return new SidecarConnectionEvent(
+                    SessionEpoch,
+                    State,
+                    SidecarDiagnosticCodes.PlcNotReachable,
+                    Detail: $"MODBUS_TCP {host}:{port} ({errText})",
+                    FailureStage: SidecarConnectionStages.PlcHandshake,
+                    RawError: errText,
+                    HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+            }
+        }
+
+        // Fast TCP pre-check for MC 3E SLMP
+        var tcpErr = TryEnsureTcpReachable(host, port, timeoutMs: 3500, cancellationToken);
+        if (tcpErr is not null)
+        {
+            sw.Stop();
+            State = PlcConnectionState.Configured;
+            var code = tcpErr == "connection_cancelled"
+                ? SidecarDiagnosticCodes.ConnectionCancelled
+                : SidecarDiagnosticCodes.PlcNotReachable;
+            return new SidecarConnectionEvent(
+                SessionEpoch,
+                State,
+                code,
+                Detail: tcpErr == "connection_cancelled" ? "已取消连接" : $"MC 3E SLMP {host}:{port} ({tcpErr})",
+                FailureStage: SidecarConnectionStages.PlcHandshake,
+                RawError: tcpErr,
+                HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+        }
+
+        try
+        {
+            var mc = new MitsubishiClient(MitsubishiVersion.Qna_3E, host, port);
+            var openRes = mc.Open();
+            if (!openRes.IsSucceed)
+            {
+                mc.Close();
+                sw.Stop();
+                var rawErr = SidecarDetailFormatter.Sanitize(openRes.Err) is { Length: > 0 } e
+                    ? e
+                    : $"mc3e_open_failed:{host}:{port}";
+                State = PlcConnectionState.Configured;
+                return new SidecarConnectionEvent(
+                    SessionEpoch,
+                    State,
+                    SidecarDiagnosticCodes.PlcNotReachable,
+                    Detail: $"MC 3E SLMP {host}:{port} ({rawErr})",
+                    FailureStage: SidecarConnectionStages.PlcHandshake,
+                    RawError: rawErr,
+                    HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
             }
 
+            _mcClient = mc;
+            _cyclesSinceCpuPoll = 0;
+
+            var (cpuRunning, commOk, pollErr) = ProbeMitsubishiMcCpuRunning(mc);
             sw.Stop();
+            if (!commOk)
+            {
+                mc.Close();
+                _mcClient = null;
+                State = PlcConnectionState.Configured;
+                return new SidecarConnectionEvent(
+                    SessionEpoch,
+                    State,
+                    SidecarDiagnosticCodes.PlcNotReachable,
+                    Detail: $"MC 3E SLMP {host}:{port} 无法读取 SM400/M8000 运行标志（{pollErr ?? "mc3e_status_failed"}），请确认 PLC 已启用 SLMP Binary (3E 帧)",
+                    FailureStage: SidecarConnectionStages.CpuStatusPoll,
+                    RawError: pollErr ?? "mc3e_status_probe_failed",
+                    HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+            }
+
             State = cpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
                 cpuRunning ? SidecarDiagnosticCodes.Ok : SidecarDiagnosticCodes.PlcCpuStopped,
-                Detail: $"{protocol} {host}:{port}",
+                Detail: $"MC 3E {host}:{port} ({_cachedMitsubishiRunDevice ?? "SM400/M8000"}={(cpuRunning ? "RUN" : "STOP")})",
                 HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
         }
         catch (Exception ex)
@@ -441,7 +689,6 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
 
         if (comType64 is null)
         {
-            // Check if 32-bit MX Component v4 ProgID is registered -> signal Electron to switch to plc-bridge-mx86.exe
             var comType32 = Type.GetTypeFromProgID("ActUtlType.ActUtlType");
             State = PlcConnectionState.Configured;
             return new SidecarConnectionEvent(
@@ -499,8 +746,23 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             _mx64ComObject = instance;
             _mx64ComType = comType64;
             _cyclesSinceCpuPoll = 0;
-            var cpuRunning = ProbeMxComCpuRunning(instance, comType64);
+
+            var (cpuRunning, commOk, pollErr) = ProbeMxComCpuRunning(instance, comType64);
             sw.Stop();
+            if (!commOk)
+            {
+                CloseLiveClients();
+                State = PlcConnectionState.Configured;
+                return new SidecarConnectionEvent(
+                    SessionEpoch,
+                    State,
+                    SidecarDiagnosticCodes.ConnectionFailed,
+                    Detail: $"MX Component v5 站号 #{station} 打开后无法读取 SM400/M8000（{pollErr ?? "mx_status_failed"}）",
+                    FailureStage: SidecarConnectionStages.CpuStatusPoll,
+                    RawError: pollErr ?? "mx64_cpu_probe_failed",
+                    HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+            }
+
             State = cpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
             return new SidecarConnectionEvent(
                 SessionEpoch,
@@ -551,30 +813,81 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 }
                 else if (_mcClient is not null)
                 {
-                    liveRunning = ProbeMitsubishiMcCpuRunning(_mcClient);
-                }
-                else if (_modbusClient is not null)
-                {
-                    var probeOk = ModbusMappedIoSynchronizer.TryProbeConnection(
-                        new IoTModbusTransport(_modbusClient),
-                        _activeConfig?.IoMappings,
-                        _activeConfig?.HmiBindings);
-                    if (!probeOk)
+                    var (isRun, commOk, mcErr) = ProbeMitsubishiMcCpuRunning(_mcClient);
+                    if (!commOk)
                     {
+                        var reason = mcErr ?? "mc3e_cpu_poll_failed";
                         TransitionLiveState(
                             PlcConnectionState.DisconnectedFrozen,
                             SidecarDiagnosticCodes.ConnectionFailed,
-                            detail: "modbus_mapped_probe_failed",
+                            detail: reason,
                             failureStage: SidecarConnectionStages.CpuStatusPoll,
-                            rawError: "modbus_mapped_probe_failed");
+                            rawError: reason);
                         FreezeOnDisconnect();
                         return null;
                     }
-                    liveRunning = _activeConfig?.CpuRunning != false;
+                    liveRunning = isRun;
+                }
+                else if (_modbusClient is not null)
+                {
+                    var runCoilAddr = _activeConfig?.ModbusRunCoilAddress?.Trim();
+                    if (_modbusBrand == PlcAddressBrand.Modbus && !string.IsNullOrEmpty(runCoilAddr))
+                    {
+                        var (commOk, isRun) = ModbusMappedIoSynchronizer.TryReadRunStatus(
+                            _modbusClient,
+                            runCoilAddr,
+                            _modbusZeroBased);
+                        if (!commOk)
+                        {
+                            TransitionLiveState(
+                                PlcConnectionState.DisconnectedFrozen,
+                                SidecarDiagnosticCodes.ConnectionFailed,
+                                detail: $"modbus_run_coil_poll_failed:{runCoilAddr}",
+                                failureStage: SidecarConnectionStages.CpuStatusPoll,
+                                rawError: $"modbus_run_coil_poll_failed:{runCoilAddr}");
+                            FreezeOnDisconnect();
+                            return null;
+                        }
+                        liveRunning = isRun;
+                    }
+                    else
+                    {
+                        var probeOk = ModbusMappedIoSynchronizer.TryProbeConnection(
+                            _modbusClient,
+                            _modbusBrand,
+                            _modbusZeroBased,
+                            _activeConfig?.IoMappings,
+                            _activeConfig?.HmiBindings);
+                        if (!probeOk)
+                        {
+                            TransitionLiveState(
+                                PlcConnectionState.DisconnectedFrozen,
+                                SidecarDiagnosticCodes.ConnectionFailed,
+                                detail: "modbus_mapped_probe_failed",
+                                failureStage: SidecarConnectionStages.CpuStatusPoll,
+                                rawError: "modbus_mapped_probe_failed");
+                            FreezeOnDisconnect();
+                            return null;
+                        }
+                        liveRunning = _activeConfig?.CpuRunning != false;
+                    }
                 }
                 else if (_mx64ComObject is not null && _mx64ComType is not null)
                 {
-                    liveRunning = ProbeMxComCpuRunning(_mx64ComObject, _mx64ComType);
+                    var (isRun, commOk, mxErr) = ProbeMxComCpuRunning(_mx64ComObject, _mx64ComType);
+                    if (!commOk)
+                    {
+                        var reason = mxErr ?? "mx64_cpu_poll_failed";
+                        TransitionLiveState(
+                            PlcConnectionState.DisconnectedFrozen,
+                            SidecarDiagnosticCodes.ConnectionFailed,
+                            detail: reason,
+                            failureStage: SidecarConnectionStages.CpuStatusPoll,
+                            rawError: reason);
+                        FreezeOnDisconnect();
+                        return null;
+                    }
+                    liveRunning = isRun;
                 }
 
                 if (liveRunning.HasValue)
@@ -621,24 +934,27 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         {
             if (_s7Client is not null && _s7Client.IsConnected)
             {
-                SyncSiemensIo(_s7Client, incoming, mappings, doBits, aoValues);
+                SyncSiemensIo(_s7Client, incoming, mappings, doBits, aoValues, _writeCache);
             }
             else if (_mcClient is not null)
             {
-                SyncMitsubishiMcIo(_mcClient, incoming, mappings, doBits, aoValues);
+                SyncMitsubishiMcIo(_mcClient, incoming, mappings, doBits, aoValues, _writeCache);
             }
             else if (_modbusClient is not null)
             {
-                ModbusMappedIoSynchronizer.Sync(
-                    new IoTModbusTransport(_modbusClient),
+                ModbusMappedIoSynchronizer.SyncCoalesced(
+                    _modbusClient,
+                    _modbusBrand,
+                    _modbusZeroBased,
                     incoming,
                     mappings,
                     doBits,
-                    aoValues);
+                    aoValues,
+                    _writeCache);
             }
             else if (_mx64ComObject is not null && _mx64ComType is not null)
             {
-                SyncMxComIo(_mx64ComObject, _mx64ComType, incoming, mappings, doBits, aoValues);
+                SyncMxComIo(_mx64ComObject, _mx64ComType, incoming, mappings, doBits, aoValues, _writeCache);
             }
             else
             {
@@ -675,8 +991,16 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
 
         var outbound = new List<HmiRegDeltaEntry>();
         var bindings = _activeConfig?.HmiBindings;
-        var bindingByIdx = bindings?.ToDictionary(b => b.RegIndex, b => b.PlcAddress)
-            ?? new Dictionary<ushort, string>();
+        if (bindings is null || bindings.Count == 0)
+        {
+            return SidecarFrameCodec.EncodeHmiRegDelta(new HmiRegDeltaFrame(SessionEpoch, outbound));
+        }
+
+        var bindingByIdx = new Dictionary<ushort, string>(bindings.Count);
+        foreach (var b in bindings)
+        {
+            bindingByIdx[b.RegIndex] = b.PlcAddress;
+        }
 
         try
         {
@@ -685,13 +1009,13 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 _hmiCache[entry.RegIndex] = entry.Value;
                 if (bindingByIdx.TryGetValue(entry.RegIndex, out var addr))
                 {
-                    WriteLiveWordRegister(addr, entry.Value);
+                    WriteLiveHmiRegister(addr, entry.Value);
                 }
             }
 
             foreach (var (regIndex, addr) in bindingByIdx)
             {
-                var liveVal = ReadLiveWordRegister(addr);
+                var liveVal = ReadLiveHmiRegister(addr);
                 if (liveVal.HasValue && (!_hmiCache.TryGetValue(regIndex, out var prev) || prev != liveVal.Value))
                 {
                     _hmiCache[regIndex] = liveVal.Value;
@@ -716,19 +1040,33 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         return SidecarFrameCodec.EncodeHmiRegDelta(new HmiRegDeltaFrame(SessionEpoch, outbound));
     }
 
+    private static DataType ResolveSiemensDataType(string area, bool defaultOutput = false) => area switch
+    {
+        "I" or "IW" => DataType.Input,
+        "Q" or "QW" => DataType.Output,
+        "M" or "MW" => DataType.Memory,
+        "DBX" or "DBW" => DataType.DataBlock,
+        _ => defaultOutput ? DataType.Output : DataType.Input,
+    };
+
     private static void SyncSiemensIo(
         Plc plc,
         IoCycleFrame incoming,
         IReadOnlyList<SidecarIoMappingRule>? mappings,
         byte[] doBits,
-        short[] aoValues)
+        short[] aoValues,
+        WriteOnChangeCache writeCache)
     {
-        // Strictly obey configured I/O mappings; never touch unmapped PLC bytes/coils.
         if (mappings is null || mappings.Count == 0)
         {
             return;
         }
 
+        var forceRefresh = writeCache.BeginCycleForceRefresh();
+        var doReadRules = new List<(ParsedPlcAddress Parsed, int Slot)>();
+        var aoReadRules = new List<(ParsedPlcAddress Parsed, int Slot)>();
+
+        // 1. Write DI / AI only when changed (or during periodic 500ms refresh)
         foreach (var rule in mappings)
         {
             if (!SidecarPlcAddressParser.TryParse(PlcAddressBrand.Siemens, rule.PlcAddress, out var parsed) || parsed is null)
@@ -741,46 +1079,89 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var diSlot))
             {
                 var bitVal = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot);
-                var dataType = parsed.Area switch
+                if (writeCache.ShouldWriteBit(parsed.Canonical, bitVal, forceRefresh))
                 {
-                    "I" => DataType.Input,
-                    "M" => DataType.Memory,
-                    "DBX" => DataType.DataBlock,
-                    _ => DataType.Input,
-                };
-                plc.WriteBit(dataType, parsed.DbNumber, parsed.ByteOrIndex, parsed.BitIndex, bitVal);
+                    var dataType = ResolveSiemensDataType(parsed.Area);
+                    plc.WriteBit(dataType, parsed.DbNumber, parsed.ByteOrIndex, parsed.BitIndex, bitVal);
+                }
             }
             else if (kind == "DO" && parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var doSlot))
             {
-                var dataType = parsed.Area switch
-                {
-                    "Q" => DataType.Output,
-                    "M" => DataType.Memory,
-                    "DBX" => DataType.DataBlock,
-                    _ => DataType.Output,
-                };
-                var raw = plc.Read(dataType, parsed.DbNumber, parsed.ByteOrIndex, VarType.Bit, 1, (byte)parsed.BitIndex);
-                if (raw is bool bVal)
-                {
-                    SidecarPlcAddressParser.SetBit(doBits, doSlot, bVal);
-                }
+                doReadRules.Add((parsed, doSlot));
             }
             else if (kind == "AI" && !parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aiSlot))
             {
                 var val = incoming.AnalogPayload[aiSlot];
-                var dataType = parsed.Area == "IW" ? DataType.Input : parsed.Area == "MW" ? DataType.Memory : DataType.DataBlock;
-                plc.Write(dataType, parsed.DbNumber, parsed.ByteOrIndex, val);
+                if (writeCache.ShouldWriteWord(parsed.Canonical, val, forceRefresh))
+                {
+                    var dataType = ResolveSiemensDataType(parsed.Area);
+                    plc.Write(dataType, parsed.DbNumber, parsed.ByteOrIndex, val);
+                }
             }
             else if (kind == "AO" && !parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aoSlot))
             {
-                var dataType = parsed.Area == "QW" ? DataType.Output : parsed.Area == "MW" ? DataType.Memory : DataType.DataBlock;
-                var raw = plc.Read(dataType, parsed.DbNumber, parsed.ByteOrIndex, VarType.Int, 1);
-                if (raw is short sVal)
+                aoReadRules.Add((parsed, aoSlot));
+            }
+        }
+
+        // 2. Coalesced block ReadBytes for all DO bits & AO words (reduces 14-29 calls to 1-2 calls!)
+        var readDescriptors = new List<(string Area, int DbNumber, int ByteOffset, int WidthBytes)>(
+            doReadRules.Count + aoReadRules.Count);
+        foreach (var (p, _) in doReadRules)
+        {
+            var areaKey = p.Area is "Q" or "QW" ? "Q" : p.Area is "M" or "MW" ? "M" : "DB";
+            readDescriptors.Add((areaKey, p.DbNumber, p.ByteOrIndex, 1));
+        }
+        foreach (var (p, _) in aoReadRules)
+        {
+            var areaKey = p.Area is "Q" or "QW" ? "Q" : p.Area is "M" or "MW" ? "M" : "DB";
+            readDescriptors.Add((areaKey, p.DbNumber, p.ByteOrIndex, 2));
+        }
+
+        if (readDescriptors.Count == 0) return;
+
+        var spans = BatchIoPlanner.CoalesceByteSpans(readDescriptors);
+        foreach (var span in spans)
+        {
+            var dataType = span.Area switch
+            {
+                "Q" => DataType.Output,
+                "M" => DataType.Memory,
+                _ => DataType.DataBlock,
+            };
+            var rawBytes = plc.ReadBytes(dataType, span.DbNumber, span.StartByte, span.ByteCount);
+            if (rawBytes is null || rawBytes.Length < span.ByteCount)
+            {
+                throw new IOException($"s7_read_bytes_short(area={span.Area},db={span.DbNumber},start={span.StartByte},count={span.ByteCount})");
+            }
+
+            foreach (var (p, slot) in doReadRules)
+            {
+                var areaKey = p.Area is "Q" or "QW" ? "Q" : p.Area is "M" or "MW" ? "M" : "DB";
+                if (areaKey == span.Area &&
+                    p.DbNumber == span.DbNumber &&
+                    p.ByteOrIndex >= span.StartByte &&
+                    p.ByteOrIndex < span.StartByte + rawBytes.Length)
                 {
-                    aoValues[aoSlot] = sVal;
+                    var b = rawBytes[p.ByteOrIndex - span.StartByte];
+                    var bitSet = (b & (1 << p.BitIndex)) != 0;
+                    SidecarPlcAddressParser.SetBit(doBits, slot, bitSet);
+                }
+            }
+
+            foreach (var (p, slot) in aoReadRules)
+            {
+                var areaKey = p.Area is "Q" or "QW" ? "Q" : p.Area is "M" or "MW" ? "M" : "DB";
+                if (areaKey == span.Area &&
+                    p.DbNumber == span.DbNumber &&
+                    p.ByteOrIndex >= span.StartByte &&
+                    p.ByteOrIndex + 1 < span.StartByte + rawBytes.Length)
+                {
+                    var rel = p.ByteOrIndex - span.StartByte;
+                    aoValues[slot] = BinaryPrimitives.ReadInt16BigEndian(rawBytes.AsSpan(rel, 2));
                 }
             }
         }
@@ -791,10 +1172,12 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         IoCycleFrame incoming,
         IReadOnlyList<SidecarIoMappingRule>? mappings,
         byte[] doBits,
-        short[] aoValues)
+        short[] aoValues,
+        WriteOnChangeCache writeCache)
     {
         if (mappings is null || mappings.Count == 0) return;
 
+        var forceRefresh = writeCache.BeginCycleForceRefresh();
         foreach (var rule in mappings)
         {
             if (!SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, rule.PlcAddress, out var parsed) || parsed is null)
@@ -807,52 +1190,48 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var diSlot))
             {
                 var val = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot);
-                mc.Write(parsed.Canonical, val);
+                if (writeCache.ShouldWriteBit(parsed.Canonical, val, forceRefresh))
+                {
+                    var wr = mc.Write(parsed.Canonical, val);
+                    if (!wr.IsSucceed)
+                    {
+                        throw new IOException($"mc3e_write_bit_failed({parsed.Canonical}): {SidecarDetailFormatter.Sanitize(wr.Err)}");
+                    }
+                }
             }
             else if (kind == "DO" && parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var doSlot))
             {
                 var read = mc.ReadBoolean(parsed.Canonical);
-                if (read.IsSucceed)
+                if (!read.IsSucceed)
                 {
-                    SidecarPlcAddressParser.SetBit(doBits, doSlot, read.Value);
+                    throw new IOException($"mc3e_read_bit_failed({parsed.Canonical}): {SidecarDetailFormatter.Sanitize(read.Err)}");
                 }
+                SidecarPlcAddressParser.SetBit(doBits, doSlot, read.Value);
             }
             else if (kind == "AI" && !parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aiSlot))
             {
-                mc.Write(parsed.Canonical, incoming.AnalogPayload[aiSlot]);
+                var val = incoming.AnalogPayload[aiSlot];
+                if (writeCache.ShouldWriteWord(parsed.Canonical, val, forceRefresh))
+                {
+                    var wr = mc.Write(parsed.Canonical, val);
+                    if (!wr.IsSucceed)
+                    {
+                        throw new IOException($"mc3e_write_word_failed({parsed.Canonical}): {SidecarDetailFormatter.Sanitize(wr.Err)}");
+                    }
+                }
             }
             else if (kind == "AO" && !parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aoSlot))
             {
                 var read = mc.ReadInt16(parsed.Canonical);
-                if (read.IsSucceed)
+                if (!read.IsSucceed)
                 {
-                    aoValues[aoSlot] = read.Value;
+                    throw new IOException($"mc3e_read_word_failed({parsed.Canonical}): {SidecarDetailFormatter.Sanitize(read.Err)}");
                 }
+                aoValues[aoSlot] = read.Value;
             }
-        }
-    }
-
-    private sealed class IoTModbusTransport(ModbusTcpClient client) : IModbusIoTransport
-    {
-        public void WriteCoil(int address, bool value) => client.Write(address.ToString(), value);
-
-        public bool TryReadCoil(int address, out bool value)
-        {
-            var res = client.ReadCoil(address.ToString());
-            value = res.IsSucceed && res.Value;
-            return res.IsSucceed;
-        }
-
-        public void WriteHoldingRegister(int address, short value) => client.Write(address.ToString(), value);
-
-        public bool TryReadHoldingRegister(int address, out short value)
-        {
-            var res = client.ReadInt16(address.ToString());
-            value = res.IsSucceed ? res.Value : (short)0;
-            return res.IsSucceed;
         }
     }
 
@@ -868,35 +1247,47 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         {
             var errText = SidecarDetailFormatter.FormatException(ex);
             Console.Error.WriteLine($"[x64] s7_read_status_failed (check PUT/GET permission): {errText}");
-            // Never assume RUN when status cannot be positively confirmed
             return (false, null, errText);
         }
     }
 
-    private static bool ProbeMitsubishiMcCpuRunning(MitsubishiClient mc)
+    private (bool IsRunning, bool CommOk, string? ErrorText) ProbeMitsubishiMcCpuRunning(MitsubishiClient mc)
     {
-        try
-        {
-            // FX5U / iQ-F / iQ-R RUN monitor special relay SM400
-            var sm400 = mc.ReadBoolean("SM400");
-            if (sm400.IsSucceed && sm400.Value) return true;
-        }
-        catch { /* fallback to FX3U M8000 */ }
+        var candidates = _cachedMitsubishiRunDevice is not null
+            ? new[] { _cachedMitsubishiRunDevice }
+            : new[] { "SM400", "M8000" };
 
-        try
+        string? lastErr = null;
+        foreach (var dev in candidates)
         {
-            // FX3U / MELSEC-F RUN monitor special relay M8000
-            var m8000 = mc.ReadBoolean("M8000");
-            if (m8000.IsSucceed && m8000.Value) return true;
+            try
+            {
+                var res = mc.ReadBoolean(dev);
+                if (res.IsSucceed)
+                {
+                    _cachedMitsubishiRunDevice ??= dev;
+                    return (res.Value, true, null);
+                }
+                lastErr = SidecarDetailFormatter.Sanitize(res.Err);
+            }
+            catch (Exception ex)
+            {
+                lastErr = SidecarDetailFormatter.FormatException(ex);
+            }
         }
-        catch { /* stay safe in BridgeReady */ }
 
-        return false;
+        // Neither SM400 nor M8000 succeeded -> communication failure (NOT CPU STOP!)
+        return (false, false, string.IsNullOrEmpty(lastErr) ? "mc3e_read_run_relay_failed" : lastErr);
     }
 
-    private static bool ProbeMxComCpuRunning(object comObj, Type comType)
+    private (bool IsRunning, bool CommOk, string? ErrorText) ProbeMxComCpuRunning(object comObj, Type comType)
     {
-        foreach (var dev in new[] { "SM400", "M8000" })
+        var candidates = _cachedMitsubishiRunDevice is not null
+            ? new[] { _cachedMitsubishiRunDevice }
+            : new[] { "SM400", "M8000" };
+
+        string? lastErr = null;
+        foreach (var dev in candidates)
         {
             try
             {
@@ -905,14 +1296,20 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 modifiers[1] = true;
                 var rc = Convert.ToInt32(
                     comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, comObj, args, [modifiers], null, null) ?? -1);
-                if (rc == 0 && Convert.ToInt32(args[1]) != 0)
+                if (rc == 0)
                 {
-                    return true;
+                    _cachedMitsubishiRunDevice ??= dev;
+                    return (Convert.ToInt32(args[1]) != 0, true, null);
                 }
+                lastErr = $"mx_get_device_error({dev}):0x{rc:X8}";
             }
-            catch { /* try fallback device */ }
+            catch (Exception ex)
+            {
+                lastErr = SidecarDetailFormatter.FormatException(ex);
+            }
         }
-        return false;
+
+        return (false, false, lastErr ?? "mx64_get_device_failed");
     }
 
     private static void SyncMxComIo(
@@ -921,10 +1318,12 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         IoCycleFrame incoming,
         IReadOnlyList<SidecarIoMappingRule>? mappings,
         byte[] doBits,
-        short[] aoValues)
+        short[] aoValues,
+        WriteOnChangeCache writeCache)
     {
         if (mappings is null || mappings.Count == 0) return;
 
+        var forceRefresh = writeCache.BeginCycleForceRefresh();
         foreach (var rule in mappings)
         {
             if (!SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, rule.PlcAddress, out var parsed) || parsed is null)
@@ -936,8 +1335,16 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             if (kind == "DI" && parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var diSlot))
             {
-                var val = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot) ? 1 : 0;
-                comType.InvokeMember("SetDevice", BindingFlags.InvokeMethod, null, comObj, [parsed.Canonical, val]);
+                var bitVal = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot);
+                if (writeCache.ShouldWriteBit(parsed.Canonical, bitVal, forceRefresh))
+                {
+                    var rc = Convert.ToInt32(
+                        comType.InvokeMember("SetDevice", BindingFlags.InvokeMethod, null, comObj, [parsed.Canonical, bitVal ? 1 : 0]) ?? -1);
+                    if (rc != 0)
+                    {
+                        throw new IOException($"mx64_set_device_failed({parsed.Canonical}):0x{rc:X8}");
+                    }
+                }
             }
             else if (kind == "DO" && parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var doSlot))
@@ -945,19 +1352,27 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 var args = new object[] { parsed.Canonical, 0 };
                 var modifiers = new ParameterModifier(2);
                 modifiers[1] = true;
-                comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, comObj, args, [modifiers], null, null);
-                var readVal = Convert.ToInt32(args[1]);
-                SidecarPlcAddressParser.SetBit(doBits, doSlot, readVal != 0);
+                var rc = Convert.ToInt32(
+                    comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, comObj, args, [modifiers], null, null) ?? -1);
+                if (rc != 0)
+                {
+                    throw new IOException($"mx64_get_device_failed({parsed.Canonical}):0x{rc:X8}");
+                }
+                SidecarPlcAddressParser.SetBit(doBits, doSlot, Convert.ToInt32(args[1]) != 0);
             }
             else if (kind == "AI" && !parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aiSlot))
             {
-                comType.InvokeMember(
-                    "SetDevice",
-                    BindingFlags.InvokeMethod,
-                    null,
-                    comObj,
-                    [parsed.Canonical, (int)incoming.AnalogPayload[aiSlot]]);
+                var val = incoming.AnalogPayload[aiSlot];
+                if (writeCache.ShouldWriteWord(parsed.Canonical, val, forceRefresh))
+                {
+                    var rc = Convert.ToInt32(
+                        comType.InvokeMember("SetDevice", BindingFlags.InvokeMethod, null, comObj, [parsed.Canonical, (int)val]) ?? -1);
+                    if (rc != 0)
+                    {
+                        throw new IOException($"mx64_set_device_failed({parsed.Canonical}):0x{rc:X8}");
+                    }
+                }
             }
             else if (kind == "AO" && !parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aoSlot))
@@ -965,58 +1380,106 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 var args = new object[] { parsed.Canonical, 0 };
                 var modifiers = new ParameterModifier(2);
                 modifiers[1] = true;
-                comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, comObj, args, [modifiers], null, null);
+                var rc = Convert.ToInt32(
+                    comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, comObj, args, [modifiers], null, null) ?? -1);
+                if (rc != 0)
+                {
+                    throw new IOException($"mx64_get_device_failed({parsed.Canonical}):0x{rc:X8}");
+                }
                 aoValues[aoSlot] = checked((short)Math.Clamp(Convert.ToInt32(args[1]), short.MinValue, short.MaxValue));
             }
         }
     }
 
-    private void WriteLiveWordRegister(string plcAddress, short value)
+    private void WriteLiveHmiRegister(string plcAddress, short value)
     {
         if (_s7Client is not null && _s7Client.IsConnected &&
             SidecarPlcAddressParser.TryParse(PlcAddressBrand.Siemens, plcAddress, out var s7) && s7 is not null)
         {
-            var dataType = s7.Area == "DBW" ? DataType.DataBlock : s7.Area == "MW" ? DataType.Memory : DataType.Output;
-            _s7Client.Write(dataType, s7.DbNumber, s7.ByteOrIndex, value);
+            var dataType = ResolveSiemensDataType(s7.Area, defaultOutput: true);
+            if (s7.IsBit)
+            {
+                _s7Client.WriteBit(dataType, s7.DbNumber, s7.ByteOrIndex, s7.BitIndex, value != 0);
+            }
+            else
+            {
+                _s7Client.Write(dataType, s7.DbNumber, s7.ByteOrIndex, value);
+            }
             return;
         }
 
         if (_mcClient is not null &&
             SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, plcAddress, out var mc) && mc is not null)
         {
-            _mcClient.Write(mc.Canonical, value);
+            var wr = mc.IsBit
+                ? _mcClient.Write(mc.Canonical, value != 0)
+                : _mcClient.Write(mc.Canonical, value);
+            if (!wr.IsSucceed)
+            {
+                throw new IOException($"mc3e_hmi_write_failed({mc.Canonical}): {SidecarDetailFormatter.Sanitize(wr.Err)}");
+            }
             return;
         }
 
-        if (_modbusClient is not null &&
-            SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, plcAddress, out var mb) &&
-            mb is not null &&
-            SidecarPlcAddressParser.TryResolveModbusAddress(mb, out var isCoil, out var modbusOffset))
+        if (_modbusClient is not null)
         {
-            if (isCoil)
+            if (_modbusBrand == PlcAddressBrand.Modbus &&
+                SidecarPlcAddressParser.TryParse(PlcAddressBrand.Modbus, plcAddress, out var mbGen) &&
+                mbGen is not null &&
+                SidecarPlcAddressParser.TryResolveGenericModbusAddress(mbGen, _modbusZeroBased, out var regKind, out var wireAddr))
             {
-                if (mb.Area != "Y") _modbusClient.Write(modbusOffset.ToString(), value != 0);
+                if (regKind == ModbusRegisterKind.Coil)
+                {
+                    _modbusClient.WriteSingleCoil(wireAddr, value != 0);
+                }
+                else if (regKind == ModbusRegisterKind.HoldingRegister)
+                {
+                    _modbusClient.WriteSingleRegister(wireAddr, value);
+                }
+                return;
             }
-            else
+
+            if (_modbusBrand == PlcAddressBrand.Mitsubishi &&
+                SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, plcAddress, out var mb) &&
+                mb is not null &&
+                SidecarPlcAddressParser.TryResolveModbusAddress(mb, out var isCoil, out var modbusOffset))
             {
-                _modbusClient.Write(modbusOffset.ToString(), value);
+                if (isCoil)
+                {
+                    if (mb.Area != "Y") _modbusClient.WriteSingleCoil(modbusOffset, value != 0);
+                }
+                else
+                {
+                    _modbusClient.WriteSingleRegister(modbusOffset, value);
+                }
+                return;
             }
-            return;
         }
 
         if (_mx64ComObject is not null && _mx64ComType is not null &&
             SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, plcAddress, out var mx) && mx is not null)
         {
-            _mx64ComType.InvokeMember("SetDevice", BindingFlags.InvokeMethod, null, _mx64ComObject, [mx.Canonical, (int)value]);
+            var payload = mx.IsBit ? (value != 0 ? 1 : 0) : (int)value;
+            var rc = Convert.ToInt32(
+                _mx64ComType.InvokeMember("SetDevice", BindingFlags.InvokeMethod, null, _mx64ComObject, [mx.Canonical, payload]) ?? -1);
+            if (rc != 0)
+            {
+                throw new IOException($"mx64_hmi_write_failed({mx.Canonical}):0x{rc:X8}");
+            }
         }
     }
 
-    private short? ReadLiveWordRegister(string plcAddress)
+    private short? ReadLiveHmiRegister(string plcAddress)
     {
         if (_s7Client is not null && _s7Client.IsConnected &&
             SidecarPlcAddressParser.TryParse(PlcAddressBrand.Siemens, plcAddress, out var s7) && s7 is not null)
         {
-            var dataType = s7.Area == "DBW" ? DataType.DataBlock : s7.Area == "MW" ? DataType.Memory : DataType.Input;
+            var dataType = ResolveSiemensDataType(s7.Area);
+            if (s7.IsBit)
+            {
+                var rawBit = _s7Client.Read(dataType, s7.DbNumber, s7.ByteOrIndex, VarType.Bit, 1, (byte)s7.BitIndex);
+                return rawBit is bool bVal ? (short)(bVal ? 1 : 0) : null;
+            }
             var raw = _s7Client.Read(dataType, s7.DbNumber, s7.ByteOrIndex, VarType.Int, 1);
             return raw is short sVal ? sVal : null;
         }
@@ -1024,22 +1487,49 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         if (_mcClient is not null &&
             SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, plcAddress, out var mc) && mc is not null)
         {
+            if (mc.IsBit)
+            {
+                var bRes = _mcClient.ReadBoolean(mc.Canonical);
+                if (!bRes.IsSucceed)
+                {
+                    throw new IOException($"mc3e_hmi_read_failed({mc.Canonical}): {SidecarDetailFormatter.Sanitize(bRes.Err)}");
+                }
+                return (short)(bRes.Value ? 1 : 0);
+            }
             var res = _mcClient.ReadInt16(mc.Canonical);
-            return res.IsSucceed ? res.Value : null;
+            if (!res.IsSucceed)
+            {
+                throw new IOException($"mc3e_hmi_read_failed({mc.Canonical}): {SidecarDetailFormatter.Sanitize(res.Err)}");
+            }
+            return res.Value;
         }
 
-        if (_modbusClient is not null &&
-            SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, plcAddress, out var mb) &&
-            mb is not null &&
-            SidecarPlcAddressParser.TryResolveModbusAddress(mb, out var isCoil, out var modbusOffset))
+        if (_modbusClient is not null)
         {
-            if (isCoil)
+            if (_modbusBrand == PlcAddressBrand.Modbus &&
+                SidecarPlcAddressParser.TryParse(PlcAddressBrand.Modbus, plcAddress, out var mbGen) &&
+                mbGen is not null &&
+                SidecarPlcAddressParser.TryResolveGenericModbusAddress(mbGen, _modbusZeroBased, out var regKind, out var wireAddr))
             {
-                var c = _modbusClient.ReadCoil(modbusOffset.ToString());
-                return c.IsSucceed ? (short)(c.Value ? 1 : 0) : null;
+                return regKind switch
+                {
+                    ModbusRegisterKind.Coil => (short)(_modbusClient.ReadCoils(wireAddr, 1)[0] ? 1 : 0),
+                    ModbusRegisterKind.DiscreteInput => (short)(_modbusClient.ReadDiscreteInputs(wireAddr, 1)[0] ? 1 : 0),
+                    ModbusRegisterKind.HoldingRegister => _modbusClient.ReadHoldingRegisters(wireAddr, 1)[0],
+                    ModbusRegisterKind.InputRegister => _modbusClient.ReadInputRegisters(wireAddr, 1)[0],
+                    _ => null,
+                };
             }
-            var r = _modbusClient.ReadInt16(modbusOffset.ToString());
-            return r.IsSucceed ? r.Value : null;
+
+            if (_modbusBrand == PlcAddressBrand.Mitsubishi &&
+                SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, plcAddress, out var mb) &&
+                mb is not null &&
+                SidecarPlcAddressParser.TryResolveModbusAddress(mb, out var isCoil, out var modbusOffset))
+            {
+                return isCoil
+                    ? (short)(_modbusClient.ReadCoils(modbusOffset, 1)[0] ? 1 : 0)
+                    : _modbusClient.ReadHoldingRegisters(modbusOffset, 1)[0];
+            }
         }
 
         if (_mx64ComObject is not null && _mx64ComType is not null &&
@@ -1048,25 +1538,16 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             var args = new object[] { mx.Canonical, 0 };
             var modifiers = new ParameterModifier(2);
             modifiers[1] = true;
-            _mx64ComType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, _mx64ComObject, args, [modifiers], null, null);
+            var rc = Convert.ToInt32(
+                _mx64ComType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, _mx64ComObject, args, [modifiers], null, null) ?? -1);
+            if (rc != 0)
+            {
+                throw new IOException($"mx64_hmi_read_failed({mx.Canonical}):0x{rc:X8}");
+            }
             return checked((short)Math.Clamp(Convert.ToInt32(args[1]), short.MinValue, short.MaxValue));
         }
 
         return null;
-    }
-
-    private static Assembly? TryProbePlcSimAdvancedAssembly()
-    {
-        var path = SidecarEnvProbe.FindPlcSimAdvancedApiPath();
-        if (path is null) return null;
-        try
-        {
-            return Assembly.LoadFrom(path);
-        }
-        catch
-        {
-            return null;
-        }
     }
 
     private void CloseLiveClients()
@@ -1090,10 +1571,300 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         }
         _mx64ComObject = null;
         _mx64ComType = null;
+        _hmiCache.Clear();
+        _writeCache.Clear();
+        _cachedMitsubishiRunDevice = null;
     }
 
     public void Dispose()
     {
         CloseLiveClients();
+    }
+}
+
+/// <summary>
+/// Strictly read-only PLC auto-detection prober invoked via `--probe-plc <host>`.
+/// Probes standard ports 102 (Siemens S7), 5000 (Mitsubishi MC 3E), and 502 (Generic Modbus TCP)
+/// concurrently without ever writing a single coil or register, then recommends either the matched
+/// native protocol or the Generic Modbus TCP fallback.
+/// </summary>
+public static class PlcAutoProber
+{
+    public static async Task<PlcAutoProbeReport> ProbeHostAsync(
+        string host,
+        CancellationToken cancellationToken = default)
+    {
+        var trimmedHost = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
+        var localIps = SidecarEnvProbe.GetLocalIpv4Addresses();
+        var isLocal = SidecarEnvProbe.IsLocalHostAddress(trimmedHost, localIps);
+
+        var s7Task = Task.Run(() => ProbeSiemens102(trimmedHost, isLocal, cancellationToken), cancellationToken);
+        var mcTask = Task.Run(() => ProbeMitsubishiMc5000(trimmedHost, cancellationToken), cancellationToken);
+        var modbusTask = Task.Run(() => ProbeGenericModbus502(trimmedHost, cancellationToken), cancellationToken);
+
+        var candidates = await Task.WhenAll(s7Task, mcTask, modbusTask);
+        return PlcAutoProbeClassifier.BuildReport(trimmedHost, candidates);
+    }
+
+    private static bool TryQuickTcpConnect(string host, int port, int timeoutMs, CancellationToken ct, out double rttMs)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            using var tcp = new TcpClient();
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            linked.CancelAfter(timeoutMs);
+            tcp.ConnectAsync(host, port, linked.Token).AsTask().GetAwaiter().GetResult();
+            sw.Stop();
+            rttMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
+            return true;
+        }
+        catch
+        {
+            sw.Stop();
+            rttMs = 0;
+            return false;
+        }
+    }
+
+    private static PlcAutoProbeCandidate ProbeSiemens102(string host, bool isLocal, CancellationToken ct)
+    {
+        // Local loopback host: inspect port 102 owner to distinguish NetToPLCSim vs S7DOS
+        if (isLocal)
+        {
+            var probe = SidecarEnvProbe.InspectPort102(host);
+            if (probe.OwnerKind == Port102OwnerKinds.S7Dos)
+            {
+                return new PlcAutoProbeCandidate(
+                    Driver: "SIEMENS_PLCSIM",
+                    Label: "西门子 S7 (102)",
+                    Port: 102,
+                    Reachable: false,
+                    Recommended: false,
+                    Confidence: "none",
+                    DetectedModel: "S7DOS 占用冲突",
+                    Detail: $"本机 102 端口正被 {probe.OwnerProcessName ?? "s7oiehsx64"} (S7DOS) 占用，并非 NetToPLCSim");
+            }
+            if (probe.OwnerKind == Port102OwnerKinds.NetToPlcSim)
+            {
+                return new PlcAutoProbeCandidate(
+                    Driver: "SIEMENS_PLCSIM",
+                    Label: "西门子博途仿真 (NetToPLCSim)",
+                    Port: 102,
+                    Reachable: true,
+                    Recommended: false,
+                    Confidence: "high",
+                    DetectedModel: "S7-1200/1500 · NetToPLCSim",
+                    Detail: $"检测到本机 NetToPLCSim (PID {probe.OwnerPid}) 监听 {host}:102",
+                    SiemensCpuModel: "S7_1200",
+                    Rack: 0,
+                    Slot: 1,
+                    RttMs: 1.0);
+            }
+        }
+
+        if (!TryQuickTcpConnect(host, 102, timeoutMs: 1200, ct, out var rttMs))
+        {
+            return new PlcAutoProbeCandidate(
+                Driver: isLocal ? "SIEMENS_PLCSIM" : "SIEMENS_S7_TCP",
+                Label: "西门子 S7 协议",
+                Port: 102,
+                Reachable: false,
+                Recommended: false,
+                Confidence: "none",
+                DetectedModel: null,
+                Detail: "端口 102 未响应");
+        }
+
+        // Read-only S7 TSAP & status handshake across common Siemens CPU models
+        var attempts = new (CpuType Cpu, string ModelKey, string DisplayName, short Rack, short Slot)[]
+        {
+            (CpuType.S71200, "S7_1200", "S7-1200 / S7-1500", 0, 1),
+            (CpuType.S7200Smart, "S7_200_SMART", "S7-200 SMART", 0, 1),
+            (CpuType.S7300, "S7_300", "S7-300 / S7-400", 0, 2),
+        };
+
+        foreach (var (cpu, modelKey, displayName, rack, slot) in attempts)
+        {
+            if (ct.IsCancellationRequested) break;
+            try
+            {
+                var plc = new Plc(cpu, host, rack, slot) { ReadTimeout = 900, WriteTimeout = 900 };
+                try
+                {
+                    plc.Open();
+                    if (!plc.IsConnected) continue;
+                    string statusNote;
+                    try
+                    {
+                        var st = plc.ReadStatus();
+                        statusNote = st == 0x08 ? "CPU RUN" : "CPU STOP";
+                    }
+                    catch
+                    {
+                        statusNote = "S7 握手通（请确认勾选 PUT/GET）";
+                    }
+
+                    return new PlcAutoProbeCandidate(
+                        Driver: isLocal ? "SIEMENS_PLCSIM" : "SIEMENS_S7_TCP",
+                        Label: isLocal ? "西门子博途仿真 (PLCSIM)" : "西门子实体 PLC (S7)",
+                        Port: 102,
+                        Reachable: true,
+                        Recommended: false,
+                        Confidence: "high",
+                        DetectedModel: displayName,
+                        Detail: $"{displayName} (Rack={rack}, Slot={slot}) · {statusNote}",
+                        SiemensCpuModel: modelKey,
+                        Rack: rack,
+                        Slot: slot,
+                        RttMs: rttMs);
+                }
+                finally
+                {
+                    try { plc.Close(); } catch { /* ignore */ }
+                }
+            }
+            catch
+            {
+                // try next TSAP profile
+            }
+        }
+
+        return new PlcAutoProbeCandidate(
+            Driver: isLocal ? "SIEMENS_PLCSIM" : "SIEMENS_S7_TCP",
+            Label: "西门子实体 PLC (S7)",
+            Port: 102,
+            Reachable: true,
+            Recommended: false,
+            Confidence: "medium",
+            DetectedModel: "S7 设备（需核对机架/槽位或 PUT/GET）",
+            Detail: "端口 102 可达，但标准 Rack/Slot 握手被拒，请检查机架槽位与 PUT/GET 权限",
+            SiemensCpuModel: "S7_1200",
+            Rack: 0,
+            Slot: 1,
+            RttMs: rttMs);
+    }
+
+    private static PlcAutoProbeCandidate ProbeMitsubishiMc5000(string host, CancellationToken ct)
+    {
+        if (!TryQuickTcpConnect(host, 5000, timeoutMs: 1200, ct, out var rttMs))
+        {
+            return new PlcAutoProbeCandidate(
+                Driver: "MITSUBISHI_MC_TCP",
+                Label: "三菱 MC 3E (SLMP)",
+                Port: 5000,
+                Reachable: false,
+                Recommended: false,
+                Confidence: "none",
+                DetectedModel: null,
+                Detail: "端口 5000 未响应");
+        }
+
+        var mc = new MitsubishiClient(MitsubishiVersion.Qna_3E, host, 5000);
+        try
+        {
+            var open = mc.Open();
+            if (open.IsSucceed)
+            {
+                var sm400 = mc.ReadBoolean("SM400");
+                if (sm400.IsSucceed)
+                {
+                    return new PlcAutoProbeCandidate(
+                        Driver: "MITSUBISHI_MC_TCP",
+                        Label: "三菱实体 PLC (MC 3E)",
+                        Port: 5000,
+                        Reachable: true,
+                        Recommended: false,
+                        Confidence: "high",
+                        DetectedModel: "FX5U / iQ-R (SM400)",
+                        Detail: $"MC 3E SLMP 握手成功 · SM400={(sm400.Value ? "RUN" : "STOP")}",
+                        RttMs: rttMs);
+                }
+                var m8000 = mc.ReadBoolean("M8000");
+                if (m8000.IsSucceed)
+                {
+                    return new PlcAutoProbeCandidate(
+                        Driver: "MITSUBISHI_MC_TCP",
+                        Label: "三菱实体 PLC (MC 3E)",
+                        Port: 5000,
+                        Reachable: true,
+                        Recommended: false,
+                        Confidence: "high",
+                        DetectedModel: "FX3U-ENET (M8000)",
+                        Detail: $"MC 3E SLMP 握手成功 · M8000={(m8000.Value ? "RUN" : "STOP")}",
+                        RttMs: rttMs);
+                }
+            }
+        }
+        catch
+        {
+            // fall through to medium reachability report
+        }
+        finally
+        {
+            try { mc.Close(); } catch { /* ignore */ }
+        }
+
+        return new PlcAutoProbeCandidate(
+            Driver: "MITSUBISHI_MC_TCP",
+            Label: "三菱实体 PLC (MC 3E)",
+            Port: 5000,
+            Reachable: true,
+            Recommended: false,
+            Confidence: "medium",
+            DetectedModel: "三菱 MC 端口 5000 可达",
+            Detail: "端口 5000 已开放，请确认 PLC 以太网参数已勾选 SLMP Binary 3E 帧",
+            RttMs: rttMs);
+    }
+
+    private static PlcAutoProbeCandidate ProbeGenericModbus502(string host, CancellationToken ct)
+    {
+        if (!TryQuickTcpConnect(host, 502, timeoutMs: 1200, ct, out var rttMs))
+        {
+            return new PlcAutoProbeCandidate(
+                Driver: "GENERIC_MODBUS_TCP",
+                Label: "通用 Modbus TCP（兜底）",
+                Port: 502,
+                Reachable: false,
+                Recommended: false,
+                Confidence: "none",
+                DetectedModel: null,
+                Detail: "端口 502 未响应");
+        }
+
+        using var mb = new ModbusTcpFrameClient(host, 502, unitId: 1, ioTimeoutMs: 900);
+        try
+        {
+            mb.Connect(connectTimeoutMs: 1200, ct);
+            var hrOk = mb.TryReadHoldingRegister(0, out _);
+            var coilOk = hrOk || mb.TryReadCoil(0, out _);
+            return new PlcAutoProbeCandidate(
+                Driver: "GENERIC_MODBUS_TCP",
+                Label: "通用 Modbus TCP（兜底）",
+                Port: 502,
+                Reachable: true,
+                Recommended: false,
+                Confidence: coilOk ? "high" : "medium",
+                DetectedModel: "标准 Modbus TCP 从站 (Unit #1)",
+                Detail: coilOk
+                    ? "Modbus TCP 只读探测通过（FC03/FC01 响应正常），可用于汇川/信捷/台达/施耐德/CODESYS 及任意通用 PLC"
+                    : "端口 502 可达，但 Unit #1 地址 0 读取受限，请连接后核对站号与偏移预设",
+                ModbusUnitId: 1,
+                RttMs: rttMs);
+        }
+        catch (Exception ex)
+        {
+            return new PlcAutoProbeCandidate(
+                Driver: "GENERIC_MODBUS_TCP",
+                Label: "通用 Modbus TCP（兜底）",
+                Port: 502,
+                Reachable: true,
+                Recommended: false,
+                Confidence: "medium",
+                DetectedModel: "端口 502 可达",
+                Detail: $"端口 502 已开放，只读探活返回：{SidecarDetailFormatter.FormatException(ex)}",
+                ModbusUnitId: 1,
+                RttMs: rttMs);
+        }
     }
 }

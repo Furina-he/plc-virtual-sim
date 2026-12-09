@@ -280,10 +280,12 @@ export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
                 tone: plcPresentation.tone,
                 channelLabel:
                   plcDriver === 'BUILTIN_IEC'
-                    ? `内置软 PLC (${brand === 'SIEMENS' ? '西门子语义' : '三菱语义'})`
+                    ? `内置软 PLC (${brand === 'SIEMENS' ? '西门子语义' : brand === 'MODBUS' ? 'Modbus 语义' : '三菱语义'})`
                     : brand === 'SIEMENS'
                       ? 'PROFINET / S7 外部联调'
-                      : 'MC / SLMP 外部联调',
+                      : brand === 'MODBUS'
+                        ? '通用 Modbus TCP 外部联调'
+                        : 'MC / SLMP 外部联调',
               }}
               initialMode="runtime"
               onChangeProject={props.onChangeHmiProject}

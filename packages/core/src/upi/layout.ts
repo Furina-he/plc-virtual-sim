@@ -60,6 +60,7 @@ export const UPI_STATUS_LIVE_FAULT_ACTIVE = 1 << 2
 
 export const SIEMENS_ANALOG_FULL_SCALE = 27_648
 export const MITSUBISHI_ANALOG_FULL_SCALE = 4_000
+export const MODBUS_ANALOG_FULL_SCALE = 10_000
 
 export function scaleNormalizedToSiemensRaw(normalized: number): number {
   const clamped = Math.max(0, Math.min(1, normalized))
@@ -77,6 +78,15 @@ export function scaleNormalizedToMitsubishiRaw(normalized: number): number {
 
 export function scaleMitsubishiRawToNormalized(raw: number): number {
   return Math.max(0, Math.min(1, raw / MITSUBISHI_ANALOG_FULL_SCALE))
+}
+
+export function scaleNormalizedToModbusRaw(normalized: number): number {
+  const clamped = Math.max(0, Math.min(1, normalized))
+  return Math.round(clamped * MODBUS_ANALOG_FULL_SCALE)
+}
+
+export function scaleModbusRawToNormalized(raw: number): number {
+  return Math.max(0, Math.min(1, raw / MODBUS_ANALOG_FULL_SCALE))
 }
 
 export function getBit(bytes: Uint8Array, bitIndex: number): boolean {

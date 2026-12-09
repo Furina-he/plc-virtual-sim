@@ -1,5 +1,6 @@
 import {
   formatSidecarConnectionStage,
+  type PlcAutoProbeReport,
   type PlcConnectionConfig,
   type PlcDriverKind,
   type Port102ProbeSummary,
@@ -25,6 +26,13 @@ export interface SidecarEnvProbeViewState {
   readonly report?: SidecarEnvProbeIpcReport | null
   readonly unavailableCode?: string
   readonly unavailableMessage?: string
+  readonly updatedAtIso?: string
+}
+
+export interface PlcAutoProbeViewState {
+  readonly status: 'idle' | 'probing' | 'ready' | 'error'
+  readonly report?: PlcAutoProbeReport | null
+  readonly errorMessage?: string
   readonly updatedAtIso?: string
 }
 
@@ -184,7 +192,9 @@ export function buildPlcConnectionStepDiagnostics(input: {
       ? '127.0.0.1'
       : driver === 'MITSUBISHI_MC_TCP'
         ? '192.168.3.39'
-        : '192.168.0.1')
+        : driver === 'GENERIC_MODBUS_TCP'
+          ? '192.168.1.10'
+          : '192.168.0.1')
   const g1HostIsLocal = !isG1 || isLikelyLocalAddress(effectiveHost, envReport?.localIpv4Addresses)
   const isMockLoopback = sidecarLaunch?.status === 'mock_loopback'
 
@@ -389,6 +399,21 @@ export function buildPlcConnectionStepDiagnostics(input: {
             : '待检测本机驱动',
       detail: `逻辑站号 #${plcConfig.logicalStationNumber ?? 1}`,
     }
+  } else if (driver === 'GENERIC_MODBUS_TCP') {
+    const targetPort = plcConfig.port ?? 502
+    const unitId = plcConfig.modbusUnitId ?? 1
+    bridgeStep = {
+      id: 'bridge',
+      label: 'Modbus 目标',
+      tone:
+        bridge && (bridge.state === 'BridgeReady' || bridge.state === 'PlcRunSynced')
+          ? 'ok'
+          : 'idle',
+      summary: `${effectiveHost}:${targetPort} · Unit #${unitId}`,
+      detail: plcConfig.modbusRunCoilAddress?.trim()
+        ? `RUN 状态位：${plcConfig.modbusRunCoilAddress.trim()}`
+        : `${plcConfig.modbusZeroBased === false ? '1 起步' : '0 起步'} · 通用兜底模式`,
+    }
   } else {
     const targetPort =
       driver === 'MITSUBISHI_MC_TCP'
@@ -399,18 +424,24 @@ export function buildPlcConnectionStepDiagnostics(input: {
       label: '以太网目标',
       tone: bridge && (bridge.state === 'BridgeReady' || bridge.state === 'PlcRunSynced') ? 'ok' : 'idle',
       summary: `${effectiveHost}:${targetPort}`,
+      detail:
+        driver === 'SIEMENS_S7_TCP'
+          ? `${(plcConfig.siemensCpuModel ?? 'S7_1200').replace(/_/g, '-')} · Rack ${plcConfig.rack ?? 0} / Slot ${plcConfig.slot ?? 1}`
+          : undefined,
     }
   }
 
-  // 3. 协议握手 (S7 握手 / MC 握手 / MX 站号握手)
+  // 3. 协议握手 (S7 握手 / MC 握手 / MX 站号握手 / Modbus 握手)
   const handshakeLabel =
     driver === 'SIEMENS_PLCSIM' || driver === 'SIEMENS_S7_TCP'
       ? 'S7 握手'
-      : driver === 'MITSUBISHI_MC_TCP'
-        ? plcConfig.mcProtocol === 'MODBUS_TCP'
-          ? 'Modbus 握手'
-          : 'MC 3E 握手'
-        : 'MX 站号握手'
+      : driver === 'GENERIC_MODBUS_TCP'
+        ? 'Modbus 握手'
+        : driver === 'MITSUBISHI_MC_TCP'
+          ? plcConfig.mcProtocol === 'MODBUS_TCP'
+            ? 'Modbus 握手'
+            : 'MC 3E 握手'
+          : 'MX 站号握手'
   const handshakeMsText =
     bridge?.handshakeDurationMs !== undefined ? ` (${bridge.handshakeDurationMs.toFixed(0)} ms)` : ''
   const hasStatusReadErr = Boolean(bridge?.firstError?.rawError?.includes('s7_read_status_failed'))
@@ -435,11 +466,15 @@ export function buildPlcConnectionStepDiagnostics(input: {
       summary: '未进入（前置桥接检查未通过）',
     }
   } else if (bridge?.state === 'PlcRunSynced') {
+    const isGenericModbusNoRunCoil =
+      driver === 'GENERIC_MODBUS_TCP' && !plcConfig.modbusRunCoilAddress?.trim()
     handshakeStep = {
       id: 'handshake',
       label: handshakeLabel,
       tone: 'ok',
-      summary: `已握手 · CPU RUN${handshakeMsText}`,
+      summary: isGenericModbusNoRunCoil
+        ? `已连通 · 在线同步${handshakeMsText}`
+        : `已握手 · CPU RUN${handshakeMsText}`,
     }
   } else if (bridge?.state === 'BridgeReady') {
     handshakeStep = {

@@ -22,7 +22,9 @@ export interface WorkbenchStatusBarProps {
   readonly driver: PlcDriverKind
   readonly plcBridgeState: string
   readonly plcRttUs?: number
+  readonly plcDiagnosticCode?: string | null
   readonly plcDiagnosticMessage?: string | null
+  readonly modbusRunCoilConfigured?: boolean
   readonly automation?: AutomationRuntimeStatus | null
   readonly recordingStatus: RecordingStatus
   readonly recordingElapsedMs: number
@@ -47,6 +49,10 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
     props.plcRttUs !== undefined
       ? props.plcRttUs
       : (storeSnap?.plcBridge.lastRttUs ?? storeSnap?.upiHeader.sidecarRttUs ?? 0)
+  const plcDiagnosticCode =
+    props.plcDiagnosticCode !== undefined
+      ? props.plcDiagnosticCode
+      : (storeSnap?.plcBridge.diagnosticCode ?? null)
   const plcDiagnosticMessage =
     props.plcDiagnosticMessage !== undefined
       ? props.plcDiagnosticMessage
@@ -61,7 +67,9 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
     builtinPlcRunning: Boolean(automation?.builtinPlcRunning),
     builtinPlcProgramSource: automation?.builtinPlcProgramSource,
     rttUs: plcRttUs,
+    diagnosticCode: plcDiagnosticCode,
     diagnosticMessage: plcDiagnosticMessage,
+    modbusRunCoilConfigured: props.modbusRunCoilConfigured,
   })
 
   return (

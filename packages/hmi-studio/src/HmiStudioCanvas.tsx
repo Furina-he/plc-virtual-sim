@@ -929,7 +929,11 @@ export function HmiStudioCanvas({
                   }}
                 >
                   {controllerStatus?.channelLabel ??
-                    (brand === 'SIEMENS' ? 'PROFINET / S7' : 'MC / SLMP')}
+                    (brand === 'SIEMENS'
+                      ? 'PROFINET / S7'
+                      : brand === 'MODBUS'
+                        ? 'Modbus TCP'
+                        : 'MC / SLMP')}
                 </span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
@@ -1032,11 +1036,25 @@ export function HmiStudioCanvas({
                   </div>
 
                   <label style={fieldLabelStyle}>
-                    <span>外联 PLC 寄存器 ({brand === 'SIEMENS' ? 'MW / DBW' : 'D / M'})</span>
+                    <span>
+                      外联 PLC 寄存器 (
+                      {brand === 'SIEMENS'
+                        ? 'MW / DBW'
+                        : brand === 'MODBUS'
+                          ? 'HR / C'
+                          : 'D / M'}
+                      )
+                    </span>
                     <input
                       type="text"
                       style={fieldMonoInputStyle}
-                      placeholder={brand === 'SIEMENS' ? '如 MW20 或 DB1.DBW0' : '如 D100 或 M50'}
+                      placeholder={
+                        brand === 'SIEMENS'
+                          ? '如 MW20 或 DB1.DBW0'
+                          : brand === 'MODBUS'
+                            ? '如 HR200 或 C0'
+                            : '如 D100 或 M50'
+                      }
                       value={selectedWidget.targetPlcAddress ?? ''}
                       onChange={(e) =>
                         updateWidget(selectedWidget.id, {

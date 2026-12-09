@@ -87,6 +87,9 @@ export class PlcBridgeSession {
   private lastSyncTimeMs = 0
   private lastHandshakeConfig: Omit<SidecarHandshakeConfig, 'sessionEpoch'> | null = null
   private lastAutoStartLoop = true
+  private watchdogTimeoutMs = 60
+  private hasHmiBindings = true
+  private hmiPollDividerCount = 0
 
   constructor(hooks: PlcBridgeSessionHooks) {
     this.hooks = hooks
@@ -195,7 +198,7 @@ export class PlcBridgeSession {
   async connect(
     adapter: IPlcBridgeAdapter,
     config: Omit<SidecarHandshakeConfig, 'sessionEpoch'>,
-    options?: { readonly autoStartLoop?: boolean },
+    options?: { readonly autoStartLoop?: boolean; readonly watchdogTimeoutMs?: number },
   ): Promise<SidecarConnectionEvent> {
     this.stopCycleLoop()
     if (this.adapter && this.adapter !== adapter) {
@@ -208,6 +211,14 @@ export class PlcBridgeSession {
     this.driver = config.driver
     this.lastHandshakeConfig = { ...config }
     this.lastAutoStartLoop = options?.autoStartLoop !== false
+    const effectiveInterval = Math.max(10, config.cycleIntervalMs || 20)
+    this.watchdogTimeoutMs = Math.max(
+      60,
+      options?.watchdogTimeoutMs ?? effectiveInterval * 3,
+    )
+    this.hasHmiBindings =
+      config.hmiBindings === undefined ? true : config.hmiBindings.length > 0
+    this.hmiPollDividerCount = 0
     this.missedCycles = 0
     this.rttSamplesUs.length = 0
     this.lastRttUs = 0
@@ -240,7 +251,7 @@ export class PlcBridgeSession {
       this.applyConnectionEvent(enrichedEvt)
       if (this.lastAutoStartLoop && (this.state === 'BridgeReady' || this.state === 'PlcRunSynced')) {
         this.currentStage = 'io_cycle_sync'
-        this.startCycleLoop(Math.max(10, config.cycleIntervalMs || 20))
+        this.startCycleLoop(effectiveInterval)
       }
       return enrichedEvt
     } catch (err) {
@@ -249,10 +260,16 @@ export class PlcBridgeSession {
       const inferredStage: SidecarConnectionStage = detail.startsWith('sidecar_ws_')
         ? 'transport'
         : 'plc_handshake'
+      const code: SidecarDiagnosticCode =
+        detail === 'unauthorized_token'
+          ? 'unauthorized_token'
+          : detail === 'connection_cancelled'
+            ? 'connection_cancelled'
+            : 'connection_failed'
       const failEvt: SidecarConnectionEvent = {
         sessionEpoch: epoch,
         state: 'Configured',
-        code: detail === 'unauthorized_token' ? 'unauthorized_token' : 'connection_failed',
+        code,
         detail,
         failureStage: inferredStage,
         rawError: detail,
@@ -281,7 +298,10 @@ export class PlcBridgeSession {
       ...this.lastHandshakeConfig,
       ...patch,
     }
-    return this.connect(this.adapter, merged, { autoStartLoop: this.lastAutoStartLoop })
+    return this.connect(this.adapter, merged, {
+      autoStartLoop: this.lastAutoStartLoop,
+      watchdogTimeoutMs: this.watchdogTimeoutMs,
+    })
   }
 
   /**
@@ -466,11 +486,19 @@ export class PlcBridgeSession {
     return this.sessionEpoch === expectedEpoch && this.state !== 'DisconnectedFrozen'
   }
 
+  private computeSmartHmiPoll(): boolean {
+    if (!this.hasHmiBindings) return false
+    const shouldPoll = this.hmiPollDividerCount === 0
+    this.hmiPollDividerCount = (this.hmiPollDividerCount + 1) % 5
+    return shouldPoll
+  }
+
   /**
    * Executes one 0x01 IO_CYCLE_FRAME + 0x02 HMI_REG_DELTA_FRAME roundtrip.
    * Enforces epoch fencing and 3-miss (60ms) watchdog safety freeze.
+   * When `forceHmiPoll` is omitted, uses smart HMI polling (skip when unbound; poll every 5 cycles or on dirty writes).
    */
-  async exchangeCycleOnce(forceHmiPoll = true): Promise<boolean> {
+  async exchangeCycleOnce(forceHmiPoll?: boolean): Promise<boolean> {
     const adapter = this.adapter
     if (!adapter || this.driver === 'BUILTIN_IEC') return false
     if (this.state === 'DisconnectedFrozen' || this.state === 'Configured') return false
@@ -520,7 +548,10 @@ export class PlcBridgeSession {
 
       const plcRunning = this.state === 'PlcRunSynced'
       const hmiDeltas = this.hooks.drainOutgoingHmiDeltas()
-      if (hmiDeltas.length > 0 || forceHmiPoll) {
+      const shouldSyncHmi =
+        hmiDeltas.length > 0 ||
+        (forceHmiPoll !== undefined ? forceHmiPoll : this.computeSmartHmiPoll())
+      if (shouldSyncHmi) {
         currentOpStage = 'hmi_sync'
         const hmiReq = encodeHmiRegDeltaFrame({
           sessionEpoch: epoch,
@@ -603,15 +634,17 @@ export class PlcBridgeSession {
   startCycleLoop(intervalMs = 20): void {
     this.stopCycleLoop()
     this.lastSyncTimeMs = performance.now()
+    const effectiveInterval = Math.max(10, intervalMs)
+    const wallClockLimitMs = Math.max(60, this.watchdogTimeoutMs, effectiveInterval * 3)
     this.cycleTimer = setInterval(() => {
       if (this.state === 'DisconnectedFrozen' || this.state === 'Configured') {
         this.stopCycleLoop()
         return
       }
-      // Wall-clock safety net: if no successful response in >= 60ms while a cycle is in flight, freeze immediately
+      // Wall-clock safety net: if no successful response within watchdog window while a cycle is in flight, freeze immediately
       const stallMs = this.lastSyncTimeMs > 0 ? performance.now() - this.lastSyncTimeMs : 0
-      if (stallMs >= 60 && this.inFlightEpoch === this.sessionEpoch) {
-        const detail = `wall_clock_60ms_watchdog_exceeded(stall=${Math.round(stallMs)}ms,missed=${this.missedCycles},synced=${this.syncedCycleCount})`
+      if (stallMs >= wallClockLimitMs && this.inFlightEpoch === this.sessionEpoch) {
+        const detail = `wall_clock_${Math.round(wallClockLimitMs)}ms_watchdog_exceeded(stall=${Math.round(stallMs)}ms,missed=${this.missedCycles},synced=${this.syncedCycleCount})`
         this.enterEmergencyFreeze('watchdog_timeout_frozen', detail, {
           stage: 'io_cycle_sync',
           freezeCause: 'wall_clock_watchdog',
@@ -619,8 +652,8 @@ export class PlcBridgeSession {
         })
         return
       }
-      void this.exchangeCycleOnce(true)
-    }, Math.max(10, intervalMs))
+      void this.exchangeCycleOnce(this.computeSmartHmiPoll())
+    }, effectiveInterval)
   }
 
   stopCycleLoop(): void {
@@ -628,6 +661,32 @@ export class PlcBridgeSession {
       clearInterval(this.cycleTimer)
       this.cycleTimer = null
     }
+  }
+
+  /**
+   * Cleanly disconnects an external session while preserving the selected driver and I/O
+   * configuration (returning to `Configured` idle state with all DO/AO safely zeroed).
+   */
+  async disconnectKeepConfig(code: SidecarDiagnosticCode = 'ok', detail?: string): Promise<void> {
+    this.stopCycleLoop()
+    this.bumpEpoch()
+    this.inFlightEpoch = null
+    const prev = this.adapter
+    this.adapter = null
+    if (prev) {
+      await prev.disconnect().catch(() => {})
+    }
+    this.state = 'Configured'
+    this.diagnosticCode = code
+    this.diagnosticDetail = detail
+    this.missedCycles = 0
+    this.currentStage = 'idle'
+    this.failureStage = code === 'ok' ? undefined : 'plc_handshake'
+    this.freezeCause = 'none'
+    this.firstError = undefined
+    this.handshakeDurationMs = undefined
+    this.hooks.onFreezeOutputs(code)
+    this.notify()
   }
 
   async disconnect(switchToBuiltin = false): Promise<void> {

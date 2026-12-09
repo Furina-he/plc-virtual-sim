@@ -31,7 +31,9 @@ export function resolvePlcConnectionPresentation(input: {
   readonly builtinPlcRunning?: boolean
   readonly builtinPlcProgramSource?: 'demo' | 'student'
   readonly rttUs?: number
+  readonly diagnosticCode?: string | null
   readonly diagnosticMessage?: string | null
+  readonly modbusRunCoilConfigured?: boolean
 }): PlcConnectionPresentation {
   if (input.driver === 'BUILTIN_IEC') {
     if (input.builtinPlcRunning) {
@@ -67,8 +69,12 @@ export function resolvePlcConnectionPresentation(input: {
   switch (input.bridgeState) {
     case 'PlcRunSynced': {
       const rttMs = ((input.rttUs ?? 0) / 1000).toFixed(1)
+      const isGenericModbusNoRunCoil =
+        input.driver === 'GENERIC_MODBUS_TCP' && !input.modbusRunCoilConfigured
       return {
-        label: `已同步 RUN · ${rttMs} ms`,
+        label: isGenericModbusNoRunCoil
+          ? `Modbus 在线同步 · ${rttMs} ms`
+          : `已同步 RUN · ${rttMs} ms`,
         shortLed: 'RUN',
         ledState: 'run',
         tone: 'ok',
@@ -104,7 +110,7 @@ export function resolvePlcConnectionPresentation(input: {
       }
     case 'Error':
       return {
-        label: '未连接外部 PLC',
+        label: '连接失败',
         shortLed: 'FAULT',
         ledState: 'fault',
         tone: 'err',
@@ -115,7 +121,26 @@ export function resolvePlcConnectionPresentation(input: {
           input.diagnosticMessage?.trim() ||
           '外部 PLC 通讯连接失败，请确认本机通讯服务、目标 IP / 站号与驱动组件状态。',
       }
-    default:
+    default: {
+      const hasHandshakeError =
+        Boolean(input.diagnosticCode) &&
+        input.diagnosticCode !== 'ok' &&
+        input.diagnosticCode !== 'mx86_sidecar_required' &&
+        input.diagnosticCode !== 'connection_cancelled'
+      if (hasHandshakeError) {
+        return {
+          label: '连接失败 · 未连上 PLC',
+          shortLed: 'FAULT',
+          ledState: 'fault',
+          tone: 'err',
+          dotClass: 'bg-[var(--signal-err)]',
+          isExternal: true,
+          hasReasonAction: true,
+          reasonText:
+            input.diagnosticMessage?.trim() ||
+            '外部 PLC 握手未通过，请打开联调面板核对诊断步骤与原始错误码。',
+        }
+      }
       return {
         label: '未连接外部 PLC',
         shortLed: 'STOP',
@@ -126,5 +151,6 @@ export function resolvePlcConnectionPresentation(input: {
         hasReasonAction: false,
         reasonText: null,
       }
+    }
   }
 }

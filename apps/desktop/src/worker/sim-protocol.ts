@@ -6,6 +6,7 @@ import type {
   EncryptedFaultBundle,
   FaultDecorator,
   IoMappingEntry,
+  ModbusBrandPreset,
   MotorBridgeMode,
   PlcBrand,
   PlcDriverKind,
@@ -291,6 +292,7 @@ export type SimRpcPayload =
       readonly targetProfile: PlcTargetProfile
       readonly regenerateTemplate?: boolean
       readonly mitsubishiPhysicalInputArea?: 'M' | 'X_EXT'
+      readonly modbusPreset?: ModbusBrandPreset
     }
   | {
       readonly method: 'setAutomationIoMappings'
@@ -354,6 +356,12 @@ export type SimRpcPayload =
       readonly regenerateTemplate?: boolean
     }
   | { readonly method: 'disconnectExternalPlc'; readonly switchToBuiltin?: boolean }
+  | {
+      readonly method: 'disconnectExternalPlcKeepConfig'
+      readonly code?: 'ok' | 'connection_cancelled'
+      readonly detail?: string
+    }
+  | { readonly method: 'reportExternalTransportDrop'; readonly reason: string }
   | {
       readonly method: 'enterExternalDisconnectedFrozen'
       readonly driver: PlcDriverKind

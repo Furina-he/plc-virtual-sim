@@ -4,7 +4,9 @@
  * octal X/Y + decimal M/D addressing (docs/specs/feature-plc-hmi-and-scenes.md F-402).
  */
 
-export type PlcBrand = 'SIEMENS' | 'MITSUBISHI'
+import type { ModbusBrandPreset } from '../model/index'
+
+export type PlcBrand = 'SIEMENS' | 'MITSUBISHI' | 'MODBUS'
 export type PlcTargetProfile = 'SIMULATOR' | 'PHYSICAL_PLC'
 export type SignalKind = 'DI' | 'DO' | 'AI' | 'AO' | 'HMI_REG'
 
@@ -14,6 +16,7 @@ export type PlcAddressErrorCode =
   | 'invalid_octal_address'
   | 'invalid_siemens_address'
   | 'invalid_mitsubishi_address'
+  | 'invalid_modbus_address'
 
 export interface PlcAddressWarning {
   readonly code: 'odd_word_byte_address' | 'physical_onboard_input_overwrite_risk'
@@ -48,6 +51,120 @@ const SIEMENS_DB_RE = /^DB(\d+)\.DB(X|W|D)(\d+)(?:\.(\d+))?$/
 const MITSUBISHI_XY_RAW_RE = /^(X|Y)(\d+)$/
 const MITSUBISHI_XY_OCTAL_RE = /^(X|Y)([0-7]{1,3})$/
 const MITSUBISHI_DEC_RE = /^(M|D)(\d+)$/
+
+const MODBUS_SYMBOLIC_RE = /^(C|COIL|DI|HR|IR)(\d+)$/
+const MODBUS_MODICON_RE = /^([0134])(\d{4,5})$/
+
+export interface ModbusPresetDefinition {
+  readonly id: ModbusBrandPreset
+  readonly label: string
+  readonly vendorHint: string
+  readonly diCoilBase: number
+  readonly doCoilBase: number
+  readonly aiHrBase: number
+  readonly aoHrBase: number
+  readonly hmiHrBase: number
+  readonly defaultZeroBased: boolean
+}
+
+export const MODBUS_BRAND_PRESETS: Readonly<Record<ModbusBrandPreset, ModbusPresetDefinition>> = {
+  STANDARD: {
+    id: 'STANDARD',
+    label: '标准通用 Modbus TCP',
+    vendorHint: '通用兜底：C0+ 传感器、C100+ 执行器、HR0+ 模拟量、HR200+ 触摸屏',
+    diCoilBase: 0,
+    doCoilBase: 100,
+    aiHrBase: 0,
+    aoHrBase: 100,
+    hmiHrBase: 200,
+    defaultZeroBased: true,
+  },
+  INOVANCE: {
+    id: 'INOVANCE',
+    label: '汇川（H3U / H5U / AM）',
+    vendorHint: 'M0→C0、M100→C100、D0→HR0、D100→HR100、D200→HR200',
+    diCoilBase: 0,
+    doCoilBase: 100,
+    aiHrBase: 0,
+    aoHrBase: 100,
+    hmiHrBase: 200,
+    defaultZeroBased: true,
+  },
+  XINJE: {
+    id: 'XINJE',
+    label: '信捷（XD / XL / XDM）',
+    vendorHint: 'M0→C0、M100→C100、D0→HR0、D100→HR100、D200→HR200',
+    diCoilBase: 0,
+    doCoilBase: 100,
+    aiHrBase: 0,
+    aoHrBase: 100,
+    hmiHrBase: 200,
+    defaultZeroBased: true,
+  },
+  DELTA: {
+    id: 'DELTA',
+    label: '台达（DVP / AS）',
+    vendorHint: 'M0→C2048、Y0→C1280、D0→HR4096、D100→HR4196、D200→HR4296',
+    diCoilBase: 2048,
+    doCoilBase: 1280,
+    aiHrBase: 4096,
+    aoHrBase: 4196,
+    hmiHrBase: 4296,
+    defaultZeroBased: true,
+  },
+  SCHNEIDER: {
+    id: 'SCHNEIDER',
+    label: '施耐德（M200 / M241）',
+    vendorHint: '%M0→C0、%M100→C100、%MW0→HR0、%MW100→HR100、%MW200→HR200',
+    diCoilBase: 0,
+    doCoilBase: 100,
+    aiHrBase: 0,
+    aoHrBase: 100,
+    hmiHrBase: 200,
+    defaultZeroBased: true,
+  },
+  CODESYS: {
+    id: 'CODESYS',
+    label: 'CODESYS 软 PLC',
+    vendorHint: 'Coils C0+/C64+、Holding Registers HR0+/HR64+/HR128+',
+    diCoilBase: 0,
+    doCoilBase: 64,
+    aiHrBase: 0,
+    aoHrBase: 64,
+    hmiHrBase: 128,
+    defaultZeroBased: true,
+  },
+  SIEMENS_MB: {
+    id: 'SIEMENS_MB',
+    label: '西门子 MB_SERVER',
+    vendorHint: 'MB_SERVER 共享 DB：C0+/C64+、HR0+/HR64+/HR128+',
+    diCoilBase: 0,
+    doCoilBase: 64,
+    aiHrBase: 0,
+    aoHrBase: 64,
+    hmiHrBase: 128,
+    defaultZeroBased: true,
+  },
+  MITSUBISHI_FX5U: {
+    id: 'MITSUBISHI_FX5U',
+    label: '三菱 FX5U Modbus',
+    vendorHint: 'M0→C8192、Y0→C0、D100→HR100、D200→HR200、D300→HR300',
+    diCoilBase: 8192,
+    doCoilBase: 0,
+    aiHrBase: 100,
+    aoHrBase: 200,
+    hmiHrBase: 300,
+    defaultZeroBased: true,
+  },
+}
+
+export function generateDefaultModbusHmiAddress(
+  regIndex: number,
+  preset: ModbusBrandPreset = 'STANDARD',
+): string {
+  const def = MODBUS_BRAND_PRESETS[preset] ?? MODBUS_BRAND_PRESETS.STANDARD
+  return `HR${def.hmiHrBase + Math.max(0, Math.floor(regIndex))}`
+}
 
 function formatMitsubishiOctal(area: 'X' | 'Y', bitNumber: number): string {
   return `${area}${bitNumber.toString(8).padStart(3, '0')}`
@@ -199,6 +316,7 @@ export function parsePlcAddress(
             dbNumber,
             byteOrIndex: byteOffset,
             bitIndex,
+            flatBitOffset: byteOffset * 8 + bitIndex,
             warnings: [],
           },
         }
@@ -235,6 +353,70 @@ export function parsePlcAddress(
       ok: false,
       code: 'invalid_siemens_address',
       message: `非法的西门子地址 "${rawInput}"（支持 I/Q/M 位、IW/QW/MW 字或 DB 块地址）`,
+    }
+  }
+
+  if (brand === 'MODBUS') {
+    const symMatch = MODBUS_SYMBOLIC_RE.exec(normalized)
+    if (symMatch) {
+      const rawArea = symMatch[1]!
+      const area = rawArea === 'COIL' ? 'C' : rawArea
+      const offset = Number.parseInt(symMatch[2]!, 10)
+      if (!Number.isFinite(offset) || offset < 0 || offset > 65535) {
+        return {
+          ok: false,
+          code: 'invalid_modbus_address',
+          message: `Modbus 地址 "${rawInput}" 超出 0..65535 协议范围`,
+        }
+      }
+      const isBit = area === 'C' || area === 'DI'
+      return {
+        ok: true,
+        address: {
+          brand,
+          canonical: `${area}${offset}`,
+          area,
+          dataType: isBit ? 'BIT' : 'WORD',
+          byteOrIndex: offset,
+          flatBitOffset: isBit ? offset : undefined,
+          warnings: [],
+        },
+      }
+    }
+
+    const modiconMatch = MODBUS_MODICON_RE.exec(normalized)
+    if (modiconMatch) {
+      const prefix = modiconMatch[1]!
+      const oneBased = Number.parseInt(modiconMatch[2]!, 10)
+      if (!Number.isFinite(oneBased) || oneBased < 1 || oneBased > 65536) {
+        return {
+          ok: false,
+          code: 'invalid_modbus_address',
+          message: `Modicon 地址 "${rawInput}" 序号须在 0001..65536 之间`,
+        }
+      }
+      const offset = oneBased - 1
+      const area =
+        prefix === '0' ? 'C' : prefix === '1' ? 'DI' : prefix === '3' ? 'IR' : 'HR'
+      const isBit = area === 'C' || area === 'DI'
+      return {
+        ok: true,
+        address: {
+          brand,
+          canonical: `${area}${offset}`,
+          area,
+          dataType: isBit ? 'BIT' : 'WORD',
+          byteOrIndex: offset,
+          flatBitOffset: isBit ? offset : undefined,
+          warnings: [],
+        },
+      }
+    }
+
+    return {
+      ok: false,
+      code: 'invalid_modbus_address',
+      message: `非法的通用 Modbus 地址 "${rawInput}"（支持线圈 C0 / 00001、离散输入 DI0 / 10001、保持寄存器 HR0 / 40001、输入寄存器 IR0 / 30001）`,
     }
   }
 
@@ -315,6 +497,7 @@ export interface GeneratedIoMapping {
 
 export interface TemplateGenerationOptions {
   readonly mitsubishiPhysicalInputArea?: 'M' | 'X_EXT'
+  readonly modbusPreset?: ModbusBrandPreset
 }
 
 /**
@@ -357,6 +540,22 @@ export function generateDefaultIoTemplate(
         aiIdx += 1
       } else {
         plcAddress = `QW${80 + aoIdx * 2}`
+        aoIdx += 1
+      }
+    } else if (brand === 'MODBUS') {
+      const presetDef =
+        MODBUS_BRAND_PRESETS[options.modbusPreset ?? 'STANDARD'] ?? MODBUS_BRAND_PRESETS.STANDARD
+      if (port.kind === 'DI') {
+        plcAddress = `C${presetDef.diCoilBase + diIdx}`
+        diIdx += 1
+      } else if (port.kind === 'DO') {
+        plcAddress = `C${presetDef.doCoilBase + doIdx}`
+        doIdx += 1
+      } else if (port.kind === 'AI') {
+        plcAddress = `HR${presetDef.aiHrBase + aiIdx}`
+        aiIdx += 1
+      } else {
+        plcAddress = `HR${presetDef.aoHrBase + aoIdx}`
         aoIdx += 1
       }
     } else {
@@ -408,6 +607,8 @@ function canonicalizeForConflict(rawAddress: string, brand?: PlcBrand): string {
   if (siemens.ok) return siemens.address.canonical
   const mitsubishi = parsePlcAddress('MITSUBISHI', trimmed)
   if (mitsubishi.ok) return mitsubishi.address.canonical
+  const modbus = parsePlcAddress('MODBUS', trimmed)
+  if (modbus.ok) return modbus.address.canonical
   return trimmed
 }
 
@@ -457,6 +658,7 @@ export function resolveDriverIoProfile(
     | 'SIEMENS_S7_TCP'
     | 'MITSUBISHI_GX_SIM2'
     | 'MITSUBISHI_MC_TCP'
+    | 'GENERIC_MODBUS_TCP'
     | 'BUILTIN_IEC',
   preferredBrand: PlcBrand = 'SIEMENS',
 ): DriverIoProfile {
@@ -469,6 +671,8 @@ export function resolveDriverIoProfile(
       return { brand: 'MITSUBISHI', targetProfile: 'SIMULATOR', isExternal: true, isPhysicalPlc: false }
     case 'MITSUBISHI_MC_TCP':
       return { brand: 'MITSUBISHI', targetProfile: 'PHYSICAL_PLC', isExternal: true, isPhysicalPlc: true }
+    case 'GENERIC_MODBUS_TCP':
+      return { brand: 'MODBUS', targetProfile: 'PHYSICAL_PLC', isExternal: true, isPhysicalPlc: true }
     case 'BUILTIN_IEC':
       return { brand: preferredBrand, targetProfile: 'SIMULATOR', isExternal: false, isPhysicalPlc: false }
   }
@@ -482,6 +686,18 @@ export function resolveDriverIoProfile(
  */
 export function resolvePlcAddressBitSlot(parsed: ParsedPlcAddress): number | null {
   if (parsed.dataType !== 'BIT' || parsed.flatBitOffset === undefined) {
+    return null
+  }
+  if (parsed.brand === 'MODBUS') {
+    if (parsed.area === 'C' && parsed.flatBitOffset >= 0 && parsed.flatBitOffset < 128) {
+      return parsed.flatBitOffset
+    }
+    if (parsed.area === 'DI' && parsed.flatBitOffset >= 0 && parsed.flatBitOffset < 128) {
+      return 128 + parsed.flatBitOffset
+    }
+    return null
+  }
+  if (parsed.area === 'DBX') {
     return null
   }
   if (parsed.area === 'M') {
@@ -505,6 +721,15 @@ export function resolvePlcAddressAnalogSlot(
   direction: 'AI' | 'AO',
 ): number | null {
   if (parsed.dataType !== 'WORD') return null
+  if (parsed.brand === 'MODBUS') {
+    if (parsed.byteOrIndex >= 0 && parsed.byteOrIndex < 64) {
+      return parsed.byteOrIndex
+    }
+    if (direction === 'AO' && parsed.byteOrIndex >= 100 && parsed.byteOrIndex < 164) {
+      return parsed.byteOrIndex - 100
+    }
+    return null
+  }
   if (parsed.brand === 'SIEMENS') {
     if (direction === 'AI' && parsed.area === 'IW') {
       if (parsed.byteOrIndex >= 64) {
@@ -564,6 +789,7 @@ export type ValidatePortAddressResult =
       readonly ok: true
       readonly address: ParsedPlcAddress
       readonly slot: number
+      readonly isDynamicSlot?: boolean
     }
   | {
       readonly ok: false
@@ -574,8 +800,10 @@ export type ValidatePortAddressResult =
 
 /**
  * Validates that a PLC address is not only syntactically valid for the target brand,
- * but also type- and direction-compatible with a specific 3D scene port (DI/DO/AI/AO)
- * and resolvable to a valid UPI frame slot (single source of truth shared by UI and SimWorker).
+ * but also type- and direction-compatible with a specific 3D scene port (DI/DO/AI/AO).
+ * Supports both direct-mapped static UPI slots (e.g. I0.0..I15.7, M0..M127) and extended
+ * arbitrary PLC addresses (e.g. M200+, DB1.DBX0.0, I20.0+, D500+, Modbus C8192/HR4096)
+ * via compact dynamic slot allocation (`assignDynamicIoSlots`).
  */
 export function validatePlcAddressForPort(
   brand: PlcBrand,
@@ -594,11 +822,15 @@ export function validatePlcAddressForPort(
       const expected =
         brand === 'SIEMENS'
           ? direction === 'DI'
-            ? 'I / M 位地址（如 I0.0）'
-            : 'Q / M 位地址（如 Q0.0）'
-          : direction === 'DI'
-            ? 'X / M 位地址（如 X000）'
-            : 'Y / M 位地址（如 Y000）'
+            ? 'I / M / DBX 位地址（如 I0.0）'
+            : 'Q / M / DBX 位地址（如 Q0.0）'
+          : brand === 'MODBUS'
+            ? direction === 'DI'
+              ? '可写线圈地址（如 C0 或 00001）'
+              : '线圈或离散输入（如 C100 / DI0）'
+            : direction === 'DI'
+              ? 'X / M 位地址（如 X000 / M100）'
+              : 'Y / M 位地址（如 Y000）'
       return {
         ok: false,
         code: 'incompatible_data_type',
@@ -611,14 +843,22 @@ export function validatePlcAddressForPort(
         return {
           ok: false,
           code: 'incompatible_direction',
-          message: `数字量输入 (DI) 不能绑定输出区地址 "${addr.canonical}"，请改用 I / M 位地址`,
+          message: `数字量输入 (DI) 不能绑定输出区地址 "${addr.canonical}"，请改用 I / M / DBX 位地址`,
         }
       }
       if (direction === 'DO' && addr.area === 'I') {
         return {
           ok: false,
           code: 'incompatible_direction',
-          message: `数字量输出 (DO) 不能绑定输入区地址 "${addr.canonical}"，请改用 Q / M 位地址`,
+          message: `数字量输出 (DO) 不能绑定输入区地址 "${addr.canonical}"，请改用 Q / M / DBX 位地址`,
+        }
+      }
+    } else if (brand === 'MODBUS') {
+      if (direction === 'DI' && addr.area === 'DI') {
+        return {
+          ok: false,
+          code: 'incompatible_direction',
+          message: `Modbus 离散输入 "${addr.canonical}"（1xxxx）为只读区，无法由仿真传感器写入，请改用可写线圈 C0+ / 00001+`,
         }
       }
     } else {
@@ -638,15 +878,13 @@ export function validatePlcAddressForPort(
       }
     }
 
-    const slot = resolvePlcAddressBitSlot(addr)
-    if (slot === null) {
-      return {
-        ok: false,
-        code: 'slot_out_of_range',
-        message: `地址 "${addr.canonical}" 超出数字量 UPI 位映像范围 (0..255) 或不支持直接位绑定`,
-      }
+    const staticSlot = resolvePlcAddressBitSlot(addr)
+    return {
+      ok: true,
+      address: addr,
+      slot: staticSlot ?? 0,
+      ...(staticSlot === null ? { isDynamicSlot: true } : {}),
     }
-    return { ok: true, address: addr, slot }
   }
 
   // Analog ports: AI / AO
@@ -656,9 +894,13 @@ export function validatePlcAddressForPort(
         ? direction === 'AI'
           ? 'IW / MW / DBW 字地址（如 IW64）'
           : 'QW / MW / DBW 字地址（如 QW80）'
-        : direction === 'AI'
-          ? 'D 字寄存器（如 D100）'
-          : 'D 字寄存器（如 D200）'
+        : brand === 'MODBUS'
+          ? direction === 'AI'
+            ? '可写保持寄存器（如 HR0 / 40001）'
+            : '保持/输入寄存器（如 HR100 / IR0）'
+          : direction === 'AI'
+            ? 'D 字寄存器（如 D100）'
+            : 'D 字寄存器（如 D200）'
     return {
       ok: false,
       code: 'incompatible_data_type',
@@ -681,17 +923,152 @@ export function validatePlcAddressForPort(
         message: `模拟量输出 (AO) 不能绑定输入区地址 "${addr.canonical}"，请改用 QW / MW / DBW`,
       }
     }
-  }
-
-  const slot = resolvePlcAddressAnalogSlot(addr, direction)
-  if (slot === null) {
-    return {
-      ok: false,
-      code: 'slot_out_of_range',
-      message: `地址 "${addr.canonical}" 超出模拟量 UPI 通道映射范围 (0..63)`,
+  } else if (brand === 'MODBUS') {
+    if (direction === 'AI' && addr.area === 'IR') {
+      return {
+        ok: false,
+        code: 'incompatible_direction',
+        message: `Modbus 输入寄存器 "${addr.canonical}"（3xxxx）为只读区，无法由仿真传感器写入，请改用保持寄存器 HR0+ / 40001+`,
+      }
     }
   }
-  return { ok: true, address: addr, slot }
+
+  const staticSlot = resolvePlcAddressAnalogSlot(addr, direction)
+  return {
+    ok: true,
+    address: addr,
+    slot: staticSlot ?? 0,
+    ...(staticSlot === null ? { isDynamicSlot: true } : {}),
+  }
+}
+
+export interface DynamicSlotRouteInput {
+  readonly portId: string
+  readonly direction: Exclude<SignalKind, 'HMI_REG'>
+  readonly plcAddress: string
+}
+
+export interface ResolvedDynamicSlotEntry {
+  readonly portId: string
+  readonly direction: Exclude<SignalKind, 'HMI_REG'>
+  readonly plcAddress: string
+  readonly valid: boolean
+  readonly slotIndex: number | null
+  readonly errorCode?: PlcAddressCompatibilityErrorCode
+  readonly errorMessage?: string
+}
+
+/**
+ * Assigns deterministic, collision-free UPI frame slots (`0..255` bits, `0..63` analogs)
+ * for all ports in a scene:
+ *  - Standard direct-mapped addresses keep their canonical static slot (zero drift with built-in SoftPlc).
+ *  - Extended addresses (`M200+`, `DB1.DBX0.0`, `I20.0+`, `D500+`, Modbus `C2048`/`HR4096`)
+ *    are packed into remaining free slots without colliding with static slots; identical
+ *    canonical addresses within the same direction intentionally share the same slot.
+ */
+export function assignDynamicIoSlots(
+  brand: PlcBrand,
+  entries: readonly DynamicSlotRouteInput[],
+  options?: { targetProfile?: PlcTargetProfile },
+): ResolvedDynamicSlotEntry[] {
+  const MAX_BIT_SLOTS = 256
+  const MAX_ANALOG_SLOTS = 64
+
+  const usedDiBits = new Set<number>()
+  const usedDoBits = new Set<number>()
+  const usedAiWords = new Set<number>()
+  const usedAoWords = new Set<number>()
+
+  const canonicalSlotByDir = new Map<string, number>()
+
+  interface PrecheckedItem {
+    readonly input: DynamicSlotRouteInput
+    readonly check: ValidatePortAddressResult
+  }
+
+  const prechecked: PrecheckedItem[] = entries.map((input) => ({
+    input,
+    check: validatePlcAddressForPort(brand, input.direction, input.plcAddress, options),
+  }))
+
+  // Pass 1: reserve all static slots first so dynamic slots never steal a baseline slot
+  for (const item of prechecked) {
+    if (!item.check.ok || item.check.isDynamicSlot) continue
+    const dir = item.input.direction
+    const key = `${dir}:${item.check.address.canonical}`
+    canonicalSlotByDir.set(key, item.check.slot)
+    if (dir === 'DI') usedDiBits.add(item.check.slot)
+    else if (dir === 'DO') usedDoBits.add(item.check.slot)
+    else if (dir === 'AI') usedAiWords.add(item.check.slot)
+    else usedAoWords.add(item.check.slot)
+  }
+
+  const allocFree = (used: Set<number>, max: number): number | null => {
+    for (let s = 0; s < max; s++) {
+      if (!used.has(s)) {
+        used.add(s)
+        return s
+      }
+    }
+    return null
+  }
+
+  // Pass 2: finalize every entry, assigning compact free slots to dynamic addresses
+  return prechecked.map(({ input, check }) => {
+    if (!check.ok) {
+      return {
+        portId: input.portId,
+        direction: input.direction,
+        plcAddress: input.plcAddress,
+        valid: false,
+        slotIndex: null,
+        errorCode: check.code,
+        errorMessage: check.message,
+      }
+    }
+    const dir = input.direction
+    const canonical = check.address.canonical
+    const key = `${dir}:${canonical}`
+    const existing = canonicalSlotByDir.get(key)
+    if (existing !== undefined) {
+      return {
+        portId: input.portId,
+        direction: dir,
+        plcAddress: canonical,
+        valid: true,
+        slotIndex: existing,
+      }
+    }
+    const used =
+      dir === 'DI'
+        ? usedDiBits
+        : dir === 'DO'
+          ? usedDoBits
+          : dir === 'AI'
+            ? usedAiWords
+            : usedAoWords
+    const max = dir === 'DI' || dir === 'DO' ? MAX_BIT_SLOTS : MAX_ANALOG_SLOTS
+    const allocated = allocFree(used, max)
+    if (allocated === null) {
+      return {
+        portId: input.portId,
+        direction: dir,
+        plcAddress: canonical,
+        valid: false,
+        slotIndex: null,
+        errorCode: 'slot_out_of_range',
+        errorMessage: `当前方向 (${dir}) 已超出 UPI 最大 ${max} 路槽位上限`,
+      }
+    }
+    canonicalSlotByDir.set(key, allocated)
+    return {
+      portId: input.portId,
+      direction: dir,
+      plcAddress: canonical,
+      valid: true,
+      slotIndex: allocated,
+    }
+  })
 }
 
 export interface CabinetWireEndpointLike {
@@ -763,6 +1140,12 @@ function inferDirectionFromTerminal(
       if (dir === 'DO') return { direction: 'DO', plcAddress: `Q${Math.floor(idx / 8)}.${idx % 8}` }
       if (dir === 'AI') return { direction: 'AI', plcAddress: `IW${64 + idx * 2}` }
       return { direction: 'AO', plcAddress: `QW${80 + idx * 2}` }
+    }
+    if (brand === 'MODBUS') {
+      if (dir === 'DI') return { direction: 'DI', plcAddress: `C${idx}` }
+      if (dir === 'DO') return { direction: 'DO', plcAddress: `C${100 + idx}` }
+      if (dir === 'AI') return { direction: 'AI', plcAddress: `HR${idx}` }
+      return { direction: 'AO', plcAddress: `HR${100 + idx}` }
     }
     if (dir === 'DI') return { direction: 'DI', plcAddress: formatMitsubishiOctal('X', idx) }
     if (dir === 'DO') return { direction: 'DO', plcAddress: formatMitsubishiOctal('Y', idx) }
@@ -884,8 +1267,14 @@ export function exportIoMappingsToMarkdown(
   rows: readonly IoExportRow[],
   meta: { readonly sceneId: string; readonly title: string; readonly brand: PlcBrand },
 ): string {
+  const brandLabel =
+    meta.brand === 'SIEMENS'
+      ? '西门子 S7'
+      : meta.brand === 'MODBUS'
+        ? '通用 Modbus TCP'
+        : '三菱 FX/MC'
   const lines = [
-    `# ${meta.sceneId} ${meta.title} — I/O 分配表 (${meta.brand === 'SIEMENS' ? '西门子 S7' : '三菱 FX/MC'})`,
+    `# ${meta.sceneId} ${meta.title} — I/O 分配表 (${brandLabel})`,
     '',
     '| 端口 ID | 信号名称 | 方向 | PLC 地址 | UPI 通道 | 备注 |',
     '| :--- | :--- | :---: | :---: | :---: | :--- |',

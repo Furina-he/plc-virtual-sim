@@ -159,8 +159,30 @@ export const PlcDriverSchema = z.enum([
   'SIEMENS_S7_TCP',
   'MITSUBISHI_GX_SIM2',
   'MITSUBISHI_MC_TCP',
+  'GENERIC_MODBUS_TCP',
   'BUILTIN_IEC',
 ])
+
+export const SiemensCpuModelSchema = z.enum([
+  'S7_1200',
+  'S7_1500',
+  'S7_200_SMART',
+  'S7_300',
+  'S7_400',
+])
+export type SiemensCpuModel = z.infer<typeof SiemensCpuModelSchema>
+
+export const ModbusBrandPresetSchema = z.enum([
+  'STANDARD',
+  'INOVANCE',
+  'XINJE',
+  'DELTA',
+  'SCHNEIDER',
+  'CODESYS',
+  'SIEMENS_MB',
+  'MITSUBISHI_FX5U',
+])
+export type ModbusBrandPreset = z.infer<typeof ModbusBrandPresetSchema>
 
 export const WireColorSchema = z.enum([
   'L1_YELLOW',
@@ -357,10 +379,15 @@ export const PlcConnectionConfigSchema = z.object({
   port: z.number().int().positive().max(65535).optional(),
   rack: z.number().int().min(0).max(7).optional(),
   slot: z.number().int().min(0).max(31).optional(),
+  siemensCpuModel: SiemensCpuModelSchema.optional(),
   logicalStationNumber: z.number().int().min(0).max(1023).optional(),
   plcsimVariant: z.enum(['S7_1500_ADV', 'S7_1200_G1_NETTOPLCSIM']).optional(),
   mcProtocol: z.enum(['MC_3E', 'MODBUS_TCP']).optional(),
   mitsubishiPhysicalInputArea: z.enum(['M', 'X_EXT']).optional(),
+  modbusUnitId: z.number().int().min(1).max(247).optional(),
+  modbusZeroBased: z.boolean().optional(),
+  modbusPreset: ModbusBrandPresetSchema.optional(),
+  modbusRunCoilAddress: z.string().optional(),
   cycleIntervalMs: z.number().int().min(10).max(500).default(20),
 })
 export type PlcConnectionConfig = z.infer<typeof PlcConnectionConfigSchema>

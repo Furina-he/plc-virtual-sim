@@ -1,14 +1,16 @@
 import {
   applyForceMask,
+  assignDynamicIoSlots,
   deriveCabinetIoMappings,
   generateDefaultIoTemplate,
   getBit,
   parsePlcAddress,
   resolvePlcAddressAnalogSlot,
   resolvePlcAddressBitSlot,
-  validatePlcAddressForPort,
   scaleMitsubishiRawToNormalized,
+  scaleModbusRawToNormalized,
   scaleNormalizedToMitsubishiRaw,
+  scaleNormalizedToModbusRaw,
   scaleNormalizedToSiemensRaw,
   scaleSiemensRawToNormalized,
   setBit,
@@ -21,6 +23,7 @@ import {
   type CabinetWireEndpointLike,
   type HmiRegisterEntry,
   type IoMappingEntry,
+  type ModbusBrandPreset,
   type PlcBrand,
   type PlcTargetProfile,
   type SceneSignalPort,
@@ -373,6 +376,7 @@ export class AutomationSceneCoordinator {
     targetProfile: PlcTargetProfile,
     regenerateTemplate?: boolean,
     mitsubishiPhysicalInputArea?: 'M' | 'X_EXT',
+    modbusPreset?: ModbusBrandPreset,
   ): IoMappingEntry[] {
     const brandChanged = this.brand !== brand
     this.brand = brand
@@ -383,23 +387,25 @@ export class AutomationSceneCoordinator {
       brand,
       targetProfile,
       this.def.ports.map((p) => ({ portId: p.portId, kind: p.direction, upiChannel: p.upiChannel })),
-      { mitsubishiPhysicalInputArea },
+      { mitsubishiPhysicalInputArea, modbusPreset },
     )
     this.defaultSlotsByPortId.clear()
-    for (const row of template) {
-      const parsed = parsePlcAddress(brand, row.plcAddress)
-      if (parsed.ok) {
-        const slot =
-          row.kind === 'DI' || row.kind === 'DO'
-            ? resolvePlcAddressBitSlot(parsed.address)
-            : resolvePlcAddressAnalogSlot(parsed.address, row.kind)
-        if (slot !== null) {
-          this.defaultSlotsByPortId.set(row.portId, slot)
-        }
+    const resolvedBaseline = assignDynamicIoSlots(
+      brand,
+      template.map((row) => ({
+        portId: row.portId,
+        direction: row.kind,
+        plcAddress: row.plcAddress,
+      })),
+      { targetProfile },
+    )
+    for (const item of resolvedBaseline) {
+      if (item.valid && item.slotIndex !== null) {
+        this.defaultSlotsByPortId.set(item.portId, item.slotIndex)
       }
     }
 
-    // Cross-brand switches (Siemens <-> Mitsubishi) MUST re-template because prior-brand addresses
+    // Cross-brand switches (Siemens <-> Mitsubishi <-> Modbus) MUST re-template because prior-brand addresses
     // are syntactically invalid. Returning to SIMULATOR after applying a PHYSICAL_PLC offset
     // template (e.g., I10.0+ / IW96+) must also restore baseline I0.0+ slots so the built-in soft
     // PLC stays aligned with field buttons and sensors.
@@ -509,19 +515,25 @@ export class AutomationSceneCoordinator {
     }
     const activeList = this.getIoMappings()
     const byPort = new Map(activeList.map((m) => [m.portId, m.plcAddress]))
-    this.routes = this.def.ports.map((port) => {
-      const addr = byPort.get(port.portId) ?? ''
-      const checked = validatePlcAddressForPort(this.brand, port.direction, addr, {
-        targetProfile: this.targetProfile,
-      })
-      if (!checked.ok) {
-        return { port, plcAddress: addr, valid: false, slotIndex: null }
+    const resolved = assignDynamicIoSlots(
+      this.brand,
+      this.def.ports.map((port) => ({
+        portId: port.portId,
+        direction: port.direction,
+        plcAddress: byPort.get(port.portId) ?? '',
+      })),
+      { targetProfile: this.targetProfile },
+    )
+    this.routes = this.def.ports.map((port, idx) => {
+      const r = resolved[idx]
+      if (!r || !r.valid) {
+        return { port, plcAddress: r?.plcAddress ?? '', valid: false, slotIndex: null }
       }
       return {
         port,
-        plcAddress: checked.address.canonical,
+        plcAddress: r.plcAddress,
         valid: true,
-        slotIndex: checked.slot,
+        slotIndex: r.slotIndex,
       }
     })
   }
@@ -733,15 +745,15 @@ export class AutomationSceneCoordinator {
   }
 
   private scaleNormToRaw(norm: number): number {
-    return this.brand === 'MITSUBISHI'
-      ? scaleNormalizedToMitsubishiRaw(norm)
-      : scaleNormalizedToSiemensRaw(norm)
+    if (this.brand === 'MITSUBISHI') return scaleNormalizedToMitsubishiRaw(norm)
+    if (this.brand === 'MODBUS') return scaleNormalizedToModbusRaw(norm)
+    return scaleNormalizedToSiemensRaw(norm)
   }
 
   private scaleRawToNorm(raw: number): number {
-    return this.brand === 'MITSUBISHI'
-      ? scaleMitsubishiRawToNormalized(raw)
-      : scaleSiemensRawToNormalized(raw)
+    if (this.brand === 'MITSUBISHI') return scaleMitsubishiRawToNormalized(raw)
+    if (this.brand === 'MODBUS') return scaleModbusRawToNormalized(raw)
+    return scaleSiemensRawToNormalized(raw)
   }
 
   /**
@@ -850,7 +862,9 @@ export class AutomationSceneCoordinator {
             stInputs[varName] =
               this.brand === 'MITSUBISHI'
                 ? scaleNormalizedToSiemensRaw(scaleMitsubishiRawToNormalized(rawSlot))
-                : rawSlot
+                : this.brand === 'MODBUS'
+                  ? scaleNormalizedToSiemensRaw(scaleModbusRawToNormalized(rawSlot))
+                  : rawSlot
           }
         }
       }
@@ -877,7 +891,9 @@ export class AutomationSceneCoordinator {
             this.aoRaw[baselineSlot] =
               this.brand === 'MITSUBISHI'
                 ? scaleNormalizedToMitsubishiRaw(scaleSiemensRawToNormalized(siemensRaw))
-                : siemensRaw
+                : this.brand === 'MODBUS'
+                  ? scaleNormalizedToModbusRaw(scaleSiemensRawToNormalized(siemensRaw))
+                  : siemensRaw
           }
         }
       }

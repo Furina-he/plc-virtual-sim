@@ -1,8 +1,10 @@
 import {
+  generateDefaultModbusHmiAddress,
   HmiProjectDataSchema,
   type HmiProjectData,
   type HmiWidgetConfig,
   type HmiWidgetKindModel,
+  type ModbusBrandPreset,
   type PlcBrand,
 } from '@plc-sim/core'
 
@@ -233,8 +235,24 @@ function adaptPresetProjectForBrand(
   sceneId: string,
   project: HmiProjectData,
   brand: PlcBrand,
+  modbusPreset: ModbusBrandPreset = 'STANDARD',
 ): HmiProjectData {
-  if (brand !== 'MITSUBISHI') return project
+  if (brand === 'SIEMENS') return project
+  if (brand === 'MODBUS') {
+    return {
+      ...project,
+      screens: project.screens.map((screen) => ({
+        ...screen,
+        widgets: screen.widgets.map((w) => {
+          if (!w.targetPlcAddress) return w
+          return {
+            ...w,
+            targetPlcAddress: generateDefaultModbusHmiAddress(w.hmiRegisterIndex, modbusPreset),
+          }
+        }),
+      })),
+    }
+  }
   // A-14 / A-15 allocate D100+/D200+ to AI/AO, so their HMI registers use D300+
   const baseD = sceneId === 'A-14' || sceneId === 'A-15' ? 300 : 100
   return {

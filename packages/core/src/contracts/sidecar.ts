@@ -32,6 +32,7 @@ export type PlcDriverKind =
   | 'SIEMENS_S7_TCP'
   | 'MITSUBISHI_GX_SIM2'
   | 'MITSUBISHI_MC_TCP'
+  | 'GENERIC_MODBUS_TCP'
   | 'BUILTIN_IEC'
 
 export type PlcConnectionState =
@@ -55,6 +56,7 @@ export type SidecarDiagnosticCode =
   | 'driver_not_supported_on_arch'
   | 'transport_disconnected'
   | 'watchdog_timeout_frozen'
+  | 'connection_cancelled'
   | 'live_plc_hardware_forbidden_in_test_mode'
 
 export type SidecarConnectionStage =
@@ -148,13 +150,42 @@ export interface SidecarHandshakeConfig {
   readonly port?: number
   readonly rack?: number
   readonly slot?: number
+  readonly siemensCpuModel?: 'S7_1200' | 'S7_1500' | 'S7_200_SMART' | 'S7_300' | 'S7_400'
   readonly logicalStationNumber?: number
   readonly cycleIntervalMs: number
   readonly cpuRunning?: boolean
   readonly plcsimVariant?: 'S7_1500_ADV' | 'S7_1200_G1_NETTOPLCSIM'
   readonly mcProtocol?: 'MC_3E' | 'MODBUS_TCP'
+  readonly modbusUnitId?: number
+  readonly modbusZeroBased?: boolean
+  readonly modbusRunCoilAddress?: string
   readonly ioMappings?: readonly SidecarIoMappingRule[]
   readonly hmiBindings?: readonly SidecarHmiBindingRule[]
+}
+
+export interface PlcAutoProbeCandidate {
+  readonly driver: PlcDriverKind
+  readonly label: string
+  readonly port: number
+  readonly reachable: boolean
+  readonly recommended: boolean
+  readonly confidence: 'high' | 'medium' | 'fallback' | 'none'
+  readonly detectedModel?: string | null
+  readonly detail: string
+  readonly siemensCpuModel?: 'S7_1200' | 'S7_1500' | 'S7_200_SMART' | 'S7_300' | 'S7_400' | null
+  readonly rack?: number | null
+  readonly slot?: number | null
+  readonly modbusUnitId?: number | null
+  readonly rttMs?: number | null
+}
+
+export interface PlcAutoProbeReport {
+  readonly host: string
+  readonly timestampIso: string
+  readonly recommendedDriver?: PlcDriverKind | null
+  readonly fallbackToGenericModbus: boolean
+  readonly summary: string
+  readonly candidates: readonly PlcAutoProbeCandidate[]
 }
 
 export interface SidecarConnectionEvent {
@@ -231,6 +262,8 @@ export function formatSidecarDiagnostic(event: {
       return '本地 Sidecar 会话令牌校验失败（HTTP 403），请重启桥接会话。'
     case 'driver_not_supported_on_arch':
       return `当前 Sidecar 架构不支持所选驱动${event.detail ? `（${event.detail}）` : ''}。`
+    case 'connection_cancelled':
+      return '已手动取消本次 PLC 连接探测。'
     case 'live_plc_hardware_forbidden_in_test_mode':
       return '当前处于自动化测试 / Mock 隔离模式，禁止直连局域网实体 PLC 或宿主机 COM 组件。'
     case 'connection_failed': {
@@ -541,6 +574,7 @@ export interface WebSocketPlcBridgeOptions {
   readonly sessionTokenHex: string
   readonly host?: string
   readonly requestTimeoutMs?: number
+  readonly handshakeTimeoutMs?: number
   readonly createWebSocket?: SidecarWebSocketFactory
   readonly onConnectionEvent?: (event: SidecarConnectionEvent) => void
   readonly onDisconnect?: (reason: string) => void
@@ -588,6 +622,7 @@ async function normalizeWsBinaryPayload(data: unknown): Promise<Uint8Array | nul
 export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
   private readonly url: string
   private readonly requestTimeoutMs: number
+  private readonly handshakeTimeoutMs: number
   private readonly createWebSocket: SidecarWebSocketFactory
   private readonly onConnectionEvent?: (event: SidecarConnectionEvent) => void
   private readonly onDisconnect?: (reason: string) => void
@@ -618,6 +653,7 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
     const host = options.host ?? '127.0.0.1'
     this.url = `ws://${host}:${options.port}/ws?token=${options.sessionTokenHex}`
     this.requestTimeoutMs = options.requestTimeoutMs ?? 45
+    this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? 8000
     this.onConnectionEvent = options.onConnectionEvent
     this.onDisconnect = options.onDisconnect
     this.createWebSocket =
@@ -689,7 +725,7 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
           }
           reject(new Error('sidecar_ws_open_timeout'))
         }
-      }, Math.max(1500, this.requestTimeoutMs * 20))
+      }, Math.max(2500, this.handshakeTimeoutMs))
 
       ws.onopen = () => {
         opened = true
@@ -785,8 +821,8 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
       }
       const timer = scheduleTimer(() => {
         this.pendingHandshake = null
-        reject(new Error('sidecar_handshake_timeout'))
-      }, Math.max(1500, this.requestTimeoutMs * 20))
+        reject(new Error(`sidecar_handshake_timeout(${this.handshakeTimeoutMs}ms)`))
+      }, this.handshakeTimeoutMs)
 
       this.pendingHandshake = { resolve, reject, timer }
       ws.send(JSON.stringify(config))

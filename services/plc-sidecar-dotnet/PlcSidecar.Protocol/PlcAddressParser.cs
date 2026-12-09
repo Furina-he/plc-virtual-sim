@@ -6,6 +6,15 @@ public enum PlcAddressBrand
 {
     Siemens,
     Mitsubishi,
+    Modbus,
+}
+
+public enum ModbusRegisterKind
+{
+    Coil,
+    DiscreteInput,
+    HoldingRegister,
+    InputRegister,
 }
 
 public sealed record ParsedPlcAddress(
@@ -16,7 +25,8 @@ public sealed record ParsedPlcAddress(
     int ByteOrIndex,
     int BitIndex,
     int DbNumber,
-    int FlatBitSlot
+    int FlatBitSlot,
+    bool IsAlreadyZeroBasedModicon = false
 );
 
 /// <summary>
@@ -39,6 +49,12 @@ public static partial class SidecarPlcAddressParser
 
     [GeneratedRegex(@"^(M|D)(\d+)$", RegexOptions.Compiled)]
     private static partial Regex MitsubishiDecimalRegex();
+
+    [GeneratedRegex(@"^(C|COIL|DI|HR|IR)(\d+)$", RegexOptions.Compiled)]
+    private static partial Regex ModbusSymbolicRegex();
+
+    [GeneratedRegex(@"^([0134])(\d{4,5})$", RegexOptions.Compiled)]
+    private static partial Regex ModbusModiconRegex();
 
     public static bool TryParse(PlcAddressBrand brand, string? raw, out ParsedPlcAddress? address)
     {
@@ -117,6 +133,63 @@ public static partial class SidecarPlcAddressParser
                     BitIndex: 0,
                     DbNumber: dbNum,
                     FlatBitSlot: -1);
+                return true;
+            }
+
+            return false;
+        }
+
+        if (brand == PlcAddressBrand.Modbus)
+        {
+            var symMatch = ModbusSymbolicRegex().Match(normalized);
+            if (symMatch.Success)
+            {
+                var rawArea = symMatch.Groups[1].Value;
+                var area = rawArea == "COIL" ? "C" : rawArea;
+                if (!int.TryParse(symMatch.Groups[2].Value, out var offset) || offset < 0 || offset > 65535)
+                {
+                    return false;
+                }
+                var isBit = area is "C" or "DI";
+                address = new ParsedPlcAddress(
+                    Brand: brand,
+                    Canonical: $"{area}{offset}",
+                    Area: area,
+                    IsBit: isBit,
+                    ByteOrIndex: offset,
+                    BitIndex: 0,
+                    DbNumber: 0,
+                    FlatBitSlot: isBit ? offset : -1);
+                return true;
+            }
+
+            var modiconMatch = ModbusModiconRegex().Match(normalized);
+            if (modiconMatch.Success)
+            {
+                var prefix = modiconMatch.Groups[1].Value;
+                if (!int.TryParse(modiconMatch.Groups[2].Value, out var oneBased) || oneBased < 1 || oneBased > 65536)
+                {
+                    return false;
+                }
+                var offset = oneBased - 1;
+                var area = prefix switch
+                {
+                    "0" => "C",
+                    "1" => "DI",
+                    "3" => "IR",
+                    _ => "HR",
+                };
+                var isBit = area is "C" or "DI";
+                address = new ParsedPlcAddress(
+                    Brand: brand,
+                    Canonical: $"{area}{offset}",
+                    Area: area,
+                    IsBit: isBit,
+                    ByteOrIndex: offset,
+                    BitIndex: 0,
+                    DbNumber: 0,
+                    FlatBitSlot: isBit ? offset : -1,
+                    IsAlreadyZeroBasedModicon: true);
                 return true;
             }
 
@@ -214,6 +287,21 @@ public static partial class SidecarPlcAddressParser
             return false;
         }
 
+        if (parsed.Brand == PlcAddressBrand.Modbus)
+        {
+            if (parsed.ByteOrIndex >= 0 && parsed.ByteOrIndex < SidecarProtocolConstants.AnalogChannelCount)
+            {
+                slot = parsed.ByteOrIndex;
+                return true;
+            }
+            if (dir == "AO" && parsed.ByteOrIndex >= 100 && parsed.ByteOrIndex < 164)
+            {
+                slot = parsed.ByteOrIndex - 100;
+                return true;
+            }
+            return false;
+        }
+
         // Mitsubishi D registers
         if (parsed.Area == "D")
         {
@@ -281,6 +369,20 @@ public static partial class SidecarPlcAddressParser
     {
         slot = -1;
         if (!parsed.IsBit || parsed.FlatBitSlot < 0) return false;
+        if (parsed.Brand == PlcAddressBrand.Modbus)
+        {
+            if (parsed.Area == "C" && parsed.FlatBitSlot < 128)
+            {
+                slot = parsed.FlatBitSlot;
+                return true;
+            }
+            if (parsed.Area == "DI" && parsed.FlatBitSlot < 128)
+            {
+                slot = 128 + parsed.FlatBitSlot;
+                return true;
+            }
+            return false;
+        }
         if (parsed.Area == "M")
         {
             if (parsed.FlatBitSlot >= 128) return false;
@@ -348,6 +450,48 @@ public static partial class SidecarPlcAddressParser
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Resolves a parsed generic Modbus address (`C/DI/HR/IR`) to its Modbus function area
+    /// and wire address (honoring 0-based vs 1-based addressing).
+    /// </summary>
+    public static bool TryResolveGenericModbusAddress(
+        ParsedPlcAddress parsed,
+        bool zeroBased,
+        out ModbusRegisterKind kind,
+        out int wireAddress)
+    {
+        kind = ModbusRegisterKind.Coil;
+        wireAddress = -1;
+        if (parsed.Brand != PlcAddressBrand.Modbus) return false;
+
+        var rawOffset = (zeroBased || parsed.IsAlreadyZeroBasedModicon)
+            ? parsed.ByteOrIndex
+            : Math.Max(0, parsed.ByteOrIndex - 1);
+        if (rawOffset < 0 || rawOffset > 65535) return false;
+
+        switch (parsed.Area)
+        {
+            case "C":
+                kind = ModbusRegisterKind.Coil;
+                wireAddress = rawOffset;
+                return true;
+            case "DI":
+                kind = ModbusRegisterKind.DiscreteInput;
+                wireAddress = rawOffset;
+                return true;
+            case "HR":
+                kind = ModbusRegisterKind.HoldingRegister;
+                wireAddress = rawOffset;
+                return true;
+            case "IR":
+                kind = ModbusRegisterKind.InputRegister;
+                wireAddress = rawOffset;
+                return true;
+            default:
+                return false;
+        }
     }
 
     public static bool GetBit(byte[] bytes, int bitSlot)

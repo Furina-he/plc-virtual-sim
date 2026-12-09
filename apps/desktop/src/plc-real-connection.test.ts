@@ -1,0 +1,293 @@
+import { describe, expect, it } from 'vitest'
+import {
+  encodeHmiRegDeltaFrame,
+  encodeIoCycleFrame,
+  parsePlcAddress,
+  UPI_AO_COUNT,
+  UPI_DO_BYTES,
+  type IPlcBridgeAdapter,
+  type PlcConnectionConfig,
+  type SidecarConnectionEvent,
+  type SidecarHandshakeConfig,
+} from '@plc-sim/core'
+import { createDefaultHmiProjectForScene } from '@plc-sim/hmi-studio'
+import {
+  getBenchmarkSceneDefinition,
+  getOfflineTemplateStSource,
+  PlcBridgeSession,
+} from '@plc-sim/sim-worker'
+import { buildPlcOfflineTemplatePackage } from '@plc-sim/training-packs'
+import { buildEffectiveSidecarHmiBindings } from './labs/lab-layouts'
+import { buildPlcConnectionStepDiagnostics } from './lib/plc-gateway-diagnostics'
+import { resolvePlcConnectionPresentation } from './lib/plc-status-presentation'
+
+function createSession(hooks?: {
+  hmiDeltas?: () => readonly { regIndex: number; value: number }[]
+}) {
+  const freezeReasons: string[] = []
+  const session = new PlcBridgeSession({
+    readOutgoingIo: () => ({
+      tick: 1,
+      diBytes: new Uint8Array(UPI_DO_BYTES),
+      aiValues: new Int16Array(UPI_AO_COUNT),
+    }),
+    applyIncomingIo: () => {},
+    drainOutgoingHmiDeltas: () => hooks?.hmiDeltas?.() ?? [],
+    applyIncomingHmiDeltas: () => {},
+    onFreezeOutputs: (reason) => freezeReasons.push(reason),
+  })
+  return { session, freezeReasons }
+}
+
+describe('Real-PLC Native & Generic Modbus TCP Experience Hardening', () => {
+  it('disconnectKeepConfig resets external session cleanly without erasing driver config or labeling as crash', async () => {
+    const { session, freezeReasons } = createSession()
+    let disconnectedCount = 0
+    const adapter: IPlcBridgeAdapter = {
+      state: 'PlcRunSynced',
+      sessionEpoch: 0,
+      async connect(config: SidecarHandshakeConfig): Promise<SidecarConnectionEvent> {
+        return { sessionEpoch: config.sessionEpoch, state: 'PlcRunSynced', code: 'ok' }
+      },
+      async exchangeIoCycle(frameBytes: Uint8Array) {
+        const epoch = new DataView(frameBytes.buffer, frameBytes.byteOffset).getUint32(1, true)
+        return encodeIoCycleFrame({
+          sessionEpoch: epoch,
+          tick: 1,
+          bitPayload: new Uint8Array(UPI_DO_BYTES),
+          analogPayload: new Int16Array(UPI_AO_COUNT),
+        })
+      },
+      async syncHmiRegisters() {
+        return null
+      },
+      async disconnect() {
+        disconnectedCount += 1
+      },
+    }
+
+    await session.connect(
+      adapter,
+      {
+        driver: 'GENERIC_MODBUS_TCP',
+        host: '192.168.1.10',
+        port: 502,
+        modbusUnitId: 1,
+        cycleIntervalMs: 20,
+      },
+      { autoStartLoop: false },
+    )
+    expect(session.currentState).toBe('PlcRunSynced')
+
+    await session.disconnectKeepConfig('ok')
+    expect(disconnectedCount).toBe(1)
+    const snap = session.getSnapshot()
+    expect(snap.state).toBe('Configured')
+    expect(snap.driver).toBe('GENERIC_MODBUS_TCP')
+    expect(snap.diagnosticCode).toBe('ok')
+    expect(session.isExternalActive).toBe(false)
+    expect(freezeReasons).toContain('ok')
+
+    // Cancel variant reports connection_cancelled cleanly
+    await session.connect(
+      adapter,
+      { driver: 'SIEMENS_S7_TCP', host: '192.168.0.1', port: 102, cycleIntervalMs: 20 },
+      { autoStartLoop: false },
+    )
+    await session.disconnectKeepConfig('connection_cancelled')
+    expect(session.getSnapshot().state).toBe('Configured')
+    expect(session.getSnapshot().diagnosticCode).toBe('connection_cancelled')
+  })
+
+  it('skips 0x02 HMI polling when hmiBindings is empty, and polls every 5th cycle or immediately on dirty HMI writes when bound', async () => {
+    const outgoingQueue: { regIndex: number; value: number }[] = []
+    const { session } = createSession({
+      hmiDeltas: () => {
+        const out = [...outgoingQueue]
+        outgoingQueue.length = 0
+        return out
+      },
+    })
+    let hmiSyncCalls = 0
+    const adapter: IPlcBridgeAdapter = {
+      state: 'PlcRunSynced',
+      sessionEpoch: 0,
+      async connect(config: SidecarHandshakeConfig): Promise<SidecarConnectionEvent> {
+        return { sessionEpoch: config.sessionEpoch, state: 'PlcRunSynced', code: 'ok' }
+      },
+      async exchangeIoCycle(frameBytes: Uint8Array) {
+        const epoch = new DataView(frameBytes.buffer, frameBytes.byteOffset).getUint32(1, true)
+        return encodeIoCycleFrame({
+          sessionEpoch: epoch,
+          tick: 1,
+          bitPayload: new Uint8Array(UPI_DO_BYTES),
+          analogPayload: new Int16Array(UPI_AO_COUNT),
+        })
+      },
+      async syncHmiRegisters(frameBytes: Uint8Array) {
+        hmiSyncCalls += 1
+        const epoch = new DataView(frameBytes.buffer, frameBytes.byteOffset).getUint32(1, true)
+        return encodeHmiRegDeltaFrame({ sessionEpoch: epoch, entries: [] })
+      },
+      async disconnect() {},
+    }
+
+    // 1. Scene with NO HMI bindings (e.g., A-01) -> zero 0x02 traffic across 10 cycles!
+    await session.connect(
+      adapter,
+      { driver: 'SIEMENS_S7_TCP', host: '192.168.0.1', port: 102, cycleIntervalMs: 20, hmiBindings: [] },
+      { autoStartLoop: false },
+    )
+    for (let i = 0; i < 10; i++) {
+      expect(await session.exchangeCycleOnce()).toBe(true)
+    }
+    expect(hmiSyncCalls).toBe(0)
+
+    // 2. Scene WITH HMI bindings (e.g., A-09) -> polls on cycle 1 and 6 (every 5 cycles), plus immediate flush on write
+    await session.connect(
+      adapter,
+      {
+        driver: 'SIEMENS_S7_TCP',
+        host: '192.168.0.1',
+        port: 102,
+        cycleIntervalMs: 20,
+        hmiBindings: [{ regIndex: 0, plcAddress: 'MW20' }],
+      },
+      { autoStartLoop: false },
+    )
+    expect(await session.exchangeCycleOnce()).toBe(true) // cycle 1 -> poll (#1)
+    expect(hmiSyncCalls).toBe(1)
+    expect(await session.exchangeCycleOnce()).toBe(true) // cycle 2 -> skip
+    expect(hmiSyncCalls).toBe(1)
+    outgoingQueue.push({ regIndex: 0, value: 1 })
+    expect(await session.exchangeCycleOnce()).toBe(true) // cycle 3 dirty -> immediate flush (#2)!
+    expect(hmiSyncCalls).toBe(2)
+  })
+
+  it('honestly presents Generic Modbus TCP online status (with & without RUN coil) and red handshake failures', () => {
+    const mbOnline = resolvePlcConnectionPresentation({
+      driver: 'GENERIC_MODBUS_TCP',
+      bridgeState: 'PlcRunSynced',
+      rttUs: 6500,
+      modbusRunCoilConfigured: false,
+    })
+    expect(mbOnline.tone).toBe('ok')
+    expect(mbOnline.label).toContain('Modbus 在线同步')
+    expect(mbOnline.label).toContain('6.5 ms')
+
+    const mbWithRunCoil = resolvePlcConnectionPresentation({
+      driver: 'GENERIC_MODBUS_TCP',
+      bridgeState: 'PlcRunSynced',
+      rttUs: 4200,
+      modbusRunCoilConfigured: true,
+    })
+    expect(mbWithRunCoil.label).toContain('已同步 RUN')
+
+    // Handshake failure in Configured state must surface red error tone instead of neutral gray
+    const failedHandshake = resolvePlcConnectionPresentation({
+      driver: 'SIEMENS_S7_TCP',
+      bridgeState: 'Configured',
+      diagnosticCode: 'plc_not_reachable',
+    })
+    expect(failedHandshake.tone).toBe('err')
+    expect(failedHandshake.label).toContain('连接失败')
+    expect(failedHandshake.hasReasonAction).toBe(true)
+
+    // User cancellation stays idle Configured (not error)
+    const cancelled = resolvePlcConnectionPresentation({
+      driver: 'SIEMENS_S7_TCP',
+      bridgeState: 'Configured',
+      diagnosticCode: 'connection_cancelled',
+    })
+    expect(cancelled.tone).toBe('idle')
+  })
+
+  it('produces clear step diagnostics for GENERIC_MODBUS_TCP and SIEMENS_S7_TCP CPU models', () => {
+    const mbCfg: PlcConnectionConfig = {
+      host: '192.168.1.25',
+      port: 502,
+      modbusUnitId: 3,
+      modbusZeroBased: true,
+      modbusPreset: 'INOVANCE',
+      cycleIntervalMs: 50,
+    }
+    const mbSteps = buildPlcConnectionStepDiagnostics({
+      driver: 'GENERIC_MODBUS_TCP',
+      plcConfig: mbCfg,
+      sidecarLaunch: { status: 'ready', port: 19001, arch: 'x64' },
+      bridge: null,
+    })
+    expect(mbSteps.some((s) => s.summary.includes('Unit #3') && s.summary.includes('502'))).toBe(
+      true,
+    )
+
+    const s7Cfg: PlcConnectionConfig = {
+      host: '192.168.0.10',
+      port: 102,
+      rack: 0,
+      slot: 0,
+      siemensCpuModel: 'S7_200_SMART',
+      cycleIntervalMs: 20,
+    }
+    const s7Steps = buildPlcConnectionStepDiagnostics({
+      driver: 'SIEMENS_S7_TCP',
+      plcConfig: s7Cfg,
+      sidecarLaunch: { status: 'ready', port: 19002, arch: 'x64' },
+      bridge: null,
+    })
+    expect(
+      s7Steps.some(
+        (s) =>
+          s.summary.includes('S7-200 SMART') ||
+          (s.detail ?? '').includes('Slot 0') ||
+          (s.detail ?? '').includes('R0/S0'),
+      ),
+    ).toBe(true)
+  })
+
+  it('builds valid MODBUS HMI bindings per brand preset and preserves custom I/O mappings on offline template export', () => {
+    const defA09 = getBenchmarkSceneDefinition('A-09')!
+    const siemensHmi = createDefaultHmiProjectForScene('A-09', 'SIEMENS')
+    const modbusBindings = buildEffectiveSidecarHmiBindings(siemensHmi, defA09, 'MODBUS', 'INOVANCE')
+    expect(modbusBindings.length).toBeGreaterThan(0)
+    for (const b of modbusBindings) {
+      const parsed = parsePlcAddress('MODBUS', b.plcAddress)
+      expect(parsed.ok, `Invalid MODBUS HMI binding ${b.plcAddress}`).toBe(true)
+      expect(b.plcAddress.startsWith('HR')).toBe(true)
+    }
+
+    // Export package honors student custom I/O rebinds instead of overwriting with defaults
+    const defA01 = getBenchmarkSceneDefinition('A-01')!
+    const customIo = [
+      { portId: defA01.ports[0]!.portId, plcAddress: 'M200.5' },
+      { portId: defA01.ports[3]!.portId, plcAddress: 'Q4.2' },
+    ]
+    const siemensPkg = buildPlcOfflineTemplatePackage({
+      sceneId: defA01.id,
+      title: defA01.title,
+      brand: 'SIEMENS',
+      targetProfile: 'PHYSICAL_PLC',
+      ports: defA01.ports,
+      hmiBindings: defA01.hmiBindings,
+      demoStSource: getOfflineTemplateStSource('A-01'),
+      customIoMappings: customIo,
+    })
+    expect(siemensPkg.tagTableCsvFile.content).toContain('M200.5')
+    expect(siemensPkg.tagTableCsvFile.content).toContain('Q4.2')
+
+    // Generic Modbus TCP template package exports valid CSV & Markdown guide
+    const modbusPkg = buildPlcOfflineTemplatePackage({
+      sceneId: defA01.id,
+      title: defA01.title,
+      brand: 'MODBUS',
+      targetProfile: 'PHYSICAL_PLC',
+      modbusPreset: 'DELTA',
+      ports: defA01.ports,
+      hmiBindings: defA01.hmiBindings,
+      demoStSource: getOfflineTemplateStSource('A-01'),
+    })
+    expect(modbusPkg.tagTableCsvFile.content).toContain('C')
+    expect(modbusPkg.setupChecklistFile.content).toContain('Modbus TCP')
+    expect(modbusPkg.programFile.content).toContain('PROGRAM')
+  })
+})

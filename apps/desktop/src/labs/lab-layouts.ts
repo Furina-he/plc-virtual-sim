@@ -2,9 +2,11 @@ import {
   CURRENT_PLCPROJ_SCHEMA_VERSION,
   DEFAULT_CABINET_DIN35_RAILS,
   generateDefaultIoTemplate,
+  generateDefaultModbusHmiAddress,
   parsePlcAddress,
   snapXToDin35Grid,
   type HmiProjectData,
+  type ModbusBrandPreset,
   type MountedComponent,
   type MotorBridgeMode,
   type PlcBrand,
@@ -485,12 +487,18 @@ export function buildEffectiveSidecarHmiBindings(
   hmiProject: HmiProjectData | undefined,
   sceneDef: ReturnType<typeof getBenchmarkSceneDefinition>,
   brand: PlcBrand,
+  modbusPreset: ModbusBrandPreset = 'STANDARD',
 ): { readonly regIndex: number; readonly plcAddress: string }[] {
   const presetByReg = new Map<number, string>()
   const byReg = new Map<number, string>()
   const explicitOverrideRegs = new Set<number>()
   for (const preset of sceneDef?.hmiBindings ?? []) {
-    const addr = brand === 'MITSUBISHI' ? preset.mitsubishiAddress : preset.siemensAddress
+    const addr =
+      brand === 'MITSUBISHI'
+        ? preset.mitsubishiAddress
+        : brand === 'MODBUS'
+          ? generateDefaultModbusHmiAddress(preset.regIndex, modbusPreset)
+          : preset.siemensAddress
     if (addr.trim()) {
       const parsedPreset = parsePlcAddress(brand, addr.trim())
       const canonical = parsedPreset.ok ? parsedPreset.address.canonical : addr.trim()

@@ -291,6 +291,7 @@ export async function dispatchSimKernelCommand(
         cmd.targetProfile,
         cmd.regenerateTemplate,
         cmd.mitsubishiPhysicalInputArea,
+        cmd.modbusPreset,
       )
       if (k.plcBridge.isExternalActive) {
         await k.reconfigureExternalPlcSession()
@@ -438,9 +439,12 @@ export async function dispatchSimKernelCommand(
       return { data: k.getPlcBridgeSnapshot(), mutated: true }
     }
     case 'connectExternalPlcSidecar': {
+      const cycleMs = Math.max(10, cmd.config.cycleIntervalMs || 20)
       const adapter = new WebSocketPlcBridgeAdapter({
         port: cmd.port,
         sessionTokenHex: cmd.sessionTokenHex,
+        handshakeTimeoutMs: 8000,
+        requestTimeoutMs: Math.max(180, cycleMs * 4),
         onConnectionEvent: (evt) => {
           k.plcBridge.applyConnectionEvent(evt)
         },
@@ -451,12 +455,23 @@ export async function dispatchSimKernelCommand(
       const evt = await k.connectExternalPlc(adapter, cmd.config, {
         autoStartLoop: true,
         regenerateTemplate: cmd.regenerateTemplate,
+        watchdogTimeoutMs: Math.max(240, cycleMs * 6),
       })
       k.stepOnce()
       return { data: evt, mutated: true }
     }
     case 'disconnectExternalPlc': {
       await k.disconnectExternalPlc(Boolean(cmd.switchToBuiltin))
+      k.stepOnce()
+      return { data: k.getPlcBridgeSnapshot(), mutated: true }
+    }
+    case 'disconnectExternalPlcKeepConfig': {
+      await k.disconnectExternalPlcKeepConfig(cmd.code ?? 'ok', cmd.detail)
+      k.stepOnce()
+      return { data: k.getPlcBridgeSnapshot(), mutated: true }
+    }
+    case 'reportExternalTransportDrop': {
+      k.reportExternalTransportDrop(cmd.reason)
       k.stepOnce()
       return { data: k.getPlcBridgeSnapshot(), mutated: true }
     }

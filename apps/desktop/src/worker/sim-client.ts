@@ -8,6 +8,7 @@ import {
   type EncryptedFaultBundle,
   type FaultDecorator,
   type IoMappingEntry,
+  type ModbusBrandPreset,
   type MotorBridgeMode,
   type PlcBrand,
   type PlcDriverKind,
@@ -869,6 +870,7 @@ export class SimWorkerClient {
     readonly targetProfile: PlcTargetProfile
     readonly regenerateTemplate?: boolean
     readonly mitsubishiPhysicalInputArea?: 'M' | 'X_EXT'
+    readonly modbusPreset?: ModbusBrandPreset
   }): Promise<IoMappingEntry[]> {
     return this.rpc({ method: 'setAutomationBrandProfile', ...params })
   }
@@ -994,6 +996,19 @@ export class SimWorkerClient {
       this.lastAutomationRunning = false
     }
     return this.rpc({ method: 'disconnectExternalPlc', switchToBuiltin })
+  }
+
+  disconnectExternalPlcKeepConfig(
+    code: 'ok' | 'connection_cancelled' = 'ok',
+    detail?: string,
+  ): Promise<PlcBridgeSessionSnapshot> {
+    this.lastAutomationRunning = false
+    return this.rpc({ method: 'disconnectExternalPlcKeepConfig', code, detail })
+  }
+
+  reportExternalTransportDrop(reason: string): Promise<PlcBridgeSessionSnapshot> {
+    this.lastAutomationRunning = false
+    return this.rpc({ method: 'reportExternalTransportDrop', reason })
   }
 
   dispose(): void {

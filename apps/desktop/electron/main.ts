@@ -28,6 +28,7 @@ import {
 import {
   resolveSidecarExecutablePath,
   runSidecarEnvProbe,
+  runSidecarPlcProbe,
   selectSidecarArchForDriver,
   SidecarSupervisor,
   type SidecarArch,
@@ -299,7 +300,13 @@ function registerIpcHandlers(): void {
     async (
       _evt,
       payload: {
-        driver: 'SIEMENS_PLCSIM' | 'SIEMENS_S7_TCP' | 'MITSUBISHI_GX_SIM2' | 'MITSUBISHI_MC_TCP' | 'BUILTIN_IEC'
+        driver:
+          | 'SIEMENS_PLCSIM'
+          | 'SIEMENS_S7_TCP'
+          | 'MITSUBISHI_GX_SIM2'
+          | 'MITSUBISHI_MC_TCP'
+          | 'GENERIC_MODBUS_TCP'
+          | 'BUILTIN_IEC'
         preferMx86?: boolean
       },
     ) => {
@@ -369,6 +376,43 @@ function registerIpcHandlers(): void {
       return {
         ok: false as const,
         code: 'sidecar_probe_failed' as const,
+        message: err instanceof Error ? err.message : String(err),
+      }
+    }
+  })
+
+  ipcMain.handle('sidecar:probePlc', async (_evt, payload?: { host?: string }) => {
+    const isMock = process.env.PLC_SIM_MODE === 'mock' || process.env.NODE_ENV === 'test'
+    if (isMock) {
+      return {
+        ok: false as const,
+        code: 'live_plc_hardware_forbidden_in_test_mode' as const,
+        message: 'Mock 隔离模式下禁止对局域网 IP 发起 PLC 探测。',
+      }
+    }
+    const host = payload?.host?.trim() ?? ''
+    if (!host) {
+      return {
+        ok: false as const,
+        code: 'invalid_host' as const,
+        message: '请先填写需要识别的目标 PLC IP 地址。',
+      }
+    }
+    const exePath = resolveSidecarExecutablePath('x64', getSidecarSearchRoots())
+    if (!exePath) {
+      return {
+        ok: false as const,
+        code: 'sidecar_binary_missing' as const,
+        message: '未找到本地 Sidecar 可执行文件（x64），无法执行自动探测。',
+      }
+    }
+    try {
+      const report = await runSidecarPlcProbe(exePath, host, { testMode: false })
+      return { ok: true as const, report }
+    } catch (err) {
+      return {
+        ok: false as const,
+        code: 'sidecar_plc_probe_failed' as const,
         message: err instanceof Error ? err.message : String(err),
       }
     }

@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text.Json;
 using PlcSidecar.Protocol;
@@ -182,6 +185,8 @@ public sealed class SidecarProtocolTests
             HardwareIsolationGuard.EnsureHardwareAllowed(true, PlcDriverKind.MitsubishiGxSim2));
         Assert.Throws<InvalidOperationException>(() =>
             HardwareIsolationGuard.EnsureHardwareAllowed(true, PlcDriverKind.MitsubishiMcTcp));
+        Assert.Throws<InvalidOperationException>(() =>
+            HardwareIsolationGuard.EnsureHardwareAllowed(true, PlcDriverKind.GenericModbusTcp));
 
         HardwareIsolationGuard.EnsureHardwareAllowed(true, PlcDriverKind.BuiltinIec);
         Assert.True(HardwareIsolationGuard.IsTestOrMockEnvironment(["--mock"]));
@@ -502,6 +507,313 @@ public sealed class SidecarProtocolTests
         Assert.DoesNotContain('\n', formatted);
         Assert.DoesNotContain('\r', formatted);
         Assert.EndsWith("...", formatted);
+    }
+
+    [Fact]
+    public void SidecarPlcAddressParser_ParsesGenericModbusSymbolicAndModiconAddressesWithOffsetControl()
+    {
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Modbus, "C0", out var c0));
+        Assert.True(SidecarPlcAddressParser.TryResolveGenericModbusAddress(c0!, zeroBased: true, out var k0, out var w0));
+        Assert.Equal(ModbusRegisterKind.Coil, k0);
+        Assert.Equal(0, w0);
+
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Modbus, "COIL100", out var coil100));
+        Assert.Equal("C100", coil100!.Canonical);
+        Assert.True(SidecarPlcAddressParser.TryResolveGenericModbusAddress(coil100, zeroBased: false, out var k100, out var w100));
+        Assert.Equal(ModbusRegisterKind.Coil, k100);
+        Assert.Equal(99, w100); // 1-based addressing shifts C100 -> wire 99
+
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Modbus, "10005", out var di4));
+        Assert.Equal("DI4", di4!.Canonical);
+        Assert.True(SidecarPlcAddressParser.TryResolveGenericModbusAddress(di4, zeroBased: true, out var kDi, out var wDi));
+        Assert.Equal(ModbusRegisterKind.DiscreteInput, kDi);
+        Assert.Equal(4, wDi);
+
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Modbus, "30010", out var ir9));
+        Assert.Equal("IR9", ir9!.Canonical);
+        Assert.True(SidecarPlcAddressParser.TryResolveGenericModbusAddress(ir9, zeroBased: true, out var kIr, out var wIr));
+        Assert.Equal(ModbusRegisterKind.InputRegister, kIr);
+        Assert.Equal(9, wIr);
+
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Modbus, "40001", out var hr0));
+        Assert.Equal("HR0", hr0!.Canonical);
+        Assert.True(SidecarPlcAddressParser.TryResolveGenericModbusAddress(hr0, zeroBased: true, out var kHr, out var wHr));
+        Assert.Equal(ModbusRegisterKind.HoldingRegister, kHr);
+        Assert.Equal(0, wHr);
+
+        Assert.False(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Modbus, "Q0.0", out _));
+    }
+
+    [Fact]
+    public void BatchIoPlanner_CoalescesByteAndModbusSpansAndTracksWriteOnChange()
+    {
+        // S7 byte spans: Q0..Q2 (contiguous) + Q5 (gap=2 <= 4 -> merges Q0..Q6) + Q20 (gap > 4 -> separate) + DB1.DBB0..3
+        var byteSpans = BatchIoPlanner.CoalesceByteSpans([
+            ("Q", 0, 0, 1),
+            ("Q", 0, 1, 1),
+            ("Q", 0, 5, 1),
+            ("Q", 0, 20, 2),
+            ("DB", 1, 0, 2),
+            ("DB", 1, 2, 2),
+        ]);
+        Assert.Equal(3, byteSpans.Count);
+        Assert.Contains(byteSpans, s => s.Area == "Q" && s.DbNumber == 0 && s.StartByte == 0 && s.ByteCount == 6);
+        Assert.Contains(byteSpans, s => s.Area == "Q" && s.DbNumber == 0 && s.StartByte == 20 && s.ByteCount == 2);
+        Assert.Contains(byteSpans, s => s.Area == "DB" && s.DbNumber == 1 && s.StartByte == 0 && s.ByteCount == 4);
+
+        // Modbus spans: Coils 100,101,102,105 -> 1 span (100..105 count=6); HR 200,201 -> 1 span (200..201 count=2)
+        var mbSpans = BatchIoPlanner.CoalesceModbusReadSpans([
+            (ModbusRegisterKind.Coil, 100),
+            (ModbusRegisterKind.Coil, 101),
+            (ModbusRegisterKind.Coil, 102),
+            (ModbusRegisterKind.Coil, 105),
+            (ModbusRegisterKind.HoldingRegister, 200),
+            (ModbusRegisterKind.HoldingRegister, 201),
+        ]);
+        Assert.Equal(2, mbSpans.Count);
+        Assert.Contains(mbSpans, s => s.Kind == ModbusRegisterKind.Coil && s.StartAddress == 100 && s.Count == 6);
+        Assert.Contains(mbSpans, s => s.Kind == ModbusRegisterKind.HoldingRegister && s.StartAddress == 200 && s.Count == 2);
+
+        // WriteOnChangeCache skips unchanged steady cycles and forces periodic refresh
+        var cache = new WriteOnChangeCache(fullRefreshIntervalCycles: 3);
+        var f0 = cache.BeginCycleForceRefresh();
+        Assert.True(f0);
+        Assert.True(cache.ShouldWriteBit("C:0", true, f0));
+
+        var f1 = cache.BeginCycleForceRefresh();
+        Assert.False(f1);
+        Assert.False(cache.ShouldWriteBit("C:0", true, f1)); // unchanged -> skipped
+        Assert.True(cache.ShouldWriteBit("C:0", false, f1)); // changed -> emitted
+
+        var f2 = cache.BeginCycleForceRefresh();
+        Assert.True(f2); // reached interval -> full refresh
+        Assert.True(cache.ShouldWriteBit("C:0", false, f2));
+    }
+
+    [Fact]
+    public void ModbusMappedIoSynchronizer_SyncCoalesced_BatchesReadsSkipsUnchangedWritesAndReadsRunStatus()
+    {
+        var spy = new SpyModbusTransport();
+        spy.CoilsToRead[100] = true;
+        spy.CoilsToRead[101] = false;
+        spy.CoilsToRead[102] = true;
+        spy.CoilsToRead[500] = true; // optional RUN coil
+        spy.RegistersToRead[100] = 5000;
+        spy.RegistersToRead[101] = 2500;
+
+        var di = new byte[SidecarProtocolConstants.BitPayloadBytes];
+        SidecarPlcAddressParser.SetBit(di, 0, true);
+        var ai = new short[SidecarProtocolConstants.AnalogChannelCount];
+        ai[0] = 3200;
+
+        var mappings = new List<SidecarIoMappingRule>
+        {
+            new("btn_start", "DI", 0, "C0", FrameSlot: 0),
+            new("out_0", "DO", 0, "C100", FrameSlot: 0),
+            new("out_1", "DO", 1, "C101", FrameSlot: 1),
+            new("out_2", "DO", 2, "C102", FrameSlot: 2),
+            new("ai_0", "AI", 0, "HR0", FrameSlot: 0),
+            new("ao_0", "AO", 0, "HR100", FrameSlot: 0),
+            new("ao_1", "AO", 1, "HR101", FrameSlot: 1),
+        };
+
+        var cache = new WriteOnChangeCache(fullRefreshIntervalCycles: 25);
+        var doBits = new byte[SidecarProtocolConstants.BitPayloadBytes];
+        var aoValues = new short[SidecarProtocolConstants.AnalogChannelCount];
+
+        // Cycle 1: writes DI/AI and reads DO/AO
+        ModbusMappedIoSynchronizer.SyncCoalesced(
+            spy, PlcAddressBrand.Modbus, zeroBased: true,
+            new IoCycleFrame(1, 1, di, ai), mappings, doBits, aoValues, cache);
+
+        Assert.Single(spy.WrittenCoils);
+        Assert.Single(spy.WrittenRegisters);
+        Assert.True(SidecarPlcAddressParser.GetBit(doBits, 0));
+        Assert.False(SidecarPlcAddressParser.GetBit(doBits, 1));
+        Assert.True(SidecarPlcAddressParser.GetBit(doBits, 2));
+        Assert.Equal((short)5000, aoValues[0]);
+        Assert.Equal((short)2500, aoValues[1]);
+
+        // Cycle 2 with identical DI/AI: write-on-change skips redundant writes!
+        ModbusMappedIoSynchronizer.SyncCoalesced(
+            spy, PlcAddressBrand.Modbus, zeroBased: true,
+            new IoCycleFrame(1, 2, di, ai), mappings, doBits, aoValues, cache);
+        Assert.Single(spy.WrittenCoils);
+        Assert.Single(spy.WrittenRegisters);
+
+        // Optional RUN status bit: true -> (true, true), false -> (true, false), missing -> (false, false)
+        Assert.Equal((true, true), ModbusMappedIoSynchronizer.TryReadRunStatus(spy, "C500", zeroBased: true));
+        spy.CoilsToRead[500] = false;
+        Assert.Equal((true, false), ModbusMappedIoSynchronizer.TryReadRunStatus(spy, "C500", zeroBased: true));
+        Assert.Equal((false, false), ModbusMappedIoSynchronizer.TryReadRunStatus(spy, "C999", zeroBased: true));
+    }
+
+    [Fact]
+    public void PlcAutoProbeClassifier_PrefersNativeProtocolAndFallsBackToGenericModbusWhenOnlyPort502Responds()
+    {
+        // Case 1: Native S7 + Modbus both reachable -> S7 wins, fallback=false
+        var bothReport = PlcAutoProbeClassifier.BuildReport("192.168.0.1", [
+            new PlcAutoProbeCandidate("SIEMENS_S7_TCP", "西门子 S7", 102, true, false, "high", "S7-1200", "ok", "S7_1200", 0, 1),
+            new PlcAutoProbeCandidate("MITSUBISHI_MC_TCP", "三菱 MC 3E", 5000, false, false, "none", null, "closed"),
+            new PlcAutoProbeCandidate("GENERIC_MODBUS_TCP", "通用 Modbus TCP", 502, true, false, "medium", "Modbus", "ok", ModbusUnitId: 1),
+        ]);
+        Assert.Equal("SIEMENS_S7_TCP", bothReport.RecommendedDriver);
+        Assert.False(bothReport.FallbackToGenericModbus);
+        Assert.True(bothReport.Candidates.Single(c => c.Driver == "SIEMENS_S7_TCP").Recommended);
+
+        // Case 2: Only Modbus 502 reachable -> Generic Modbus fallback triggers!
+        var fallbackReport = PlcAutoProbeClassifier.BuildReport("192.168.1.10", [
+            new PlcAutoProbeCandidate("SIEMENS_S7_TCP", "西门子 S7", 102, false, false, "none", null, "closed"),
+            new PlcAutoProbeCandidate("MITSUBISHI_MC_TCP", "三菱 MC 3E", 5000, false, false, "none", null, "closed"),
+            new PlcAutoProbeCandidate("GENERIC_MODBUS_TCP", "通用 Modbus TCP", 502, true, false, "medium", "Modbus TCP", "ok", ModbusUnitId: 1),
+        ]);
+        Assert.Equal("GENERIC_MODBUS_TCP", fallbackReport.RecommendedDriver);
+        Assert.True(fallbackReport.FallbackToGenericModbus);
+        var mbWinner = fallbackReport.Candidates.Single(c => c.Driver == "GENERIC_MODBUS_TCP");
+        Assert.True(mbWinner.Recommended);
+        Assert.Equal("fallback", mbWinner.Confidence);
+
+        // Case 3: Nothing reachable -> RecommendedDriver is null
+        var noneReport = PlcAutoProbeClassifier.BuildReport("192.168.1.99", [
+            new PlcAutoProbeCandidate("SIEMENS_S7_TCP", "西门子 S7", 102, false, false, "none", null, "closed"),
+            new PlcAutoProbeCandidate("GENERIC_MODBUS_TCP", "通用 Modbus TCP", 502, false, false, "none", null, "closed"),
+        ]);
+        Assert.Null(noneReport.RecommendedDriver);
+        Assert.False(noneReport.FallbackToGenericModbus);
+    }
+
+    [Fact]
+    public async Task ModbusTcpFrameClient_RoundTripsAllFunctionCodesAndExceptionsOverLoopback()
+    {
+        // Pure loopback (127.0.0.1:0) mock Modbus TCP slave — never touches LAN hardware
+        var coils = new bool[256];
+        var discreteInputs = new bool[256];
+        var holdingRegs = new short[256];
+        var inputRegs = new short[256];
+        discreteInputs[2] = true;
+        discreteInputs[4] = true;
+        inputRegs[3] = 4321;
+
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        using var serverCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var serverTask = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync(serverCts.Token);
+            using var stream = client.GetStream();
+            var mbap = new byte[7];
+            while (!serverCts.IsCancellationRequested)
+            {
+                var read = 0;
+                while (read < 7)
+                {
+                    var n = await stream.ReadAsync(mbap.AsMemory(read, 7 - read), serverCts.Token);
+                    if (n == 0) return;
+                    read += n;
+                }
+                var txId = BinaryPrimitives.ReadUInt16BigEndian(mbap.AsSpan(0, 2));
+                var len = BinaryPrimitives.ReadUInt16BigEndian(mbap.AsSpan(4, 2));
+                var unitId = mbap[6];
+                var pdu = new byte[len - 1];
+                var pRead = 0;
+                while (pRead < pdu.Length)
+                {
+                    var n = await stream.ReadAsync(pdu.AsMemory(pRead, pdu.Length - pRead), serverCts.Token);
+                    if (n == 0) return;
+                    pRead += n;
+                }
+
+                var fc = pdu[0];
+                var addr = BinaryPrimitives.ReadUInt16BigEndian(pdu.AsSpan(1, 2));
+                var param = BinaryPrimitives.ReadUInt16BigEndian(pdu.AsSpan(3, 2));
+                byte[] respPdu;
+
+                if (addr >= 200)
+                {
+                    // Return Modbus IllegalDataAddress (0x02) exception
+                    respPdu = [(byte)(fc | 0x80), 0x02];
+                }
+                else if (fc is 0x01 or 0x02)
+                {
+                    var src = fc == 0x01 ? coils : discreteInputs;
+                    var byteCount = (param + 7) / 8;
+                    respPdu = new byte[2 + byteCount];
+                    respPdu[0] = fc;
+                    respPdu[1] = (byte)byteCount;
+                    for (var i = 0; i < param; i++)
+                    {
+                        if (src[addr + i]) respPdu[2 + (i >> 3)] |= (byte)(1 << (i & 7));
+                    }
+                }
+                else if (fc is 0x03 or 0x04)
+                {
+                    var src = fc == 0x03 ? holdingRegs : inputRegs;
+                    respPdu = new byte[2 + param * 2];
+                    respPdu[0] = fc;
+                    respPdu[1] = (byte)(param * 2);
+                    for (var i = 0; i < param; i++)
+                    {
+                        BinaryPrimitives.WriteInt16BigEndian(respPdu.AsSpan(2 + i * 2, 2), src[addr + i]);
+                    }
+                }
+                else if (fc == 0x05)
+                {
+                    coils[addr] = param == 0xFF00;
+                    respPdu = pdu;
+                }
+                else if (fc == 0x06)
+                {
+                    holdingRegs[addr] = unchecked((short)param);
+                    respPdu = pdu;
+                }
+                else
+                {
+                    respPdu = [(byte)(fc | 0x80), 0x01];
+                }
+
+                var respFrame = new byte[7 + respPdu.Length];
+                BinaryPrimitives.WriteUInt16BigEndian(respFrame.AsSpan(0, 2), txId);
+                BinaryPrimitives.WriteUInt16BigEndian(respFrame.AsSpan(2, 2), 0);
+                BinaryPrimitives.WriteUInt16BigEndian(respFrame.AsSpan(4, 2), (ushort)(1 + respPdu.Length));
+                respFrame[6] = unitId;
+                respPdu.CopyTo(respFrame, 7);
+                await stream.WriteAsync(respFrame, serverCts.Token);
+            }
+        });
+
+        using (var modbus = new ModbusTcpFrameClient("127.0.0.1", port, unitId: 7, ioTimeoutMs: 1000))
+        {
+            modbus.Connect(connectTimeoutMs: 1500);
+            Assert.True(modbus.IsConnected);
+
+            // FC05 + FC01
+            modbus.WriteSingleCoil(10, true);
+            modbus.WriteSingleCoil(12, true);
+            var readCoils = modbus.ReadCoilsBlock(10, 4);
+            Assert.Equal([true, false, true, false], readCoils);
+
+            // FC02
+            var readDis = modbus.ReadDiscreteInputsBlock(1, 4);
+            Assert.Equal([false, true, false, true], readDis);
+
+            // FC06 + FC03
+            modbus.WriteSingleRegister(20, 1234);
+            modbus.WriteSingleRegister(21, -567);
+            var readHrs = modbus.ReadHoldingRegistersBlock(20, 2);
+            Assert.Equal([(short)1234, (short)-567], readHrs);
+
+            // FC04
+            var readIrs = modbus.ReadInputRegistersBlock(3, 1);
+            Assert.Equal([(short)4321], readIrs);
+
+            // Modbus exception decoding (address 220 -> 0x02 IllegalDataAddress)
+            var ex = Assert.Throws<IOException>(() => modbus.ReadHoldingRegisters(220, 1));
+            Assert.Contains("IllegalDataAddress", ex.Message);
+        }
+
+        await serverTask;
     }
 
     private sealed class SpyModbusTransport : IModbusIoTransport

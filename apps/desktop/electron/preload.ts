@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { PlcDriverKind, PlcProject, WiringMode } from '@plc-sim/core'
+import type { PlcAutoProbeReport, PlcDriverKind, PlcProject, WiringMode } from '@plc-sim/core'
 
 export interface RecorderAppendResult {
   ok: boolean
@@ -136,6 +136,13 @@ export interface SidecarEnvProbeIpcResult {
   report?: SidecarEnvProbeIpcReport
 }
 
+export interface SidecarPlcProbeIpcResult {
+  ok: boolean
+  code?: string
+  message?: string
+  report?: PlcAutoProbeReport
+}
+
 export interface DesktopBridgeApi {
   getRuntimeInfo(): Promise<{
     mode: 'mock' | 'standard'
@@ -162,6 +169,7 @@ export interface DesktopBridgeApi {
     status(): Promise<{ running: boolean; port: number | null; arch: 'x64' | 'mx86' | 'mock' }>
     getLogs?(): Promise<{ logs: SidecarLogEntryIpc[]; droppedLines: number }>
     probeEnv?(arch?: 'x64' | 'mx86'): Promise<SidecarEnvProbeIpcResult>
+    probePlc?(host: string): Promise<SidecarPlcProbeIpcResult>
     onUnexpectedExit?(listener: (event: SidecarUnexpectedExitIpcEvent) => void): () => void
   }
   recorder: {
@@ -217,6 +225,7 @@ const bridge: DesktopBridgeApi = {
     status: () => ipcRenderer.invoke('sidecar:status'),
     getLogs: () => ipcRenderer.invoke('sidecar:logs'),
     probeEnv: (arch) => ipcRenderer.invoke('sidecar:probeEnv', { arch }),
+    probePlc: (host) => ipcRenderer.invoke('sidecar:probePlc', { host }),
     onUnexpectedExit: (listener) => {
       const handler = (_evt: Electron.IpcRendererEvent, payload: SidecarUnexpectedExitIpcEvent) =>
         listener(payload)

@@ -21,11 +21,77 @@ public interface IModbusIoTransport
     bool TryReadCoil(int address, out bool value);
     void WriteHoldingRegister(int address, short value);
     bool TryReadHoldingRegister(int address, out short value);
+
+    bool TryReadDiscreteInput(int address, out bool value)
+    {
+        value = false;
+        return false;
+    }
+
+    bool TryReadInputRegister(int address, out short value)
+    {
+        value = 0;
+        return false;
+    }
+
+    bool[] ReadCoilsBlock(int startAddress, int count)
+    {
+        var result = new bool[count];
+        for (var i = 0; i < count; i++)
+        {
+            if (!TryReadCoil(startAddress + i, out result[i]))
+            {
+                throw new IOException($"modbus_read_coil_failed:{startAddress + i}");
+            }
+        }
+        return result;
+    }
+
+    bool[] ReadDiscreteInputsBlock(int startAddress, int count)
+    {
+        var result = new bool[count];
+        for (var i = 0; i < count; i++)
+        {
+            if (!TryReadDiscreteInput(startAddress + i, out result[i]))
+            {
+                throw new IOException($"modbus_read_discrete_failed:{startAddress + i}");
+            }
+        }
+        return result;
+    }
+
+    short[] ReadHoldingRegistersBlock(int startAddress, int count)
+    {
+        var result = new short[count];
+        for (var i = 0; i < count; i++)
+        {
+            if (!TryReadHoldingRegister(startAddress + i, out result[i]))
+            {
+                throw new IOException($"modbus_read_hr_failed:{startAddress + i}");
+            }
+        }
+        return result;
+    }
+
+    short[] ReadInputRegistersBlock(int startAddress, int count)
+    {
+        var result = new short[count];
+        for (var i = 0; i < count; i++)
+        {
+            if (!TryReadInputRegister(startAddress + i, out result[i]))
+            {
+                throw new IOException($"modbus_read_ir_failed:{startAddress + i}");
+            }
+        }
+        return result;
+    }
 }
 
 /// <summary>
 /// Executes strictly mapping-scoped Modbus TCP I/O synchronization. Never writes or reads
 /// coils/registers that are not explicitly declared in `mappings`.
+/// Supports both legacy Mitsubishi-mapped Modbus TCP and first-class Generic Modbus TCP
+/// (`C/DI/HR/IR` with coalesced block reads and write-on-change DI/AI optimization).
 /// </summary>
 public static class ModbusMappedIoSynchronizer
 {
@@ -38,19 +104,29 @@ public static class ModbusMappedIoSynchronizer
         IReadOnlyList<SidecarIoMappingRule>? mappings,
         IReadOnlyList<SidecarHmiBindingRule>? hmiBindings = null)
     {
+        return TryProbeConnection(
+            transport,
+            PlcAddressBrand.Mitsubishi,
+            zeroBased: true,
+            mappings,
+            hmiBindings);
+    }
+
+    public static bool TryProbeConnection(
+        IModbusIoTransport transport,
+        PlcAddressBrand brand,
+        bool zeroBased,
+        IReadOnlyList<SidecarIoMappingRule>? mappings,
+        IReadOnlyList<SidecarHmiBindingRule>? hmiBindings = null)
+    {
         if (mappings is not null)
         {
             foreach (var rule in mappings)
             {
-                if (!SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, rule.PlcAddress, out var parsed) ||
-                    parsed is null ||
-                    !SidecarPlcAddressParser.TryResolveModbusAddress(parsed, out var isCoil, out var modbusOffset))
+                if (TryResolveRuleTarget(brand, rule.PlcAddress, zeroBased, out var regKind, out var wireAddr))
                 {
-                    continue;
+                    return ProbeSingle(transport, regKind, wireAddr);
                 }
-                return isCoil
-                    ? transport.TryReadCoil(modbusOffset, out _)
-                    : transport.TryReadHoldingRegister(modbusOffset, out _);
             }
         }
 
@@ -58,16 +134,82 @@ public static class ModbusMappedIoSynchronizer
         {
             foreach (var hmi in hmiBindings)
             {
-                if (!SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, hmi.PlcAddress, out var parsed) ||
-                    parsed is null ||
-                    !SidecarPlcAddressParser.TryResolveModbusAddress(parsed, out var isCoil, out var modbusOffset))
+                if (TryResolveRuleTarget(brand, hmi.PlcAddress, zeroBased, out var regKind, out var wireAddr))
                 {
-                    continue;
+                    return ProbeSingle(transport, regKind, wireAddr);
                 }
-                return isCoil
-                    ? transport.TryReadCoil(modbusOffset, out _)
-                    : transport.TryReadHoldingRegister(modbusOffset, out _);
             }
+        }
+
+        // Generic Modbus fallback when connected before mappings are configured: strictly read-only probe
+        if (brand == PlcAddressBrand.Modbus)
+        {
+            var baseAddr = zeroBased ? 0 : 1;
+            return transport.TryReadHoldingRegister(baseAddr, out _) ||
+                   transport.TryReadCoil(baseAddr, out _);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Reads an optional user-configured Modbus RUN status bit/register (`C`/`DI`/`HR`/`IR`).
+    /// Returns `(CommOk, IsRunning)` so communication drops are never confused with CPU STOP.
+    /// </summary>
+    public static (bool CommOk, bool IsRunning) TryReadRunStatus(
+        IModbusIoTransport transport,
+        string runAddress,
+        bool zeroBased)
+    {
+        if (!TryResolveRuleTarget(PlcAddressBrand.Modbus, runAddress, zeroBased, out var regKind, out var wireAddr))
+        {
+            return (false, false);
+        }
+
+        return regKind switch
+        {
+            ModbusRegisterKind.Coil => transport.TryReadCoil(wireAddr, out var cVal) ? (true, cVal) : (false, false),
+            ModbusRegisterKind.DiscreteInput => transport.TryReadDiscreteInput(wireAddr, out var dVal) ? (true, dVal) : (false, false),
+            ModbusRegisterKind.HoldingRegister => transport.TryReadHoldingRegister(wireAddr, out var hVal) ? (true, hVal != 0) : (false, false),
+            ModbusRegisterKind.InputRegister => transport.TryReadInputRegister(wireAddr, out var iVal) ? (true, iVal != 0) : (false, false),
+            _ => (false, false),
+        };
+    }
+
+    private static bool ProbeSingle(IModbusIoTransport transport, ModbusRegisterKind kind, int wireAddr) => kind switch
+    {
+        ModbusRegisterKind.Coil => transport.TryReadCoil(wireAddr, out _),
+        ModbusRegisterKind.DiscreteInput => transport.TryReadDiscreteInput(wireAddr, out _),
+        ModbusRegisterKind.HoldingRegister => transport.TryReadHoldingRegister(wireAddr, out _),
+        ModbusRegisterKind.InputRegister => transport.TryReadInputRegister(wireAddr, out _),
+        _ => false,
+    };
+
+    private static bool TryResolveRuleTarget(
+        PlcAddressBrand brand,
+        string rawAddress,
+        bool zeroBased,
+        out ModbusRegisterKind kind,
+        out int wireAddress)
+    {
+        kind = ModbusRegisterKind.Coil;
+        wireAddress = -1;
+
+        if (!SidecarPlcAddressParser.TryParse(brand, rawAddress, out var parsed) || parsed is null)
+        {
+            return false;
+        }
+
+        if (brand == PlcAddressBrand.Modbus)
+        {
+            return SidecarPlcAddressParser.TryResolveGenericModbusAddress(parsed, zeroBased, out kind, out wireAddress);
+        }
+
+        if (SidecarPlcAddressParser.TryResolveModbusAddress(parsed, out var isCoil, out var modbusOffset))
+        {
+            kind = isCoil ? ModbusRegisterKind.Coil : ModbusRegisterKind.HoldingRegister;
+            wireAddress = modbusOffset;
+            return true;
         }
 
         return false;
@@ -101,48 +243,128 @@ public static class ModbusMappedIoSynchronizer
         byte[] doBits,
         short[] aoValues)
     {
+        SyncCoalesced(
+            transport,
+            PlcAddressBrand.Mitsubishi,
+            zeroBased: true,
+            incoming,
+            mappings,
+            doBits,
+            aoValues,
+            writeCache: null);
+    }
+
+    /// <summary>
+    /// Executes batch-coalesced Modbus TCP I/O synchronization for either Generic Modbus TCP
+    /// (`C/DI/HR/IR`) or legacy Mitsubishi-on-Modbus mappings:
+    /// - Writes DI/AI strictly for mapped writable targets (never writes PLC physical Y coils or read-only DI/IR),
+    ///   using optional `WriteOnChangeCache` to skip redundant writes on steady cycles.
+    /// - Coalesces DO/AO reads into contiguous block requests (`ReadCoilsBlock`/`ReadHoldingRegistersBlock`/etc.).
+    /// </summary>
+    public static void SyncCoalesced(
+        IModbusIoTransport transport,
+        PlcAddressBrand brand,
+        bool zeroBased,
+        IoCycleFrame incoming,
+        IReadOnlyList<SidecarIoMappingRule>? mappings,
+        byte[] doBits,
+        short[] aoValues,
+        WriteOnChangeCache? writeCache = null)
+    {
         if (mappings is null || mappings.Count == 0)
         {
             return;
         }
 
+        var forceWrite = writeCache?.BeginCycleForceRefresh() ?? true;
+        var doReadTargets = new List<(ModbusRegisterKind Kind, int WireAddr, int Slot)>();
+        var aoReadTargets = new List<(ModbusRegisterKind Kind, int WireAddr, int Slot)>();
+
         foreach (var rule in mappings)
         {
-            if (!SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, rule.PlcAddress, out var parsed) ||
-                parsed is null ||
-                !SidecarPlcAddressParser.TryResolveModbusAddress(parsed, out var isCoil, out var modbusOffset))
+            if (!SidecarPlcAddressParser.TryParse(brand, rule.PlcAddress, out var parsed) || parsed is null)
+            {
+                continue;
+            }
+
+            if (!TryResolveRuleTarget(brand, rule.PlcAddress, zeroBased, out var regKind, out var wireAddr))
             {
                 continue;
             }
 
             var kind = rule.Kind.Trim().ToUpperInvariant();
-            if (kind == "DI" && isCoil &&
+            if (kind == "DI" && regKind == ModbusRegisterKind.Coil &&
                 SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var diSlot))
             {
                 // Never write to PLC physical output Y coils even if misconfigured as DI
-                if (parsed.Area == "Y") continue;
+                if (brand == PlcAddressBrand.Mitsubishi && parsed.Area == "Y") continue;
                 var val = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot);
-                transport.WriteCoil(modbusOffset, val);
-            }
-            else if (kind == "DO" && isCoil &&
-                SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var doSlot))
-            {
-                if (transport.TryReadCoil(modbusOffset, out var coilVal))
+                if (writeCache is null || writeCache.ShouldWriteBit($"C:{wireAddr}", val, forceWrite))
                 {
-                    SidecarPlcAddressParser.SetBit(doBits, doSlot, coilVal);
+                    transport.WriteCoil(wireAddr, val);
                 }
             }
-            else if (kind == "AI" && !isCoil &&
+            else if (kind == "DO" &&
+                (regKind is ModbusRegisterKind.Coil or ModbusRegisterKind.DiscreteInput) &&
+                SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var doSlot))
+            {
+                doReadTargets.Add((regKind, wireAddr, doSlot));
+            }
+            else if (kind == "AI" && regKind == ModbusRegisterKind.HoldingRegister &&
                 SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aiSlot))
             {
-                transport.WriteHoldingRegister(modbusOffset, incoming.AnalogPayload[aiSlot]);
+                var val = incoming.AnalogPayload[aiSlot];
+                if (writeCache is null || writeCache.ShouldWriteWord($"HR:{wireAddr}", val, forceWrite))
+                {
+                    transport.WriteHoldingRegister(wireAddr, val);
+                }
             }
-            else if (kind == "AO" && !isCoil &&
+            else if (kind == "AO" &&
+                (regKind is ModbusRegisterKind.HoldingRegister or ModbusRegisterKind.InputRegister) &&
                 SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aoSlot))
             {
-                if (transport.TryReadHoldingRegister(modbusOffset, out var regVal))
+                aoReadTargets.Add((regKind, wireAddr, aoSlot));
+            }
+        }
+
+        if (doReadTargets.Count > 0)
+        {
+            var bitSpans = BatchIoPlanner.CoalesceModbusReadSpans(
+                doReadTargets.Select(t => (t.Kind, t.WireAddr)));
+            foreach (var span in bitSpans)
+            {
+                var block = span.Kind == ModbusRegisterKind.DiscreteInput
+                    ? transport.ReadDiscreteInputsBlock(span.StartAddress, span.Count)
+                    : transport.ReadCoilsBlock(span.StartAddress, span.Count);
+                foreach (var target in doReadTargets)
                 {
-                    aoValues[aoSlot] = regVal;
+                    if (target.Kind == span.Kind &&
+                        target.WireAddr >= span.StartAddress &&
+                        target.WireAddr < span.StartAddress + block.Length)
+                    {
+                        SidecarPlcAddressParser.SetBit(doBits, target.Slot, block[target.WireAddr - span.StartAddress]);
+                    }
+                }
+            }
+        }
+
+        if (aoReadTargets.Count > 0)
+        {
+            var wordSpans = BatchIoPlanner.CoalesceModbusReadSpans(
+                aoReadTargets.Select(t => (t.Kind, t.WireAddr)));
+            foreach (var span in wordSpans)
+            {
+                var block = span.Kind == ModbusRegisterKind.InputRegister
+                    ? transport.ReadInputRegistersBlock(span.StartAddress, span.Count)
+                    : transport.ReadHoldingRegistersBlock(span.StartAddress, span.Count);
+                foreach (var target in aoReadTargets)
+                {
+                    if (target.Kind == span.Kind &&
+                        target.WireAddr >= span.StartAddress &&
+                        target.WireAddr < span.StartAddress + block.Length)
+                    {
+                        aoValues[target.Slot] = block[target.WireAddr - span.StartAddress];
+                    }
                 }
             }
         }

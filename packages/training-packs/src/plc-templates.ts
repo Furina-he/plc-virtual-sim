@@ -1,6 +1,9 @@
 import {
   generateDefaultIoTemplate,
+  generateDefaultModbusHmiAddress,
+  MODBUS_BRAND_PRESETS,
   parsePlcAddress,
+  type ModbusBrandPreset,
   type PlcBrand,
   type PlcTargetProfile,
   type SceneSignalPort,
@@ -24,6 +27,8 @@ export interface PlcTemplatePackageInput {
   readonly hmiBindings?: readonly PlcTemplateHmiBinding[]
   readonly demoStSource?: string
   readonly mitsubishiPhysicalInputArea?: 'M' | 'X_EXT'
+  readonly modbusPreset?: ModbusBrandPreset
+  readonly customIoMappings?: readonly { readonly portId: string; readonly plcAddress: string }[]
 }
 
 export interface PlcTemplateTagRow {
@@ -482,19 +487,35 @@ export function buildPlcOfflineTemplatePackage(
       kind: p.direction,
       upiChannel: p.upiChannel,
     })),
-    { mitsubishiPhysicalInputArea: input.mitsubishiPhysicalInputArea },
+    {
+      mitsubishiPhysicalInputArea: input.mitsubishiPhysicalInputArea,
+      modbusPreset: input.modbusPreset,
+    },
+  )
+
+  const customByPort = new Map(
+    (input.customIoMappings ?? [])
+      .filter((m) => m.plcAddress.trim().length > 0)
+      .map((m) => [m.portId, m.plcAddress.trim()]),
   )
 
   const portById = new Map(input.ports.map((p) => [p.portId, p]))
   const rows: PlcTemplateTagRow[] = []
 
   for (const item of generated) {
-    const parsed = parsePlcAddress(input.brand, item.plcAddress, {
-      targetProfile: input.targetProfile,
-    })
+    const candidateCustom = customByPort.get(item.portId)
+    const customParsed = candidateCustom
+      ? parsePlcAddress(input.brand, candidateCustom, { targetProfile: input.targetProfile })
+      : null
+    const effectiveRaw = customParsed?.ok ? candidateCustom! : item.plcAddress
+    const parsed = customParsed?.ok
+      ? customParsed
+      : parsePlcAddress(input.brand, effectiveRaw, {
+          targetProfile: input.targetProfile,
+        })
     if (!parsed.ok) {
       throw new Error(
-        `invalid_template_address:${input.sceneId}:${item.portId}:${item.plcAddress}:${parsed.code}`,
+        `invalid_template_address:${input.sceneId}:${item.portId}:${effectiveRaw}:${parsed.code}`,
       )
     }
     const port = portById.get(item.portId)
@@ -510,7 +531,12 @@ export function buildPlcOfflineTemplatePackage(
   }
 
   for (const hmi of input.hmiBindings ?? []) {
-    const rawAddr = input.brand === 'SIEMENS' ? hmi.siemensAddress : hmi.mitsubishiAddress
+    const rawAddr =
+      input.brand === 'SIEMENS'
+        ? hmi.siemensAddress
+        : input.brand === 'MODBUS'
+          ? generateDefaultModbusHmiAddress(hmi.regIndex, input.modbusPreset)
+          : hmi.mitsubishiAddress
     const parsed = parsePlcAddress(input.brand, rawAddr, {
       targetProfile: input.targetProfile,
     })
@@ -532,6 +558,58 @@ export function buildPlcOfflineTemplatePackage(
 
   const slug = input.sceneId.toLowerCase()
   const profSlug = input.targetProfile === 'PHYSICAL_PLC' ? 'physical' : 'simulator'
+
+  if (input.brand === 'MODBUS') {
+    const presetMeta = MODBUS_BRAND_PRESETS[input.modbusPreset ?? 'STANDARD'] ?? MODBUS_BRAND_PRESETS.STANDARD
+    const csvLines = ['ModbusAddress,Symbol,Direction,DataType,Comment']
+    for (const r of rows) {
+      csvLines.push(
+        [
+          escapeCsvCell(r.plcAddress),
+          escapeCsvCell(r.symbol),
+          r.kind,
+          r.dataType,
+          escapeCsvCell(r.comment),
+        ].join(','),
+      )
+    }
+    const checklist = [
+      `# ${input.sceneId} · ${input.title} — 通用 Modbus TCP 点位与联调清单`,
+      ``,
+      `- **推荐预设**：${presetMeta.label}（${presetMeta.vendorHint}）`,
+      `- **通讯参数**：TCP 默认端口 \`502\`，站号 Unit ID 默认 \`1\`，地址基址默认 \`0 起步\``,
+      `- **点位总数**：${rows.length} 项（均已通过标准 \`C / DI / HR / IR\` 语法校验）`,
+      ``,
+      `## 点位明细表`,
+      `| Modbus 地址 | 符号名 | 方向 | 类型 | 说明 |`,
+      `| :--- | :--- | :---: | :---: | :--- |`,
+      ...rows.map((r) => `| \`${r.plcAddress}\` | \`${r.symbol}\` | ${r.kind} | ${r.dataType} | ${r.comment} |`),
+      ``,
+    ].join('\n')
+    const safeSt = resolveSafeTemplateStSource(input.sceneId, 'MODBUS', input.demoStSource)
+    return {
+      sceneId: input.sceneId,
+      title: input.title,
+      brand: input.brand,
+      targetProfile: input.targetProfile,
+      rows,
+      programFile: {
+        filename: `${slug}_modbus_reference.st`,
+        mime: 'text/plain;charset=utf-8',
+        content: safeSt ?? `(* ${input.sceneId} Modbus TCP reference *)`,
+      },
+      tagTableCsvFile: {
+        filename: `${slug}_modbus_tags.csv`,
+        mime: 'text/csv;charset=utf-8',
+        content: `${csvLines.join('\r\n')}\r\n`,
+      },
+      setupChecklistFile: {
+        filename: `${slug}_modbus_setup.md`,
+        mime: 'text/markdown;charset=utf-8',
+        content: checklist,
+      },
+    }
+  }
 
   if (input.brand === 'SIEMENS') {
     return {

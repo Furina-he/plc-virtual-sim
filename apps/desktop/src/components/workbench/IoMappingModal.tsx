@@ -17,9 +17,11 @@ import {
   exportIoMappingsToCsv,
   exportIoMappingsToMarkdown,
   generateDefaultIoTemplate,
+  MODBUS_BRAND_PRESETS,
   resolveDriverIoProfile,
   validatePlcAddressForPort,
   type IoMappingEntry,
+  type ModbusBrandPreset,
   type PlcBrand,
   type PlcDriverKind,
   type PlcProject,
@@ -167,7 +169,9 @@ export function resolveIoCardPlcStatus(input: {
   readonly bridgeState?: string | null
   readonly builtinPlcRunning?: boolean
   readonly rttUs?: number
+  readonly diagnosticCode?: string | null
   readonly diagnosticMessage?: string | null
+  readonly modbusRunCoilConfigured?: boolean
 }): IoCardPlcStatus {
   const pres = resolvePlcConnectionPresentation(input)
   return {
@@ -184,6 +188,7 @@ export interface IoMappingModalProps {
   readonly plcBridgeDriver?: PlcDriverKind
   readonly plcBridgeState?: string
   readonly plcRttUs?: number
+  readonly plcDiagnosticCode?: string | null
   readonly plcDiagnosticMessage?: string | null
   readonly canUndo?: boolean
   readonly canRedo?: boolean
@@ -198,6 +203,7 @@ export interface IoMappingModalProps {
     brand: PlcBrand,
     targetProfile: PlcTargetProfile,
     mitsuArea?: 'M' | 'X_EXT',
+    modbusPreset?: ModbusBrandPreset,
   ) => void
   readonly onSetForceDigital: (
     portId: string,
@@ -226,7 +232,9 @@ export function buildTerminalSlots(
   brand: PlcBrand,
   profile: PlcTargetProfile,
   existingAddresses: readonly string[],
+  modbusPreset: ModbusBrandPreset = 'STANDARD',
 ): { readonly inputs: readonly string[]; readonly outputs: readonly string[] } {
+  const mbPresetDef = MODBUS_BRAND_PRESETS[modbusPreset] ?? MODBUS_BRAND_PRESETS.STANDARD
   const baseInputs =
     brand === 'SIEMENS'
       ? profile === 'PHYSICAL_PLC'
@@ -238,15 +246,21 @@ export function buildTerminalSlots(
             'I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7',
             'I1.0', 'I1.1', 'I1.2', 'I1.3', 'IW64', 'IW66',
           ]
-      : profile === 'PHYSICAL_PLC'
+      : brand === 'MODBUS'
         ? [
-            'M100', 'M101', 'M102', 'M103', 'M104', 'M105', 'M106', 'M107',
-            'M108', 'M109', 'M110', 'M111', 'D100', 'D102',
+            ...Array.from({ length: 12 }, (_, i) => `C${mbPresetDef.diCoilBase + i}`),
+            `HR${mbPresetDef.aiHrBase}`,
+            `HR${mbPresetDef.aiHrBase + 1}`,
           ]
-        : [
-            'X000', 'X001', 'X002', 'X003', 'X004', 'X005', 'X006', 'X007',
-            'X010', 'X011', 'X012', 'X013', 'D100', 'D102',
-          ]
+        : profile === 'PHYSICAL_PLC'
+          ? [
+              'M100', 'M101', 'M102', 'M103', 'M104', 'M105', 'M106', 'M107',
+              'M108', 'M109', 'M110', 'M111', 'D100', 'D102',
+            ]
+          : [
+              'X000', 'X001', 'X002', 'X003', 'X004', 'X005', 'X006', 'X007',
+              'X010', 'X011', 'X012', 'X013', 'D100', 'D102',
+            ]
 
   const baseOutputs =
     brand === 'SIEMENS'
@@ -254,10 +268,16 @@ export function buildTerminalSlots(
           'Q0.0', 'Q0.1', 'Q0.2', 'Q0.3', 'Q0.4', 'Q0.5', 'Q0.6', 'Q0.7',
           'Q1.0', 'Q1.1', 'Q1.2', 'Q1.3', 'QW80', 'QW82',
         ]
-      : [
-          'Y000', 'Y001', 'Y002', 'Y003', 'Y004', 'Y005', 'Y006', 'Y007',
-          'Y010', 'Y011', 'Y012', 'Y013', 'D200', 'D202',
-        ]
+      : brand === 'MODBUS'
+        ? [
+            ...Array.from({ length: 12 }, (_, i) => `C${mbPresetDef.doCoilBase + i}`),
+            `HR${mbPresetDef.aoHrBase}`,
+            `HR${mbPresetDef.aoHrBase + 1}`,
+          ]
+        : [
+            'Y000', 'Y001', 'Y002', 'Y003', 'Y004', 'Y005', 'Y006', 'Y007',
+            'Y010', 'Y011', 'Y012', 'Y013', 'D200', 'D202',
+          ]
 
   const inputs = [...baseInputs]
   const outputs = [...baseOutputs]
@@ -265,6 +285,18 @@ export function buildTerminalSlots(
   for (const raw of existingAddresses) {
     const clean = canonicalizePlcAddress(brand, raw, { targetProfile: profile })
     if (!clean) continue
+    if (brand === 'MODBUS') {
+      const isOut =
+        clean.startsWith('DI') ||
+        clean.startsWith('IR') ||
+        baseOutputs.includes(clean)
+      if (isOut) {
+        if (!outputs.includes(clean)) outputs.push(clean)
+      } else if (!inputs.includes(clean) && !outputs.includes(clean)) {
+        inputs.push(clean)
+      }
+      continue
+    }
     const isInput =
       clean.startsWith('I') || clean.startsWith('X') || clean.startsWith('M') || clean.startsWith('D1')
     const isOutput = clean.startsWith('Q') || clean.startsWith('Y') || clean.startsWith('D2')
@@ -724,8 +756,14 @@ export function IoMappingModal(props: IoMappingModalProps) {
   )
 
   const terminalSlots = useMemo(
-    () => buildTerminalSlots(brand, targetProfile, Array.from(mappingByPort.values())),
-    [brand, targetProfile, mappingByPort],
+    () =>
+      buildTerminalSlots(
+        brand,
+        targetProfile,
+        Array.from(mappingByPort.values()),
+        activeProject.plcConfig?.modbusPreset ?? 'STANDARD',
+      ),
+    [brand, targetProfile, mappingByPort, activeProject.plcConfig?.modbusPreset],
   )
 
   const portsByAddress = useMemo(() => {
@@ -895,6 +933,8 @@ export function IoMappingModal(props: IoMappingModalProps) {
       ports,
       hmiBindings: automation.hmiBindings,
       demoStSource: templateStSource,
+      modbusPreset: activeProject.plcConfig?.modbusPreset,
+      customIoMappings: targetBrand === brand ? activeProject.ioMappings : undefined,
     })
     downloadText(pkg.tagTableCsvFile.filename, pkg.tagTableCsvFile.content, pkg.tagTableCsvFile.mime)
     downloadText(pkg.programFile.filename, pkg.programFile.content, pkg.programFile.mime)
@@ -903,8 +943,14 @@ export function IoMappingModal(props: IoMappingModalProps) {
       pkg.setupChecklistFile.content,
       pkg.setupChecklistFile.mime,
     )
+    const brandTitle =
+      targetBrand === 'SIEMENS'
+        ? '西门子 TIA Portal'
+        : targetBrand === 'MODBUS'
+          ? '通用 Modbus TCP'
+          : '三菱 GX Works2/3'
     props.onNotice(
-      `已导出 ${targetBrand === 'SIEMENS' ? '西门子 TIA Portal' : '三菱 GX Works2/3'} 离线工程模板包（${pkg.rows.length} 项点位校验通过）。`,
+      `已导出 ${brandTitle} 离线工程模板包（${pkg.rows.length} 项点位校验通过）。`,
       'ok',
     )
   }
@@ -914,7 +960,9 @@ export function IoMappingModal(props: IoMappingModalProps) {
     bridgeState: props.plcBridgeState,
     builtinPlcRunning: automation?.builtinPlcRunning,
     rttUs: props.plcRttUs,
+    diagnosticCode: props.plcDiagnosticCode,
     diagnosticMessage: props.plcDiagnosticMessage,
+    modbusRunCoilConfigured: Boolean(activeProject.plcConfig?.modbusRunCoilAddress?.trim()),
   })
   const hasCardError =
     conflicts.length > 0 || invalidPortCount > 0 || plcCardStatus.state === 'fault'
@@ -1048,7 +1096,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {!isReadOnlyCabinet && (
+            {!isReadOnlyCabinet && brand !== 'MODBUS' && (
               <>
                 <Button
                   type="button"
@@ -1089,6 +1137,24 @@ export function IoMappingModal(props: IoMappingModalProps) {
                   </Button>
                 )}
               </>
+            )}
+            {!isReadOnlyCabinet && brand === 'MODBUS' && (
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                className="h-7 text-xs"
+                onClick={() => {
+                  props.onApplyTemplate(
+                    'MODBUS',
+                    'PHYSICAL_PLC',
+                    undefined,
+                    activeProject.plcConfig?.modbusPreset ?? 'STANDARD',
+                  )
+                }}
+              >
+                重置为 {MODBUS_BRAND_PRESETS[activeProject.plcConfig?.modbusPreset ?? 'STANDARD'].label}
+              </Button>
             )}
             <Button
               type="button"
@@ -1219,7 +1285,8 @@ export function IoMappingModal(props: IoMappingModalProps) {
                     wizardState.verified ||
                     liveForced ||
                     Boolean(props.verifiedForcedPortIds?.has(wizardSelectedPort.portId))
-                  const analogTestRaw = brand === 'MITSUBISHI' ? 2000 : 13824
+                  const analogTestRaw =
+                    brand === 'MITSUBISHI' ? 2000 : brand === 'MODBUS' ? 5000 : 13824
                   return (
                     <div className="flex items-center gap-1.5">
                       {isDigital ? (
@@ -1415,8 +1482,10 @@ export function IoMappingModal(props: IoMappingModalProps) {
                         <Cpu className="size-4 text-primary" />
                         <span className="text-xs font-semibold text-foreground">
                           {brand === 'SIEMENS'
-                            ? '西门子 S7-1214C 实体端子卡'
-                            : '三菱 FX3U/FX5U 八进制端子卡'}
+                            ? '西门子 S7 实体端子卡'
+                            : brand === 'MODBUS'
+                              ? '通用 Modbus TCP 寄存器端子卡'
+                              : '三菱 FX3U/FX5U 八进制端子卡'}
                         </span>
                       </div>
                       <div className="flex items-center gap-2 text-xs">
@@ -1456,7 +1525,13 @@ export function IoMappingModal(props: IoMappingModalProps) {
                       <div className="grid grid-cols-2 gap-2.5 p-2.5">
                         <div className="flex flex-col gap-1.5">
                           <span className="mono px-1 text-xs font-semibold text-muted-foreground">
-                            输入端子排 ({brand === 'SIEMENS' ? 'I / IW' : 'X / M / D'})
+                            输入端子排 (
+                            {brand === 'SIEMENS'
+                              ? 'I / IW'
+                              : brand === 'MODBUS'
+                                ? 'C / HR'
+                                : 'X / M / D'}
+                            )
                           </span>
                           {terminalSlots.inputs.map((addr) => {
                             const bound = portsByAddress.get(addr) ?? []
@@ -1504,8 +1579,14 @@ export function IoMappingModal(props: IoMappingModalProps) {
                         </div>
 
                         <div className="flex flex-col gap-1.5">
-                          <span className="mono px-1 text-xs font-semibold text-muted-foreground">
-                            输出端子排 ({brand === 'SIEMENS' ? 'Q / QW' : 'Y / D'})
+                          <span className="mono whitespace-nowrap px-1 text-xs font-semibold text-muted-foreground">
+                            输出端子排 (
+                            {brand === 'SIEMENS'
+                              ? 'Q / QW'
+                              : brand === 'MODBUS'
+                                ? 'C/DI/HR/IR'
+                                : 'Y / D'}
+                            )
                           </span>
                           {terminalSlots.outputs.map((addr) => {
                             const bound = portsByAddress.get(addr) ?? []
@@ -1662,7 +1743,13 @@ export function IoMappingModal(props: IoMappingModalProps) {
                           <th className="px-2.5 py-2 text-left font-semibold">工艺信号名称</th>
                           <th className="px-2.5 py-2 text-left font-semibold">方向</th>
                           <th className="px-2.5 py-2 text-left font-semibold">
-                            PLC 地址（{brand === 'SIEMENS' ? '西门子 S7' : '三菱八进制'}）
+                            PLC 地址（
+                            {brand === 'SIEMENS'
+                              ? '西门子 S7'
+                              : brand === 'MODBUS'
+                                ? '通用 Modbus TCP'
+                                : '三菱八进制'}
+                            ）
                           </th>
                           <th className="px-2.5 py-2 text-left font-semibold">实时状态</th>
                           <th className="px-2.5 py-2 text-left font-semibold">在线强制覆盖</th>
@@ -1935,8 +2022,18 @@ export function IoMappingModal(props: IoMappingModalProps) {
         >
           <span className="mono text-xs text-muted-foreground">
             共 {isReadOnlyCabinet ? derivedCabinetRows.length : ports.length} 条点位 · 模板基准：
-            {brand === 'SIEMENS' ? '西门子 S7' : '三菱 FX 八进制'}（
-            {targetProfile === 'PHYSICAL_PLC' ? '实体真机免覆盖' : '仿真器'}）
+            {brand === 'SIEMENS'
+              ? '西门子 S7'
+              : brand === 'MODBUS'
+                ? '通用 Modbus TCP'
+                : '三菱 FX 八进制'}
+            （
+            {brand === 'MODBUS'
+              ? MODBUS_BRAND_PRESETS[activeProject.plcConfig?.modbusPreset ?? 'STANDARD'].label
+              : targetProfile === 'PHYSICAL_PLC'
+                ? '实体真机免覆盖'
+                : '仿真器'}
+            ）
           </span>
 
           <div className="flex items-center gap-1.5">

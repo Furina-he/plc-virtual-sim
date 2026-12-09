@@ -8,17 +8,25 @@ namespace PlcSidecar.Host.Mx86;
 /// Dedicated 32-bit (x86) STA driver isolating Mitsubishi MX Component v4 COM calls
 /// (`ActUtlType.ActUtlType`). Zero proprietary Mitsubishi DLLs are referenced or bundled;
 /// COM activation uses late-bound reflection strictly on the single STA worker thread.
+///
+/// P0/P1 real-hardware hardening:
+/// - Strict COM return code (`rc != 0`) validation on every SetDevice/GetDevice call
+/// - Separates COM disconnect/failure (`DisconnectedFrozen`) from CPU STOP (`BridgeReady`)
+/// - Write-on-change DI/AI caching (500ms refresh) minimizing slow COM calls
+/// - Resets `_hmiCache` and `_cachedRunDevice` on reconnect/scene switch.
 /// </summary>
 public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
 {
     private readonly bool _mockMode;
     private readonly LoopbackMockPlcAdapter _mockAdapter = new();
     private readonly Dictionary<ushort, short> _hmiCache = new();
+    private readonly WriteOnChangeCache _writeCache = new(fullRefreshIntervalCycles: 25);
     private readonly Queue<SidecarConnectionEvent> _pendingStateEvents = new();
 
     private SidecarHandshakeConfig? _activeConfig;
     private object? _comInstance;
     private Type? _comType;
+    private string? _cachedRunDevice;
     private int _cyclesSinceCpuPoll;
 
     public PlcConnectionState State { get; private set; } = PlcConnectionState.Configured;
@@ -71,6 +79,9 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
         CloseCom();
         SessionEpoch = config.SessionEpoch;
         _activeConfig = config;
+        _hmiCache.Clear();
+        _writeCache.Clear();
+        _cachedRunDevice = null;
 
         if (!PlcDriverKindParser.TryParse(config.Driver, out var parsedDriver))
         {
@@ -173,8 +184,23 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
             _comInstance = instance;
             _comType = comType;
             _cyclesSinceCpuPoll = 0;
-            var cpuRunning = ProbeMxCpuRunning(instance, comType);
+
+            var (cpuRunning, commOk, pollErr) = ProbeMxCpuRunning(instance, comType);
             sw.Stop();
+            if (!commOk)
+            {
+                CloseCom();
+                State = PlcConnectionState.Configured;
+                return new SidecarConnectionEvent(
+                    SessionEpoch,
+                    State,
+                    SidecarDiagnosticCodes.ConnectionFailed,
+                    Detail: $"MX Component v4 站号 #{station} 打开后无法读取 SM400/M8000（{pollErr ?? "mx86_status_failed"}）",
+                    FailureStage: SidecarConnectionStages.CpuStatusPoll,
+                    RawError: pollErr ?? "mx86_cpu_probe_failed",
+                    HandshakeDurationMs: Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+            }
+
             State = cpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
             return new SidecarConnectionEvent(
                 SessionEpoch,
@@ -243,7 +269,20 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
             _cyclesSinceCpuPoll = 0;
             try
             {
-                var running = ProbeMxCpuRunning(_comInstance, _comType);
+                var (running, commOk, pollErr) = ProbeMxCpuRunning(_comInstance, _comType);
+                if (!commOk)
+                {
+                    var reason = pollErr ?? "mx86_cpu_poll_failed";
+                    TransitionLiveState(
+                        PlcConnectionState.DisconnectedFrozen,
+                        SidecarDiagnosticCodes.ConnectionFailed,
+                        detail: reason,
+                        failureStage: SidecarConnectionStages.CpuStatusPoll,
+                        rawError: reason);
+                    FreezeOnDisconnect();
+                    return null;
+                }
+
                 if (running)
                 {
                     TransitionLiveState(PlcConnectionState.PlcRunSynced, SidecarDiagnosticCodes.Ok);
@@ -276,6 +315,7 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
         var mappings = _activeConfig?.IoMappings;
         if (mappings is not null)
         {
+            var forceRefresh = _writeCache.BeginCycleForceRefresh();
             try
             {
                 foreach (var rule in mappings)
@@ -289,8 +329,16 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                     if (kind == "DI" && parsed.IsBit &&
                         SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var diSlot))
                     {
-                        var bit = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot) ? 1 : 0;
-                        _comType.InvokeMember("SetDevice", BindingFlags.InvokeMethod, null, _comInstance, [parsed.Canonical, bit]);
+                        var bitVal = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot);
+                        if (_writeCache.ShouldWriteBit(parsed.Canonical, bitVal, forceRefresh))
+                        {
+                            var rc = Convert.ToInt32(
+                                _comType.InvokeMember("SetDevice", BindingFlags.InvokeMethod, null, _comInstance, [parsed.Canonical, bitVal ? 1 : 0]) ?? -1);
+                            if (rc != 0)
+                            {
+                                throw new IOException($"mx86_set_device_failed({parsed.Canonical}):0x{rc:X8}");
+                            }
+                        }
                     }
                     else if (kind == "DO" && parsed.IsBit &&
                         SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var doSlot))
@@ -298,18 +346,32 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                         var args = new object[] { parsed.Canonical, 0 };
                         var mods = new ParameterModifier(2);
                         mods[1] = true;
-                        _comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, _comInstance, args, [mods], null, null);
+                        var rc = Convert.ToInt32(
+                            _comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, _comInstance, args, [mods], null, null) ?? -1);
+                        if (rc != 0)
+                        {
+                            throw new IOException($"mx86_get_device_failed({parsed.Canonical}):0x{rc:X8}");
+                        }
                         SidecarPlcAddressParser.SetBit(doBits, doSlot, Convert.ToInt32(args[1]) != 0);
                     }
                     else if (kind == "AI" && !parsed.IsBit &&
                         SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aiSlot))
                     {
-                        _comType.InvokeMember(
-                            "SetDevice",
-                            BindingFlags.InvokeMethod,
-                            null,
-                            _comInstance,
-                            [parsed.Canonical, (int)incoming.AnalogPayload[aiSlot]]);
+                        var val = incoming.AnalogPayload[aiSlot];
+                        if (_writeCache.ShouldWriteWord(parsed.Canonical, val, forceRefresh))
+                        {
+                            var rc = Convert.ToInt32(
+                                _comType.InvokeMember(
+                                    "SetDevice",
+                                    BindingFlags.InvokeMethod,
+                                    null,
+                                    _comInstance,
+                                    [parsed.Canonical, (int)val]) ?? -1);
+                            if (rc != 0)
+                            {
+                                throw new IOException($"mx86_set_device_failed({parsed.Canonical}):0x{rc:X8}");
+                            }
+                        }
                     }
                     else if (kind == "AO" && !parsed.IsBit &&
                         SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aoSlot))
@@ -317,7 +379,12 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                         var args = new object[] { parsed.Canonical, 0 };
                         var mods = new ParameterModifier(2);
                         mods[1] = true;
-                        _comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, _comInstance, args, [mods], null, null);
+                        var rc = Convert.ToInt32(
+                            _comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, _comInstance, args, [mods], null, null) ?? -1);
+                        if (rc != 0)
+                        {
+                            throw new IOException($"mx86_get_device_failed({parsed.Canonical}):0x{rc:X8}");
+                        }
                         aoValues[aoSlot] = checked((short)Math.Clamp(Convert.ToInt32(args[1]), short.MinValue, short.MaxValue));
                     }
                 }
@@ -340,9 +407,14 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
         return SidecarFrameCodec.EncodeIoCycle(new IoCycleFrame(SessionEpoch, incoming.Tick, doBits, aoValues));
     }
 
-    private static bool ProbeMxCpuRunning(object comObj, Type comType)
+    private (bool IsRunning, bool CommOk, string? ErrorText) ProbeMxCpuRunning(object comObj, Type comType)
     {
-        foreach (var dev in new[] { "SM400", "M8000" })
+        var candidates = _cachedRunDevice is not null
+            ? new[] { _cachedRunDevice }
+            : new[] { "SM400", "M8000" };
+
+        string? lastErr = null;
+        foreach (var dev in candidates)
         {
             try
             {
@@ -351,14 +423,19 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                 mods[1] = true;
                 var rc = Convert.ToInt32(
                     comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, comObj, args, [mods], null, null) ?? -1);
-                if (rc == 0 && Convert.ToInt32(args[1]) != 0)
+                if (rc == 0)
                 {
-                    return true;
+                    _cachedRunDevice ??= dev;
+                    return (Convert.ToInt32(args[1]) != 0, true, null);
                 }
+                lastErr = $"mx86_get_device_error({dev}):0x{rc:X8}";
             }
-            catch { /* try next */ }
+            catch (Exception ex)
+            {
+                lastErr = SidecarDetailFormatter.FormatException(ex);
+            }
         }
-        return false;
+        return (false, false, lastErr ?? "mx86_cpu_probe_failed");
     }
 
     private byte[]? HandleStaHmiDelta(HmiRegDeltaFrame incoming)
@@ -369,8 +446,17 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
         }
 
         var outbound = new List<HmiRegDeltaEntry>();
-        var bindings = _activeConfig?.HmiBindings?.ToDictionary(b => b.RegIndex, b => b.PlcAddress)
-            ?? new Dictionary<ushort, string>();
+        var rawBindings = _activeConfig?.HmiBindings;
+        if (rawBindings is null || rawBindings.Count == 0)
+        {
+            return SidecarFrameCodec.EncodeHmiRegDelta(new HmiRegDeltaFrame(SessionEpoch, outbound));
+        }
+
+        var bindings = new Dictionary<ushort, string>(rawBindings.Count);
+        foreach (var b in rawBindings)
+        {
+            bindings[b.RegIndex] = b.PlcAddress;
+        }
 
         try
         {
@@ -381,7 +467,13 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                     SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, addr, out var parsed) &&
                     parsed is not null)
                 {
-                    _comType.InvokeMember("SetDevice", BindingFlags.InvokeMethod, null, _comInstance, [parsed.Canonical, (int)entry.Value]);
+                    var payload = parsed.IsBit ? (entry.Value != 0 ? 1 : 0) : (int)entry.Value;
+                    var rc = Convert.ToInt32(
+                        _comType.InvokeMember("SetDevice", BindingFlags.InvokeMethod, null, _comInstance, [parsed.Canonical, payload]) ?? -1);
+                    if (rc != 0)
+                    {
+                        throw new IOException($"mx86_hmi_write_failed({parsed.Canonical}):0x{rc:X8}");
+                    }
                 }
             }
 
@@ -394,7 +486,12 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                 var args = new object[] { parsed.Canonical, 0 };
                 var mods = new ParameterModifier(2);
                 mods[1] = true;
-                _comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, _comInstance, args, [mods], null, null);
+                var rc = Convert.ToInt32(
+                    _comType.InvokeMember("GetDevice", BindingFlags.InvokeMethod, null, _comInstance, args, [mods], null, null) ?? -1);
+                if (rc != 0)
+                {
+                    throw new IOException($"mx86_hmi_read_failed({parsed.Canonical}):0x{rc:X8}");
+                }
                 var val = checked((short)Math.Clamp(Convert.ToInt32(args[1]), short.MinValue, short.MaxValue));
                 if (!_hmiCache.TryGetValue(regIdx, out var prev) || prev != val)
                 {
@@ -432,6 +529,9 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
         }
         _comInstance = null;
         _comType = null;
+        _hmiCache.Clear();
+        _writeCache.Clear();
+        _cachedRunDevice = null;
     }
 
     public void Dispose()

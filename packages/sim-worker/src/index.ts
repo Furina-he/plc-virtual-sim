@@ -1125,7 +1125,11 @@ export class SimKernel {
   async connectExternalPlc(
     adapter: IPlcBridgeAdapter,
     config: Omit<SidecarHandshakeConfig, 'sessionEpoch'>,
-    options?: { readonly autoStartLoop?: boolean; readonly regenerateTemplate?: boolean },
+    options?: {
+      readonly autoStartLoop?: boolean
+      readonly regenerateTemplate?: boolean
+      readonly watchdogTimeoutMs?: number
+    },
   ): Promise<SidecarConnectionEvent> {
     this.driver = config.driver
     this.missedExternalCycles = 0
@@ -1145,6 +1149,7 @@ export class SimKernel {
     }
     const evt = await this.plcBridge.connect(adapter, resolvedConfig, {
       autoStartLoop: options?.autoStartLoop,
+      watchdogTimeoutMs: options?.watchdogTimeoutMs,
     })
     this.connectionState = evt.state
     this.automation.setEmergencyFrozen(evt.state === 'DisconnectedFrozen')
@@ -1153,6 +1158,41 @@ export class SimKernel {
       w.setStatusFlags(this.statusFlags())
     })
     return evt
+  }
+
+  /**
+   * Cleanly disconnects an external PLC session while keeping the user's selected driver,
+   * IP/port/slot config, and I/O mapping intact so they can tweak parameters and reconnect.
+   */
+  async disconnectExternalPlcKeepConfig(
+    code: 'ok' | 'connection_cancelled' = 'ok',
+    detail?: string,
+  ): Promise<void> {
+    await this.plcBridge.disconnectKeepConfig(code, detail)
+    this.connectionState = 'Configured'
+    this.missedExternalCycles = 0
+    this.automation.setEmergencyFrozen(false)
+    this.freezeOutputs()
+    this.upi.writeFrame((w) => {
+      w.setSimSpeedPermille(this.getEffectiveSpeed() * 1000)
+      w.setStatusFlags(this.statusFlags())
+    })
+  }
+
+  /**
+   * Reports an unexpected Sidecar process termination without misclassifying it as `manual_disconnect`.
+   */
+  reportExternalTransportDrop(reason: string): void {
+    this.plcBridge.handleTransportDisconnect(reason)
+    this.connectionState = this.plcBridge.currentState
+    if (this.connectionState === 'DisconnectedFrozen') {
+      this.automation.setEmergencyFrozen(true)
+      this.freezeOutputs()
+    }
+    this.upi.writeFrame((w) => {
+      w.setSimSpeedPermille(this.getEffectiveSpeed() * 1000)
+      w.setStatusFlags(this.statusFlags())
+    })
   }
 
   async disconnectExternalPlc(switchToBuiltin = false): Promise<void> {

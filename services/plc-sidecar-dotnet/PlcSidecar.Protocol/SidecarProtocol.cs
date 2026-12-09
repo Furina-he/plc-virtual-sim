@@ -24,6 +24,7 @@ public enum PlcDriverKind
     SiemensS7Tcp,
     MitsubishiGxSim2,
     MitsubishiMcTcp,
+    GenericModbusTcp,
     BuiltinIec,
 }
 
@@ -243,6 +244,7 @@ public static class SidecarDiagnosticCodes
     public const string DriverNotSupportedOnArch = "driver_not_supported_on_arch";
     public const string TransportDisconnected = "transport_disconnected";
     public const string WatchdogTimeoutFrozen = "watchdog_timeout_frozen";
+    public const string ConnectionCancelled = "connection_cancelled";
     public const string LivePlcHardwareForbiddenInTestMode = "live_plc_hardware_forbidden_in_test_mode";
 }
 
@@ -312,8 +314,97 @@ public sealed record SidecarHandshakeConfig(
     string? PlcsimVariant = null,
     string? McProtocol = null,
     IReadOnlyList<SidecarIoMappingRule>? IoMappings = null,
-    IReadOnlyList<SidecarHmiBindingRule>? HmiBindings = null
+    IReadOnlyList<SidecarHmiBindingRule>? HmiBindings = null,
+    string? SiemensCpuModel = null,
+    int? ModbusUnitId = null,
+    bool? ModbusZeroBased = null,
+    string? ModbusRunCoilAddress = null
 );
+
+public sealed record PlcAutoProbeCandidate(
+    string Driver,
+    string Label,
+    int Port,
+    bool Reachable,
+    bool Recommended,
+    string Confidence,
+    string? DetectedModel,
+    string Detail,
+    string? SiemensCpuModel = null,
+    int? Rack = null,
+    int? Slot = null,
+    int? ModbusUnitId = null,
+    double? RttMs = null
+);
+
+public sealed record PlcAutoProbeReport(
+    string Host,
+    string TimestampIso,
+    string? RecommendedDriver,
+    bool FallbackToGenericModbus,
+    string Summary,
+    IReadOnlyList<PlcAutoProbeCandidate> Candidates
+);
+
+public static class PlcAutoProbeClassifier
+{
+    /// <summary>
+    /// Deterministically ranks read-only PLC probe candidates:
+    /// 1) Native vendor protocols (Siemens S7 / Mitsubishi MC 3E) with high/medium confidence win;
+    /// 2) When no native protocol is recognized, a reachable Modbus TCP (502) endpoint triggers
+    ///    the `GENERIC_MODBUS_TCP` fallback recommendation so any Modbus-capable PLC can connect.
+    /// </summary>
+    public static PlcAutoProbeReport BuildReport(
+        string host,
+        IReadOnlyList<PlcAutoProbeCandidate> rawCandidates)
+    {
+        var trimmedHost = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
+        var nativeWinner = rawCandidates
+            .Where(c => c.Reachable && c.Driver != "GENERIC_MODBUS_TCP")
+            .OrderByDescending(c => c.Confidence == "high" ? 2 : c.Confidence == "medium" ? 1 : 0)
+            .FirstOrDefault();
+
+        var modbusCandidate = rawCandidates
+            .FirstOrDefault(c => c.Reachable && c.Driver == "GENERIC_MODBUS_TCP");
+
+        var fallbackToGeneric = nativeWinner is null && modbusCandidate is not null;
+        var winner = nativeWinner ?? modbusCandidate;
+
+        var finalized = rawCandidates.Select(c =>
+        {
+            var isWinner = winner is not null &&
+                string.Equals(c.Driver, winner.Driver, StringComparison.Ordinal) &&
+                c.Port == winner.Port;
+            var conf = isWinner && fallbackToGeneric ? "fallback" : c.Confidence;
+            return c with { Recommended = isWinner, Confidence = conf };
+        }).ToList();
+
+        string summary;
+        if (nativeWinner is not null)
+        {
+            var modelNote = string.IsNullOrWhiteSpace(nativeWinner.DetectedModel)
+                ? nativeWinner.Label
+                : $"{nativeWinner.Label}（{nativeWinner.DetectedModel}）";
+            summary = $"已在 {trimmedHost}:{nativeWinner.Port} 识别到 {modelNote}，建议直接套用对应驱动。";
+        }
+        else if (fallbackToGeneric && modbusCandidate is not null)
+        {
+            summary = $"未在 {trimmedHost} 识别到西门子/三菱专有协议，但检测到通用 Modbus TCP（端口 {modbusCandidate.Port}）可达，建议使用通用 Modbus TCP 兜底连接。";
+        }
+        else
+        {
+            summary = $"未在 {trimmedHost} 探测到常见的 S7 (102)、MC 3E (5000) 或 Modbus TCP (502) 服务；请核对网线/防火墙，或手动选择协议并填写自定义端口。";
+        }
+
+        return new PlcAutoProbeReport(
+            Host: trimmedHost,
+            TimestampIso: DateTimeOffset.UtcNow.ToString("O"),
+            RecommendedDriver: winner?.Driver,
+            FallbackToGenericModbus: fallbackToGeneric,
+            Summary: summary,
+            Candidates: finalized);
+    }
+}
 
 public sealed record SidecarMockControlCommand(
     string Type,
@@ -339,6 +430,9 @@ public static class PlcDriverKindParser
                 return true;
             case "MITSUBISHI_MC_TCP":
                 kind = PlcDriverKind.MitsubishiMcTcp;
+                return true;
+            case "GENERIC_MODBUS_TCP":
+                kind = PlcDriverKind.GenericModbusTcp;
                 return true;
             case "BUILTIN_IEC":
                 kind = PlcDriverKind.BuiltinIec;
@@ -518,12 +612,23 @@ public static class SidecarEnvProbe
     {
         if (!OperatingSystem.IsWindows()) return null;
 
+        var customEnvPath = Environment.GetEnvironmentVariable("PLCSIMADV_API_PATH")?.Trim();
+        if (!string.IsNullOrEmpty(customEnvPath) && File.Exists(customEnvPath))
+        {
+            return customEnvPath;
+        }
+
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var commonProgramFiles = Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles);
         string[] candidateDirs =
         [
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Siemens", "Automation", "PLCSIMADV", "bin"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "Siemens", "PLCSIMADV", "API", "6.0"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "Siemens", "PLCSIMADV", "API", "7.0"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "Siemens", "PLCSIMADV", "API", "8.0"),
+            Path.Combine(programFiles, "Siemens", "Automation", "PLCSIMADV", "bin"),
+            Path.Combine(commonProgramFiles, "Siemens", "PLCSIMADV", "API", "4.0"),
+            Path.Combine(commonProgramFiles, "Siemens", "PLCSIMADV", "API", "5.0"),
+            Path.Combine(commonProgramFiles, "Siemens", "PLCSIMADV", "API", "6.0"),
+            Path.Combine(commonProgramFiles, "Siemens", "PLCSIMADV", "API", "7.0"),
+            Path.Combine(commonProgramFiles, "Siemens", "PLCSIMADV", "API", "8.0"),
+            Path.Combine(commonProgramFiles, "Siemens", "PLCSIMADV", "API", "9.0"),
         ];
 
         foreach (var dir in candidateDirs)

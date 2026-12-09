@@ -6,7 +6,9 @@ import {
   type BenchMeterId,
   type FaultDecorator,
   type FaultDecoratorKind,
+  type ModbusBrandPreset,
   type MotorBridgeMode,
+  type PlcAutoProbeCandidate,
   type PlcBrand,
   type PlcConnectionConfig,
   type PlcDriverKind,
@@ -94,6 +96,7 @@ import type {
 } from '@/store/workbench-store'
 import type { SerializedCircuitSnapshot } from '@/worker/sim-protocol'
 import type {
+  PlcAutoProbeViewState,
   SidecarEnvProbeViewState,
   SidecarLaunchState,
 } from '@/lib/plc-gateway-diagnostics'
@@ -309,11 +312,17 @@ export interface WorkbenchInspectorTabsProps {
   readonly plcConfig: PlcConnectionConfig
   readonly sidecarLaunchState?: SidecarLaunchState
   readonly envProbeState?: SidecarEnvProbeViewState
+  readonly autoProbeState?: PlcAutoProbeViewState
+  readonly configDirtySinceConnect?: boolean
   readonly onRefreshEnvProbe?: () => Promise<void>
+  readonly onProbePlcHost?: (host: string) => Promise<void>
+  readonly onApplyProbeCandidate?: (candidate: PlcAutoProbeCandidate, host: string) => void
   readonly onUpdatePlcConfig: (patch: Partial<PlcConnectionConfig>) => void
   readonly onSelectDriver: (driver: PlcDriverKind) => void
   readonly onSwitchAutomationScene: (sceneId: BenchmarkAutomationSceneId) => void
   readonly onConnectSidecar: () => Promise<void>
+  readonly onCancelConnectSidecar?: () => Promise<void>
+  readonly onDisconnectKeepConfig?: () => Promise<void>
   readonly onConnectMockExternal: (cpuRunning: boolean) => Promise<void>
   readonly onToggleMockCpuRun: (running: boolean) => Promise<void>
   readonly onSimulateExternalCrash: () => Promise<void>
@@ -326,6 +335,7 @@ export interface WorkbenchInspectorTabsProps {
     brand: PlcBrand,
     profile: 'SIMULATOR' | 'PHYSICAL_PLC',
     mitsuArea?: 'M' | 'X_EXT',
+    modbusPreset?: ModbusBrandPreset,
   ) => void
   readonly onOpenIoModal: () => void
   readonly onOpenHmiModal: () => void
@@ -1873,11 +1883,17 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
       isSoftIoTopbarActive={props.isSoftIoTopbarActive}
       sidecarLaunchState={props.sidecarLaunchState}
       envProbeState={props.envProbeState}
+      autoProbeState={props.autoProbeState}
+      configDirtySinceConnect={props.configDirtySinceConnect}
       onRefreshEnvProbe={props.onRefreshEnvProbe}
+      onProbePlcHost={props.onProbePlcHost}
+      onApplyProbeCandidate={props.onApplyProbeCandidate}
       onUpdatePlcConfig={props.onUpdatePlcConfig}
       onSelectDriver={props.onSelectDriver}
       onSwitchAutomationScene={props.onSwitchAutomationScene}
       onConnectSidecar={props.onConnectSidecar}
+      onCancelConnectSidecar={props.onCancelConnectSidecar}
+      onDisconnectKeepConfig={props.onDisconnectKeepConfig}
       onConnectMockExternal={props.onConnectMockExternal}
       onToggleMockCpuRun={props.onToggleMockCpuRun}
       onSimulateExternalCrash={props.onSimulateExternalCrash}
