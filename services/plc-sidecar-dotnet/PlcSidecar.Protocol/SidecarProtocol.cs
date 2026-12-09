@@ -245,6 +245,7 @@ public static class SidecarDiagnosticCodes
     public const string TransportDisconnected = "transport_disconnected";
     public const string WatchdogTimeoutFrozen = "watchdog_timeout_frozen";
     public const string ConnectionCancelled = "connection_cancelled";
+    public const string InvalidIoMapping = "invalid_io_mapping";
     public const string LivePlcHardwareForbiddenInTestMode = "live_plc_hardware_forbidden_in_test_mode";
 }
 
@@ -349,9 +350,105 @@ public sealed record PlcAutoProbeReport(
 public static class PlcProbeTargetParser
 {
     /// <summary>
+    /// Enforces the offline LAN-only network boundary (`PRODUCT.md` §3):
+    /// allows only loopback (`localhost`, `127.0.0.0/8`, `::1`), RFC 1918 private LANs
+    /// (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), link-local/ULA (`169.254.0.0/16`, `fc00::/7`, `fe80::/10`),
+    /// and single-label or `.local`/`.lan`/`.internal`/`.home.arpa` intranet hostnames.
+    /// Rejects public IPv4/IPv6 addresses and public internet domains.
+    /// </summary>
+    public static bool IsAllowedLanHost(string? rawHost)
+    {
+        if (string.IsNullOrWhiteSpace(rawHost)) return false;
+        var host = rawHost.Trim().ToLowerInvariant();
+        if (host.StartsWith('[') && host.EndsWith(']') && host.Length > 2)
+        {
+            host = host[1..^1];
+        }
+        var zoneIdx = host.IndexOf('%');
+        if (zoneIdx >= 0)
+        {
+            host = host[..zoneIdx];
+        }
+        if (string.IsNullOrEmpty(host)) return false;
+        if (host == "localhost") return true;
+
+        if (IPAddress.TryParse(host, out var ip))
+        {
+            return IsAllowedLanIpAddress(ip);
+        }
+
+        // Reject purely numeric dotted literals that failed IPAddress.TryParse
+        if (host.All(ch => char.IsAsciiDigit(ch) || ch == '.'))
+        {
+            return false;
+        }
+
+        // Single-label LAN hostname (e.g. `plc-lab-01`)
+        if (!host.Contains('.'))
+        {
+            return IsValidHostLabel(host);
+        }
+
+        // Explicit local/intranet DNS suffixes only
+        string[] allowedSuffixes = [".local", ".lan", ".internal", ".home.arpa"];
+        foreach (var suffix in allowedSuffixes)
+        {
+            if (host.EndsWith(suffix, StringComparison.Ordinal) && host.Length > suffix.Length)
+            {
+                var prefix = host[..^suffix.Length];
+                return prefix.Split('.').All(IsValidHostLabel);
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsAllowedLanIpAddress(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6)
+        {
+            ip = ip.MapToIPv4();
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            if (b[0] == 127) return true; // 127.0.0.0/8 loopback
+            if (b[0] == 10) return true; // 10.0.0.0/8 RFC 1918
+            if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true; // 172.16.0.0/12 RFC 1918
+            if (b[0] == 192 && b[1] == 168) return true; // 192.168.0.0/16 RFC 1918
+            if (b[0] == 169 && b[1] == 254) return true; // 169.254.0.0/16 link-local
+            return false;
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (IPAddress.IsLoopback(ip)) return true; // ::1
+            if (ip.IsIPv6LinkLocal) return true; // fe80::/10
+            var b = ip.GetAddressBytes();
+            if ((b[0] & 0xFE) == 0xFC) return true; // fc00::/7 ULA
+            return false;
+        }
+
+        return false;
+    }
+
+    private static bool IsValidHostLabel(string label)
+    {
+        if (label.Length is < 1 or > 63) return false;
+        if (label[0] == '-' || label[^1] == '-') return false;
+        foreach (var ch in label)
+        {
+            if (!char.IsAsciiLetterOrDigit(ch) && ch != '-') return false;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// Parses a user-entered PLC auto-probe target accepting plain IP/hostname (`192.168.0.1`)
     /// or `host:port` (`192.168.1.10:5020`, `[::1]:5020`, including fullwidth Chinese colon `：`).
-    /// Rejects empty strings, whitespace, control characters, flag prefixes (`-`), or ports outside `1..65535`.
+    /// Rejects empty strings, whitespace, control characters, flag prefixes (`-`), public internet hosts,
+    /// or ports outside `1..65535`.
     /// </summary>
     public static bool TryParse(string? rawTarget, out string host, out int? explicitPort)
     {
@@ -377,6 +474,7 @@ public static class PlcProbeTargetParser
             var rest = normalized[(closeIdx + 1)..];
             if (rest.Length == 0)
             {
+                if (!IsAllowedLanHost(ipv6Host)) return false;
                 host = ipv6Host;
                 return true;
             }
@@ -385,6 +483,7 @@ public static class PlcProbeTargetParser
             {
                 return false;
             }
+            if (!IsAllowedLanHost(ipv6Host)) return false;
             host = ipv6Host;
             explicitPort = parsedPort;
             return true;
@@ -404,12 +503,14 @@ public static class PlcProbeTargetParser
             {
                 return false;
             }
+            if (!IsAllowedLanHost(hostPart)) return false;
             host = hostPart;
             explicitPort = parsedPort;
             return true;
         }
 
         // Plain IPv4, hostname, or unbracketed IPv6
+        if (!IsAllowedLanHost(normalized)) return false;
         host = normalized;
         return true;
     }

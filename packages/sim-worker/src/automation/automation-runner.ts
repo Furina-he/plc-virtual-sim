@@ -90,6 +90,7 @@ export class AutomationSceneCoordinator {
   private brand: PlcBrand = 'SIEMENS'
   private targetProfile: PlcTargetProfile = 'SIMULATOR'
   private activePhysicalOffsetTemplate = false
+  private modbusZeroBased = true
 
   private softIoMappings: IoMappingEntry[] = []
   private cabinetDerivedIoMappings: IoMappingEntry[] = []
@@ -150,6 +151,7 @@ export class AutomationSceneCoordinator {
       readonly cabinetWires?: readonly CabinetWireEndpointLike[]
       readonly cabinetComponents?: readonly CabinetComponentLike[]
       readonly autoStartBuiltinDemo?: boolean
+      readonly modbusZeroBased?: boolean
     } = {},
   ): BenchmarkSceneDefinition {
     const def = getBenchmarkSceneDefinition(sceneId)
@@ -162,6 +164,7 @@ export class AutomationSceneCoordinator {
     this.wiringMode = options.wiringMode ?? 'SOFT_IO_MAPPING'
     this.brand = options.brand ?? 'SIEMENS'
     this.targetProfile = options.targetProfile ?? 'SIMULATOR'
+    this.modbusZeroBased = options.modbusZeroBased ?? true
     this.activePhysicalOffsetTemplate = this.targetProfile === 'PHYSICAL_PLC'
     this.emergencyFrozen = false
     this.cabinetWires = options.cabinetWires ?? []
@@ -215,12 +218,16 @@ export class AutomationSceneCoordinator {
       this.brand,
       this.targetProfile,
       def.ports.map((p) => ({ portId: p.portId, kind: p.direction, upiChannel: p.upiChannel })),
+      { modbusZeroBased: this.modbusZeroBased },
     )
 
     // Precompute the baseline PLC address slot for each port (used by built-in ST program I/O)
     this.defaultSlotsByPortId.clear()
     for (const row of defaultTemplate) {
-      const parsed = parsePlcAddress(this.brand, row.plcAddress)
+      const parsed = parsePlcAddress(this.brand, row.plcAddress, {
+        targetProfile: this.targetProfile,
+        modbusZeroBased: this.modbusZeroBased,
+      })
       if (parsed.ok) {
         const slot =
           row.kind === 'DI' || row.kind === 'DO'
@@ -377,17 +384,21 @@ export class AutomationSceneCoordinator {
     regenerateTemplate?: boolean,
     mitsubishiPhysicalInputArea?: 'M' | 'X_EXT',
     modbusPreset?: ModbusBrandPreset,
+    modbusZeroBased?: boolean,
   ): IoMappingEntry[] {
     const brandChanged = this.brand !== brand
     this.brand = brand
     this.targetProfile = targetProfile
+    if (modbusZeroBased !== undefined) {
+      this.modbusZeroBased = modbusZeroBased
+    }
     if (!this.def) return []
 
     const template = generateDefaultIoTemplate(
       brand,
       targetProfile,
       this.def.ports.map((p) => ({ portId: p.portId, kind: p.direction, upiChannel: p.upiChannel })),
-      { mitsubishiPhysicalInputArea, modbusPreset },
+      { mitsubishiPhysicalInputArea, modbusPreset, modbusZeroBased: this.modbusZeroBased },
     )
     this.defaultSlotsByPortId.clear()
     const resolvedBaseline = assignDynamicIoSlots(
@@ -397,7 +408,7 @@ export class AutomationSceneCoordinator {
         direction: row.kind,
         plcAddress: row.plcAddress,
       })),
-      { targetProfile },
+      { targetProfile, modbusZeroBased: this.modbusZeroBased },
     )
     for (const item of resolvedBaseline) {
       if (item.valid && item.slotIndex !== null) {
@@ -515,6 +526,18 @@ export class AutomationSceneCoordinator {
     }
     const activeList = this.getIoMappings()
     const byPort = new Map(activeList.map((m) => [m.portId, m.plcAddress]))
+    const reservedDi = new Set<number>()
+    const reservedDo = new Set<number>()
+    const reservedAi = new Set<number>()
+    const reservedAo = new Set<number>()
+    for (const port of this.def.ports) {
+      const baselineSlot = this.defaultSlotsByPortId.get(port.portId)
+      if (baselineSlot === undefined) continue
+      if (port.direction === 'DI') reservedDi.add(baselineSlot)
+      else if (port.direction === 'DO') reservedDo.add(baselineSlot)
+      else if (port.direction === 'AI') reservedAi.add(baselineSlot)
+      else reservedAo.add(baselineSlot)
+    }
     const resolved = assignDynamicIoSlots(
       this.brand,
       this.def.ports.map((port) => ({
@@ -522,7 +545,16 @@ export class AutomationSceneCoordinator {
         direction: port.direction,
         plcAddress: byPort.get(port.portId) ?? '',
       })),
-      { targetProfile: this.targetProfile },
+      {
+        targetProfile: this.targetProfile,
+        modbusZeroBased: this.modbusZeroBased,
+        reservedStaticSlots: {
+          di: reservedDi,
+          do: reservedDo,
+          ai: reservedAi,
+          ao: reservedAo,
+        },
+      },
     )
     this.routes = this.def.ports.map((port, idx) => {
       const r = resolved[idx]
@@ -657,6 +689,50 @@ export class AutomationSceneCoordinator {
     }
   }
 
+  /**
+   * Releases every active DO/AO output Force override immediately (called on external PLC
+   * disconnect / freeze so forced actuators cannot keep running after disconnecting).
+   */
+  clearAllOutputForces(): void {
+    this.forceDoMask.fill(0)
+    this.forceDoVal.fill(0)
+    if (this.def) {
+      for (const port of this.def.ports) {
+        if (port.direction === 'AO') {
+          this.forceAnalog.delete(port.portId)
+        }
+      }
+    } else {
+      this.forceAnalog.clear()
+    }
+    this.upi.writeFrame((w) => {
+      for (let i = 0; i < 128; i++) {
+        w.setForceDo(i, false, false)
+      }
+    })
+  }
+
+  /**
+   * Drops any queued outgoing HMI writes so commands cannot leak across disconnect/reconnect.
+   */
+  clearPendingExternalHmiDeltas(): void {
+    this.dirtyHmiForExternal.clear()
+  }
+
+  /**
+   * Resets HMI register image & dirty queue when opening a fresh external PLC session so
+   * stale offline commands or prior-session telemetry never bleed into the new session.
+   */
+  resetHmiRegistersForNewExternalSession(): void {
+    this.dirtyHmiForExternal.clear()
+    this.hmiRegs.fill(0)
+    this.upi.writeFrame((w) => {
+      for (let i = 0; i < UPI_HMI_COUNT; i++) {
+        w.setHmiRegister(i, 0)
+      }
+    })
+  }
+
   setHmiRegister(regIndex: number, value: number, markDirtyForExternal = true): void {
     if (regIndex < 0 || regIndex >= UPI_HMI_COUNT) return
     const int16Val = Math.max(-32768, Math.min(32767, Math.round(value)))
@@ -763,14 +839,21 @@ export class AutomationSceneCoordinator {
    *  3. Encode sensor DI/AI back into PLC address slots (with Force masks) and update UPI
    *  4. If in BUILTIN_IEC mode and demo running, execute one IEC 61131-3 ST scan on the PLC address space
    */
-  step(dt: number, tick: number, externalDriverActive: boolean): AutomationSceneSnapshot | null {
+  step(
+    dt: number,
+    tick: number,
+    externalDriverActive: boolean,
+    suppressOutputs = false,
+  ): AutomationSceneSnapshot | null {
     if (!this.def || !this.runtime) return null
 
     const upiSnap = this.upi.readSnapshot()
     const forces = this.buildEffectiveForceMasks(upiSnap)
-    // Emergency freeze invariant (AC-4): while DisconnectedFrozen, suppress ALL digital/analog
-    // DO/AO Force overrides and hold every actuator at 0 so forced conveyors/pumps cannot move.
-    const effectiveDoBytes = this.emergencyFrozen
+    // Emergency freeze & disconnected external-PLC invariant: while DisconnectedFrozen OR
+    // disconnected in external PLC mode, suppress ALL digital/analog DO/AO Force overrides
+    // and hold every actuator at 0 so forced conveyors/pumps/motors cannot keep running.
+    const outputsSuppressed = this.emergencyFrozen || suppressOutputs
+    const effectiveDoBytes = outputsSuppressed
       ? new Uint8Array(UPI_DO_BYTES)
       : applyForceMask(this.doBytes, forces.doMask, forces.doVal)
 
@@ -781,14 +864,14 @@ export class AutomationSceneCoordinator {
     for (const route of this.routes) {
       if (route.port.direction === 'DO') {
         const bit =
-          !this.emergencyFrozen && route.valid && route.slotIndex !== null
+          !outputsSuppressed && route.valid && route.slotIndex !== null
             ? getBit(effectiveDoBytes, route.slotIndex)
             : false
         doValues[route.port.portId] = bit
         this.lastDoByPort[route.port.portId] = bit
       } else if (route.port.direction === 'AO') {
         const forced = this.forceAnalog.get(route.port.portId)
-        const raw = this.emergencyFrozen
+        const raw = outputsSuppressed
           ? 0
           : forced?.enabled
             ? forced.rawValue

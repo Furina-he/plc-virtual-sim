@@ -5,7 +5,7 @@ export type PlcLedState = 'run' | 'stop' | 'fault'
 
 export interface PlcConnectionPresentation {
   readonly label: string
-  readonly shortLed: 'RUN' | 'STOP' | 'FAULT'
+  readonly shortLed: 'RUN' | 'ONLINE' | 'STOP' | 'FAULT'
   readonly ledState: PlcLedState
   readonly tone: PlcStatusTone
   readonly dotClass: string
@@ -34,6 +34,7 @@ export function resolvePlcConnectionPresentation(input: {
   readonly diagnosticCode?: string | null
   readonly diagnosticMessage?: string | null
   readonly modbusRunCoilConfigured?: boolean
+  readonly isMockLoopback?: boolean
 }): PlcConnectionPresentation {
   if (input.driver === 'BUILTIN_IEC') {
     if (input.builtinPlcRunning) {
@@ -71,11 +72,16 @@ export function resolvePlcConnectionPresentation(input: {
       const rttMs = ((input.rttUs ?? 0) / 1000).toFixed(1)
       const isGenericModbusNoRunCoil =
         input.driver === 'GENERIC_MODBUS_TCP' && !input.modbusRunCoilConfigured
-      return {
-        label: isGenericModbusNoRunCoil
+      const label = input.isMockLoopback
+        ? isGenericModbusNoRunCoil
+          ? `本地环回 · Modbus 在线同步 · ${rttMs} ms`
+          : `本地环回运行中 · ${rttMs} ms`
+        : isGenericModbusNoRunCoil
           ? `Modbus 在线同步 · ${rttMs} ms`
-          : `已同步 RUN · ${rttMs} ms`,
-        shortLed: 'RUN',
+          : `已同步 RUN · ${rttMs} ms`
+      return {
+        label,
+        shortLed: isGenericModbusNoRunCoil ? 'ONLINE' : 'RUN',
         ledState: 'run',
         tone: 'ok',
         dotClass: 'bg-[var(--signal-ok)]',
@@ -86,7 +92,7 @@ export function resolvePlcConnectionPresentation(input: {
     }
     case 'BridgeReady':
       return {
-        label: '已连接 · 等待 PLC 切至 RUN',
+        label: input.isMockLoopback ? '本地环回 · 等待 CPU 切至 RUN' : '已连接 · 等待 PLC 切至 RUN',
         shortLed: 'STOP',
         ledState: 'stop',
         tone: 'warn',

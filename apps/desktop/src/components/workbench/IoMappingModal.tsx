@@ -83,7 +83,7 @@ type IoViewMode = 'visual' | 'table'
 
 export interface IoCardPlcStatus {
   readonly state: 'run' | 'stop' | 'fault'
-  readonly label: 'RUN' | 'STOP' | 'FAULT'
+  readonly label: 'RUN' | 'ONLINE' | 'STOP' | 'FAULT'
   readonly detail: string
 }
 
@@ -172,6 +172,7 @@ export function resolveIoCardPlcStatus(input: {
   readonly diagnosticCode?: string | null
   readonly diagnosticMessage?: string | null
   readonly modbusRunCoilConfigured?: boolean
+  readonly isMockLoopback?: boolean
 }): IoCardPlcStatus {
   const pres = resolvePlcConnectionPresentation(input)
   return {
@@ -190,6 +191,7 @@ export interface IoMappingModalProps {
   readonly plcRttUs?: number
   readonly plcDiagnosticCode?: string | null
   readonly plcDiagnosticMessage?: string | null
+  readonly isMockLoopback?: boolean
   readonly canUndo?: boolean
   readonly canRedo?: boolean
   readonly onUndo?: () => void
@@ -228,13 +230,19 @@ function downloadText(filename: string, content: string, mime: string): void {
   URL.revokeObjectURL(url)
 }
 
+export type TerminalSlotBindingInput =
+  | string
+  | { readonly plcAddress: string; readonly direction: Exclude<SignalKind, 'HMI_REG'> }
+
 export function buildTerminalSlots(
   brand: PlcBrand,
   profile: PlcTargetProfile,
-  existingAddresses: readonly string[],
+  existingAddresses: readonly TerminalSlotBindingInput[],
   modbusPreset: ModbusBrandPreset = 'STANDARD',
+  modbusZeroBased = true,
 ): { readonly inputs: readonly string[]; readonly outputs: readonly string[] } {
   const mbPresetDef = MODBUS_BRAND_PRESETS[modbusPreset] ?? MODBUS_BRAND_PRESETS.STANDARD
+  const mbShift = modbusZeroBased ? 0 : 1
   const baseInputs =
     brand === 'SIEMENS'
       ? profile === 'PHYSICAL_PLC'
@@ -248,9 +256,9 @@ export function buildTerminalSlots(
           ]
       : brand === 'MODBUS'
         ? [
-            ...Array.from({ length: 12 }, (_, i) => `C${mbPresetDef.diCoilBase + i}`),
-            `HR${mbPresetDef.aiHrBase}`,
-            `HR${mbPresetDef.aiHrBase + 1}`,
+            ...Array.from({ length: 12 }, (_, i) => `C${mbPresetDef.diCoilBase + mbShift + i}`),
+            `HR${mbPresetDef.aiHrBase + mbShift}`,
+            `HR${mbPresetDef.aiHrBase + mbShift + 1}`,
           ]
         : profile === 'PHYSICAL_PLC'
           ? [
@@ -270,9 +278,9 @@ export function buildTerminalSlots(
         ]
       : brand === 'MODBUS'
         ? [
-            ...Array.from({ length: 12 }, (_, i) => `C${mbPresetDef.doCoilBase + i}`),
-            `HR${mbPresetDef.aoHrBase}`,
-            `HR${mbPresetDef.aoHrBase + 1}`,
+            ...Array.from({ length: 12 }, (_, i) => `C${mbPresetDef.doCoilBase + mbShift + i}`),
+            `HR${mbPresetDef.aoHrBase + mbShift}`,
+            `HR${mbPresetDef.aoHrBase + mbShift + 1}`,
           ]
         : [
             'Y000', 'Y001', 'Y002', 'Y003', 'Y004', 'Y005', 'Y006', 'Y007',
@@ -282,8 +290,28 @@ export function buildTerminalSlots(
   const inputs = [...baseInputs]
   const outputs = [...baseOutputs]
 
-  for (const raw of existingAddresses) {
-    const clean = canonicalizePlcAddress(brand, raw, { targetProfile: profile })
+  for (const entry of existingAddresses) {
+    const raw = typeof entry === 'string' ? entry : entry.plcAddress
+    const explicitDir = typeof entry === 'string' ? null : entry.direction
+    if (explicitDir) {
+      const check = validatePlcAddressForPort(brand, explicitDir, raw, {
+        targetProfile: profile,
+        modbusZeroBased,
+      })
+      if (!check.ok) continue
+      const clean = check.address.canonical
+      if (explicitDir === 'DI' || explicitDir === 'AI') {
+        if (!inputs.includes(clean)) inputs.push(clean)
+      } else {
+        if (!outputs.includes(clean)) outputs.push(clean)
+      }
+      continue
+    }
+
+    const clean = canonicalizePlcAddress(brand, raw, {
+      targetProfile: profile,
+      modbusZeroBased,
+    })
     if (!clean) continue
     if (brand === 'MODBUS') {
       const isOut =
@@ -683,6 +711,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
     activeProject.driver === 'BUILTIN_IEC'
       ? (profileOverride ?? automation?.targetProfile ?? 'SIMULATOR')
       : driverProfile.targetProfile
+  const modbusZeroBased = activeProject.plcConfig?.modbusZeroBased ?? true
 
   const isReadOnlyCabinet = activeProject.wiringMode === 'FULL_CABINET_WIRING'
 
@@ -709,20 +738,26 @@ export function IoMappingModal(props: IoMappingModalProps) {
     () =>
       new Set(
         Array.from(mappingByPort.values())
-          .map((a) => canonicalizePlcAddress(brand, a, { targetProfile }))
+          .map((a) => canonicalizePlcAddress(brand, a, { targetProfile, modbusZeroBased }))
           .filter(Boolean),
       ),
-    [mappingByPort, brand, targetProfile],
+    [mappingByPort, brand, targetProfile, modbusZeroBased],
   )
 
   const portValidations = useMemo(() => {
     const map = new Map<string, ReturnType<typeof validatePlcAddressForPort>>()
     for (const p of ports) {
       const rawAddr = mappingByPort.get(p.portId) ?? ''
-      map.set(p.portId, validatePlcAddressForPort(brand, p.direction, rawAddr, { targetProfile }))
+      map.set(
+        p.portId,
+        validatePlcAddressForPort(brand, p.direction, rawAddr, {
+          targetProfile,
+          modbusZeroBased,
+        }),
+      )
     }
     return map
-  }, [ports, mappingByPort, brand, targetProfile])
+  }, [ports, mappingByPort, brand, targetProfile, modbusZeroBased])
 
   const invalidPortCount = useMemo(() => {
     let count = 0
@@ -739,8 +774,8 @@ export function IoMappingModal(props: IoMappingModalProps) {
       kind: p.direction,
       plcAddress: mappingByPort.get(p.portId) ?? '',
     }))
-    return detectIoMappingConflicts(items, brand)
-  }, [isReadOnlyCabinet, ports, mappingByPort, brand])
+    return detectIoMappingConflicts(items, brand, { targetProfile, modbusZeroBased })
+  }, [isReadOnlyCabinet, ports, mappingByPort, brand, targetProfile, modbusZeroBased])
 
   const conflictPortIds = useMemo(() => {
     const s = new Set<string>()
@@ -751,8 +786,13 @@ export function IoMappingModal(props: IoMappingModalProps) {
   }, [conflicts])
 
   const conflictAddrSet = useMemo(
-    () => new Set(conflicts.map((c) => canonicalizePlcAddress(brand, c.plcAddress, { targetProfile }))),
-    [conflicts, brand, targetProfile],
+    () =>
+      new Set(
+        conflicts.map((c) =>
+          canonicalizePlcAddress(brand, c.plcAddress, { targetProfile, modbusZeroBased }),
+        ),
+      ),
+    [conflicts, brand, targetProfile, modbusZeroBased],
   )
 
   const terminalSlots = useMemo(
@@ -760,10 +800,14 @@ export function IoMappingModal(props: IoMappingModalProps) {
       buildTerminalSlots(
         brand,
         targetProfile,
-        Array.from(mappingByPort.values()),
+        ports.map((p) => ({
+          plcAddress: mappingByPort.get(p.portId) ?? '',
+          direction: p.direction,
+        })),
         activeProject.plcConfig?.modbusPreset ?? 'STANDARD',
+        modbusZeroBased,
       ),
-    [brand, targetProfile, mappingByPort, activeProject.plcConfig?.modbusPreset],
+    [brand, targetProfile, ports, mappingByPort, activeProject.plcConfig?.modbusPreset, modbusZeroBased],
   )
 
   const portsByAddress = useMemo(() => {
@@ -830,7 +874,10 @@ export function IoMappingModal(props: IoMappingModalProps) {
   const tryBindByDrop = (portId: string, address: string): void => {
     const port = ports.find((p) => p.portId === portId)
     if (!port) return
-    const check = validatePlcAddressForPort(brand, port.direction, address, { targetProfile })
+    const check = validatePlcAddressForPort(brand, port.direction, address, {
+      targetProfile,
+      modbusZeroBased,
+    })
     if (!check.ok) {
       props.onNotice(`无法将 ${address} 绑定到「${port.label}」：${check.message}`, 'error')
       return
@@ -934,6 +981,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
       hmiBindings: automation.hmiBindings,
       demoStSource: templateStSource,
       modbusPreset: activeProject.plcConfig?.modbusPreset,
+      modbusZeroBased,
       customIoMappings: targetBrand === brand ? activeProject.ioMappings : undefined,
     })
     downloadText(pkg.tagTableCsvFile.filename, pkg.tagTableCsvFile.content, pkg.tagTableCsvFile.mime)
@@ -963,9 +1011,28 @@ export function IoMappingModal(props: IoMappingModalProps) {
     diagnosticCode: props.plcDiagnosticCode,
     diagnosticMessage: props.plcDiagnosticMessage,
     modbusRunCoilConfigured: Boolean(activeProject.plcConfig?.modbusRunCoilAddress?.trim()),
+    isMockLoopback: props.isMockLoopback,
   })
   const hasCardError =
     conflicts.length > 0 || invalidPortCount > 0 || plcCardStatus.state === 'fault'
+
+  const handleResetToActiveDefaultTemplate = (): void => {
+    if (isReadOnlyCabinet || ports.length === 0) return
+    if (brand === 'MODBUS') {
+      props.onApplyTemplate(
+        'MODBUS',
+        'PHYSICAL_PLC',
+        undefined,
+        activeProject.plcConfig?.modbusPreset ?? 'STANDARD',
+      )
+      return
+    }
+    const mitsuArea =
+      brand === 'MITSUBISHI' && targetProfile === 'PHYSICAL_PLC'
+        ? (activeProject.plcConfig?.mitsubishiPhysicalInputArea ?? 'M')
+        : undefined
+    props.onApplyTemplate(brand, targetProfile, mitsuArea)
+  }
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && props.onClose()}>
@@ -1144,14 +1211,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                 size="xs"
                 variant="default"
                 className="h-7 text-xs"
-                onClick={() => {
-                  props.onApplyTemplate(
-                    'MODBUS',
-                    'PHYSICAL_PLC',
-                    undefined,
-                    activeProject.plcConfig?.modbusPreset ?? 'STANDARD',
-                  )
-                }}
+                onClick={handleResetToActiveDefaultTemplate}
               >
                 重置为 {MODBUS_BRAND_PRESETS[activeProject.plcConfig?.modbusPreset ?? 'STANDARD'].label}
               </Button>
@@ -1502,6 +1562,11 @@ export function IoMappingModal(props: IoMappingModalProps) {
                               ? '通用 Modbus TCP 寄存器端子卡'
                               : '三菱 FX3U/FX5U 八进制端子卡'}
                         </span>
+                        {props.isMockLoopback && (
+                          <Badge variant="secondary" className="h-4.5 px-1.5 text-xs">
+                            本地环回
+                          </Badge>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 text-xs">
                         <span
@@ -1556,7 +1621,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                                     brand,
                                     activeDrag.direction,
                                     addr,
-                                    { targetProfile },
+                                    { targetProfile, modbusZeroBased },
                                   ).ok
                                 : true
                             const wizardCompatible =
@@ -1567,7 +1632,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                                 brand,
                                 wizardSelectedPort!.direction,
                                 addr,
-                                { targetProfile },
+                                { targetProfile, modbusZeroBased },
                               ).ok
                             return (
                               <VisualPlcTerminalSlot
@@ -1611,7 +1676,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                                     brand,
                                     activeDrag.direction,
                                     addr,
-                                    { targetProfile },
+                                    { targetProfile, modbusZeroBased },
                                   ).ok
                                 : true
                             const wizardCompatible =
@@ -1622,7 +1687,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                                 brand,
                                 wizardSelectedPort!.direction,
                                 addr,
-                                { targetProfile },
+                                { targetProfile, modbusZeroBased },
                               ).ok
                             return (
                               <VisualPlcTerminalSlot
@@ -1752,7 +1817,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
 
                   <ScrollArea className="min-h-0 flex-1 rounded-md border border-border bg-card">
                     <table className="w-full border-collapse text-xs">
-                      <thead className="sticky top-0 z-10 border-b border-border bg-muted/90 text-xs text-muted-foreground">
+                      <thead className="sticky top-0 z-10 border-b border-border bg-muted/90 text-xs text-foreground/85">
                         <tr>
                           <th className="px-2.5 py-2 text-left font-semibold">通道</th>
                           <th className="px-2.5 py-2 text-left font-semibold">工艺信号名称</th>
@@ -1777,6 +1842,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                             portValidations.get(port.portId) ??
                             validatePlcAddressForPort(brand, port.direction, rawAddr, {
                               targetProfile,
+                              modbusZeroBased,
                             })
                           const hasConflict = conflictPortIds.has(port.portId)
                           const dropCompatible =
@@ -1785,7 +1851,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                                   brand,
                                   port.direction,
                                   activeDrag.address,
-                                  { targetProfile },
+                                  { targetProfile, modbusZeroBased },
                                 ).ok
                               : true
                           const isDigital = port.direction === 'DI' || port.direction === 'DO'
@@ -2105,22 +2171,7 @@ export function IoMappingModal(props: IoMappingModalProps) {
                     variant="outline"
                     disabled={isReadOnlyCabinet}
                     className="h-7 gap-1 text-xs"
-                    onClick={() => {
-                      if (!isReadOnlyCabinet && ports.length > 0) {
-                        const tpl = generateDefaultIoTemplate(
-                          brand,
-                          targetProfile,
-                          ports.map((p) => ({
-                            portId: p.portId,
-                            kind: p.direction,
-                            upiChannel: p.upiChannel,
-                          })),
-                        )
-                        props.onUpdateMappings(
-                          tpl.map((t) => ({ portId: t.portId, plcAddress: t.plcAddress })),
-                        )
-                      }
-                    }}
+                    onClick={handleResetToActiveDefaultTemplate}
                   >
                     <RotateCcw className="size-3.5" />
                     <span>恢复默认分配</span>

@@ -161,9 +161,11 @@ export const MODBUS_BRAND_PRESETS: Readonly<Record<ModbusBrandPreset, ModbusPres
 export function generateDefaultModbusHmiAddress(
   regIndex: number,
   preset: ModbusBrandPreset = 'STANDARD',
+  modbusZeroBased = true,
 ): string {
   const def = MODBUS_BRAND_PRESETS[preset] ?? MODBUS_BRAND_PRESETS.STANDARD
-  return `HR${def.hmiHrBase + Math.max(0, Math.floor(regIndex))}`
+  const baseShift = modbusZeroBased ? 0 : 1
+  return `HR${def.hmiHrBase + baseShift + Math.max(0, Math.floor(regIndex))}`
 }
 
 function formatMitsubishiOctal(area: 'X' | 'Y', bitNumber: number): string {
@@ -201,10 +203,19 @@ function suggestNextValidOctal(area: 'X' | 'Y', digits: string): string {
   return `${area}${octalDigits.padStart(3, '0')}`
 }
 
+export interface PlcAddressParseOptions {
+  readonly targetProfile?: PlcTargetProfile
+  /**
+   * Modbus addressing base (`true` = 0-based `C0/HR0`, `false` = 1-based `C1/HR1`).
+   * Ignored for Siemens/Mitsubishi. Defaults to `true`.
+   */
+  readonly modbusZeroBased?: boolean
+}
+
 export function parsePlcAddress(
   brand: PlcBrand,
   rawInput: string,
-  options?: { targetProfile?: PlcTargetProfile },
+  options?: PlcAddressParseOptions,
 ): ParsePlcAddressResult {
   const normalized = rawInput.trim().toUpperCase()
   if (!normalized) {
@@ -357,28 +368,39 @@ export function parsePlcAddress(
   }
 
   if (brand === 'MODBUS') {
+    const zeroBased = options?.modbusZeroBased ?? true
     const symMatch = MODBUS_SYMBOLIC_RE.exec(normalized)
     if (symMatch) {
       const rawArea = symMatch[1]!
       const area = rawArea === 'COIL' ? 'C' : rawArea
-      const offset = Number.parseInt(symMatch[2]!, 10)
-      if (!Number.isFinite(offset) || offset < 0 || offset > 65535) {
+      const rawIndex = Number.parseInt(symMatch[2]!, 10)
+      if (!zeroBased) {
+        if (!Number.isFinite(rawIndex) || rawIndex < 1 || rawIndex > 65536) {
+          return {
+            ok: false,
+            code: 'invalid_modbus_address',
+            message: `Modbus「1 起步」模式下地址 "${rawInput}" 无效（序号须为 1..65536，如 ${area}1 对应协议地址 0）`,
+            suggestion: `${area}1`,
+          }
+        }
+      } else if (!Number.isFinite(rawIndex) || rawIndex < 0 || rawIndex > 65535) {
         return {
           ok: false,
           code: 'invalid_modbus_address',
           message: `Modbus 地址 "${rawInput}" 超出 0..65535 协议范围`,
         }
       }
+      const wireOffset = zeroBased ? rawIndex : rawIndex - 1
       const isBit = area === 'C' || area === 'DI'
       return {
         ok: true,
         address: {
           brand,
-          canonical: `${area}${offset}`,
+          canonical: `${area}${rawIndex}`,
           area,
           dataType: isBit ? 'BIT' : 'WORD',
-          byteOrIndex: offset,
-          flatBitOffset: isBit ? offset : undefined,
+          byteOrIndex: wireOffset,
+          flatBitOffset: isBit ? wireOffset : undefined,
           warnings: [],
         },
       }
@@ -395,7 +417,8 @@ export function parsePlcAddress(
           message: `Modicon 地址 "${rawInput}" 序号须在 0001..65536 之间`,
         }
       }
-      const offset = oneBased - 1
+      const wireOffset = oneBased - 1
+      const displayIndex = zeroBased ? wireOffset : oneBased
       const area =
         prefix === '0' ? 'C' : prefix === '1' ? 'DI' : prefix === '3' ? 'IR' : 'HR'
       const isBit = area === 'C' || area === 'DI'
@@ -403,11 +426,11 @@ export function parsePlcAddress(
         ok: true,
         address: {
           brand,
-          canonical: `${area}${offset}`,
+          canonical: `${area}${displayIndex}`,
           area,
           dataType: isBit ? 'BIT' : 'WORD',
-          byteOrIndex: offset,
-          flatBitOffset: isBit ? offset : undefined,
+          byteOrIndex: wireOffset,
+          flatBitOffset: isBit ? wireOffset : undefined,
           warnings: [],
         },
       }
@@ -416,7 +439,9 @@ export function parsePlcAddress(
     return {
       ok: false,
       code: 'invalid_modbus_address',
-      message: `非法的通用 Modbus 地址 "${rawInput}"（支持线圈 C0 / 00001、离散输入 DI0 / 10001、保持寄存器 HR0 / 40001、输入寄存器 IR0 / 30001）`,
+      message: zeroBased
+        ? `非法的通用 Modbus 地址 "${rawInput}"（支持线圈 C0 / 00001、离散输入 DI0 / 10001、保持寄存器 HR0 / 40001、输入寄存器 IR0 / 30001）`
+        : `非法的通用 Modbus（1 起步）地址 "${rawInput}"（支持线圈 C1 / 00001、离散输入 DI1 / 10001、保持寄存器 HR1 / 40001、输入寄存器 IR1 / 30001）`,
     }
   }
 
@@ -498,6 +523,7 @@ export interface GeneratedIoMapping {
 export interface TemplateGenerationOptions {
   readonly mitsubishiPhysicalInputArea?: 'M' | 'X_EXT'
   readonly modbusPreset?: ModbusBrandPreset
+  readonly modbusZeroBased?: boolean
 }
 
 /**
@@ -545,17 +571,18 @@ export function generateDefaultIoTemplate(
     } else if (brand === 'MODBUS') {
       const presetDef =
         MODBUS_BRAND_PRESETS[options.modbusPreset ?? 'STANDARD'] ?? MODBUS_BRAND_PRESETS.STANDARD
+      const baseShift = options.modbusZeroBased === false ? 1 : 0
       if (port.kind === 'DI') {
-        plcAddress = `C${presetDef.diCoilBase + diIdx}`
+        plcAddress = `C${presetDef.diCoilBase + baseShift + diIdx}`
         diIdx += 1
       } else if (port.kind === 'DO') {
-        plcAddress = `C${presetDef.doCoilBase + doIdx}`
+        plcAddress = `C${presetDef.doCoilBase + baseShift + doIdx}`
         doIdx += 1
       } else if (port.kind === 'AI') {
-        plcAddress = `HR${presetDef.aiHrBase + aiIdx}`
+        plcAddress = `HR${presetDef.aiHrBase + baseShift + aiIdx}`
         aiIdx += 1
       } else {
-        plcAddress = `HR${presetDef.aoHrBase + aoIdx}`
+        plcAddress = `HR${presetDef.aoHrBase + baseShift + aoIdx}`
         aoIdx += 1
       }
     } else {
@@ -597,35 +624,52 @@ export interface IoMappingConflict {
   readonly kind: 'duplicate_output_binding' | 'duplicate_input_binding'
 }
 
-function canonicalizeForConflict(rawAddress: string, brand?: PlcBrand): string {
+function canonicalizeForConflict(
+  rawAddress: string,
+  brand?: PlcBrand,
+  options?: PlcAddressParseOptions,
+): { readonly key: string; readonly display: string } {
   const trimmed = rawAddress.trim().toUpperCase()
   if (brand) {
-    const parsed = parsePlcAddress(brand, trimmed)
-    return parsed.ok ? parsed.address.canonical : trimmed
+    const parsed = parsePlcAddress(brand, trimmed, options)
+    if (parsed.ok) {
+      const key =
+        brand === 'MODBUS'
+          ? `MODBUS:${parsed.address.area}:${parsed.address.byteOrIndex}`
+          : parsed.address.canonical
+      return { key, display: parsed.address.canonical }
+    }
+    return { key: trimmed, display: trimmed }
   }
-  const siemens = parsePlcAddress('SIEMENS', trimmed)
-  if (siemens.ok) return siemens.address.canonical
-  const mitsubishi = parsePlcAddress('MITSUBISHI', trimmed)
-  if (mitsubishi.ok) return mitsubishi.address.canonical
-  const modbus = parsePlcAddress('MODBUS', trimmed)
-  if (modbus.ok) return modbus.address.canonical
-  return trimmed
+  const siemens = parsePlcAddress('SIEMENS', trimmed, options)
+  if (siemens.ok) return { key: siemens.address.canonical, display: siemens.address.canonical }
+  const mitsubishi = parsePlcAddress('MITSUBISHI', trimmed, options)
+  if (mitsubishi.ok) return { key: mitsubishi.address.canonical, display: mitsubishi.address.canonical }
+  const modbus = parsePlcAddress('MODBUS', trimmed, options)
+  if (modbus.ok) {
+    return {
+      key: `MODBUS:${modbus.address.area}:${modbus.address.byteOrIndex}`,
+      display: modbus.address.canonical,
+    }
+  }
+  return { key: trimmed, display: trimmed }
 }
 
 export function detectIoMappingConflicts(
   mappings: readonly Pick<GeneratedIoMapping, 'portId' | 'kind' | 'plcAddress'>[],
   brand?: PlcBrand,
+  options?: PlcAddressParseOptions,
 ): IoMappingConflict[] {
   const byKey = new Map<string, { kind: Exclude<SignalKind, 'HMI_REG'>; address: string; ports: string[] }>()
   for (const m of mappings) {
-    const canonical = canonicalizeForConflict(m.plcAddress, brand)
+    const { key: addrKey, display } = canonicalizeForConflict(m.plcAddress, brand, options)
     const direction = m.kind === 'DO' || m.kind === 'AO' ? 'OUT' : 'IN'
-    const key = `${direction}:${canonical}`
+    const key = `${direction}:${addrKey}`
     const existing = byKey.get(key)
     if (existing) {
       existing.ports.push(m.portId)
     } else {
-      byKey.set(key, { kind: m.kind, address: canonical, ports: [m.portId] })
+      byKey.set(key, { kind: m.kind, address: display, ports: [m.portId] })
     }
   }
 
@@ -770,7 +814,7 @@ export function resolvePlcAddressAnalogSlot(
 export function canonicalizePlcAddress(
   brand: PlcBrand,
   rawInput: string,
-  options?: { targetProfile?: PlcTargetProfile },
+  options?: PlcAddressParseOptions,
 ): string {
   const trimmed = rawInput.trim().toUpperCase()
   if (!trimmed) return ''
@@ -809,7 +853,7 @@ export function validatePlcAddressForPort(
   brand: PlcBrand,
   direction: Exclude<SignalKind, 'HMI_REG'>,
   rawInput: string,
-  options?: { targetProfile?: PlcTargetProfile },
+  options?: PlcAddressParseOptions,
 ): ValidatePortAddressResult {
   const parsed = parsePlcAddress(brand, rawInput, options)
   if (!parsed.ok) {
@@ -958,26 +1002,41 @@ export interface ResolvedDynamicSlotEntry {
   readonly errorMessage?: string
 }
 
+export interface AssignDynamicIoSlotsOptions extends PlcAddressParseOptions {
+  /**
+   * Optional baseline static slots reserved by built-in SoftPlc demo programs so rebinding
+   * a port from e.g. `Q0.0` (slot 0) to an extended address like `DB1.DBX0.0` never reuses
+   * vacated slot 0 and falsely aliases the built-in program's `Q0.0` output.
+   */
+  readonly reservedStaticSlots?: {
+    readonly di?: ReadonlySet<number>
+    readonly do?: ReadonlySet<number>
+    readonly ai?: ReadonlySet<number>
+    readonly ao?: ReadonlySet<number>
+  }
+}
+
 /**
  * Assigns deterministic, collision-free UPI frame slots (`0..255` bits, `0..63` analogs)
  * for all ports in a scene:
  *  - Standard direct-mapped addresses keep their canonical static slot (zero drift with built-in SoftPlc).
  *  - Extended addresses (`M200+`, `DB1.DBX0.0`, `I20.0+`, `D500+`, Modbus `C2048`/`HR4096`)
- *    are packed into remaining free slots without colliding with static slots; identical
- *    canonical addresses within the same direction intentionally share the same slot.
+ *    are packed top-down (`max - 1` downward) into free slots that never collide with static
+ *    or baseline reserved slots; identical canonical addresses within the same direction
+ *    intentionally share the same slot.
  */
 export function assignDynamicIoSlots(
   brand: PlcBrand,
   entries: readonly DynamicSlotRouteInput[],
-  options?: { targetProfile?: PlcTargetProfile },
+  options?: AssignDynamicIoSlotsOptions,
 ): ResolvedDynamicSlotEntry[] {
   const MAX_BIT_SLOTS = 256
   const MAX_ANALOG_SLOTS = 64
 
-  const usedDiBits = new Set<number>()
-  const usedDoBits = new Set<number>()
-  const usedAiWords = new Set<number>()
-  const usedAoWords = new Set<number>()
+  const usedDiBits = new Set<number>(options?.reservedStaticSlots?.di ?? [])
+  const usedDoBits = new Set<number>(options?.reservedStaticSlots?.do ?? [])
+  const usedAiWords = new Set<number>(options?.reservedStaticSlots?.ai ?? [])
+  const usedAoWords = new Set<number>(options?.reservedStaticSlots?.ao ?? [])
 
   const canonicalSlotByDir = new Map<string, number>()
 
@@ -1003,8 +1062,10 @@ export function assignDynamicIoSlots(
     else usedAoWords.add(item.check.slot)
   }
 
+  // Allocate extended/dynamic slots from the top down so low static slots (e.g. Q0.0 = 0)
+  // can never be aliased even when vacated by a port rebind.
   const allocFree = (used: Set<number>, max: number): number | null => {
-    for (let s = 0; s < max; s++) {
+    for (let s = max - 1; s >= 0; s--) {
       if (!used.has(s)) {
         used.add(s)
         return s

@@ -561,7 +561,9 @@ public sealed class SidecarProtocolTests
         Assert.Contains(byteSpans, s => s.Area == "Q" && s.DbNumber == 0 && s.StartByte == 20 && s.ByteCount == 2);
         Assert.Contains(byteSpans, s => s.Area == "DB" && s.DbNumber == 1 && s.StartByte == 0 && s.ByteCount == 4);
 
-        // Modbus spans: Coils 100,101,102,105 -> 1 span (100..105 count=6); HR 200,201 -> 1 span (200..201 count=2)
+        // Modbus spans default to maxGap = 0 (strictly contiguous) so unmapped reserved registers
+        // between sparse addresses (e.g. 103..104 between 102 and 105) are never bridged:
+        // Coils [100..102 count=3], [105 count=1]; HR [200..201 count=2] -> 3 spans
         var mbSpans = BatchIoPlanner.CoalesceModbusReadSpans([
             (ModbusRegisterKind.Coil, 100),
             (ModbusRegisterKind.Coil, 101),
@@ -570,8 +572,9 @@ public sealed class SidecarProtocolTests
             (ModbusRegisterKind.HoldingRegister, 200),
             (ModbusRegisterKind.HoldingRegister, 201),
         ]);
-        Assert.Equal(2, mbSpans.Count);
-        Assert.Contains(mbSpans, s => s.Kind == ModbusRegisterKind.Coil && s.StartAddress == 100 && s.Count == 6);
+        Assert.Equal(3, mbSpans.Count);
+        Assert.Contains(mbSpans, s => s.Kind == ModbusRegisterKind.Coil && s.StartAddress == 100 && s.Count == 3);
+        Assert.Contains(mbSpans, s => s.Kind == ModbusRegisterKind.Coil && s.StartAddress == 105 && s.Count == 1);
         Assert.Contains(mbSpans, s => s.Kind == ModbusRegisterKind.HoldingRegister && s.StartAddress == 200 && s.Count == 2);
 
         // WriteOnChangeCache skips unchanged steady cycles and forces periodic refresh
@@ -721,7 +724,7 @@ public sealed class SidecarProtocolTests
         Assert.Equal("::1", h5);
         Assert.Null(p5);
 
-        // Reject invalid ports, missing host, whitespace, and CLI flag injection
+        // Reject invalid ports, missing host, whitespace, CLI flag injection, and public internet hosts (PRODUCT.md §3)
         Assert.False(PlcProbeTargetParser.TryParse("", out _, out _));
         Assert.False(PlcProbeTargetParser.TryParse("   ", out _, out _));
         Assert.False(PlcProbeTargetParser.TryParse("--probe-env", out _, out _));
@@ -730,6 +733,117 @@ public sealed class SidecarProtocolTests
         Assert.False(PlcProbeTargetParser.TryParse("192.168.1.10:abc", out _, out _));
         Assert.False(PlcProbeTargetParser.TryParse(":5020", out _, out _));
         Assert.False(PlcProbeTargetParser.TryParse("192.168.1.10 --extra", out _, out _));
+        Assert.False(PlcProbeTargetParser.TryParse("8.8.8.8", out _, out _));
+        Assert.False(PlcProbeTargetParser.TryParse("1.1.1.1:502", out _, out _));
+        Assert.False(PlcProbeTargetParser.TryParse("example.com", out _, out _));
+        Assert.False(PlcProbeTargetParser.TryParse("[2001:4860:4860::8888]:502", out _, out _));
+
+        // Private LAN / link-local / loopback / .local remain allowed
+        Assert.True(PlcProbeTargetParser.IsAllowedLanHost("127.0.0.1"));
+        Assert.True(PlcProbeTargetParser.IsAllowedLanHost("10.0.0.5"));
+        Assert.True(PlcProbeTargetParser.IsAllowedLanHost("172.16.4.12"));
+        Assert.True(PlcProbeTargetParser.IsAllowedLanHost("192.168.0.1"));
+        Assert.True(PlcProbeTargetParser.IsAllowedLanHost("169.254.12.34"));
+        Assert.True(PlcProbeTargetParser.IsAllowedLanHost("plc-lab.local"));
+    }
+
+    [Fact]
+    public void HandshakeValidation_RejectsWrongDirectionAddressesAndOneBasedZeroAndDuplicateSensorWrites()
+    {
+        // P1-1: Siemens DI bound to output Q0.0 MUST be rejected before opening hardware
+        Assert.False(SidecarPlcAddressParser.ValidateHandshakeMappings(
+            PlcDriverKind.SiemensS7Tcp,
+            modbusZeroBased: true,
+            [new SidecarIoMappingRule("btn_start", "DI", 0, "Q0.0", FrameSlot: 0)],
+            out var s7Err));
+        Assert.Contains("Q0.0", s7Err ?? string.Empty);
+
+        // Siemens AI bound to QW80 and Mitsubishi DI bound to Y000 MUST be rejected
+        Assert.False(SidecarPlcAddressParser.ValidateHandshakeMappings(
+            PlcDriverKind.SiemensPlcSim,
+            modbusZeroBased: true,
+            [new SidecarIoMappingRule("ai_temp", "AI", 0, "QW80", FrameSlot: 0)],
+            out _));
+        Assert.False(SidecarPlcAddressParser.ValidateHandshakeMappings(
+            PlcDriverKind.MitsubishiMcTcp,
+            modbusZeroBased: true,
+            [new SidecarIoMappingRule("btn_start", "DI", 0, "Y000", FrameSlot: 0)],
+            out _));
+
+        // P1-5: Modbus 1-based strictly rejects C0 (no 0->0 clamping) & catches C1 + 00001 collision
+        Assert.True(SidecarPlcAddressParser.TryParse(PlcAddressBrand.Modbus, "C0", out var c0Parsed) && c0Parsed is not null);
+        Assert.False(SidecarPlcAddressParser.TryResolveGenericModbusAddress(c0Parsed, zeroBased: false, out _, out _));
+
+        Assert.False(SidecarPlcAddressParser.ValidateHandshakeMappings(
+            PlcDriverKind.GenericModbusTcp,
+            modbusZeroBased: false,
+            [
+                new SidecarIoMappingRule("estop", "DI", 0, "C0", FrameSlot: 0),
+                new SidecarIoMappingRule("fault", "DI", 1, "C1", FrameSlot: 1),
+            ],
+            out _));
+
+        Assert.False(SidecarPlcAddressParser.ValidateHandshakeMappings(
+            PlcDriverKind.GenericModbusTcp,
+            modbusZeroBased: false,
+            [
+                new SidecarIoMappingRule("estop", "DI", 0, "C1", FrameSlot: 0),
+                new SidecarIoMappingRule("fault", "DI", 1, "00001", FrameSlot: 1),
+            ],
+            out var dupErr));
+        Assert.Contains("冲突", dupErr ?? string.Empty);
+
+        // Valid 1-based Modbus mappings pass cleanly
+        Assert.True(SidecarPlcAddressParser.ValidateHandshakeMappings(
+            PlcDriverKind.GenericModbusTcp,
+            modbusZeroBased: false,
+            [
+                new SidecarIoMappingRule("estop", "DI", 0, "C1", FrameSlot: 0),
+                new SidecarIoMappingRule("fault", "DI", 1, "C2", FrameSlot: 1),
+                new SidecarIoMappingRule("vfd_stf", "DO", 0, "C101", FrameSlot: 100),
+            ],
+            out var okErr));
+        Assert.Null(okErr);
+    }
+
+    [Fact]
+    public void ModbusMappedIoSynchronizer_FallsBackToSingleReadsWhenBlockReadHitsIllegalDataAddress()
+    {
+        var transport = new BlockRejectingModbusTransport();
+        transport.Coils[100] = true;
+        transport.Coils[101] = true;
+        transport.HoldingRegisters[200] = 5000;
+        transport.HoldingRegisters[201] = 7500;
+
+        var di = new byte[SidecarProtocolConstants.BitPayloadBytes];
+        var ai = new short[SidecarProtocolConstants.AnalogChannelCount];
+        var doBits = new byte[SidecarProtocolConstants.BitPayloadBytes];
+        var aoValues = new short[SidecarProtocolConstants.AnalogChannelCount];
+
+        var mappings = new List<SidecarIoMappingRule>
+        {
+            new("do_0", "DO", 0, "C100", FrameSlot: 100),
+            new("do_1", "DO", 1, "C101", FrameSlot: 101),
+            new("ao_0", "AO", 0, "HR200", FrameSlot: 0),
+            new("ao_1", "AO", 1, "HR201", FrameSlot: 1),
+        };
+
+        // Even when a slave rejects multi-point reads with IllegalDataAddress (0x02),
+        // SyncCoalesced gracefully falls back to per-point reads without freezing the session!
+        ModbusMappedIoSynchronizer.SyncCoalesced(
+            transport,
+            PlcAddressBrand.Modbus,
+            zeroBased: true,
+            new IoCycleFrame(1, 1, di, ai),
+            mappings,
+            doBits,
+            aoValues);
+
+        Assert.True(SidecarPlcAddressParser.GetBit(doBits, 100));
+        Assert.True(SidecarPlcAddressParser.GetBit(doBits, 101));
+        Assert.Equal((short)5000, aoValues[0]);
+        Assert.Equal((short)7500, aoValues[1]);
+        Assert.True(transport.SinglePointFallbackCount >= 4);
     }
 
     [Fact]
@@ -889,6 +1003,39 @@ public sealed class SidecarProtocolTests
         {
             ReadRegisterAddresses.Add(address);
             return RegistersToRead.TryGetValue(address, out value);
+        }
+    }
+
+    private sealed class BlockRejectingModbusTransport : IModbusIoTransport
+    {
+        public Dictionary<int, bool> Coils { get; } = [];
+        public Dictionary<int, short> HoldingRegisters { get; } = [];
+        public int SinglePointFallbackCount { get; private set; }
+
+        public void WriteCoil(int address, bool value) => Coils[address] = value;
+        public void WriteHoldingRegister(int address, short value) => HoldingRegisters[address] = value;
+
+        public bool TryReadCoil(int address, out bool value) => Coils.TryGetValue(address, out value);
+        public bool TryReadHoldingRegister(int address, out short value) => HoldingRegisters.TryGetValue(address, out value);
+
+        public bool[] ReadCoilsBlock(int startAddress, int count)
+        {
+            if (count > 1)
+            {
+                throw new IOException("modbus_exception(fc=0x01,code=0x02:IllegalDataAddress)");
+            }
+            SinglePointFallbackCount++;
+            return [Coils.GetValueOrDefault(startAddress)];
+        }
+
+        public short[] ReadHoldingRegistersBlock(int startAddress, int count)
+        {
+            if (count > 1)
+            {
+                throw new IOException("modbus_exception(fc=0x03,code=0x02:IllegalDataAddress)");
+            }
+            SinglePointFallbackCount++;
+            return [HoldingRegisters.GetValueOrDefault(startAddress)];
         }
     }
 

@@ -93,6 +93,22 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                 Detail: $"Unsupported driver '{config.Driver}'");
         }
 
+        if (!SidecarPlcAddressParser.ValidateHandshakeMappings(
+            parsedDriver,
+            config.ModbusZeroBased ?? true,
+            config.IoMappings,
+            out var mappingError))
+        {
+            State = PlcConnectionState.Configured;
+            return new SidecarConnectionEvent(
+                SessionEpoch,
+                State,
+                SidecarDiagnosticCodes.InvalidIoMapping,
+                Detail: mappingError ?? "I/O 映射表包含非法或方向不兼容地址",
+                FailureStage: SidecarConnectionStages.PlcHandshake,
+                RawError: mappingError ?? "invalid_io_mapping");
+        }
+
         if (_mockMode || parsedDriver == PlcDriverKind.BuiltinIec)
         {
             var evt = _mockAdapter.ApplyHandshake(config);
@@ -326,6 +342,11 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
                     }
 
                     var kind = rule.Kind.ToUpperInvariant();
+                    if (!SidecarPlcAddressParser.IsDirectionCompatible(PlcAddressBrand.Mitsubishi, kind, parsed))
+                    {
+                        continue;
+                    }
+
                     if (kind == "DI" && parsed.IsBit &&
                         SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var diSlot))
                     {

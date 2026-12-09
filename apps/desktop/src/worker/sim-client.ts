@@ -832,6 +832,7 @@ export class SimWorkerClient {
     readonly cabinetComponents?: readonly CabinetComponentLike[]
     readonly hmiBindings?: readonly SidecarHmiBindingRule[]
     readonly autoStartBuiltinDemo?: boolean
+    readonly modbusZeroBased?: boolean
   }): Promise<{ readonly sceneId: BenchmarkAutomationSceneId; readonly title: string }> {
     this.lastSession = { kind: 'automation', params }
     this.lastTroubleshootingRecovery = null
@@ -871,6 +872,7 @@ export class SimWorkerClient {
     readonly regenerateTemplate?: boolean
     readonly mitsubishiPhysicalInputArea?: 'M' | 'X_EXT'
     readonly modbusPreset?: ModbusBrandPreset
+    readonly modbusZeroBased?: boolean
   }): Promise<IoMappingEntry[]> {
     return this.rpc({ method: 'setAutomationBrandProfile', ...params })
   }

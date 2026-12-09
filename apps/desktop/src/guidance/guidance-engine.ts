@@ -115,6 +115,7 @@ export interface GuidanceDiscreteState {
   readonly audit?: TroubleshootingAuditSummary | null
   readonly motorBridges?: Readonly<Record<string, MotorBridgeMode>>
   readonly plcBridgeState?: PlcConnectionState
+  readonly isMockLoopback?: boolean
   readonly automationSummary?: AutomationGuidanceSummary | null
   readonly builtinPlcProgramSource?: 'demo' | 'student'
 }
@@ -711,7 +712,9 @@ export function evaluateWorkbenchGuidance(input: GuidanceContextInput): Guidance
     }
 
     const activeSourceLabel = isExternalSynced
-      ? '外部 PLC'
+      ? input.discreteState?.isMockLoopback
+        ? '本地环回'
+        : '外部 PLC'
       : programSource === 'student'
         ? '我的程序'
         : '标准示范'

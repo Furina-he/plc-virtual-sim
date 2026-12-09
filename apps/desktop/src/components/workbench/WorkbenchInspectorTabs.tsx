@@ -314,6 +314,8 @@ export interface WorkbenchInspectorTabsProps {
   readonly envProbeState?: SidecarEnvProbeViewState
   readonly autoProbeState?: PlcAutoProbeViewState
   readonly configDirtySinceConnect?: boolean
+  readonly invalidIoMappingCount?: number
+  readonly invalidIoMappingSummary?: string | null
   readonly onRefreshEnvProbe?: () => Promise<void>
   readonly onProbePlcHost?: (host: string) => Promise<void>
   readonly onApplyProbeCandidate?: (candidate: PlcAutoProbeCandidate, host: string) => void
@@ -1885,6 +1887,8 @@ export function WorkbenchInspectorTabs(props: WorkbenchInspectorTabsProps) {
       envProbeState={props.envProbeState}
       autoProbeState={props.autoProbeState}
       configDirtySinceConnect={props.configDirtySinceConnect}
+      invalidIoMappingCount={props.invalidIoMappingCount}
+      invalidIoMappingSummary={props.invalidIoMappingSummary}
       onRefreshEnvProbe={props.onRefreshEnvProbe}
       onProbePlcHost={props.onProbePlcHost}
       onApplyProbeCandidate={props.onApplyProbeCandidate}

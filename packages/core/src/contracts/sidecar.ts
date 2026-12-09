@@ -57,6 +57,7 @@ export type SidecarDiagnosticCode =
   | 'transport_disconnected'
   | 'watchdog_timeout_frozen'
   | 'connection_cancelled'
+  | 'invalid_io_mapping'
   | 'live_plc_hardware_forbidden_in_test_mode'
 
 export type SidecarConnectionStage =
@@ -201,9 +202,78 @@ export type ParsePlcProbeTargetResult =
     }
 
 /**
+ * Enforces the product offline LAN-only network boundary (`PRODUCT.md` §3):
+ * allows only loopback (`localhost`, `127.0.0.0/8`, `::1`), RFC 1918 private LANs
+ * (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), RFC 3927/4193/4291 link-local / ULA
+ * (`169.254.0.0/16`, `fc00::/7`, `fe80::/10`), and single-label or `.local`/`.lan`/`.internal`/`.home.arpa`
+ * intranet hostnames. Rejects public IPv4/IPv6 addresses and public internet domains.
+ */
+export function isAllowedLanPlcHost(rawHost: string): boolean {
+  const trimmed = rawHost.trim().toLowerCase()
+  if (!trimmed) return false
+  const host = trimmed.startsWith('[') && trimmed.endsWith(']')
+    ? trimmed.slice(1, -1)
+    : trimmed
+  const zoneStripped = host.includes('%') ? host.slice(0, host.indexOf('%')) : host
+  if (!zoneStripped) return false
+
+  if (zoneStripped === 'localhost') return true
+
+  // Strict IPv4 check
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(zoneStripped)
+  if (ipv4Match) {
+    const a = Number.parseInt(ipv4Match[1]!, 10)
+    const b = Number.parseInt(ipv4Match[2]!, 10)
+    const c = Number.parseInt(ipv4Match[3]!, 10)
+    const d = Number.parseInt(ipv4Match[4]!, 10)
+    if (a > 255 || b > 255 || c > 255 || d > 255) return false
+    if (a === 127) return true
+    if (a === 10) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 169 && b === 254) return true
+    return false
+  }
+
+  // IPv6 check
+  if (zoneStripped.includes(':')) {
+    if (!/^[0-9a-f:.]+$/.test(zoneStripped)) return false
+    if (zoneStripped === '::1' || zoneStripped === '0:0:0:0:0:0:0:1') return true
+    if (/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.test(zoneStripped)) {
+      return isAllowedLanPlcHost(zoneStripped.slice(7))
+    }
+    if (/^(fc|fd)[0-9a-f]{2}:/.test(zoneStripped)) return true
+    if (/^fe[89ab][0-9a-f]:/.test(zoneStripped)) return true
+    return false
+  }
+
+  // Reject purely numeric / malformed dotted literals
+  if (/^\d+(?:\.\d+)*$/.test(zoneStripped)) return false
+
+  // Local intranet hostnames: single-label NetBIOS/mDNS host or explicit LAN suffix
+  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(zoneStripped)) return true
+  if (
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.(local|lan|internal|home\.arpa)$/.test(
+      zoneStripped,
+    )
+  ) {
+    return true
+  }
+  return false
+}
+
+function rejectIfPublicHost(host: string): ParsePlcProbeTargetResult | null {
+  if (isAllowedLanPlcHost(host)) return null
+  return {
+    ok: false,
+    message: `出于纯离线实训机房安全边界，仅允许探测本机环回（127.0.0.1 / localhost）或局域网私有地址（10.x / 172.16-31.x / 192.168.x / 169.254.x），禁止探测公网地址 "${host}"。`,
+  }
+}
+
+/**
  * Parses a PLC auto-probe target accepting plain IP/hostname (`192.168.0.1`)
  * or `IP:Port` (`192.168.1.10:5020`, `[::1]:5020`, including fullwidth Chinese colon `：`).
- * Rejects whitespace, control characters, CLI flag prefixes (`-`), or out-of-range ports.
+ * Rejects whitespace, control characters, CLI flag prefixes (`-`), public internet hosts, or out-of-range ports.
  */
 export function parsePlcProbeTarget(raw: string): ParsePlcProbeTargetResult {
   const normalized = raw.trim().replace(/：/g, ':')
@@ -227,6 +297,8 @@ export function parsePlcProbeTarget(raw: string): ParsePlcProbeTargetResult {
     const ipv6Host = normalized.slice(1, closeIdx)
     const rest = normalized.slice(closeIdx + 1)
     if (!rest) {
+      const lanErr = rejectIfPublicHost(ipv6Host)
+      if (lanErr) return lanErr
       return { ok: true, host: ipv6Host, port: null, normalized: ipv6Host }
     }
     if (!rest.startsWith(':') || !/^\d+$/.test(rest.slice(1))) {
@@ -236,6 +308,8 @@ export function parsePlcProbeTarget(raw: string): ParsePlcProbeTargetResult {
     if (port < 1 || port > 65535) {
       return { ok: false, message: `端口号 ${port} 超出有效范围（1~65535）。` }
     }
+    const lanErr = rejectIfPublicHost(ipv6Host)
+    if (lanErr) return lanErr
     return { ok: true, host: ipv6Host, port, normalized: `[${ipv6Host}]:${port}` }
   }
 
@@ -254,9 +328,13 @@ export function parsePlcProbeTarget(raw: string): ParsePlcProbeTargetResult {
     if (port < 1 || port > 65535) {
       return { ok: false, message: `端口号 ${port} 超出有效范围（1~65535）。` }
     }
+    const lanErr = rejectIfPublicHost(hostPart)
+    if (lanErr) return lanErr
     return { ok: true, host: hostPart, port, normalized: `${hostPart}:${port}` }
   }
 
+  const lanErr = rejectIfPublicHost(normalized)
+  if (lanErr) return lanErr
   return { ok: true, host: normalized, port: null, normalized }
 }
 
@@ -336,6 +414,10 @@ export function formatSidecarDiagnostic(event: {
       return `当前 Sidecar 架构不支持所选驱动${event.detail ? `（${event.detail}）` : ''}。`
     case 'connection_cancelled':
       return '已手动取消本次 PLC 连接探测。'
+    case 'invalid_io_mapping':
+      return event.detail
+        ? `I/O 映射校验未通过，已阻止下发到 PLC：${event.detail}`
+        : 'I/O 映射表存在非法地址、方向冲突或重复点位，已阻止连接；请先在 I/O 映射表中修正标红项。'
     case 'live_plc_hardware_forbidden_in_test_mode':
       return '当前处于自动化测试 / Mock 隔离模式，禁止直连局域网实体 PLC 或宿主机 COM 组件。'
     case 'connection_failed': {

@@ -1053,6 +1053,7 @@ export class SimKernel {
       readonly cabinetComponents?: readonly CabinetComponentLike[]
       readonly hmiBindings?: readonly SidecarHmiBindingRule[]
       readonly autoStartBuiltinDemo?: boolean
+      readonly modbusZeroBased?: boolean
     } = {},
   ): BenchmarkSceneDefinition {
     const hadExternalSession = this.plcBridge.isExternalActive
@@ -1136,11 +1137,15 @@ export class SimKernel {
     this.automation.setEmergencyFrozen(false)
     if (isExternalPlcDriver(config.driver)) {
       this.automation.setBuiltinPlcRunning(false)
+      this.automation.resetHmiRegistersForNewExternalSession()
       const prof = resolveDriverIoProfile(config.driver)
       this.automation.setBrandAndProfile(
         prof.brand,
         prof.targetProfile,
         options?.regenerateTemplate,
+        undefined,
+        undefined,
+        config.modbusZeroBased,
       )
     }
     const resolvedConfig: Omit<SidecarHandshakeConfig, 'sessionEpoch'> = {
@@ -1163,6 +1168,7 @@ export class SimKernel {
   /**
    * Cleanly disconnects an external PLC session while keeping the user's selected driver,
    * IP/port/slot config, and I/O mapping intact so they can tweak parameters and reconnect.
+   * Immediately clears pending outgoing HMI commands and releases DO/AO output Force overrides.
    */
   async disconnectExternalPlcKeepConfig(
     code: 'ok' | 'connection_cancelled' = 'ok',
@@ -1172,6 +1178,8 @@ export class SimKernel {
     this.connectionState = 'Configured'
     this.missedExternalCycles = 0
     this.automation.setEmergencyFrozen(false)
+    this.automation.clearPendingExternalHmiDeltas()
+    this.automation.clearAllOutputForces()
     this.freezeOutputs()
     this.upi.writeFrame((w) => {
       w.setSimSpeedPermille(this.getEffectiveSpeed() * 1000)
@@ -1187,6 +1195,8 @@ export class SimKernel {
     this.connectionState = this.plcBridge.currentState
     if (this.connectionState === 'DisconnectedFrozen') {
       this.automation.setEmergencyFrozen(true)
+      this.automation.clearPendingExternalHmiDeltas()
+      this.automation.clearAllOutputForces()
       this.freezeOutputs()
     }
     this.upi.writeFrame((w) => {
@@ -1197,6 +1207,7 @@ export class SimKernel {
 
   async disconnectExternalPlc(switchToBuiltin = false): Promise<void> {
     await this.plcBridge.disconnect(switchToBuiltin)
+    this.automation.clearPendingExternalHmiDeltas()
     if (switchToBuiltin) {
       this.driver = 'BUILTIN_IEC'
       this.connectionState = 'Configured'
@@ -1205,6 +1216,7 @@ export class SimKernel {
     } else {
       this.connectionState = 'DisconnectedFrozen'
       this.automation.setEmergencyFrozen(true)
+      this.automation.clearAllOutputForces()
       this.freezeOutputs()
     }
     this.upi.writeFrame((w) => {
@@ -1230,6 +1242,8 @@ export class SimKernel {
     this.plcBridge.enterDisconnectedFrozen(driver, reason)
     this.connectionState = 'DisconnectedFrozen'
     this.automation.setEmergencyFrozen(true)
+    this.automation.clearPendingExternalHmiDeltas()
+    this.automation.clearAllOutputForces()
     this.freezeOutputs()
     this.upi.writeFrame((w) => {
       w.setSimSpeedPermille(this.getEffectiveSpeed() * 1000)
@@ -1296,7 +1310,13 @@ export class SimKernel {
     if (this.automation.isLoaded) {
       const t0 = performance.now()
       const externalActive = isExternalPlcDriver(this.driver)
-      this.lastAutomationSnapshot = this.automation.step(SIM_FIXED_DT_S, this.tick, externalActive)
+      const externalOutputsSuppressed = externalActive && this.connectionState !== 'PlcRunSynced'
+      this.lastAutomationSnapshot = this.automation.step(
+        SIM_FIXED_DT_S,
+        this.tick,
+        externalActive,
+        externalOutputsSuppressed,
+      )
       if (solverTimeUs === undefined && !this.circuitEngine) {
         effectiveSolverUs = Math.round((performance.now() - t0) * 1000)
       }

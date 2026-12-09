@@ -25,6 +25,7 @@ export interface WorkbenchStatusBarProps {
   readonly plcDiagnosticCode?: string | null
   readonly plcDiagnosticMessage?: string | null
   readonly modbusRunCoilConfigured?: boolean
+  readonly isMockLoopback?: boolean
   readonly automation?: AutomationRuntimeStatus | null
   readonly recordingStatus: RecordingStatus
   readonly recordingElapsedMs: number
@@ -70,6 +71,7 @@ export function WorkbenchStatusBar(props: WorkbenchStatusBarProps) {
     diagnosticCode: plcDiagnosticCode,
     diagnosticMessage: plcDiagnosticMessage,
     modbusRunCoilConfigured: props.modbusRunCoilConfigured,
+    isMockLoopback: props.isMockLoopback,
   })
 
   return (

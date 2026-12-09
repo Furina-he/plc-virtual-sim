@@ -413,4 +413,74 @@ describe('Cross-brand PLC address parser & templates', () => {
     }
     expect(modbusAssigned[0]?.slotIndex).not.toBe(modbusAssigned[1]?.slotIndex)
   })
+
+  it('prevents extended addresses like DB1.DBX0.0 from stealing vacated static slot 0 and enforces Modbus 1-based rules without Modicon double-shift', () => {
+    // P1-4: Rebinding Q0.0 -> DB1.DBX0.0 MUST allocate from top (e.g. 255), NEVER slot 0!
+    const rebound = assignDynamicIoSlots(
+      'SIEMENS',
+      [
+        { portId: 'm1', direction: 'DO', plcAddress: 'DB1.DBX0.0' },
+        { portId: 'm2', direction: 'DO', plcAddress: 'Q0.1' },
+      ],
+      {
+        reservedStaticSlots: { do: new Set([0, 1]) },
+      },
+    )
+    const m1 = rebound.find((r) => r.portId === 'm1')
+    const m2 = rebound.find((r) => r.portId === 'm2')
+    expect(m1?.valid).toBe(true)
+    expect(m1?.slotIndex).not.toBe(0)
+    expect(m1?.slotIndex).toBe(255)
+    expect(m2?.slotIndex).toBe(1)
+
+    // P1-5: Modbus 1-based rejects C0/DI0/HR0/IR0, maps C1 & 00001 both to wire 0 (canonical C1),
+    // and maps Modicon 40002 -> canonical HR2 (wire 1) with zero double-shift on re-parse!
+    expect(parsePlcAddress('MODBUS', 'C0', { modbusZeroBased: false }).ok).toBe(false)
+    expect(parsePlcAddress('MODBUS', 'HR0', { modbusZeroBased: false }).ok).toBe(false)
+
+    const c1 = parsePlcAddress('MODBUS', 'C1', { modbusZeroBased: false })
+    expect(c1.ok).toBe(true)
+    if (c1.ok) {
+      expect(c1.address.canonical).toBe('C1')
+      expect(c1.address.byteOrIndex).toBe(0)
+    }
+
+    const m40002OneBased = parsePlcAddress('MODBUS', '40002', { modbusZeroBased: false })
+    expect(m40002OneBased.ok).toBe(true)
+    if (m40002OneBased.ok) {
+      expect(m40002OneBased.address.canonical).toBe('HR2')
+      expect(m40002OneBased.address.byteOrIndex).toBe(1)
+      // Re-parsing canonical HR2 in 1-based mode must stay wire offset 1 (no double-shift!)
+      const reparsed = parsePlcAddress('MODBUS', m40002OneBased.address.canonical, {
+        modbusZeroBased: false,
+      })
+      expect(reparsed.ok && reparsed.address.byteOrIndex).toBe(1)
+    }
+
+    // Wire-level duplicate detection in 1-based mode catches C1 + 00001 targeting the same coil
+    const oneBasedConflicts = detectIoMappingConflicts(
+      [
+        { portId: 'estop', kind: 'DI', plcAddress: 'C1' },
+        { portId: 'fault', kind: 'DI', plcAddress: '00001' },
+      ],
+      'MODBUS',
+      { modbusZeroBased: false },
+    )
+    expect(oneBasedConflicts).toHaveLength(1)
+    expect(oneBasedConflicts[0]?.plcAddress).toBe('C1')
+
+    // Default template under 1-based mode shifts base indices by +1
+    const oneBasedTpl = generateDefaultIoTemplate(
+      'MODBUS',
+      'PHYSICAL_PLC',
+      [
+        { portId: 'di0', kind: 'DI', upiChannel: 0 },
+        { portId: 'do0', kind: 'DO', upiChannel: 0 },
+        { portId: 'ai0', kind: 'AI', upiChannel: 0 },
+        { portId: 'ao0', kind: 'AO', upiChannel: 0 },
+      ],
+      { modbusPreset: 'STANDARD', modbusZeroBased: false },
+    )
+    expect(oneBasedTpl.map((t) => t.plcAddress)).toEqual(['C1', 'C101', 'HR1', 'HR101'])
+  })
 })

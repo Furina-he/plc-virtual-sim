@@ -1,8 +1,13 @@
 import {
   LoopbackMockPlcAdapter,
+  MITSUBISHI_ANALOG_FULL_SCALE,
+  MODBUS_ANALOG_FULL_SCALE,
+  SIEMENS_ANALOG_FULL_SCALE,
   UPI_AO_COUNT,
   UPI_DO_BYTES,
   WebSocketPlcBridgeAdapter,
+  type PlcBrand,
+  type SidecarIoMappingRule,
 } from '@plc-sim/core'
 import {
   SimKernel,
@@ -13,25 +18,75 @@ import type { SimRpcPayload } from './sim-protocol'
 
 const mockAdapters = new WeakMap<SimKernel, LoopbackMockPlcAdapter>()
 
-function buildMockVfdLogic(preset: 'echo' | 'vfd_drive' | 'multi_speed') {
+function readSlotBit(bytes: Uint8Array, slot: number): boolean {
+  if (slot < 0 || slot >= bytes.length * 8) return false
+  return ((bytes[slot >> 3] ?? 0) & (1 << (slot & 7))) !== 0
+}
+
+function writeSlotBit(bytes: Uint8Array, slot: number, value: boolean): void {
+  if (slot < 0 || slot >= bytes.length * 8) return
+  const byteIdx = slot >> 3
+  const mask = 1 << (slot & 7)
+  if (value) {
+    bytes[byteIdx] = (bytes[byteIdx] ?? 0) | mask
+  } else {
+    bytes[byteIdx] = (bytes[byteIdx] ?? 0) & ~mask
+  }
+}
+
+function resolvePortSlot(
+  rules: readonly SidecarIoMappingRule[],
+  portId: string,
+  fallbackSlot: number,
+): number {
+  const matched = rules.find((r) => r.portId === portId)
+  if (matched && typeof matched.frameSlot === 'number' && matched.frameSlot >= 0) {
+    return matched.frameSlot
+  }
+  return fallbackSlot
+}
+
+function resolveBrandAnalogFullScale(brand: PlcBrand): number {
+  if (brand === 'MODBUS') return MODBUS_ANALOG_FULL_SCALE
+  if (brand === 'MITSUBISHI') return MITSUBISHI_ANALOG_FULL_SCALE
+  return SIEMENS_ANALOG_FULL_SCALE
+}
+
+function buildMockVfdLogic(
+  preset: 'echo' | 'vfd_drive' | 'multi_speed',
+  getRules: () => readonly SidecarIoMappingRule[],
+  getBrand: () => PlcBrand,
+) {
   if (preset === 'vfd_drive') {
     return (
       di: Uint8Array,
       _ai: Int16Array,
       hmi: Int16Array,
     ): { doBits: Uint8Array; aoValues: Int16Array } => {
+      const rules = getRules()
+      const fullScale = resolveBrandAnalogFullScale(getBrand())
       const doBits = new Uint8Array(UPI_DO_BYTES)
       const aoValues = new Int16Array(UPI_AO_COUNT)
-      const estop = ((di[0] ?? 0) & 0x01) !== 0
+
+      const estopSlot = resolvePortSlot(rules, 'btn_estop', 0)
+      const faultSlot = resolvePortSlot(rules, 'vfd_fault_in', 1)
+      const stfSlot = resolvePortSlot(rules, 'vfd_stf', 0)
+      const strSlot = resolvePortSlot(rules, 'vfd_str', 1)
+      const lampSlot = resolvePortSlot(rules, 'lamp_run', 2)
+      const aoFreqSlot = resolvePortSlot(rules, 'ao_freq_ref', 0)
+
+      const estop = readSlotBit(di, estopSlot) || readSlotBit(di, faultSlot)
       const fwd = (hmi[0] ?? 0) !== 0 && !estop
       const rev = (hmi[1] ?? 0) !== 0 && !fwd && !estop
       const stop = (hmi[2] ?? 0) !== 0 || estop
       const f10 = Math.max(0, Math.min(500, hmi[3] ?? 0))
       if (!stop && (fwd || rev)) {
-        if (fwd) doBits[0] = (doBits[0] ?? 0) | 0x01
-        if (rev) doBits[0] = (doBits[0] ?? 0) | 0x02
-        doBits[0] = (doBits[0] ?? 0) | 0x04
-        aoValues[0] = Math.round((f10 / 500) * 27_648)
+        if (fwd) writeSlotBit(doBits, stfSlot, true)
+        if (rev) writeSlotBit(doBits, strSlot, true)
+        writeSlotBit(doBits, lampSlot, true)
+        if (aoFreqSlot >= 0 && aoFreqSlot < aoValues.length) {
+          aoValues[aoFreqSlot] = Math.round((f10 / 500) * fullScale)
+        }
       }
       return { doBits, aoValues }
     }
@@ -42,16 +97,26 @@ function buildMockVfdLogic(preset: 'echo' | 'vfd_drive' | 'multi_speed') {
       _ai: Int16Array,
       hmi: Int16Array,
     ): { doBits: Uint8Array; aoValues: Int16Array } => {
+      const rules = getRules()
       const doBits = new Uint8Array(UPI_DO_BYTES)
       const aoValues = new Int16Array(UPI_AO_COUNT)
-      const estop = ((di[0] ?? 0) & 0x01) !== 0
+
+      const estopSlot = resolvePortSlot(rules, 'btn_estop', 0)
+      const faultSlot = resolvePortSlot(rules, 'vfd_fault_in', 1)
+      const stfSlot = resolvePortSlot(rules, 'vfd_stf', 0)
+      const rhSlot = resolvePortSlot(rules, 'vfd_rh', 1)
+      const rmSlot = resolvePortSlot(rules, 'vfd_rm', 2)
+      const rlSlot = resolvePortSlot(rules, 'vfd_rl', 3)
+      const lampSlot = resolvePortSlot(rules, 'lamp_run', 4)
+
+      const estop = readSlotBit(di, estopSlot) || readSlotBit(di, faultSlot)
       const step = estop ? 0 : Math.max(0, Math.min(7, hmi[0] ?? 0))
       if (step > 0) {
-        let mask = 0x01 | 0x10 // DO0=STF, DO4=lamp_run
-        if ((step & 4) !== 0) mask |= 0x02 // DO1=RH
-        if ((step & 2) !== 0) mask |= 0x04 // DO2=RM
-        if ((step & 1) !== 0) mask |= 0x08 // DO3=RL
-        doBits[0] = mask
+        writeSlotBit(doBits, stfSlot, true)
+        writeSlotBit(doBits, lampSlot, true)
+        if ((step & 4) !== 0) writeSlotBit(doBits, rhSlot, true)
+        if ((step & 2) !== 0) writeSlotBit(doBits, rmSlot, true)
+        if ((step & 1) !== 0) writeSlotBit(doBits, rlSlot, true)
       }
       return { doBits, aoValues }
     }
@@ -252,6 +317,7 @@ export async function dispatchSimKernelCommand(
         cabinetComponents: cmd.cabinetComponents,
         hmiBindings: cmd.hmiBindings,
         autoStartBuiltinDemo: cmd.autoStartBuiltinDemo,
+        modbusZeroBased: cmd.modbusZeroBased,
       })
       if (k.plcBridge.isExternalActive) {
         await k.reconfigureExternalPlcSession(cmd.hmiBindings)
@@ -292,6 +358,7 @@ export async function dispatchSimKernelCommand(
         cmd.regenerateTemplate,
         cmd.mitsubishiPhysicalInputArea,
         cmd.modbusPreset,
+        cmd.modbusZeroBased,
       )
       if (k.plcBridge.isExternalActive) {
         await k.reconfigureExternalPlcSession()
@@ -366,6 +433,13 @@ export async function dispatchSimKernelCommand(
       return { data: true, mutated: true }
     }
     case 'setHmiRegister': {
+      const kernelState = k.getState()
+      const bridgeState = k.getPlcBridgeSnapshot().state
+      // When an external PLC driver is selected but NOT actively PlcRunSynced,
+      // reject offline HMI command writes so they cannot queue into the next connection.
+      if (kernelState.driver !== 'BUILTIN_IEC' && bridgeState !== 'PlcRunSynced') {
+        return { data: false, mutated: false }
+      }
       k.automation.setHmiRegister(cmd.regIndex, cmd.value, true)
       k.stepOnce()
       return { data: true, mutated: true }
@@ -377,16 +451,25 @@ export async function dispatchSimKernelCommand(
     }
     case 'connectExternalPlcMock': {
       const preset = cmd.mockPreset ?? 'echo'
-      const adapter = new LoopbackMockPlcAdapter(buildMockVfdLogic(preset))
+      const getRules = () => k.automation.buildSidecarIoMappingRules()
+      const getBrand = (): PlcBrand => k.automation.getStatus()?.brand ?? 'SIEMENS'
+      const adapter = new LoopbackMockPlcAdapter(buildMockVfdLogic(preset, getRules, getBrand))
       if (preset === 'vfd_drive') {
-        // Keep PLC->HMI speed feedback registers synchronized on each cycle
-        const baseLogic = buildMockVfdLogic('vfd_drive')!
+        // Keep PLC->HMI speed feedback registers synchronized strictly from actual mapped DO/AO outputs
+        const baseLogic = buildMockVfdLogic('vfd_drive', getRules, getBrand)!
         adapter.setLogic((di, ai, hmi) => {
           const out = baseLogic(di, ai, hmi)
-          const stf = ((out.doBits[0] ?? 0) & 0x01) !== 0
-          const str = ((out.doBits[0] ?? 0) & 0x02) !== 0
-          const f10 = stf || str ? Math.max(0, Math.min(500, hmi[3] ?? 0)) : 0
-          const rpm = Math.round((f10 / 10) * 29)
+          const rules = getRules()
+          const fullScale = resolveBrandAnalogFullScale(getBrand())
+          const stfSlot = resolvePortSlot(rules, 'vfd_stf', 0)
+          const strSlot = resolvePortSlot(rules, 'vfd_str', 1)
+          const aoFreqSlot = resolvePortSlot(rules, 'ao_freq_ref', 0)
+          const stf = readSlotBit(out.doBits, stfSlot)
+          const str = readSlotBit(out.doBits, strSlot)
+          const aoRaw = aoFreqSlot >= 0 && aoFreqSlot < out.aoValues.length ? (out.aoValues[aoFreqSlot] ?? 0) : 0
+          const actualHz = stf || str ? Math.max(0, Math.min(50, (aoRaw / fullScale) * 50)) : 0
+          const f10 = Math.round(actualHz * 10)
+          const rpm = Math.round(actualHz * 29)
           adapter.writeHmiRegisterFromPlc(10, f10)
           adapter.writeHmiRegisterFromPlc(11, rpm)
           adapter.writeHmiRegisterFromPlc(12, stf ? 1 : str ? -1 : 0)
@@ -394,15 +477,24 @@ export async function dispatchSimKernelCommand(
         })
       } else if (preset === 'multi_speed') {
         const speeds = [0, 10, 18, 25, 32, 38, 44, 50]
-        const baseLogic = buildMockVfdLogic('multi_speed')!
+        const baseLogic = buildMockVfdLogic('multi_speed', getRules, getBrand)!
         adapter.setLogic((di, ai, hmi) => {
           const out = baseLogic(di, ai, hmi)
-          const stf = ((out.doBits[0] ?? 0) & 0x01) !== 0
-          const step = stf ? Math.max(0, Math.min(7, hmi[0] ?? 0)) : 0
-          const hz = speeds[step] ?? 0
+          const rules = getRules()
+          const stfSlot = resolvePortSlot(rules, 'vfd_stf', 0)
+          const rhSlot = resolvePortSlot(rules, 'vfd_rh', 1)
+          const rmSlot = resolvePortSlot(rules, 'vfd_rm', 2)
+          const rlSlot = resolvePortSlot(rules, 'vfd_rl', 3)
+          const stf = readSlotBit(out.doBits, stfSlot)
+          const decodedStep = stf
+            ? (readSlotBit(out.doBits, rhSlot) ? 4 : 0) +
+              (readSlotBit(out.doBits, rmSlot) ? 2 : 0) +
+              (readSlotBit(out.doBits, rlSlot) ? 1 : 0)
+            : 0
+          const hz = speeds[decodedStep] ?? 0
           adapter.writeHmiRegisterFromPlc(10, hz * 10)
           adapter.writeHmiRegisterFromPlc(11, Math.round(hz * 29))
-          adapter.writeHmiRegisterFromPlc(12, step)
+          adapter.writeHmiRegisterFromPlc(12, decodedStep)
           return out
         })
       }

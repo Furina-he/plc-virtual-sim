@@ -1,6 +1,7 @@
 import {
   generateDefaultModbusHmiAddress,
   HmiProjectDataSchema,
+  parsePlcAddress,
   type HmiProjectData,
   type HmiWidgetConfig,
   type HmiWidgetKindModel,
@@ -231,50 +232,127 @@ export function createDefaultWidget(
   return base
 }
 
+function formatBrandTrendAddressLabel(
+  label: string,
+  targetPlcAddress: string | undefined,
+): string {
+  if (!targetPlcAddress) return label
+  // Replace factory cross-brand parenthetical hints such as `(MW42 / D111)` or `(MW42)` or `(HR211)`
+  return label.replace(
+    /\s*\((?:(?:MW|D|HR|IR|C|DI)\d+(?:\s*\/\s*(?:MW|D|HR|IR|C|DI)\d+)*)\)\s*$/i,
+    ` (${targetPlcAddress})`,
+  )
+}
+
+function defaultHmiAddressForBrand(
+  sceneId: string,
+  regIndex: number,
+  brand: PlcBrand,
+  modbusPreset: ModbusBrandPreset = 'STANDARD',
+  modbusZeroBased = true,
+): string {
+  if (brand === 'MODBUS') {
+    return generateDefaultModbusHmiAddress(regIndex, modbusPreset, modbusZeroBased)
+  }
+  if (brand === 'MITSUBISHI') {
+    const baseD = sceneId === 'A-14' || sceneId === 'A-15' ? 300 : 100
+    return `D${baseD + Math.max(0, Math.floor(regIndex))}`
+  }
+  return `MW${20 + Math.max(0, Math.floor(regIndex)) * 2}`
+}
+
 function adaptPresetProjectForBrand(
   sceneId: string,
   project: HmiProjectData,
   brand: PlcBrand,
   modbusPreset: ModbusBrandPreset = 'STANDARD',
+  modbusZeroBased = true,
 ): HmiProjectData {
-  if (brand === 'SIEMENS') return project
-  if (brand === 'MODBUS') {
-    return {
-      ...project,
-      screens: project.screens.map((screen) => ({
-        ...screen,
-        widgets: screen.widgets.map((w) => {
-          if (!w.targetPlcAddress) return w
-          return {
-            ...w,
-            targetPlcAddress: generateDefaultModbusHmiAddress(w.hmiRegisterIndex, modbusPreset),
-          }
-        }),
-      })),
-    }
-  }
-  // A-14 / A-15 allocate D100+/D200+ to AI/AO, so their HMI registers use D300+
-  const baseD = sceneId === 'A-14' || sceneId === 'A-15' ? 300 : 100
   return {
     ...project,
     screens: project.screens.map((screen) => ({
       ...screen,
       widgets: screen.widgets.map((w) => {
         if (!w.targetPlcAddress) return w
+        const nextAddr =
+          brand === 'SIEMENS'
+            ? w.targetPlcAddress
+            : defaultHmiAddressForBrand(
+                sceneId,
+                w.hmiRegisterIndex,
+                brand,
+                modbusPreset,
+                modbusZeroBased,
+              )
         return {
           ...w,
-          targetPlcAddress: `D${baseD + w.hmiRegisterIndex}`,
+          label: formatBrandTrendAddressLabel(w.label, nextAddr),
+          targetPlcAddress: nextAddr,
         }
       }),
     })),
   }
 }
 
+/**
+ * Re-aligns an existing HMI project when the user switches PLC brand / Modbus preset / 0-vs-1 base:
+ * - Widgets whose `targetPlcAddress` is invalid under the active brand (e.g. factory `MW42` after
+ *   switching to `MODBUS`) OR matches another brand's factory default are cleanly rebased to the
+ *   active brand's address (`HR211` / preset offset) and their trend title suffix is kept in sync.
+ * - Custom user addresses that are already valid for the active brand are preserved untouched.
+ */
+export function rebaseHmiProjectForBrand(
+  sceneId: string,
+  project: HmiProjectData,
+  brand: PlcBrand,
+  modbusPreset: ModbusBrandPreset = 'STANDARD',
+  modbusZeroBased = true,
+): HmiProjectData {
+  let changed = false
+  const nextScreens = project.screens.map((screen) => {
+    let screenChanged = false
+    const nextWidgets = screen.widgets.map((w) => {
+      if (!w.targetPlcAddress) return w
+      const activeCheck = parsePlcAddress(brand, w.targetPlcAddress, { modbusZeroBased })
+      const expectedDefault = defaultHmiAddressForBrand(
+        sceneId,
+        w.hmiRegisterIndex,
+        brand,
+        modbusPreset,
+        modbusZeroBased,
+      )
+      const isValidUnderActive = activeCheck.ok
+      const nextAddr = isValidUnderActive ? w.targetPlcAddress : expectedDefault
+      const nextLabel = formatBrandTrendAddressLabel(w.label, nextAddr)
+      if (nextAddr !== w.targetPlcAddress || nextLabel !== w.label) {
+        screenChanged = true
+        changed = true
+        return {
+          ...w,
+          label: nextLabel,
+          targetPlcAddress: nextAddr,
+        }
+      }
+      return w
+    })
+    return screenChanged ? { ...screen, widgets: nextWidgets } : screen
+  })
+  return changed ? { ...project, screens: nextScreens } : project
+}
+
 export function createDefaultHmiProjectForScene(
   sceneId: string,
   brand: PlcBrand = 'SIEMENS',
+  modbusPreset: ModbusBrandPreset = 'STANDARD',
+  modbusZeroBased = true,
 ): HmiProjectData {
-  return adaptPresetProjectForBrand(sceneId, buildBaseHmiProjectForScene(sceneId), brand)
+  return adaptPresetProjectForBrand(
+    sceneId,
+    buildBaseHmiProjectForScene(sceneId),
+    brand,
+    modbusPreset,
+    modbusZeroBased,
+  )
 }
 
 function buildBaseHmiProjectForScene(sceneId: string): HmiProjectData {

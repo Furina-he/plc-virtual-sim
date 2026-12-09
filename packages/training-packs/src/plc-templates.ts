@@ -28,6 +28,7 @@ export interface PlcTemplatePackageInput {
   readonly demoStSource?: string
   readonly mitsubishiPhysicalInputArea?: 'M' | 'X_EXT'
   readonly modbusPreset?: ModbusBrandPreset
+  readonly modbusZeroBased?: boolean
   readonly customIoMappings?: readonly { readonly portId: string; readonly plcAddress: string }[]
 }
 
@@ -87,6 +88,12 @@ function resolveSafeTemplateStSource(
     throw new Error(
       `invalid_offline_template_st:${sceneId}:${brand}:internal_ladder_dialect_forbidden`,
     )
+  }
+  if (brand === 'MODBUS') {
+    return trimmed.replace(/\bDINT#27648\b/g, 'DINT#10000').replace(/\b27648\b/g, '10000')
+  }
+  if (brand === 'MITSUBISHI') {
+    return trimmed.replace(/\bDINT#27648\b/g, 'DINT#4000').replace(/\b27648\b/g, '4000')
   }
   return trimmed
 }
@@ -821,6 +828,7 @@ export function buildPlcOfflineTemplatePackage(
     {
       mitsubishiPhysicalInputArea: input.mitsubishiPhysicalInputArea,
       modbusPreset: input.modbusPreset,
+      modbusZeroBased: input.modbusZeroBased,
     },
   )
 
@@ -836,13 +844,17 @@ export function buildPlcOfflineTemplatePackage(
   for (const item of generated) {
     const candidateCustom = customByPort.get(item.portId)
     const customParsed = candidateCustom
-      ? parsePlcAddress(input.brand, candidateCustom, { targetProfile: input.targetProfile })
+      ? parsePlcAddress(input.brand, candidateCustom, {
+          targetProfile: input.targetProfile,
+          modbusZeroBased: input.modbusZeroBased,
+        })
       : null
     const effectiveRaw = customParsed?.ok ? candidateCustom! : item.plcAddress
     const parsed = customParsed?.ok
       ? customParsed
       : parsePlcAddress(input.brand, effectiveRaw, {
           targetProfile: input.targetProfile,
+          modbusZeroBased: input.modbusZeroBased,
         })
     if (!parsed.ok) {
       throw new Error(
@@ -866,10 +878,15 @@ export function buildPlcOfflineTemplatePackage(
       input.brand === 'SIEMENS'
         ? hmi.siemensAddress
         : input.brand === 'MODBUS'
-          ? generateDefaultModbusHmiAddress(hmi.regIndex, input.modbusPreset)
+          ? generateDefaultModbusHmiAddress(
+              hmi.regIndex,
+              input.modbusPreset,
+              input.modbusZeroBased ?? true,
+            )
           : hmi.mitsubishiAddress
     const parsed = parsePlcAddress(input.brand, rawAddr, {
       targetProfile: input.targetProfile,
+      modbusZeroBased: input.modbusZeroBased,
     })
     if (!parsed.ok) {
       throw new Error(
@@ -921,6 +938,7 @@ export function buildPlcOfflineTemplatePackage(
       `(* ============================================================================`,
       ` * ${input.sceneId} · ${input.title} — ${vendorProfile.softwareTitle} 参考 ST 逻辑`,
       ` * 品牌预设：${presetMeta.label} (${presetMeta.vendorHint})`,
+      ` * 模拟量满量程：0..10000（如 A-09 变频器 0..50.0 Hz 线性对应 0..10000）`,
       ` * ----------------------------------------------------------------------------`,
       ...rows.map((r) => {
         const soft = resolveModbusVendorSoftElement(presetId, r.plcAddress)

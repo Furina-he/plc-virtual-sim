@@ -274,6 +274,7 @@ export type SimRpcPayload =
       readonly cabinetComponents?: readonly CabinetComponentLike[]
       readonly hmiBindings?: readonly SidecarHmiBindingRule[]
       readonly autoStartBuiltinDemo?: boolean
+      readonly modbusZeroBased?: boolean
     }
   | { readonly method: 'unloadAutomationScene' }
   | {
@@ -293,6 +294,7 @@ export type SimRpcPayload =
       readonly regenerateTemplate?: boolean
       readonly mitsubishiPhysicalInputArea?: 'M' | 'X_EXT'
       readonly modbusPreset?: ModbusBrandPreset
+      readonly modbusZeroBased?: boolean
     }
   | {
       readonly method: 'setAutomationIoMappings'

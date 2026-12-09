@@ -89,6 +89,8 @@ export interface PlcGatewayTabProps {
   readonly envProbeState?: SidecarEnvProbeViewState
   readonly autoProbeState?: PlcAutoProbeViewState
   readonly configDirtySinceConnect?: boolean
+  readonly invalidIoMappingCount?: number
+  readonly invalidIoMappingSummary?: string | null
   readonly onRefreshEnvProbe?: () => Promise<void>
   readonly onProbePlcHost?: (host: string) => Promise<void>
   readonly onApplyProbeCandidate?: (candidate: PlcAutoProbeCandidate, host: string) => void
@@ -191,7 +193,11 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
   const profile = useMemo(() => resolveDriverIoProfile(activeDriver), [activeDriver])
   const isExternal = activeDriver !== 'BUILTIN_IEC'
   const isMockLoopback = props.sidecarLaunchState?.status === 'mock_loopback'
-  const isConnecting = props.sidecarLaunchState?.status === 'starting'
+  const isConnecting =
+    props.sidecarLaunchState?.status === 'starting' ||
+    props.sidecarLaunchState?.status === 'handshaking'
+  const isHandshaking = props.sidecarLaunchState?.status === 'handshaking'
+  const hasInvalidIoMappings = (props.invalidIoMappingCount ?? 0) > 0
   const isBridgeActive =
     bridge?.state === 'BridgeReady' || bridge?.state === 'PlcRunSynced'
   const isConnectedOrFrozen = isBridgeActive || bridge?.state === 'DisconnectedFrozen'
@@ -314,6 +320,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
     diagnosticCode: bridge?.diagnosticCode ?? null,
     diagnosticMessage: bridge?.diagnosticMessage,
     modbusRunCoilConfigured: Boolean(plcConfig.modbusRunCoilAddress?.trim()),
+    isMockLoopback,
   })
 
   const benchmarkScenes = useMemo(
@@ -766,6 +773,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                 hmiBindings: sceneDef.hmiBindings,
                 demoStSource: getOfflineTemplateStSource(sceneDef.id),
                 modbusPreset: preset,
+                modbusZeroBased: plcConfig.modbusZeroBased ?? true,
                 customIoMappings: activeProject.ioMappings,
               })
               downloadTemplateArtifact(
@@ -1746,6 +1754,31 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
           </Card>
         )}
 
+        {isExternal && hasInvalidIoMappings && (
+          <Alert
+            variant="destructive"
+            className="border-[var(--signal-err-border)] bg-[var(--signal-err-bg)]/50 px-2.5 py-1.5"
+            data-testid="plc-invalid-io-banner"
+          >
+            <AlertTriangle className="size-3.5 text-[var(--signal-err)]" />
+            <AlertDescription className="flex flex-col gap-1.5 text-xs text-[var(--signal-err-text)]">
+              <span>
+                I/O 映射表存在 {props.invalidIoMappingCount} 项非法或冲突地址
+                {props.invalidIoMappingSummary ? `（${props.invalidIoMappingSummary}）` : ''}，已阻止连接以防误写点位。
+              </span>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="h-6 self-start border-[var(--signal-err-border)] bg-background text-xs text-[var(--signal-err-text)]"
+                onClick={props.onOpenIoModal}
+              >
+                打开 I/O 映射表修正
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
+
         {isExternal && props.configDirtySinceConnect && isBridgeActive && !isMockLoopback && (
           <Alert
             className="border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)]/50 px-2.5 py-1.5"
@@ -1770,13 +1803,14 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                 onClick={() => void props.onCancelConnectSidecar?.()}
               >
                 <X className="size-3.5" />
-                <span>取消连接</span>
+                <span>{isHandshaking ? '握手中 · 取消连接' : '取消连接'}</span>
               </Button>
             ) : (
               <Button
                 type="button"
                 size="xs"
                 variant="default"
+                disabled={hasInvalidIoMappings}
                 className="h-7 w-full gap-1.5"
                 data-testid="plc-connect-btn"
                 onClick={() => void props.onConnectSidecar()}
@@ -1806,7 +1840,7 @@ export function PlcGatewayTab(props: PlcGatewayTabProps) {
                       type="button"
                       size="xs"
                       variant="outline"
-                      disabled={isConnecting}
+                      disabled={isConnecting || hasInvalidIoMappings}
                       onClick={() => void props.onConnectMockExternal(true)}
                     >
                       本地环回测试

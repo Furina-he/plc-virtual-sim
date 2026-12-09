@@ -10,7 +10,14 @@ import {
 import type { PlcBridgeSessionSnapshot } from '@plc-sim/sim-worker'
 import type { SidecarEnvProbeIpcReport } from '../../electron/preload'
 
-export type SidecarLaunchStatus = 'idle' | 'starting' | 'ready' | 'mock_loopback' | 'failed' | 'exited'
+export type SidecarLaunchStatus =
+  | 'idle'
+  | 'starting'
+  | 'handshaking'
+  | 'ready'
+  | 'mock_loopback'
+  | 'failed'
+  | 'exited'
 
 export interface SidecarLaunchState {
   readonly status: SidecarLaunchStatus
@@ -230,7 +237,7 @@ export function buildPlcConnectionStepDiagnostics(input: {
       summary: '服务已意外退出',
       detail: sidecarLaunch.errorMessage ?? sidecarLaunch.errorCode,
     }
-  } else if (sidecarLaunch?.status === 'ready') {
+  } else if (sidecarLaunch?.status === 'ready' || sidecarLaunch?.status === 'handshaking') {
     sidecarStep = {
       id: 'sidecar',
       label: '本机后台',
@@ -453,6 +460,13 @@ export function buildPlcConnectionStepDiagnostics(input: {
       label: handshakeLabel,
       tone: 'idle',
       summary: '等待本机后台就绪',
+    }
+  } else if (sidecarLaunch?.status === 'handshaking') {
+    handshakeStep = {
+      id: 'handshake',
+      label: handshakeLabel,
+      tone: 'active',
+      summary: '正在与目标 PLC 握手…（可随时取消）',
     }
   } else if (
     bridge?.failureStage === 'bridge_check' &&

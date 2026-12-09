@@ -488,6 +488,7 @@ export function buildEffectiveSidecarHmiBindings(
   sceneDef: ReturnType<typeof getBenchmarkSceneDefinition>,
   brand: PlcBrand,
   modbusPreset: ModbusBrandPreset = 'STANDARD',
+  modbusZeroBased = true,
 ): { readonly regIndex: number; readonly plcAddress: string }[] {
   const presetByReg = new Map<number, string>()
   const byReg = new Map<number, string>()
@@ -497,10 +498,10 @@ export function buildEffectiveSidecarHmiBindings(
       brand === 'MITSUBISHI'
         ? preset.mitsubishiAddress
         : brand === 'MODBUS'
-          ? generateDefaultModbusHmiAddress(preset.regIndex, modbusPreset)
+          ? generateDefaultModbusHmiAddress(preset.regIndex, modbusPreset, modbusZeroBased)
           : preset.siemensAddress
     if (addr.trim()) {
-      const parsedPreset = parsePlcAddress(brand, addr.trim())
+      const parsedPreset = parsePlcAddress(brand, addr.trim(), { modbusZeroBased })
       const canonical = parsedPreset.ok ? parsedPreset.address.canonical : addr.trim()
       presetByReg.set(preset.regIndex, canonical)
       byReg.set(preset.regIndex, canonical)
@@ -518,7 +519,7 @@ export function buildEffectiveSidecarHmiBindings(
           const rawAddr = w.targetPlcAddress.trim()
           // Only apply widget targetPlcAddress when it is syntactically valid for the active brand;
           // prevents Siemens preset defaults (e.g. MW20) from overwriting Mitsubishi defaults (D100/D300).
-          const parsed = parsePlcAddress(brand, rawAddr)
+          const parsed = parsePlcAddress(brand, rawAddr, { modbusZeroBased })
           if (!parsed.ok) continue
           const canonical = parsed.address.canonical
           const presetAddr = presetByReg.get(w.hmiRegisterIndex)

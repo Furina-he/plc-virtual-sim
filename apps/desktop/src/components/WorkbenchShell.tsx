@@ -11,6 +11,7 @@ import {
 import {
   assignDynamicIoSlots,
   DEFAULT_CABINET_DIN35_RAILS,
+  detectIoMappingConflicts,
   isWireFullyTightened,
   parsePlcProbeTarget,
   resolveDriverIoProfile,
@@ -20,6 +21,7 @@ import {
   tryPlaceOnDin35Rail,
   upsertScenePlcProgram,
   upsertScenePlcProgramProgress,
+  validatePlcAddressForPort,
   type BenchMeterId,
   type Din35MountedSpan,
   type HmiProjectData,
@@ -54,6 +56,7 @@ import {
   mountTrainingRoomViewport,
   OFFLINE_BENCH_OAK_TEX_PATH,
   resolveStageBayMode,
+  VFD_CABINET_FOCUS_TARGET,
   type AutomationDirectControlEvent,
   type BenchMeterInteractEvent,
   type ComponentClickMeta,
@@ -67,6 +70,7 @@ import {
   type WireRewireCommitEvent,
   type WorkstationFocusTarget,
 } from '@plc-sim/scene-3d'
+import { rebaseHmiProjectForBrand } from '@plc-sim/hmi-studio'
 import {
   getBenchmarkSceneDefinition,
   isBenchmarkAutomationSceneId,
@@ -228,7 +232,10 @@ function resolveDefaultPresetForScene(sceneId: string): {
   preset: CameraPresetId
   target: WorkstationFocusTarget
 } {
-  if (isBenchmarkAutomationSceneId(sceneId) && sceneId !== 'A-09' && sceneId !== 'A-10') {
+  if (sceneId === 'A-09' || sceneId === 'A-10') {
+    return { preset: 'cabinet', target: VFD_CABINET_FOCUS_TARGET }
+  }
+  if (isBenchmarkAutomationSceneId(sceneId)) {
     return { preset: 'island', target: AUTOMATION_ISLAND_FOCUS_TARGET }
   }
   return { preset: 'cabinet', target: DEFAULT_CABINET_FOCUS_TARGET }
@@ -1147,8 +1154,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               sceneDef,
               prof.brand,
               effectiveProject.plcConfig?.modbusPreset,
+              effectiveProject.plcConfig?.modbusZeroBased ?? true,
             ),
             autoStartBuiltinDemo: autoStartDemoOnLoad,
+            modbusZeroBased: effectiveProject.plcConfig?.modbusZeroBased ?? true,
           })
           .then(() => {
             if (shouldPreloadDownloadedProgram && savedProgramForMode) {
@@ -1161,7 +1170,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       const focusTimer =
         sceneId !== 'A-09' && sceneId !== 'A-10'
           ? window.setTimeout(() => viewportRef.current?.focusAutomationStage?.(), 180)
-          : null
+          : window.setTimeout(() => viewportRef.current?.focusCabinetContent?.(), 260)
       return () => {
         if (focusTimer !== null) window.clearTimeout(focusTimer)
       }
@@ -1754,6 +1763,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           audit: simAudit,
           motorBridges,
           plcBridgeState: plcBridgeSummary?.state,
+          isMockLoopback: sidecarLaunchState.status === 'mock_loopback',
           automationSummary: automationGuidance,
           builtinPlcProgramSource,
         },
@@ -1781,6 +1791,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       simAudit,
       motorBridges,
       plcBridgeSummary?.state,
+      sidecarLaunchState.status,
       automationGuidance,
       builtinPlcProgramSource,
       verificationMilestones,
@@ -1804,6 +1815,16 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     const externalActive = activeProject.driver !== 'BUILTIN_IEC'
     if (externalActive) {
       const synced = plcBridgeSummary?.state === 'PlcRunSynced'
+      const isMock = sidecarLaunchState.status === 'mock_loopback'
+      if (isMock) {
+        return {
+          label: synced ? '当前运行：本地环回模拟' : '程序来源：本地环回（未运行）',
+          tone: synced ? ('ok' as const) : ('warn' as const),
+          tooltip: synced
+            ? '3D 场景当前由本机环回模拟器驱动（未连接实体外部 PLC）'
+            : '已启用本地环回测试，等待模拟 CPU 切至 RUN',
+        }
+      }
       return {
         label: synced ? '当前运行：外部 PLC' : '程序来源：外部 PLC（未运行）',
         tone: synced ? ('ok' as const) : ('warn' as const),
@@ -1849,6 +1870,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     hasAutomation,
     activeProject.driver,
     plcBridgeSummary?.state,
+    sidecarLaunchState.status,
     builtinPlcRunning,
     builtinPlcProgramSource,
     plcProgramMode,
@@ -3653,11 +3675,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           sceneDef,
           prof.brand,
           built.plcConfig?.modbusPreset,
+          built.plcConfig?.modbusZeroBased ?? true,
         ),
         autoStartBuiltinDemo: false,
+        modbusZeroBased: built.plcConfig?.modbusZeroBased ?? true,
       })
       if (sceneId !== 'A-09' && sceneId !== 'A-10') {
         window.setTimeout(() => viewportRef.current?.focusAutomationStage?.(), 180)
+      } else {
+        window.setTimeout(() => viewportRef.current?.focusCabinetContent?.(), 260)
       }
     },
     [activeProject.driver, electricalEntryMode, loadProject, openDrawerTab, setLadderDirty],
@@ -3712,14 +3738,91 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     lastConnectedConfigSig !== null &&
     lastConnectedConfigSig !== currentPlcConfigSig
 
+  const isMockLoopbackSession = sidecarLaunchState.status === 'mock_loopback'
+
+  const ioMappingValidationSummary = useMemo(() => {
+    if (!isBenchmarkAutomationSceneId(activeProject.sceneId)) {
+      return { count: 0, firstIssue: null as string | null }
+    }
+    const sceneDef = getBenchmarkSceneDefinition(activeProject.sceneId)
+    if (!sceneDef || sceneDef.ports.length === 0) {
+      return { count: 0, firstIssue: null as string | null }
+    }
+    const prof = resolveDriverIoProfile(activeProject.driver)
+    const modbusZeroBased = effectivePlcConfig.modbusZeroBased ?? true
+    const byPort = new Map(activeProject.ioMappings.map((m) => [m.portId, m.plcAddress]))
+    let count = 0
+    let firstIssue: string | null = null
+    for (const port of sceneDef.ports) {
+      const raw = byPort.get(port.portId) ?? ''
+      const check = validatePlcAddressForPort(prof.brand, port.direction, raw, {
+        targetProfile: prof.targetProfile,
+        modbusZeroBased,
+      })
+      if (!check.ok) {
+        count += 1
+        if (!firstIssue) {
+          firstIssue = `${port.label} → "${raw || '空'}"`
+        }
+      }
+    }
+    const conflicts = detectIoMappingConflicts(
+      sceneDef.ports.map((p) => ({
+        portId: p.portId,
+        kind: p.direction,
+        plcAddress: byPort.get(p.portId) ?? '',
+      })),
+      prof.brand,
+      { targetProfile: prof.targetProfile, modbusZeroBased },
+    )
+    if (conflicts.length > 0) {
+      count += conflicts.length
+      if (!firstIssue) {
+        firstIssue = `重复地址 ${conflicts[0]!.plcAddress}`
+      }
+    }
+    return { count, firstIssue }
+  }, [
+    activeProject.sceneId,
+    activeProject.driver,
+    activeProject.ioMappings,
+    effectivePlcConfig.modbusZeroBased,
+  ])
+
   const handleUpdatePlcConfig = useCallback(
     (patch: Partial<PlcConnectionConfig>) => {
+      const nextCfg: PlcConnectionConfig = { ...effectivePlcConfig, ...patch }
       updateActiveProject((prev) => ({
         ...prev,
-        plcConfig: { ...effectivePlcConfig, ...patch },
+        plcConfig: nextCfg,
+        ...(prev.hmiProject &&
+        activeProject.driver === 'GENERIC_MODBUS_TCP' &&
+        (patch.modbusPreset !== undefined || patch.modbusZeroBased !== undefined)
+          ? {
+              hmiProject: rebaseHmiProjectForBrand(
+                prev.sceneId,
+                prev.hmiProject,
+                'MODBUS',
+                nextCfg.modbusPreset ?? 'STANDARD',
+                nextCfg.modbusZeroBased ?? true,
+              ),
+            }
+          : {}),
       }))
+      if (
+        activeProject.driver === 'GENERIC_MODBUS_TCP' &&
+        patch.modbusZeroBased !== undefined
+      ) {
+        void simClientRef.current?.setAutomationBrandProfile({
+          brand: 'MODBUS',
+          targetProfile: 'PHYSICAL_PLC',
+          regenerateTemplate: false,
+          modbusPreset: nextCfg.modbusPreset ?? 'STANDARD',
+          modbusZeroBased: nextCfg.modbusZeroBased,
+        })
+      }
     },
-    [effectivePlcConfig, updateActiveProject],
+    [activeProject.driver, effectivePlcConfig, updateActiveProject],
   )
 
   const handleRefreshEnvProbe = useCallback(async () => {
@@ -3824,10 +3927,23 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         }
         const cfgChanged =
           nextHost !== curCfg.host || nextPort !== curPort || Object.keys(patch).length > 0
+        const nextCfg = cfgChanged ? { ...curCfg, ...patch, host: nextHost, port: nextPort } : curCfg
+        const nextProf = resolveDriverIoProfile(driver)
         return {
           ...prev,
           driver,
-          plcConfig: cfgChanged ? { ...curCfg, ...patch, host: nextHost, port: nextPort } : prev.plcConfig,
+          plcConfig: cfgChanged ? nextCfg : prev.plcConfig,
+          ...(prev.hmiProject
+            ? {
+                hmiProject: rebaseHmiProjectForBrand(
+                  prev.sceneId,
+                  prev.hmiProject,
+                  nextProf.brand,
+                  nextCfg.modbusPreset ?? 'STANDARD',
+                  nextCfg.modbusZeroBased ?? true,
+                ),
+              }
+            : {}),
         }
       })
       const prof = resolveDriverIoProfile(driver)
@@ -3838,6 +3954,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           modbusPreset:
             driver === 'GENERIC_MODBUS_TCP'
               ? (effectivePlcConfig.modbusPreset ?? 'STANDARD')
+              : undefined,
+          modbusZeroBased:
+            driver === 'GENERIC_MODBUS_TCP'
+              ? (effectivePlcConfig.modbusZeroBased ?? true)
               : undefined,
         })
         .then((nextMappings) => {
@@ -3861,21 +3981,37 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       mitsuArea?: 'M' | 'X_EXT',
       modbusPreset?: ModbusBrandPreset,
     ) => {
+      const nextModbusZeroBased =
+        brand === 'MODBUS' ? (effectivePlcConfig.modbusZeroBased ?? true) : undefined
       const nextMappings = await simClientRef.current?.setAutomationBrandProfile({
         brand,
         targetProfile,
         regenerateTemplate: true,
         mitsubishiPhysicalInputArea: mitsuArea,
         modbusPreset,
+        modbusZeroBased: nextModbusZeroBased,
       })
       if (nextMappings && nextMappings.length > 0) {
         let nextProj: PlcProject | null = null
         updateActiveProject((prev) => {
+          const nextCfg =
+            brand === 'MODBUS' && modbusPreset
+              ? { ...(prev.plcConfig ?? effectivePlcConfig), modbusPreset }
+              : prev.plcConfig
           nextProj = {
             ...prev,
             ioMappings: nextMappings,
-            ...(brand === 'MODBUS' && modbusPreset
-              ? { plcConfig: { ...(prev.plcConfig ?? effectivePlcConfig), modbusPreset } }
+            ...(nextCfg !== prev.plcConfig ? { plcConfig: nextCfg } : {}),
+            ...(prev.hmiProject
+              ? {
+                  hmiProject: rebaseHmiProjectForBrand(
+                    prev.sceneId,
+                    prev.hmiProject,
+                    brand,
+                    modbusPreset ?? nextCfg?.modbusPreset ?? 'STANDARD',
+                    nextModbusZeroBased ?? true,
+                  ),
+                }
               : {}),
           }
           return nextProj
@@ -3982,6 +4118,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   const handleConnectMockExternal = useCallback(
     async (cpuRunning: boolean) => {
+      if (ioMappingValidationSummary.count > 0) {
+        notify(
+          `无法启动联调：I/O 映射表存在 ${ioMappingValidationSummary.count} 项非法或冲突地址（${ioMappingValidationSummary.firstIssue ?? '请核对标红项'}），请先修正。`,
+          { id: 'plc-invalid-io-block', severity: 'error' },
+        )
+        return
+      }
       const driver =
         activeProject.driver === 'BUILTIN_IEC' ? 'SIEMENS_PLCSIM' : activeProject.driver
       const mockPreset =
@@ -4005,15 +4148,22 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         notify(
           evt.state === 'PlcRunSynced'
             ? '本地环回联调已同步运行（20 ms 周期 · 倍速锁定 1.0x）'
-            : '本地环回桥接已就绪，等待外部 CPU 切至 RUN',
+            : '本地环回桥接已就绪，等待模拟 CPU 切至 RUN',
           { id: 'plc-connect', severity: 'info' },
         )
       }
     },
-    [activeProject.driver, activeProject.sceneId],
+    [activeProject.driver, activeProject.sceneId, ioMappingValidationSummary],
   )
 
   const handleConnectSidecar = useCallback(async () => {
+    if (ioMappingValidationSummary.count > 0) {
+      notify(
+        `无法连接 PLC：I/O 映射表存在 ${ioMappingValidationSummary.count} 项非法或冲突地址（${ioMappingValidationSummary.firstIssue ?? '请核对标红项'}），已阻止下发以防误写点位。`,
+        { id: 'plc-invalid-io-block', severity: 'error' },
+      )
+      return
+    }
     const api = window.plcDesktop?.sidecar
     if (!api) {
       setSidecarLaunchState({
@@ -4033,6 +4183,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     const driver = activeProject.driver
     const sceneDef = getBenchmarkSceneDefinition(activeProject.sceneId)
     const prof = resolveDriverIoProfile(driver)
+    const modbusZeroBased = effectivePlcConfig.modbusZeroBased ?? true
     const preferMx86FastPath =
       driver === 'MITSUBISHI_GX_SIM2' &&
       envProbeState.status === 'ready' &&
@@ -4063,8 +4214,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       })
       return
     }
+    // Keep cancel button active throughout the actual PLC handshake (TCP/S7/MC/Modbus/MX)
     setSidecarLaunchState({
-      status: 'ready',
+      status: 'handshaking',
       port: startRes.endpoint.port,
       arch: startRes.endpoint.arch,
       timestampIso: new Date().toISOString(),
@@ -4081,8 +4233,17 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           plcAddress: m.plcAddress,
         }
       }),
-      { targetProfile: prof.targetProfile },
+      { targetProfile: prof.targetProfile, modbusZeroBased },
     )
+    const invalidResolved = resolvedDynamic.find((r) => !r.valid)
+    if (invalidResolved) {
+      setSidecarLaunchState({ status: 'idle' })
+      notify(
+        `无法连接 PLC：点位 ${invalidResolved.portId} 地址 "${invalidResolved.plcAddress}" 无效（${invalidResolved.errorMessage ?? '请修正'}）。`,
+        { id: 'plc-invalid-io-block', severity: 'error' },
+      )
+      return
+    }
     const dynamicSlotByPort = new Map(resolvedDynamic.map((r) => [r.portId, r.slotIndex]))
     const ioMappings = rawMappings.map((m) => {
       const port = sceneDef?.ports.find((p) => p.portId === m.portId)
@@ -4101,8 +4262,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       sceneDef,
       prof.brand,
       effectivePlcConfig.modbusPreset,
+      modbusZeroBased,
     )
     const runCoilTrimmed = effectivePlcConfig.modbusRunCoilAddress?.trim()
+    let activeEndpoint = startRes.endpoint
     let evt = await simClientRef.current?.connectExternalPlcSidecar({
       port: startRes.endpoint.port,
       sessionTokenHex: startRes.endpoint.sessionTokenHex,
@@ -4117,7 +4280,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         plcsimVariant: effectivePlcConfig.plcsimVariant,
         mcProtocol: effectivePlcConfig.mcProtocol,
         modbusUnitId: effectivePlcConfig.modbusUnitId,
-        modbusZeroBased: effectivePlcConfig.modbusZeroBased,
+        modbusZeroBased,
         modbusRunCoilAddress: runCoilTrimmed || undefined,
         cycleIntervalMs: effectivePlcConfig.cycleIntervalMs ?? 20,
         ioMappings,
@@ -4144,8 +4307,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         })
         return
       }
+      activeEndpoint = mxRes.endpoint
       setSidecarLaunchState({
-        status: 'ready',
+        status: 'handshaking',
         port: mxRes.endpoint.port,
         arch: mxRes.endpoint.arch,
         timestampIso: new Date().toISOString(),
@@ -4163,6 +4327,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       })
       if (isCancelled()) return
     }
+    setSidecarLaunchState({
+      status: 'ready',
+      port: activeEndpoint.port,
+      arch: activeEndpoint.arch,
+      timestampIso: new Date().toISOString(),
+    })
     if (evt) {
       if (evt.state === 'PlcRunSynced' || evt.state === 'BridgeReady') {
         setLastConnectedConfigSig(currentPlcConfigSig)
@@ -4181,7 +4351,14 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         severity,
       })
     }
-  }, [activeProject, currentPlcConfigSig, effectivePlcConfig, envProbeState, handleRefreshEnvProbe])
+  }, [
+    activeProject,
+    currentPlcConfigSig,
+    effectivePlcConfig,
+    envProbeState,
+    handleRefreshEnvProbe,
+    ioMappingValidationSummary,
+  ])
 
   const handleCancelConnectSidecar = useCallback(async () => {
     connectAttemptIdRef.current += 1
@@ -6168,6 +6345,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   envProbeState={envProbeState}
                   autoProbeState={autoProbeState}
                   configDirtySinceConnect={configDirtySinceConnect}
+                  invalidIoMappingCount={ioMappingValidationSummary.count}
+                  invalidIoMappingSummary={ioMappingValidationSummary.firstIssue}
                   onRefreshEnvProbe={handleRefreshEnvProbe}
                   onProbePlcHost={handleProbePlcHost}
                   onApplyProbeCandidate={handleApplyProbeCandidate}
@@ -6233,6 +6412,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         plcDiagnosticCode={plcBridgeSummary?.diagnosticCode ?? null}
         plcDiagnosticMessage={plcBridgeSummary?.diagnosticMessage ?? null}
         modbusRunCoilConfigured={Boolean(effectivePlcConfig.modbusRunCoilAddress?.trim())}
+        isMockLoopback={isMockLoopbackSession}
         recordingStatus={recordingStatus}
         recordingElapsedMs={recordingElapsedMs}
         bottomDockOpen={bottomDockOpen}
@@ -6286,6 +6466,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         plcBridgeState={plcBridgeSummary?.state ?? 'Configured'}
         plcDiagnosticCode={plcBridgeSummary?.diagnosticCode ?? null}
         plcDiagnosticMessage={plcBridgeSummary?.diagnosticMessage ?? null}
+        isMockLoopback={isMockLoopbackSession}
         canUndo={historyCounts.undoCount > 0}
         canRedo={historyCounts.redoCount > 0}
         onUndo={() => void handleUndoRedo('undo')}
@@ -6322,6 +6503,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       <HmiWorkbenchModal
         open={hmiModalOpen}
         activeProject={activeProject}
+        isMockLoopback={isMockLoopbackSession}
         canUndo={historyCounts.undoCount > 0}
         canRedo={historyCounts.redoCount > 0}
         onUndo={() => void handleUndoRedo('undo')}

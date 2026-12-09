@@ -12,6 +12,10 @@ export interface HmiWidgetRendererProps {
   readonly widget: HmiWidgetConfig
   readonly mode: 'design' | 'runtime'
   readonly rawValue: number
+  /** Disables runtime operator writes (e.g. while external PLC is disconnected). */
+  readonly readOnly?: boolean
+  /** Marks displayed feedback as last-valid pre-disconnect values rather than live PLC telemetry. */
+  readonly staleOffline?: boolean
   readonly trendSamples?: readonly number[]
   readonly trendPoints?: readonly HmiTrendPoint[]
   readonly externalAlarmMessage?: string | null
@@ -31,6 +35,8 @@ export function HmiWidgetRenderer({
   widget,
   mode,
   rawValue,
+  readOnly = false,
+  staleOffline = false,
   trendSamples = [],
   trendPoints,
   externalAlarmMessage,
@@ -45,7 +51,7 @@ export function HmiWidgetRenderer({
   const minRaw = widget.min ?? 0
   const maxRaw = widget.max ?? 100
   const unit = widget.unit ?? ''
-  const interactive = mode === 'runtime'
+  const interactive = mode === 'runtime' && !readOnly
 
   const baseBox: CSSProperties = {
     width: '100%',
@@ -224,6 +230,8 @@ export function HmiWidgetRenderer({
         { value: 1, label: '运行', color: '#15803d' },
       ]
       const matched = states.find((s) => s.value === rawValue) ?? states[0]!
+      const dotColor = staleOffline ? '#71717a' : matched.color
+      const statusText = staleOffline ? `离线 · 上次:${matched.label}` : matched.label
       return (
         <div
           style={{
@@ -233,7 +241,9 @@ export function HmiWidgetRenderer({
             gap: '8px',
             padding: '0 8px',
             borderRadius: 'var(--radius-sm, 6px)',
-            border: '1px solid var(--input, #e4e4e7)',
+            border: staleOffline
+              ? '1px dashed var(--signal-warn-border, #fcd34d)'
+              : '1px solid var(--input, #e4e4e7)',
             background: 'var(--card, #ffffff)',
           }}
         >
@@ -243,7 +253,7 @@ export function HmiWidgetRenderer({
               height: '12px',
               borderRadius: '50%',
               flexShrink: 0,
-              background: matched.color,
+              background: dotColor,
               border: '1px solid rgba(9, 9, 11, 0.28)',
             }}
           />
@@ -265,13 +275,13 @@ export function HmiWidgetRenderer({
                 fontSize: '12px',
                 lineHeight: 1.15,
                 fontWeight: 700,
-                color: 'var(--foreground, #09090b)',
+                color: staleOffline ? 'var(--muted-foreground, #71717a)' : 'var(--foreground, #09090b)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
               }}
             >
-              {matched.label}
+              {statusText}
             </span>
           </div>
         </div>
@@ -290,21 +300,23 @@ export function HmiWidgetRenderer({
             overflow: 'hidden',
             borderRadius: 'var(--radius-sm, 6px)',
             background: 'var(--meter-lcd-bg, #18181b)',
-            border: '1px solid var(--meter-lcd-border, #3f3f46)',
-            color: 'var(--meter-lcd-fg, #a7f3d0)',
+            border: staleOffline
+              ? '1px dashed var(--signal-warn, #d97706)'
+              : '1px solid var(--meter-lcd-border, #3f3f46)',
+            color: staleOffline ? '#d4d4d8' : 'var(--meter-lcd-fg, #a7f3d0)',
           }}
         >
           <span
             style={{
               fontSize: '12px',
               lineHeight: 1.15,
-              color: 'var(--meter-lcd-muted, #6ee7b7)',
+              color: staleOffline ? '#fbbf24' : 'var(--meter-lcd-muted, #6ee7b7)',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
             }}
           >
-            {widget.label}
+            {staleOffline ? `${widget.label}（离线缓存）` : widget.label}
           </span>
           <div
             style={{
@@ -719,7 +731,7 @@ export function HmiWidgetRenderer({
     }
 
     case 'pipe_flow': {
-      const flowing = rawValue > 0
+      const flowing = !staleOffline && rawValue > 0
       return (
         <div
           style={{

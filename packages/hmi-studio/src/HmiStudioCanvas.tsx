@@ -42,9 +42,16 @@ export interface HmiControllerStatusBadge {
 export interface HmiStudioCanvasProps {
   readonly project: HmiProjectData
   readonly brand: PlcBrand
+  readonly modbusZeroBased?: boolean
   readonly registers: readonly number[]
   readonly activeAlarmMessage?: string | null
   readonly controllerStatus?: HmiControllerStatusBadge
+  /**
+   * True when an external PLC channel is selected but NOT currently `PlcRunSynced`:
+   * disables runtime HMI writes (preventing queued offline commands), pauses trend sampling,
+   * and labels displayed telemetry honestly as last-valid pre-disconnect readings.
+   */
+  readonly offlineReadOnly?: boolean
   readonly initialMode?: 'design' | 'runtime'
   readonly onChangeProject: (next: HmiProjectData) => void
   readonly onWriteRegister: (regIndex: number, value: number) => void
@@ -103,6 +110,8 @@ function DraggableCanvasWidget({
   mode,
   isSelected,
   rawValue,
+  readOnly,
+  staleOffline,
   trendSamples,
   trendPoints,
   externalAlarmMessage,
@@ -115,6 +124,8 @@ function DraggableCanvasWidget({
   readonly mode: 'design' | 'runtime'
   readonly isSelected: boolean
   readonly rawValue: number
+  readonly readOnly?: boolean
+  readonly staleOffline?: boolean
   readonly trendSamples?: readonly number[]
   readonly trendPoints?: readonly HmiTrendPoint[]
   readonly externalAlarmMessage?: string | null
@@ -167,6 +178,8 @@ function DraggableCanvasWidget({
         widget={widget}
         mode={mode}
         rawValue={rawValue}
+        readOnly={readOnly}
+        staleOffline={staleOffline}
         trendSamples={trendSamples}
         trendPoints={trendPoints}
         externalAlarmMessage={externalAlarmMessage}
@@ -205,9 +218,11 @@ function DraggableCanvasWidget({
 export function HmiStudioCanvas({
   project,
   brand,
+  modbusZeroBased = true,
   registers,
   activeAlarmMessage,
   controllerStatus,
+  offlineReadOnly = false,
   initialMode = 'runtime',
   onChangeProject,
   onWriteRegister,
@@ -260,7 +275,7 @@ export function HmiStudioCanvas({
   }, [project.screens])
 
   useEffect(() => {
-    if (trendRegIndices.length === 0) return
+    if (trendRegIndices.length === 0 || offlineReadOnly) return
     const nowMs = Date.now()
     setTrendHistory((prev) => {
       const next = { ...prev }
@@ -280,7 +295,7 @@ export function HmiStudioCanvas({
       }
       return changed ? next : prev
     })
-  }, [registers, trendRegIndices])
+  }, [registers, trendRegIndices, offlineReadOnly])
 
   const updateActiveScreenWidgets = (
     updater: (widgets: readonly HmiWidgetConfig[]) => HmiWidgetConfig[],
@@ -449,8 +464,8 @@ export function HmiStudioCanvas({
 
   const selectedAddressCheck = useMemo(() => {
     if (!selectedWidget?.targetPlcAddress?.trim()) return null
-    return parsePlcAddress(brand, selectedWidget.targetPlcAddress)
-  }, [brand, selectedWidget?.targetPlcAddress])
+    return parsePlcAddress(brand, selectedWidget.targetPlcAddress, { modbusZeroBased })
+  }, [brand, modbusZeroBased, selectedWidget?.targetPlcAddress])
 
   const fieldLabelStyle: React.CSSProperties = {
     display: 'flex',
@@ -557,7 +572,9 @@ export function HmiStudioCanvas({
                       bg: 'var(--signal-warn-bg, #fffbeb)',
                       fg: 'var(--signal-warn-text, #92400e)',
                       dot: 'var(--signal-warn, #d97706)',
-                      text: `操控画面 · ${st.label}`,
+                      text: offlineReadOnly
+                        ? `${st.label} · 最后有效读数（写入与趋势采样已暂停）`
+                        : `操控画面 · ${st.label}`,
                     }
                   : st.tone === 'err'
                     ? {
@@ -565,14 +582,18 @@ export function HmiStudioCanvas({
                         bg: 'var(--signal-err-bg, #fef2f2)',
                         fg: 'var(--signal-err-text, #991b1b)',
                         dot: 'var(--signal-err, #dc2626)',
-                        text: `操控画面 · ${st.label}`,
+                        text: offlineReadOnly
+                          ? `${st.label} · 最后有效读数（写入与趋势采样已暂停）`
+                          : `操控画面 · ${st.label}`,
                       }
                     : {
                         border: '1px solid var(--border, #d4d4d8)',
                         bg: 'var(--card, #ffffff)',
                         fg: 'var(--muted-foreground, #52525b)',
                         dot: 'var(--muted-foreground, #71717a)',
-                        text: `操控画面 · ${st.label}（请先点顶栏「运行标准示范」或下载程序）`,
+                        text: offlineReadOnly
+                          ? `${st.label} · 最后有效读数（写入与趋势采样已暂停）`
+                          : `操控画面 · ${st.label}（请先点顶栏「运行标准示范」或下载程序）`,
                       }
             return (
               <span
@@ -900,6 +921,8 @@ export function HmiStudioCanvas({
                     mode={mode}
                     isSelected={mode === 'design' && selectedWidgetId === widget.id}
                     rawValue={registers[widget.hmiRegisterIndex] ?? 0}
+                    readOnly={offlineReadOnly}
+                    staleOffline={offlineReadOnly}
                     trendPoints={trendHistory[widget.hmiRegisterIndex]}
                     externalAlarmMessage={widget.kind === 'alarm_banner' ? activeAlarmMessage : null}
                     onSelect={setSelectedWidgetId}

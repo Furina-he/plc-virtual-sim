@@ -454,7 +454,7 @@ public static partial class SidecarPlcAddressParser
 
     /// <summary>
     /// Resolves a parsed generic Modbus address (`C/DI/HR/IR`) to its Modbus function area
-    /// and wire address (honoring 0-based vs 1-based addressing).
+    /// and wire address (honoring 0-based vs 1-based addressing strictly without clamping 0->0).
     /// </summary>
     public static bool TryResolveGenericModbusAddress(
         ParsedPlcAddress parsed,
@@ -466,9 +466,14 @@ public static partial class SidecarPlcAddressParser
         wireAddress = -1;
         if (parsed.Brand != PlcAddressBrand.Modbus) return false;
 
+        if (!zeroBased && !parsed.IsAlreadyZeroBasedModicon)
+        {
+            if (parsed.ByteOrIndex < 1 || parsed.ByteOrIndex > 65536) return false;
+        }
+
         var rawOffset = (zeroBased || parsed.IsAlreadyZeroBasedModicon)
             ? parsed.ByteOrIndex
-            : Math.Max(0, parsed.ByteOrIndex - 1);
+            : parsed.ByteOrIndex - 1;
         if (rawOffset < 0 || rawOffset > 65535) return false;
 
         switch (parsed.Area)
@@ -492,6 +497,122 @@ public static partial class SidecarPlcAddressParser
             default:
                 return false;
         }
+    }
+
+    /// <summary>
+    /// Independent defense-in-depth direction & data-type check executed both during handshake
+    /// validation and immediately before any live PLC driver write/read operation.
+    /// Guarantees e.g. a Siemens DI port can NEVER write to Q/QW and Mitsubishi DI can NEVER write to Y.
+    /// </summary>
+    public static bool IsDirectionCompatible(
+        PlcAddressBrand brand,
+        string ruleKind,
+        ParsedPlcAddress parsed)
+    {
+        var kind = ruleKind.Trim().ToUpperInvariant();
+        if (kind is "DI" or "DO")
+        {
+            if (!parsed.IsBit) return false;
+            return brand switch
+            {
+                PlcAddressBrand.Siemens => kind == "DI" ? parsed.Area != "Q" : parsed.Area != "I",
+                PlcAddressBrand.Mitsubishi => kind == "DI" ? parsed.Area != "Y" : parsed.Area != "X",
+                PlcAddressBrand.Modbus => kind != "DI" || parsed.Area != "DI",
+                _ => false,
+            };
+        }
+
+        if (kind is "AI" or "AO")
+        {
+            if (parsed.IsBit) return false;
+            return brand switch
+            {
+                PlcAddressBrand.Siemens => kind == "AI" ? parsed.Area != "QW" : parsed.Area != "IW",
+                PlcAddressBrand.Mitsubishi => parsed.Area == "D",
+                PlcAddressBrand.Modbus => kind != "AI" || parsed.Area != "IR",
+                _ => false,
+            };
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Validates the full handshake `IoMappings` list before opening any external PLC connection:
+    /// rejects syntax errors, direction mismatches (e.g. Siemens DI -> Q0.0), 1-based Modbus `0`
+    /// addresses (`C0`), and wire-level duplicate sensor writes (e.g. two DI ports mapping to the
+    /// same wire coil/bit).
+    /// </summary>
+    public static bool ValidateHandshakeMappings(
+        PlcDriverKind driver,
+        bool modbusZeroBased,
+        IReadOnlyList<SidecarIoMappingRule>? mappings,
+        out string? errorDetail)
+    {
+        errorDetail = null;
+        if (mappings is null || mappings.Count == 0 || driver == PlcDriverKind.BuiltinIec)
+        {
+            return true;
+        }
+
+        var brand = driver switch
+        {
+            PlcDriverKind.SiemensPlcSim or PlcDriverKind.SiemensS7Tcp => PlcAddressBrand.Siemens,
+            PlcDriverKind.MitsubishiGxSim2 or PlcDriverKind.MitsubishiMcTcp => PlcAddressBrand.Mitsubishi,
+            PlcDriverKind.GenericModbusTcp => PlcAddressBrand.Modbus,
+            _ => PlcAddressBrand.Siemens,
+        };
+
+        var seenWriteWireTargets = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var rule in mappings)
+        {
+            var kind = rule.Kind?.Trim().ToUpperInvariant() ?? string.Empty;
+            if (kind is not ("DI" or "DO" or "AI" or "AO"))
+            {
+                errorDetail = $"点位 {rule.PortId} 方向 \"{rule.Kind}\" 非法";
+                return false;
+            }
+
+            if (!TryParse(brand, rule.PlcAddress, out var parsed) || parsed is null)
+            {
+                errorDetail = $"点位 {rule.PortId} ({kind}) 地址 \"{rule.PlcAddress}\" 语法非法";
+                return false;
+            }
+
+            if (!IsDirectionCompatible(brand, kind, parsed))
+            {
+                errorDetail = $"点位 {rule.PortId} ({kind}) 不允许绑定地址 \"{parsed.Canonical}\"（方向或数据类型不兼容）";
+                return false;
+            }
+
+            string wireKey;
+            if (brand == PlcAddressBrand.Modbus)
+            {
+                if (!TryResolveGenericModbusAddress(parsed, modbusZeroBased, out var regKind, out var wireAddr))
+                {
+                    errorDetail = $"点位 {rule.PortId} ({kind}) 的 Modbus 地址 \"{rule.PlcAddress}\" 在当前 {(modbusZeroBased ? "0" : "1")} 起步模式下非法";
+                    return false;
+                }
+                wireKey = $"{regKind}:{wireAddr}";
+            }
+            else
+            {
+                wireKey = parsed.Canonical;
+            }
+
+            // Two sensor inputs (DI/AI) writing the exact same PLC wire target would silently overwrite each other
+            if (kind is "DI" or "AI")
+            {
+                if (seenWriteWireTargets.TryGetValue(wireKey, out var prevPort))
+                {
+                    errorDetail = $"传感器点位 {prevPort} 与 {rule.PortId} 指向同一 PLC 协议地址 ({wireKey} / \"{rule.PlcAddress}\")，存在写入冲突";
+                    return false;
+                }
+                seenWriteWireTargets[wireKey] = rule.PortId;
+            }
+        }
+
+        return true;
     }
 
     public static bool GetBit(byte[] bytes, int bitSlot)

@@ -23,6 +23,7 @@ import {
   createDefaultHmiProjectForScene,
   HMI_WIDGET_CATALOG,
   HmiStudioCanvas,
+  rebaseHmiProjectForBrand,
 } from '@plc-sim/hmi-studio'
 import type { AutomationRuntimeStatus } from '@plc-sim/sim-worker'
 import { GripVertical, Layers, Redo2, Undo2 } from 'lucide-react'
@@ -51,6 +52,7 @@ export interface HmiWorkbenchModalProps {
   readonly open: boolean
   readonly activeProject: PlcProject
   readonly automation?: AutomationRuntimeStatus | null
+  readonly isMockLoopback?: boolean
   readonly canUndo?: boolean
   readonly canRedo?: boolean
   readonly onUndo?: () => void
@@ -107,8 +109,13 @@ export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
     bridgeState: storeSnap?.plcBridge.state ?? 'Configured',
     builtinPlcRunning: Boolean(automation?.builtinPlcRunning),
     rttUs: storeSnap?.plcBridge.lastRttUs ?? storeSnap?.upiHeader.sidecarRttUs ?? 0,
+    diagnosticCode: storeSnap?.plcBridge.diagnosticCode ?? null,
     diagnosticMessage: storeSnap?.plcBridge.diagnosticMessage ?? null,
+    modbusRunCoilConfigured: Boolean(activeProject.plcConfig?.modbusRunCoilAddress?.trim()),
+    isMockLoopback: props.isMockLoopback,
   })
+  const isOfflineExternal =
+    plcDriver !== 'BUILTIN_IEC' && (storeSnap?.plcBridge.state ?? 'Configured') !== 'PlcRunSynced'
   useModalHotkeyIsolation(open)
 
   useScopedHotkey(
@@ -140,8 +147,22 @@ export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
     activeProject.driver === 'BUILTIN_IEC'
       ? (automation?.brand ?? 'SIEMENS')
       : resolveDriverIoProfile(activeProject.driver).brand
-  const project: HmiProjectData =
-    activeProject.hmiProject ?? createDefaultHmiProjectForScene(activeProject.sceneId, brand)
+  const modbusPreset = activeProject.plcConfig?.modbusPreset ?? 'STANDARD'
+  const modbusZeroBased = activeProject.plcConfig?.modbusZeroBased ?? true
+  const project: HmiProjectData = activeProject.hmiProject
+    ? rebaseHmiProjectForBrand(
+        activeProject.sceneId,
+        activeProject.hmiProject,
+        brand,
+        modbusPreset,
+        modbusZeroBased,
+      )
+    : createDefaultHmiProjectForScene(
+        activeProject.sceneId,
+        brand,
+        modbusPreset,
+        modbusZeroBased,
+      )
   const activeScreen =
     project.screens.find((s) => s.id === project.activeScreenId) ?? project.screens[0]!
   const activeAlarmMessage = automation?.sceneSnapshot.safety.activeAlarms[0]?.message ?? null
@@ -273,25 +294,39 @@ export function HmiWorkbenchModal(props: HmiWorkbenchModalProps) {
             <HmiStudioCanvas
               project={project}
               brand={brand}
+              modbusZeroBased={modbusZeroBased}
               registers={automation?.hmiRegisters ?? []}
               activeAlarmMessage={activeAlarmMessage}
+              offlineReadOnly={isOfflineExternal}
               controllerStatus={{
                 label: plcPresentation.label,
                 tone: plcPresentation.tone,
                 channelLabel:
                   plcDriver === 'BUILTIN_IEC'
                     ? `内置软 PLC (${brand === 'SIEMENS' ? '西门子语义' : brand === 'MODBUS' ? 'Modbus 语义' : '三菱语义'})`
-                    : brand === 'SIEMENS'
-                      ? 'PROFINET / S7 外部联调'
-                      : brand === 'MODBUS'
-                        ? '通用 Modbus TCP 外部联调'
-                        : 'MC / SLMP 外部联调',
+                    : props.isMockLoopback
+                      ? `本地环回模拟 (${brand === 'SIEMENS' ? 'S7 语义' : brand === 'MODBUS' ? 'Modbus 语义' : '三菱语义'})`
+                      : brand === 'SIEMENS'
+                        ? 'PROFINET / S7 外部联调'
+                        : brand === 'MODBUS'
+                          ? '通用 Modbus TCP 外部联调'
+                          : 'MC / SLMP 外部联调',
               }}
               initialMode="runtime"
               onChangeProject={props.onChangeHmiProject}
-              onWriteRegister={props.onWriteRegister}
+              onWriteRegister={(regIndex, value) => {
+                if (isOfflineExternal) return
+                props.onWriteRegister(regIndex, value)
+              }}
               onResetToPreset={() =>
-                props.onChangeHmiProject(createDefaultHmiProjectForScene(activeProject.sceneId, brand))
+                props.onChangeHmiProject(
+                  createDefaultHmiProjectForScene(
+                    activeProject.sceneId,
+                    brand,
+                    modbusPreset,
+                    modbusZeroBased,
+                  ),
+                )
               }
             />
           </div>

@@ -124,6 +124,24 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
 
         _activeDriver = parsedDriver;
 
+        // Validate every I/O mapping rule (syntax, direction, 1-based bounds, write collisions)
+        // before touching either loopback or live PLC hardware.
+        if (!SidecarPlcAddressParser.ValidateHandshakeMappings(
+            parsedDriver,
+            config.ModbusZeroBased ?? true,
+            config.IoMappings,
+            out var mappingError))
+        {
+            State = PlcConnectionState.Configured;
+            return new SidecarConnectionEvent(
+                SessionEpoch,
+                State,
+                SidecarDiagnosticCodes.InvalidIoMapping,
+                Detail: mappingError ?? "I/O 映射表包含非法或方向不兼容地址",
+                FailureStage: SidecarConnectionStages.PlcHandshake,
+                RawError: mappingError ?? "invalid_io_mapping");
+        }
+
         // In mock / automated test mode OR BUILTIN_IEC, route exclusively to deterministic in-memory loopback.
         if (_mockMode || parsedDriver == PlcDriverKind.BuiltinIec)
         {
@@ -140,6 +158,24 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 SessionEpoch,
                 State,
                 SidecarDiagnosticCodes.LivePlcHardwareForbiddenInTestMode);
+        }
+
+        // Enforce offline LAN-only network boundary (PRODUCT.md §3) on all live TCP PLC connections
+        if (parsedDriver is PlcDriverKind.SiemensS7Tcp or PlcDriverKind.SiemensPlcSim
+            or PlcDriverKind.MitsubishiMcTcp or PlcDriverKind.GenericModbusTcp)
+        {
+            var targetHost = string.IsNullOrWhiteSpace(config.Host) ? "127.0.0.1" : config.Host.Trim();
+            if (!PlcProbeTargetParser.IsAllowedLanHost(targetHost))
+            {
+                State = PlcConnectionState.Configured;
+                return new SidecarConnectionEvent(
+                    SessionEpoch,
+                    State,
+                    SidecarDiagnosticCodes.ConnectionFailed,
+                    Detail: $"出于纯离线机房安全边界，禁止连接公网地址 \"{targetHost}\"，仅允许本机环回或局域网私有地址。",
+                    FailureStage: SidecarConnectionStages.PlcHandshake,
+                    RawError: $"non_lan_host_rejected:{targetHost}");
+            }
         }
 
         return parsedDriver switch
@@ -1075,6 +1111,11 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             }
 
             var kind = rule.Kind.ToUpperInvariant();
+            if (!SidecarPlcAddressParser.IsDirectionCompatible(PlcAddressBrand.Siemens, kind, parsed))
+            {
+                continue;
+            }
+
             if (kind == "DI" && parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var diSlot))
             {
@@ -1186,6 +1227,11 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             }
 
             var kind = rule.Kind.ToUpperInvariant();
+            if (!SidecarPlcAddressParser.IsDirectionCompatible(PlcAddressBrand.Mitsubishi, kind, parsed))
+            {
+                continue;
+            }
+
             if (kind == "DI" && parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var diSlot))
             {
@@ -1332,6 +1378,11 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             }
 
             var kind = rule.Kind.ToUpperInvariant();
+            if (!SidecarPlcAddressParser.IsDirectionCompatible(PlcAddressBrand.Mitsubishi, kind, parsed))
+            {
+                continue;
+            }
+
             if (kind == "DI" && parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleBitSlot(rule, parsed, out var diSlot))
             {
@@ -1598,7 +1649,13 @@ public static class PlcAutoProber
         if (!PlcProbeTargetParser.TryParse(rawTarget, out var host, out var explicitPort))
         {
             var fallbackHost = string.IsNullOrWhiteSpace(rawTarget) ? "127.0.0.1" : rawTarget.Trim();
-            return PlcAutoProbeClassifier.BuildReport(fallbackHost, []);
+            return new PlcAutoProbeReport(
+                Host: fallbackHost,
+                TimestampIso: DateTimeOffset.UtcNow.ToString("O"),
+                RecommendedDriver: null,
+                FallbackToGenericModbus: false,
+                Summary: $"目标地址 \"{fallbackHost}\" 格式非法或不属于本机/局域网私有地址（纯离线机房边界禁止探测公网地址）。",
+                Candidates: []);
         }
 
         var localIps = SidecarEnvProbe.GetLocalIpv4Addresses();
@@ -1619,14 +1676,14 @@ public static class PlcAutoProber
 
             var s7Custom = Task.Run(() => ProbeSiemens(host, customPort, isLocal, isCustomPort: true, preCheckedRttMs: tcpRttMs, cancellationToken), cancellationToken);
             var mcCustom = Task.Run(() => ProbeMitsubishiMc(host, customPort, isCustomPort: true, preCheckedRttMs: tcpRttMs, cancellationToken), cancellationToken);
-            var mbCustom = Task.Run(() => ProbeGenericModbus(host, customPort, preCheckedRttMs: tcpRttMs, cancellationToken), cancellationToken);
+            var mbCustom = Task.Run(() => ProbeGenericModbus(host, customPort, isCustomPort: true, preCheckedRttMs: tcpRttMs, cancellationToken), cancellationToken);
             var customCandidates = await Task.WhenAll(s7Custom, mcCustom, mbCustom);
             return PlcAutoProbeClassifier.BuildReport(host, customCandidates, customPort);
         }
 
         var s7Task = Task.Run(() => ProbeSiemens(host, 102, isLocal, isCustomPort: false, preCheckedRttMs: null, cancellationToken), cancellationToken);
         var mcTask = Task.Run(() => ProbeMitsubishiMc(host, 5000, isCustomPort: false, preCheckedRttMs: null, cancellationToken), cancellationToken);
-        var modbusTask = Task.Run(() => ProbeGenericModbus(host, 502, preCheckedRttMs: null, cancellationToken), cancellationToken);
+        var modbusTask = Task.Run(() => ProbeGenericModbus(host, 502, isCustomPort: false, preCheckedRttMs: null, cancellationToken), cancellationToken);
 
         var candidates = await Task.WhenAll(s7Task, mcTask, modbusTask);
         return PlcAutoProbeClassifier.BuildReport(host, candidates);
@@ -1898,6 +1955,7 @@ public static class PlcAutoProber
     private static PlcAutoProbeCandidate ProbeGenericModbus(
         string host,
         int port,
+        bool isCustomPort,
         double? preCheckedRttMs,
         CancellationToken ct)
     {
@@ -1923,19 +1981,62 @@ public static class PlcAutoProber
         try
         {
             mb.Connect(connectTimeoutMs: 1200, ct);
-            var hrOk = mb.TryReadHoldingRegister(0, out _);
-            var coilOk = hrOk || mb.TryReadCoil(0, out _);
+            var (dataOk, modbusExceptionSeen, protocolMismatch, lastError) = ProbeModbusMbapEndpoint(mb);
+            if (dataOk)
+            {
+                return new PlcAutoProbeCandidate(
+                    Driver: "GENERIC_MODBUS_TCP",
+                    Label: "通用 Modbus TCP（兜底）",
+                    Port: port,
+                    Reachable: true,
+                    Recommended: false,
+                    Confidence: "high",
+                    DetectedModel: $"标准 Modbus TCP 从站 (Unit #1 · :{port})",
+                    Detail: $"端口 {port} Modbus TCP 只读探测通过（FC03/FC01 响应正常），可用于汇川/信捷/台达/施耐德/CODESYS 及任意通用 PLC",
+                    ModbusUnitId: 1,
+                    RttMs: rttMs);
+            }
+
+            if (modbusExceptionSeen)
+            {
+                return new PlcAutoProbeCandidate(
+                    Driver: "GENERIC_MODBUS_TCP",
+                    Label: "通用 Modbus TCP（兜底）",
+                    Port: port,
+                    Reachable: true,
+                    Recommended: false,
+                    Confidence: "medium",
+                    DetectedModel: $"标准 Modbus TCP 从站 (Unit #1 · :{port})",
+                    Detail: $"端口 {port} 返回了合法 Modbus 异常帧（说明从站支持 Modbus TCP，但地址 0 未开放；连接后请选用对应品牌偏移预设）",
+                    ModbusUnitId: 1,
+                    RttMs: rttMs);
+            }
+
+            // On custom ports (or when peer returned non-Modbus/invalid MBAP bytes on port 502),
+            // an open TCP socket alone MUST NOT falsely claim Modbus TCP.
+            if (isCustomPort || protocolMismatch)
+            {
+                return new PlcAutoProbeCandidate(
+                    Driver: "GENERIC_MODBUS_TCP",
+                    Label: "通用 Modbus TCP（兜底）",
+                    Port: port,
+                    Reachable: false,
+                    Recommended: false,
+                    Confidence: "none",
+                    DetectedModel: null,
+                    Detail: $"端口 {port} 已开放，但未响应合法 Modbus TCP (MBAP) 帧（{lastError ?? "无响应"}）");
+            }
+
+            // Standard port 502 timed out without protocol garbage: could be a Modbus PLC using Unit ID != 1
             return new PlcAutoProbeCandidate(
                 Driver: "GENERIC_MODBUS_TCP",
                 Label: "通用 Modbus TCP（兜底）",
                 Port: port,
                 Reachable: true,
                 Recommended: false,
-                Confidence: coilOk ? "high" : "medium",
-                DetectedModel: $"标准 Modbus TCP 从站 (Unit #1 · :{port})",
-                Detail: coilOk
-                    ? $"端口 {port} Modbus TCP 只读探测通过（FC03/FC01 响应正常），可用于汇川/信捷/台达/施耐德/CODESYS 及任意通用 PLC"
-                    : $"端口 {port} 可达，但 Unit #1 地址 0 读取受限，请连接后核对站号与偏移预设",
+                Confidence: "low",
+                DetectedModel: $"端口 502 可达（Unit #1 无应答）",
+                Detail: $"标准 Modbus 端口 502 已开放，但 Unit #1 未返回数据（常见原因：从站 Unit ID 非 1；请连接后核对站号）",
                 ModbusUnitId: 1,
                 RttMs: rttMs);
         }
@@ -1945,13 +2046,74 @@ public static class PlcAutoProber
                 Driver: "GENERIC_MODBUS_TCP",
                 Label: "通用 Modbus TCP（兜底）",
                 Port: port,
-                Reachable: true,
+                Reachable: false,
                 Recommended: false,
-                Confidence: "medium",
-                DetectedModel: $"端口 {port} 可达",
-                Detail: $"端口 {port} 已开放，只读探活返回：{SidecarDetailFormatter.FormatException(ex)}",
-                ModbusUnitId: 1,
-                RttMs: rttMs);
+                Confidence: "none",
+                DetectedModel: null,
+                Detail: $"端口 {port} Modbus 只读探测失败：{SidecarDetailFormatter.FormatException(ex)}");
         }
+    }
+
+    private static (bool DataOk, bool ModbusExceptionSeen, bool ProtocolMismatch, string? LastError) ProbeModbusMbapEndpoint(
+        ModbusTcpFrameClient mb)
+    {
+        var modbusExceptionSeen = false;
+        var protocolMismatch = false;
+        string? lastError = null;
+
+        try
+        {
+            _ = mb.ReadHoldingRegisters(0, 1);
+            return (true, false, false, null);
+        }
+        catch (IOException ex)
+        {
+            lastError = ex.Message;
+            if (ex.Message.StartsWith("modbus_exception(", StringComparison.Ordinal))
+            {
+                modbusExceptionSeen = true;
+            }
+            else if (ex.Message.StartsWith("modbus_invalid_mbap_header", StringComparison.Ordinal) ||
+                ex.Message.StartsWith("modbus_tx_id_mismatch", StringComparison.Ordinal) ||
+                ex.Message.StartsWith("modbus_tcp_peer_closed", StringComparison.Ordinal))
+            {
+                protocolMismatch = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            lastError = SidecarDetailFormatter.FormatException(ex);
+        }
+
+        if (protocolMismatch)
+        {
+            return (false, false, true, lastError);
+        }
+
+        try
+        {
+            _ = mb.ReadCoils(0, 1);
+            return (true, false, false, null);
+        }
+        catch (IOException ex)
+        {
+            lastError = ex.Message;
+            if (ex.Message.StartsWith("modbus_exception(", StringComparison.Ordinal))
+            {
+                modbusExceptionSeen = true;
+            }
+            else if (ex.Message.StartsWith("modbus_invalid_mbap_header", StringComparison.Ordinal) ||
+                ex.Message.StartsWith("modbus_tx_id_mismatch", StringComparison.Ordinal) ||
+                ex.Message.StartsWith("modbus_tcp_peer_closed", StringComparison.Ordinal))
+            {
+                protocolMismatch = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            lastError = SidecarDetailFormatter.FormatException(ex);
+        }
+
+        return (false, modbusExceptionSeen, protocolMismatch, lastError);
     }
 }

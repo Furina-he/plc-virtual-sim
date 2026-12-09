@@ -86,10 +86,12 @@ public static class BatchIoPlanner
 
     /// <summary>
     /// Coalesces Modbus read targets into contiguous `(Kind, StartAddress, Count)` block requests.
+    /// Defaults to `maxGap = 0` (strictly contiguous) so unmapped reserved registers sitting between
+    /// two valid sparse addresses are never bridged into a failing block read.
     /// </summary>
     public static IReadOnlyList<ModbusBlockReadSpan> CoalesceModbusReadSpans(
         IEnumerable<(ModbusRegisterKind Kind, int WireAddress)> items,
-        int maxGap = 4)
+        int maxGap = 0)
     {
         var result = new List<ModbusBlockReadSpan>();
         var grouped = items

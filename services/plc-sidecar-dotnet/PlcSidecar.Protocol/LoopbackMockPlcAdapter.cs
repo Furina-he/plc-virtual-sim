@@ -333,16 +333,36 @@ public static class ModbusMappedIoSynchronizer
                 doReadTargets.Select(t => (t.Kind, t.WireAddr)));
             foreach (var span in bitSpans)
             {
-                var block = span.Kind == ModbusRegisterKind.DiscreteInput
-                    ? transport.ReadDiscreteInputsBlock(span.StartAddress, span.Count)
-                    : transport.ReadCoilsBlock(span.StartAddress, span.Count);
-                foreach (var target in doReadTargets)
+                var targetsInSpan = doReadTargets
+                    .Where(t => t.Kind == span.Kind &&
+                        t.WireAddr >= span.StartAddress &&
+                        t.WireAddr < span.StartAddress + span.Count)
+                    .ToList();
+                try
                 {
-                    if (target.Kind == span.Kind &&
-                        target.WireAddr >= span.StartAddress &&
-                        target.WireAddr < span.StartAddress + block.Length)
+                    var block = span.Kind == ModbusRegisterKind.DiscreteInput
+                        ? transport.ReadDiscreteInputsBlock(span.StartAddress, span.Count)
+                        : transport.ReadCoilsBlock(span.StartAddress, span.Count);
+                    foreach (var target in targetsInSpan)
                     {
-                        SidecarPlcAddressParser.SetBit(doBits, target.Slot, block[target.WireAddr - span.StartAddress]);
+                        var offset = target.WireAddr - span.StartAddress;
+                        if (offset >= 0 && offset < block.Length)
+                        {
+                            SidecarPlcAddressParser.SetBit(doBits, target.Slot, block[offset]);
+                        }
+                    }
+                }
+                catch (IOException ex) when (span.Count > 1 && IsRecoverableModbusBlockAddressException(ex))
+                {
+                    foreach (var target in targetsInSpan)
+                    {
+                        var single = span.Kind == ModbusRegisterKind.DiscreteInput
+                            ? transport.ReadDiscreteInputsBlock(target.WireAddr, 1)
+                            : transport.ReadCoilsBlock(target.WireAddr, 1);
+                        if (single.Length > 0)
+                        {
+                            SidecarPlcAddressParser.SetBit(doBits, target.Slot, single[0]);
+                        }
                     }
                 }
             }
@@ -354,20 +374,46 @@ public static class ModbusMappedIoSynchronizer
                 aoReadTargets.Select(t => (t.Kind, t.WireAddr)));
             foreach (var span in wordSpans)
             {
-                var block = span.Kind == ModbusRegisterKind.InputRegister
-                    ? transport.ReadInputRegistersBlock(span.StartAddress, span.Count)
-                    : transport.ReadHoldingRegistersBlock(span.StartAddress, span.Count);
-                foreach (var target in aoReadTargets)
+                var targetsInSpan = aoReadTargets
+                    .Where(t => t.Kind == span.Kind &&
+                        t.WireAddr >= span.StartAddress &&
+                        t.WireAddr < span.StartAddress + span.Count)
+                    .ToList();
+                try
                 {
-                    if (target.Kind == span.Kind &&
-                        target.WireAddr >= span.StartAddress &&
-                        target.WireAddr < span.StartAddress + block.Length)
+                    var block = span.Kind == ModbusRegisterKind.InputRegister
+                        ? transport.ReadInputRegistersBlock(span.StartAddress, span.Count)
+                        : transport.ReadHoldingRegistersBlock(span.StartAddress, span.Count);
+                    foreach (var target in targetsInSpan)
                     {
-                        aoValues[target.Slot] = block[target.WireAddr - span.StartAddress];
+                        var offset = target.WireAddr - span.StartAddress;
+                        if (offset >= 0 && offset < block.Length)
+                        {
+                            aoValues[target.Slot] = block[offset];
+                        }
+                    }
+                }
+                catch (IOException ex) when (span.Count > 1 && IsRecoverableModbusBlockAddressException(ex))
+                {
+                    foreach (var target in targetsInSpan)
+                    {
+                        var single = span.Kind == ModbusRegisterKind.InputRegister
+                            ? transport.ReadInputRegistersBlock(target.WireAddr, 1)
+                            : transport.ReadHoldingRegistersBlock(target.WireAddr, 1);
+                        if (single.Length > 0)
+                        {
+                            aoValues[target.Slot] = single[0];
+                        }
                     }
                 }
             }
         }
+    }
+
+    private static bool IsRecoverableModbusBlockAddressException(IOException ex)
+    {
+        return ex.Message.Contains("IllegalDataAddress", StringComparison.OrdinalIgnoreCase) ||
+            ex.Message.Contains("code=0x02", StringComparison.OrdinalIgnoreCase);
     }
 }
 

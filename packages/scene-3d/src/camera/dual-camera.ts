@@ -313,6 +313,19 @@ export const DEFAULT_CABINET_FOCUS_TARGET: WorkstationFocusTarget = {
   orbitKind: 'cabinet',
 }
 
+/**
+ * Tighter cabinet framing tailored for VFD scenes (A-09 / A-10) where QF1, VFD1, HL1, and SB0
+ * are mounted across the upper DIN35 rail (`y = 1.58, z = -2.04`); minimizes empty lower
+ * backplate while keeping the one-click `MOTOR_BENCH_FOCUS_TARGET` motor close-up intact.
+ */
+export const VFD_CABINET_FOCUS_TARGET: WorkstationFocusTarget = {
+  id: 'cabinet-vfd',
+  label: '变频控制柜主视',
+  cameraPosition: [-0.01, 1.55, -1.12],
+  lookAt: [-0.01, 1.53, -2.04],
+  orbitKind: 'cabinet',
+}
+
 export const MOTOR_BENCH_FOCUS_TARGET: WorkstationFocusTarget = {
   id: 'motor-bench',
   label: '电机接线盒与台面',
