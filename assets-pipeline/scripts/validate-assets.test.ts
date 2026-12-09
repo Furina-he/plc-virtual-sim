@@ -148,7 +148,7 @@ describe('.glb asset validator', () => {
     expect(report.issues.some((i) => i.code === 'misplaced_action_pivot')).toBe(true)
   })
 
-  it('validates all 106 production .glb assets (38/38 Pedia, 43 Cabinet, 25 Scenes), Lenze VFD pivot hierarchy, and reproducible sources manifest', async () => {
+  it('validates all 108 production .glb assets (39 Pedia incl. 1P fuse variant, 44 Cabinet, 25 Scenes), Lenze VFD pivot hierarchy, and reproducible sources manifest', async () => {
     const repoRoot = resolve(import.meta.dirname, '../..')
     const manifestPath = resolve(repoRoot, 'assets-pipeline/asset-manifest.json')
     const sourcesPath = resolve(repoRoot, 'assets-pipeline/sources-manifest.json')
@@ -172,8 +172,8 @@ describe('.glb asset validator', () => {
       sha256: string
     }>
     const sourceKeySet = new Set(sources.map((s) => `${s.url}::${s.sha256.toLowerCase()}`))
-    expect(manifest.assets.length).toBeGreaterThanOrEqual(106)
-    expect(manifest.assets.filter((a) => a.mode === 'pedia')).toHaveLength(38)
+    expect(manifest.assets.length).toBeGreaterThanOrEqual(108)
+    expect(manifest.assets.filter((a) => a.mode === 'pedia')).toHaveLength(39)
     expect(manifest.assets.filter((a) => a.mode === 'scene')).toHaveLength(25)
 
     for (const item of manifest.assets) {
