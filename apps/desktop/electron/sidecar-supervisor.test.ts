@@ -56,7 +56,11 @@ describe('SidecarSupervisor isolation & lifecycle guard', () => {
       '      process.stdout.write("OUT_" + i + "_" + payload + "\\n");',
       '      process.stderr.write("ERR_" + i + "_" + payload + "\\n");',
       '    }',
-      '    process.stdout.write("FINAL_SENTINEL_LINE\\n", () => process.exit(7));',
+      '    process.stderr.write("", () => {',
+      '      setTimeout(() => {',
+      '        process.stdout.write("FINAL_SENTINEL_LINE\\n", () => setTimeout(() => process.exit(7), 20));',
+      '      }, 20);',
+      '    });',
       '  }, 20);',
       '});',
     ].join('')
@@ -65,9 +69,12 @@ describe('SidecarSupervisor isolation & lifecycle guard', () => {
     expect(endpoint.port).toBe(45123)
     expect(endpoint.arch).toBe('x64')
 
-    // Wait up to 4s for the high-throughput child to finish writing >160KB and exit without deadlocking
+    // Wait up to 4s for the high-throughput child to finish writing >160KB, drain stdio, and exit without deadlocking
     const start = Date.now()
-    while (exits.length === 0 && Date.now() - start < 4000) {
+    while (
+      (exits.length === 0 || !supervisor.getRecentLogs().some((e) => e.line.includes('FINAL_SENTINEL_LINE'))) &&
+      Date.now() - start < 4000
+    ) {
       await new Promise((r) => setTimeout(r, 25))
     }
 
