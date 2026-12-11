@@ -232,7 +232,7 @@ Y007 := X002;
 | `mx_component_missing` | 注册表未检出 `ActUtlType64` 或 `ActUtlType` | 确认已安装三菱官方 MX Component 并完成逻辑站号测试（在 MX Communication Setup Utility 内自带测试先跑通） |
 | `plc_not_reachable` | TCP 建链失败 / 超时 | 检查 `firstError.rawError`、`handshakeDurationMs` 与 `diagnosticDetail`：`ping` 目标 IP、核对端口（S7=`102` / MC 3E=`5000` / Modbus=`502`）、Windows 防火墙、机架/槽位（1200/1500=`0/1`，300=`0/2`） |
 | `transport_disconnected` | 本机 Sidecar WebSocket 断开或进程退出触发即时安全急停（非连续丢帧） | 检查 `firstError.rawError`（如 `sidecar_ws_closed(code=1006)`）与 `sidecarLogs.logs`，确认 NetToPLCSim / Sidecar 未被关闭或杀软拦截 |
-| `watchdog_timeout_frozen` | 运行中实际连续 3 周期（`60ms`）无响应或单轮周期超 `60ms` 触发安全急停 | 查看 `freezeCause`（`consecutive_missed_cycles` vs `wall_clock_watchdog`）、`firstError`、`missedCycles` 与 `p95RttUs`，定位是网络抖动、PLC 扫描过重还是单轮读写耗时偏高 |
+| `watchdog_timeout_frozen` | 运行中连续 3 周期失败，或超过当前通道看门狗上限未完成同步（直连以太网稳态 `500 ms` / 首包 `1500 ms`，仿真桥接稳态 `800 ms` / 首包 `2000 ms`；进程退出或 TCP 断开仍 `< 60 ms` 即刻急停）触发安全冻结并中止 Sidecar 写入 | 查看 `freezeCause`（`consecutive_missed_cycles` vs `wall_clock_watchdog`）、`watchdogTimeoutMs`、`freezeElapsedMs`、`firstError`、`p95RttUs` 与 `sidecarLogs.logs` 中的首周期/慢周期耗时，定位是网络丢包、PLC 扫描停滞还是桥接阻塞 |
 | `connection_cancelled` | 用户在握手等待期间点击了「取消连接」 | 正常用户中断；确认目标参数无误后重新点击连接即可 |
 | `connection_failed` | 驱动层执行期异常（如 S7 读写被拒、Modbus 异常码或 COM `Open()` 返回非零错误码） | 直接读取 `plcBridge.failureStage`、`plcBridge.firstError.rawError` 与 `sidecarLogs.logs` 末 20 行定位原始错误码 |
 | `live_plc_hardware_forbidden_in_test_mode` | 进程环境变量带 `PLC_SIM_MODE=mock` 或 `NODE_ENV=test` | 清除上述环境变量后重新启动 `plc-virtual-sim.exe` |

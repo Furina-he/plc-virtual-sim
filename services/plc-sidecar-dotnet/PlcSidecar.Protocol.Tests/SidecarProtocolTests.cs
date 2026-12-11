@@ -980,6 +980,106 @@ public sealed class SidecarProtocolTests
         await serverTask;
     }
 
+    [Fact]
+    public void BatchIoPlanner_ChunkItemsAndDeferredForceRefresh_PreventPduOverflowAndCpuPollCollisions()
+    {
+        // 1. ChunkItems keeps S7 multi-write PDUs bounded (<= 8 items per PDU)
+        Assert.Empty(BatchIoPlanner.ChunkItems<int>([]));
+
+        var fourItems = Enumerable.Range(0, 4).ToArray(); // A-03: 4 DI bits -> 1 single PDU!
+        var chunks4 = BatchIoPlanner.ChunkItems(fourItems);
+        Assert.Single(chunks4);
+        Assert.Equal([0, 1, 2, 3], chunks4[0]);
+
+        var fifteenItems = Enumerable.Range(0, 15).ToArray(); // A-19: 15 DI bits -> 2 PDUs (8 + 7)!
+        var chunks15 = BatchIoPlanner.ChunkItems(fifteenItems);
+        Assert.Equal(2, chunks15.Count);
+        Assert.Equal(8, chunks15[0].Count);
+        Assert.Equal(7, chunks15[1].Count);
+
+        // 2. WriteOnChangeCache defers full refresh when colliding with a CPU-status poll cycle
+        //    and never double-fires on the cycle immediately following a periodic refresh.
+        var cache = new WriteOnChangeCache(fullRefreshIntervalCycles: 3);
+        Assert.True(cache.BeginCycleForceRefresh(allowForceRefresh: true));   // Cycle 1: initial full sync
+        Assert.False(cache.BeginCycleForceRefresh(allowForceRefresh: true));  // Cycle 2
+        Assert.False(cache.BeginCycleForceRefresh(allowForceRefresh: false)); // Cycle 3: deferred by CPU poll
+        Assert.True(cache.BeginCycleForceRefresh(allowForceRefresh: true));   // Cycle 4: deferred refresh runs
+        Assert.False(cache.BeginCycleForceRefresh(allowForceRefresh: true));  // Cycle 5: NO duplicate refresh!
+        Assert.True(cache.BeginCycleForceRefresh(allowForceRefresh: true));   // Cycle 6: next periodic refresh
+
+        // 3. P2-3: S7 multi-write fallback NEVER retries AggregateException (partial success) or IO/Socket errors;
+        //    ONLY pre-execution PDU-size rejections are eligible for sequential fallback.
+        var partialAgg = new AggregateException(new InvalidOperationException("Write failed for DB99.DBX0.0"));
+        Assert.False(BatchIoPlanner.IsPreExecutionS7MultiWriteRejection(partialAgg));
+        Assert.False(BatchIoPlanner.IsPreExecutionS7MultiWriteRejection(new IOException("broken pipe")));
+        Assert.False(BatchIoPlanner.IsPreExecutionS7MultiWriteRejection(new SocketException()));
+        Assert.True(BatchIoPlanner.IsPreExecutionS7MultiWriteRejection(
+            new Exception("The maximum PDU size of 240 bytes would be exceeded by this write operation.")));
+        Assert.Contains("DB99.DBX0.0", BatchIoPlanner.FormatS7WriteException(partialAgg));
+    }
+
+    [Fact]
+    public void EpochAbortAndDriverMetrics_PreventQueuedWritesAfterFreezeAndReportRealWriteReadCounts()
+    {
+        // P1-2: RequestAbortEpoch immediately blocks queued binary frames for the frozen epoch
+        var adapter = new LoopbackMockPlcAdapter();
+        adapter.ApplyHandshake(new SidecarHandshakeConfig("SIEMENS_PLCSIM", SessionEpoch: 4, CpuRunning: true));
+        var frameBytes = SidecarFrameCodec.EncodeIoCycle(new IoCycleFrame(
+            4, 1, new byte[SidecarProtocolConstants.BitPayloadBytes], new short[SidecarProtocolConstants.AnalogChannelCount]));
+        Assert.NotNull(adapter.HandleBinaryFrame(frameBytes));
+
+        adapter.RequestAbortEpoch(4);
+        Assert.True(adapter.IsEpochAborted(4));
+        Assert.Null(adapter.HandleBinaryFrame(frameBytes));
+
+        // Re-handshake with newer epoch clears abort gate cleanly
+        adapter.ApplyHandshake(new SidecarHandshakeConfig("SIEMENS_PLCSIM", SessionEpoch: 5, CpuRunning: true));
+        Assert.False(adapter.IsEpochAborted(5));
+
+        // P1-2 + Diag-3: Modbus SyncCoalesced reports truthful write/read counts and honors isAborted guard
+        var spy = new SpyModbusTransport();
+        spy.CoilsToRead[100] = true;
+        spy.RegistersToRead[200] = 350;
+        var mappings = new List<SidecarIoMappingRule>
+        {
+            new("di_0", "DI", 0, "C0", FrameSlot: 0),
+            new("do_0", "DO", 0, "C100", FrameSlot: 0),
+            new("ai_0", "AI", 0, "HR0", FrameSlot: 0),
+            new("ao_0", "AO", 0, "HR200", FrameSlot: 0),
+        };
+        var di = new byte[SidecarProtocolConstants.BitPayloadBytes];
+        var ai = new short[SidecarProtocolConstants.AnalogChannelCount];
+        var doBits = new byte[SidecarProtocolConstants.BitPayloadBytes];
+        var aoValues = new short[SidecarProtocolConstants.AnalogChannelCount];
+        var cache = new WriteOnChangeCache(fullRefreshIntervalCycles: 25);
+
+        // When aborted before writes start, ZERO writes reach the PLC
+        var abortedSpy = new SpyModbusTransport();
+        var (abortedWrites, abortedReads) = ModbusMappedIoSynchronizer.SyncCoalesced(
+            abortedSpy, PlcAddressBrand.Modbus, zeroBased: true,
+            new IoCycleFrame(4, 1, di, ai), mappings, doBits, aoValues, cache,
+            allowForceRefresh: true, isAborted: () => true);
+        Assert.Equal(0, abortedWrites);
+        Assert.Equal(0, abortedReads);
+        Assert.Empty(abortedSpy.WrittenCoils);
+        Assert.Empty(abortedSpy.WrittenRegisters);
+
+        // Healthy Cycle #1 writes 2 points and reads 2 spans; Cycle #2 skips unchanged writes
+        var (w1, r1) = ModbusMappedIoSynchronizer.SyncCoalesced(
+            spy, PlcAddressBrand.Modbus, zeroBased: true,
+            new IoCycleFrame(5, 1, di, ai), mappings, doBits, aoValues, cache,
+            allowForceRefresh: true, isAborted: () => false);
+        Assert.Equal(2, w1);
+        Assert.Equal(2, r1);
+
+        var (w2, r2) = ModbusMappedIoSynchronizer.SyncCoalesced(
+            spy, PlcAddressBrand.Modbus, zeroBased: true,
+            new IoCycleFrame(5, 2, di, ai), mappings, doBits, aoValues, cache,
+            allowForceRefresh: true, isAborted: () => false);
+        Assert.Equal(0, w2);
+        Assert.Equal(2, r2);
+    }
+
     private sealed class SpyModbusTransport : IModbusIoTransport
     {
         public List<(int Address, bool Value)> WrittenCoils { get; } = [];

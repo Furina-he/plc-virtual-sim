@@ -359,6 +359,9 @@ export function formatSidecarDiagnostic(event: {
   readonly freezeCause?: PlcFreezeCause
   readonly port102Probe?: Port102ProbeSummary
   readonly missedCycles?: number
+  readonly watchdogTimeoutMs?: number
+  readonly cycleIntervalMs?: number
+  readonly freezeElapsedMs?: number
 }): string {
   switch (event.code) {
     case 'ok':
@@ -402,11 +405,21 @@ export function formatSidecarDiagnostic(event: {
     case 'watchdog_timeout_frozen': {
       const stagePrefix = event.failureStage ? `[${formatSidecarConnectionStage(event.failureStage)}] ` : ''
       const causeDetail = event.rawError ?? event.detail
+      const watchdogMs =
+        event.watchdogTimeoutMs && event.watchdogTimeoutMs > 0
+          ? Math.round(event.watchdogTimeoutMs)
+          : 60
       if (event.freezeCause === 'wall_clock_watchdog') {
-        return `${stagePrefix}单轮周期响应超过 60 ms 看门狗上限${causeDetail ? `（${causeDetail}）` : ''}，已自动安全冻结并清零全部 DO/AO 输出。`
+        return `${stagePrefix}已超过 ${watchdogMs} ms 看门狗上限未完成同步${causeDetail ? `（${causeDetail}）` : ''}，已自动安全冻结并清零全部 DO/AO 输出。`
       }
       const missCount = event.missedCycles && event.missedCycles > 0 ? event.missedCycles : 3
-      return `${stagePrefix}外部 PLC 运行中连续 ${missCount} 周期（60 ms）无响应${causeDetail ? `（${causeDetail}）` : ''}，已自动安全冻结并清零全部 DO/AO 输出。`
+      const actualWindowMs =
+        event.freezeElapsedMs && event.freezeElapsedMs > 0
+          ? Math.round(event.freezeElapsedMs)
+          : event.cycleIntervalMs && event.cycleIntervalMs > 0
+            ? Math.round(missCount * event.cycleIntervalMs)
+            : watchdogMs
+      return `${stagePrefix}外部 PLC 运行中连续 ${missCount} 周期无响应（累计约 ${actualWindowMs} ms）${causeDetail ? `（${causeDetail}）` : ''}，已自动安全冻结并清零全部 DO/AO 输出。`
     }
     case 'unauthorized_token':
       return '本地 Sidecar 会话令牌校验失败（HTTP 403），请重启桥接会话。'
@@ -573,8 +586,8 @@ export interface IPlcBridgeAdapter {
   readonly state: PlcConnectionState
   readonly sessionEpoch: number
   connect(config: SidecarHandshakeConfig): Promise<SidecarConnectionEvent>
-  exchangeIoCycle(frameBytes: Uint8Array): Promise<Uint8Array | null>
-  syncHmiRegisters(frameBytes: Uint8Array): Promise<Uint8Array | null>
+  exchangeIoCycle(frameBytes: Uint8Array, timeoutMs?: number): Promise<Uint8Array | null>
+  syncHmiRegisters(frameBytes: Uint8Array, timeoutMs?: number): Promise<Uint8Array | null>
   disconnect(): Promise<void>
 }
 
@@ -784,6 +797,7 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
   private ws: SidecarWebSocketLike | null = null
   private _state: PlcConnectionState = 'Configured'
   private _sessionEpoch = 0
+  private nextIoWireSeq = 0
   private pendingHandshake: {
     resolve: (evt: SidecarConnectionEvent) => void
     reject: (err: Error) => void
@@ -793,11 +807,15 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
     resolve: (bytes: Uint8Array | null) => void
     reject: (err: Error) => void
     timer: TimerHandle
+    expectedEpoch: number
+    expectedWireSeq: number
+    originalTick: number
   } | null = null
   private pendingHmi: {
     resolve: (bytes: Uint8Array | null) => void
     reject: (err: Error) => void
     timer: TimerHandle
+    expectedEpoch: number
   } | null = null
 
   constructor(options: WebSocketPlcBridgeOptions) {
@@ -950,11 +968,41 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
           if (!bytes || bytes.byteLength === 0) return
           const frameType = bytes[0]
           if (frameType === SIDECAR_FRAME_IO_CYCLE && this.pendingIo) {
+            if (bytes.byteLength >= 9) {
+              const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+              const replyEpoch = view.getUint32(1, true)
+              const replyWireSeq = view.getUint32(5, true)
+              if (
+                replyEpoch !== this.pendingIo.expectedEpoch ||
+                replyWireSeq !== this.pendingIo.expectedWireSeq
+              ) {
+                // Discard stale / delayed IO_CYCLE reply from an earlier timed-out request or epoch
+                // even when simulation kernel stepping is paused and kernel `tick` stays frozen.
+                return
+              }
+            }
             cancelTimer(this.pendingIo.timer)
             const p = this.pendingIo
             this.pendingIo = null
-            p.resolve(bytes)
+            if (bytes.byteLength >= 9) {
+              const restored = new Uint8Array(bytes)
+              new DataView(restored.buffer, restored.byteOffset, restored.byteLength).setUint32(
+                5,
+                p.originalTick >>> 0,
+                true,
+              )
+              p.resolve(restored)
+            } else {
+              p.resolve(bytes)
+            }
           } else if (frameType === SIDECAR_FRAME_HMI_REG_DELTA && this.pendingHmi) {
+            if (bytes.byteLength >= 5) {
+              const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+              const replyEpoch = view.getUint32(1, true)
+              if (replyEpoch !== this.pendingHmi.expectedEpoch) {
+                return
+              }
+            }
             cancelTimer(this.pendingHmi.timer)
             const p = this.pendingHmi
             this.pendingHmi = null
@@ -989,10 +1037,26 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
     }
   }
 
-  async exchangeIoCycle(frameBytes: Uint8Array): Promise<Uint8Array | null> {
+  async exchangeIoCycle(frameBytes: Uint8Array, timeoutMs?: number): Promise<Uint8Array | null> {
     const ws = this.ws
     if (!ws || ws.readyState !== 1) {
       throw new Error('sidecar_ws_not_open')
+    }
+    const effectiveTimeoutMs =
+      timeoutMs !== undefined && Number.isFinite(timeoutMs)
+        ? Math.max(10, Math.round(timeoutMs))
+        : this.requestTimeoutMs
+    const wireBytes = new Uint8Array(frameBytes)
+    const headerView =
+      wireBytes.byteLength >= 9
+        ? new DataView(wireBytes.buffer, wireBytes.byteOffset, wireBytes.byteLength)
+        : null
+    const expectedEpoch = headerView ? headerView.getUint32(1, true) : this._sessionEpoch
+    const originalTick = headerView ? headerView.getUint32(5, true) : 0
+    this.nextIoWireSeq = ((this.nextIoWireSeq + 1) >>> 0) || 1
+    const expectedWireSeq = this.nextIoWireSeq
+    if (headerView) {
+      headerView.setUint32(5, expectedWireSeq, true)
     }
 
     return new Promise<Uint8Array | null>((resolve, reject) => {
@@ -1002,19 +1066,27 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
       }
       const timer = scheduleTimer(() => {
         this.pendingIo = null
-        reject(new Error(`sidecar_io_cycle_timeout(${this.requestTimeoutMs}ms)`))
-      }, this.requestTimeoutMs)
+        reject(new Error(`sidecar_io_cycle_timeout(${effectiveTimeoutMs}ms)`))
+      }, effectiveTimeoutMs)
 
-      this.pendingIo = { resolve, reject, timer }
-      ws.send(frameBytes)
+      this.pendingIo = { resolve, reject, timer, expectedEpoch, expectedWireSeq, originalTick }
+      ws.send(wireBytes)
     })
   }
 
-  async syncHmiRegisters(frameBytes: Uint8Array): Promise<Uint8Array | null> {
+  async syncHmiRegisters(frameBytes: Uint8Array, timeoutMs?: number): Promise<Uint8Array | null> {
     const ws = this.ws
     if (!ws || ws.readyState !== 1) {
       throw new Error('sidecar_ws_not_open')
     }
+    const effectiveTimeoutMs =
+      timeoutMs !== undefined && Number.isFinite(timeoutMs)
+        ? Math.max(10, Math.round(timeoutMs))
+        : this.requestTimeoutMs
+    const expectedEpoch =
+      frameBytes.byteLength >= 5
+        ? new DataView(frameBytes.buffer, frameBytes.byteOffset, frameBytes.byteLength).getUint32(1, true)
+        : this._sessionEpoch
 
     return new Promise<Uint8Array | null>((resolve, reject) => {
       if (this.pendingHmi) {
@@ -1023,10 +1095,10 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
       }
       const timer = scheduleTimer(() => {
         this.pendingHmi = null
-        reject(new Error(`sidecar_hmi_sync_timeout(${this.requestTimeoutMs}ms)`))
-      }, this.requestTimeoutMs)
+        reject(new Error(`sidecar_hmi_sync_timeout(${effectiveTimeoutMs}ms)`))
+      }, effectiveTimeoutMs)
 
-      this.pendingHmi = { resolve, reject, timer }
+      this.pendingHmi = { resolve, reject, timer, expectedEpoch }
       ws.send(frameBytes)
     })
   }
@@ -1040,6 +1112,13 @@ export class WebSocketPlcBridgeAdapter implements IPlcBridgeAdapter {
       ws.onclose = null
       ws.onmessage = null
       ws.onerror = null
+      try {
+        if (ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: 'session_freeze', sessionEpoch: this._sessionEpoch }))
+        }
+      } catch {
+        // ignore send errors on half-closed socket
+      }
       try {
         ws.close(1000, 'client_disconnect')
       } catch {

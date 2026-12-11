@@ -1,8 +1,10 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using PlcSidecar.Host.Mx86;
@@ -64,85 +66,179 @@ app.Map("/ws", async context =>
     }
 
     using var ws = await context.WebSockets.AcceptWebSocketAsync();
+    using var wsCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+    var inbox = Channel.CreateBounded<WebSocketFrameMessage>(new BoundedChannelOptions(16)
+    {
+        FullMode = BoundedChannelFullMode.Wait,
+        SingleReader = true,
+        SingleWriter = true,
+    });
+
+    var workerTask = Task.Run(async () =>
+    {
+        try
+        {
+            await foreach (var message in inbox.Reader.ReadAllAsync(CancellationToken.None))
+            {
+                if (message.MessageType == WebSocketMessageType.Text)
+                {
+                    using var doc = JsonDocument.Parse(message.Payload);
+                    SidecarConnectionEvent? evt = null;
+                    if (doc.RootElement.TryGetProperty("type", out var typeProp))
+                    {
+                        var msgType = typeProp.GetString();
+                        if (string.Equals(msgType, "session_freeze", StringComparison.OrdinalIgnoreCase))
+                        {
+                            await staDispatcher.InvokeAsync(() => { driver.FreezeOnDisconnect(); return true; });
+                            continue;
+                        }
+                        if (string.Equals(msgType, "mock_control", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var ctrl = JsonSerializer.Deserialize<SidecarMockControlCommand>(message.Payload, SidecarJson.Options);
+                            if (ctrl is not null)
+                            {
+                                evt = await staDispatcher.InvokeAsync(() => driver.ApplyMockControl(ctrl));
+                            }
+                        }
+                    }
+                    else
+                    {
+                        var cfg = JsonSerializer.Deserialize<SidecarHandshakeConfig>(message.Payload, SidecarJson.Options);
+                        if (cfg is not null)
+                        {
+                            evt = await staDispatcher.InvokeAsync(() => driver.ApplyHandshake(cfg));
+                        }
+                    }
+
+                    if (evt is not null && ws.State == WebSocketState.Open && !wsCts.IsCancellationRequested)
+                    {
+                        var evtBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(evt, SidecarJson.Options));
+                        await ws.SendAsync(evtBytes, WebSocketMessageType.Text, true, wsCts.Token);
+                    }
+                    continue;
+                }
+
+                if (message.MessageType == WebSocketMessageType.Binary && message.Payload.Length >= 5)
+                {
+                    var payload = message.Payload;
+                    var frameEpoch = BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(1, 4));
+                    if (driver.IsEpochAborted(frameEpoch) || ws.State != WebSocketState.Open || wsCts.IsCancellationRequested)
+                    {
+                        continue;
+                    }
+
+                    var (reply, stateEvents) = await staDispatcher.InvokeAsync(() =>
+                    {
+                        if (driver.IsEpochAborted(frameEpoch) || driver.State == PlcConnectionState.DisconnectedFrozen)
+                        {
+                            return ((byte[]?)null, new List<SidecarConnectionEvent>());
+                        }
+                        var r = driver.HandleBinaryFrame(payload);
+                        var evts = new List<SidecarConnectionEvent>();
+                        while (driver.DequeuePendingStateEvent() is { } e) evts.Add(e);
+                        return (r, evts);
+                    });
+                    if (driver.IsEpochAborted(frameEpoch) || ws.State != WebSocketState.Open || wsCts.IsCancellationRequested)
+                    {
+                        continue;
+                    }
+                    foreach (var stateEvt in stateEvents)
+                    {
+                        var stateBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(stateEvt, SidecarJson.Options));
+                        await ws.SendAsync(stateBytes, WebSocketMessageType.Text, true, wsCts.Token);
+                    }
+                    if (reply is not null)
+                    {
+                        await ws.SendAsync(reply, WebSocketMessageType.Binary, true, wsCts.Token);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            await staDispatcher.InvokeAsync(() => { driver.FreezeOnDisconnect(); return true; });
+        }
+        catch (WebSocketException)
+        {
+            await staDispatcher.InvokeAsync(() => { driver.FreezeOnDisconnect(); return true; });
+        }
+    });
 
     try
     {
-        while (ws.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
+        while (ws.State == WebSocketState.Open && !wsCts.IsCancellationRequested)
         {
             var message = await SidecarWebSocketFraming.ReceiveFullMessageAsync(
                 ws,
                 SidecarWebSocketFraming.DefaultMaxPayloadBytes,
-                context.RequestAborted);
+                wsCts.Token);
 
             if (message.MessageType == WebSocketMessageType.Close)
             {
-                await staDispatcher.InvokeAsync(() =>
+                driver.RequestAbortEpoch(driver.SessionEpoch);
+                wsCts.Cancel();
+                inbox.Writer.TryComplete();
+                await workerTask;
+                await staDispatcher.InvokeAsync(() => { driver.FreezeOnDisconnect(); return true; });
+                if (ws.State == WebSocketState.CloseReceived)
                 {
-                    driver.FreezeOnDisconnect();
-                    return true;
-                });
-                await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "closed", CancellationToken.None);
+                    await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "closed", CancellationToken.None);
+                }
                 break;
             }
 
             if (message.MessageType == WebSocketMessageType.Text)
             {
-                using var doc = JsonDocument.Parse(message.Payload);
-                SidecarConnectionEvent? evt = null;
-                if (doc.RootElement.TryGetProperty("type", out var typeProp) &&
-                    string.Equals(typeProp.GetString(), "mock_control", StringComparison.OrdinalIgnoreCase))
+                var isSessionFreeze = false;
+                try
                 {
-                    var ctrl = JsonSerializer.Deserialize<SidecarMockControlCommand>(message.Payload, SidecarJson.Options);
-                    if (ctrl is not null)
+                    using var doc = JsonDocument.Parse(message.Payload);
+                    if (doc.RootElement.TryGetProperty("type", out var typeProp) &&
+                        string.Equals(typeProp.GetString(), "session_freeze", StringComparison.OrdinalIgnoreCase))
                     {
-                        evt = await staDispatcher.InvokeAsync(() => driver.ApplyMockControl(ctrl));
+                        isSessionFreeze = true;
+                        var targetEpoch = doc.RootElement.TryGetProperty("sessionEpoch", out var epochProp) &&
+                            epochProp.TryGetUInt32(out var parsedEpoch)
+                            ? parsedEpoch
+                            : driver.SessionEpoch;
+                        driver.RequestAbortEpoch(targetEpoch);
                     }
                 }
-                else
+                catch
                 {
-                    var cfg = JsonSerializer.Deserialize<SidecarHandshakeConfig>(message.Payload, SidecarJson.Options);
-                    if (cfg is not null)
-                    {
-                        evt = await staDispatcher.InvokeAsync(() => driver.ApplyHandshake(cfg));
-                    }
+                    // ignore malformed JSON
                 }
-
-                if (evt is not null)
+                if (isSessionFreeze)
                 {
-                    var evtBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(evt, SidecarJson.Options));
-                    await ws.SendAsync(evtBytes, WebSocketMessageType.Text, true, context.RequestAborted);
+                    inbox.Writer.TryWrite(message);
+                    continue;
                 }
-                continue;
             }
-
-            if (message.MessageType == WebSocketMessageType.Binary)
+            else if (message.MessageType == WebSocketMessageType.Binary && message.Payload.Length >= 5)
             {
-                var payload = message.Payload;
-                var (reply, stateEvents) = await staDispatcher.InvokeAsync(() =>
+                var frameEpoch = BinaryPrimitives.ReadUInt32LittleEndian(message.Payload.AsSpan(1, 4));
+                if (driver.IsEpochAborted(frameEpoch))
                 {
-                    var r = driver.HandleBinaryFrame(payload);
-                    var evts = new List<SidecarConnectionEvent>();
-                    while (driver.DequeuePendingStateEvent() is { } e) evts.Add(e);
-                    return (r, evts);
-                });
-                foreach (var stateEvt in stateEvents)
-                {
-                    var stateBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(stateEvt, SidecarJson.Options));
-                    await ws.SendAsync(stateBytes, WebSocketMessageType.Text, true, context.RequestAborted);
-                }
-                if (reply is not null)
-                {
-                    await ws.SendAsync(reply, WebSocketMessageType.Binary, true, context.RequestAborted);
+                    continue;
                 }
             }
+
+            await inbox.Writer.WriteAsync(message, wsCts.Token);
         }
     }
     catch (OperationCanceledException)
     {
-        await staDispatcher.InvokeAsync(() => { driver.FreezeOnDisconnect(); return true; });
+        driver.RequestAbortEpoch(driver.SessionEpoch);
     }
     catch (WebSocketException)
     {
+        driver.RequestAbortEpoch(driver.SessionEpoch);
+    }
+    finally
+    {
+        wsCts.Cancel();
+        inbox.Writer.TryComplete();
+        try { await workerTask; } catch { /* ignore */ }
         await staDispatcher.InvokeAsync(() => { driver.FreezeOnDisconnect(); return true; });
     }
 });

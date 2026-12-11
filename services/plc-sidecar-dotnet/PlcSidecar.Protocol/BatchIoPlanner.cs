@@ -28,8 +28,73 @@ public static class BatchIoPlanner
 {
     public const int DefaultMaxGapBytes = 4;
     public const int DefaultMaxSpanBytes = 64;
+    public const int DefaultMaxS7WriteItemsPerPdu = 8;
     public const int DefaultMaxModbusCoilsPerSpan = 64;
     public const int DefaultMaxModbusRegistersPerSpan = 32;
+
+    /// <summary>
+    /// Splits write descriptors into bounded chunks (default 8 items per S7 PDU) so batched
+    /// multi-variable writes stay well below S7-1200's 240B PDU ceiling and NetToPLCSim's 20-item limit.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<T>> ChunkItems<T>(
+        IReadOnlyList<T> items,
+        int maxItemsPerChunk = DefaultMaxS7WriteItemsPerPdu)
+    {
+        if (items.Count == 0) return [];
+        var chunkSize = Math.Max(1, maxItemsPerChunk);
+        var chunks = new List<IReadOnlyList<T>>((items.Count + chunkSize - 1) / chunkSize);
+        for (var i = 0; i < items.Count; i += chunkSize)
+        {
+            var count = Math.Min(chunkSize, items.Count - i);
+            var slice = new T[count];
+            for (var j = 0; j < count; j++)
+            {
+                slice[j] = items[i + j];
+            }
+            chunks.Add(slice);
+        }
+        return chunks;
+    }
+
+    /// <summary>
+    /// Determines whether an S7 multi-write exception indicates a pre-execution PDU/protocol
+    /// rejection (zero items applied to the PLC) where sequential single-item fallback is safe.
+    /// NEVER returns true for `AggregateException` (partial item-level results where some items
+    /// already succeeded in the PLC) or transport `IOException`/`SocketException` failures.
+    /// </summary>
+    public static bool IsPreExecutionS7MultiWriteRejection(Exception ex)
+    {
+        if (ex is AggregateException or IOException or System.Net.Sockets.SocketException)
+        {
+            return false;
+        }
+        var msg = ex.Message ?? string.Empty;
+        return msg.Contains("maximum PDU", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("PDU size", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("MaxPDUSize", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("WriteMultiple", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("not supported", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Flattens `AggregateException` item errors from `S7WriteMultiple.ParseResponse` into a
+    /// concise single-line diagnostic string without hiding which address failed.
+    /// </summary>
+    public static string FormatS7WriteException(Exception ex)
+    {
+        if (ex is AggregateException agg)
+        {
+            var flat = agg.Flatten().InnerExceptions;
+            if (flat.Count == 1)
+            {
+                return SidecarDetailFormatter.FormatException(flat[0]);
+            }
+            var parts = flat.Take(3).Select(SidecarDetailFormatter.FormatException);
+            var suffix = flat.Count > 3 ? $" (+{flat.Count - 3} more)" : string.Empty;
+            return SidecarDetailFormatter.Sanitize(string.Join("; ", parts) + suffix, maxLen: 220);
+        }
+        return SidecarDetailFormatter.FormatException(ex);
+    }
 
     /// <summary>
     /// Coalesces byte ranges `(Area, DbNumber, ByteOffset, WidthBytes)` into contiguous spans.
@@ -164,18 +229,26 @@ public sealed class WriteOnChangeCache
         _cyclesSinceRefresh = 0;
     }
 
-    public bool BeginCycleForceRefresh()
+    public bool BeginCycleForceRefresh(bool allowForceRefresh = true)
     {
         if (_cyclesSinceRefresh == 0)
         {
             _cyclesSinceRefresh = 1;
             return true;
         }
-        if (++_cyclesSinceRefresh >= FullRefreshIntervalCycles)
+        if (_cyclesSinceRefresh + 1 >= FullRefreshIntervalCycles)
         {
-            _cyclesSinceRefresh = 0;
+            if (!allowForceRefresh)
+            {
+                // Defer periodic full refresh by one cycle so it never stacks onto a CPU-status poll cycle.
+                _cyclesSinceRefresh = FullRefreshIntervalCycles - 1;
+                return false;
+            }
+            // Reset to 1 (not 0) so the immediately following cycle does not trigger a duplicate refresh.
+            _cyclesSinceRefresh = 1;
             return true;
         }
+        _cyclesSinceRefresh += 1;
         return false;
     }
 

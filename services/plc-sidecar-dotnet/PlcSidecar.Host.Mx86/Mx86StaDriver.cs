@@ -28,9 +28,24 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
     private Type? _comType;
     private string? _cachedRunDevice;
     private int _cyclesSinceCpuPoll;
+    private long _abortedEpoch = -1;
 
     public PlcConnectionState State { get; private set; } = PlcConnectionState.Configured;
     public uint SessionEpoch { get; private set; }
+
+    public void RequestAbortEpoch(uint sessionEpoch)
+    {
+        // Strictly atomic flag update (zero off-STA COM calls); checked before every STA write.
+        while (true)
+        {
+            var current = Volatile.Read(ref _abortedEpoch);
+            if (current >= sessionEpoch) break;
+            if (Interlocked.CompareExchange(ref _abortedEpoch, sessionEpoch, current) == current) break;
+        }
+        _mockAdapter.RequestAbortEpoch(sessionEpoch);
+    }
+
+    public bool IsEpochAborted(uint sessionEpoch) => Volatile.Read(ref _abortedEpoch) >= sessionEpoch;
 
     public SidecarConnectionEvent? DequeuePendingStateEvent()
     {
@@ -63,6 +78,7 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
     public void ConfigureSession(uint sessionEpoch, bool cpuRunning)
     {
         SessionEpoch = sessionEpoch;
+        Volatile.Write(ref _abortedEpoch, -1);
         _mockAdapter.ConfigureSession(sessionEpoch, cpuRunning);
         State = _mockAdapter.State;
     }
@@ -78,6 +94,7 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
     {
         CloseCom();
         SessionEpoch = config.SessionEpoch;
+        Volatile.Write(ref _abortedEpoch, -1);
         _activeConfig = config;
         _hmiCache.Clear();
         _writeCache.Clear();
@@ -268,7 +285,12 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
 
     private byte[]? HandleStaIoCycle(IoCycleFrame incoming)
     {
-        if (incoming.SessionEpoch != SessionEpoch) return null;
+        if (incoming.SessionEpoch != SessionEpoch ||
+            IsEpochAborted(incoming.SessionEpoch) ||
+            State == PlcConnectionState.DisconnectedFrozen)
+        {
+            return null;
+        }
 
         var doBits = new byte[SidecarProtocolConstants.BitPayloadBytes];
         var aoValues = new short[SidecarProtocolConstants.AnalogChannelCount];
@@ -331,11 +353,12 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
         var mappings = _activeConfig?.IoMappings;
         if (mappings is not null)
         {
-            var forceRefresh = _writeCache.BeginCycleForceRefresh();
+            var forceRefresh = _writeCache.BeginCycleForceRefresh(allowForceRefresh: !shouldPollCpu);
             try
             {
                 foreach (var rule in mappings)
                 {
+                    if (IsEpochAborted(incoming.SessionEpoch)) return null;
                     if (!SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, rule.PlcAddress, out var parsed) || parsed is null)
                     {
                         continue;
@@ -461,7 +484,11 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
 
     private byte[]? HandleStaHmiDelta(HmiRegDeltaFrame incoming)
     {
-        if (incoming.SessionEpoch != SessionEpoch || _comInstance is null || _comType is null)
+        if (incoming.SessionEpoch != SessionEpoch ||
+            IsEpochAborted(incoming.SessionEpoch) ||
+            State == PlcConnectionState.DisconnectedFrozen ||
+            _comInstance is null ||
+            _comType is null)
         {
             return null;
         }
@@ -483,6 +510,7 @@ public sealed class MxComponentV4StaDriver : IPlcBridgeDriver, IDisposable
         {
             foreach (var entry in incoming.Entries)
             {
+                if (IsEpochAborted(incoming.SessionEpoch)) return null;
                 _hmiCache[entry.RegIndex] = entry.Value;
                 if (bindings.TryGetValue(entry.RegIndex, out var addr) &&
                     SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, addr, out var parsed) &&

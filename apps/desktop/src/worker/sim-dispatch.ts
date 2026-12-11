@@ -7,6 +7,7 @@ import {
   UPI_DO_BYTES,
   WebSocketPlcBridgeAdapter,
   type PlcBrand,
+  type PlcDriverKind,
   type SidecarIoMappingRule,
 } from '@plc-sim/core'
 import {
@@ -17,6 +18,46 @@ import {
 import type { SimRpcPayload } from './sim-protocol'
 
 const mockAdapters = new WeakMap<SimKernel, LoopbackMockPlcAdapter>()
+
+export interface LiveSidecarTimingBudget {
+  readonly cycleIntervalMs: number
+  readonly handshakeTimeoutMs: number
+  readonly requestTimeoutMs: number
+  readonly watchdogTimeoutMs: number
+  readonly initialSyncWatchdogMs: number
+}
+
+/**
+ * Computes confirmed request and watchdog budgets for live external Sidecar sessions:
+ * - Steady-state silent-stall cutoff: direct LAN PLC `500 ms` (`max(500, 6×cycle)`),
+ *   simulator bridges (`SIEMENS_PLCSIM` / `MITSUBISHI_GX_SIM2`) `800 ms` (`max(800, 8×cycle)`).
+ * - First RUN-cycle cold-start warm-up (while DO/AO are still zeroed): `1500 ms` (LAN) / `2000 ms` (simulator).
+ * - Per-request timeout aligns with the active watchdog window so slow initial cycles never time out
+ *   prematurely and duplicate frames are never pipelined into Sidecar before freeze.
+ * - TCP disconnects and Sidecar process exits remain event-driven `< 60 ms` immediate freezes.
+ */
+export function resolveLiveSidecarTimingBudget(config: {
+  readonly driver: PlcDriverKind
+  readonly cycleIntervalMs?: number
+}): LiveSidecarTimingBudget {
+  const cycleIntervalMs = Math.max(10, config.cycleIntervalMs || 20)
+  const isSimulatorBridge =
+    config.driver === 'SIEMENS_PLCSIM' || config.driver === 'MITSUBISHI_GX_SIM2'
+  const watchdogTimeoutMs = isSimulatorBridge
+    ? Math.max(800, cycleIntervalMs * 8)
+    : Math.max(500, cycleIntervalMs * 6)
+  const initialSyncWatchdogMs = Math.max(
+    watchdogTimeoutMs,
+    isSimulatorBridge ? 2000 : 1500,
+  )
+  return {
+    cycleIntervalMs,
+    handshakeTimeoutMs: 8000,
+    requestTimeoutMs: watchdogTimeoutMs,
+    watchdogTimeoutMs,
+    initialSyncWatchdogMs,
+  }
+}
 
 function readSlotBit(bytes: Uint8Array, slot: number): boolean {
   if (slot < 0 || slot >= bytes.length * 8) return false
@@ -531,12 +572,12 @@ export async function dispatchSimKernelCommand(
       return { data: k.getPlcBridgeSnapshot(), mutated: true }
     }
     case 'connectExternalPlcSidecar': {
-      const cycleMs = Math.max(10, cmd.config.cycleIntervalMs || 20)
+      const timing = resolveLiveSidecarTimingBudget(cmd.config)
       const adapter = new WebSocketPlcBridgeAdapter({
         port: cmd.port,
         sessionTokenHex: cmd.sessionTokenHex,
-        handshakeTimeoutMs: 8000,
-        requestTimeoutMs: Math.max(180, cycleMs * 4),
+        handshakeTimeoutMs: timing.handshakeTimeoutMs,
+        requestTimeoutMs: timing.requestTimeoutMs,
         onConnectionEvent: (evt) => {
           k.plcBridge.applyConnectionEvent(evt)
         },
@@ -547,7 +588,8 @@ export async function dispatchSimKernelCommand(
       const evt = await k.connectExternalPlc(adapter, cmd.config, {
         autoStartLoop: true,
         regenerateTemplate: cmd.regenerateTemplate,
-        watchdogTimeoutMs: Math.max(240, cycleMs * 6),
+        watchdogTimeoutMs: timing.watchdogTimeoutMs,
+        initialSyncWatchdogMs: timing.initialSyncWatchdogMs,
       })
       k.stepOnce()
       return { data: evt, mutated: true }

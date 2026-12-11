@@ -1130,6 +1130,7 @@ export class SimKernel {
       readonly autoStartLoop?: boolean
       readonly regenerateTemplate?: boolean
       readonly watchdogTimeoutMs?: number
+      readonly initialSyncWatchdogMs?: number
     },
   ): Promise<SidecarConnectionEvent> {
     this.driver = config.driver
@@ -1155,6 +1156,7 @@ export class SimKernel {
     const evt = await this.plcBridge.connect(adapter, resolvedConfig, {
       autoStartLoop: options?.autoStartLoop,
       watchdogTimeoutMs: options?.watchdogTimeoutMs,
+      initialSyncWatchdogMs: options?.initialSyncWatchdogMs,
     })
     this.connectionState = evt.state
     this.automation.setEmergencyFrozen(evt.state === 'DisconnectedFrozen')

@@ -6,6 +6,7 @@ using IoTClient.Clients.PLC;
 using IoTClient.Enums;
 using PlcSidecar.Protocol;
 using S7.Net;
+using S7.Net.Types;
 
 namespace PlcSidecar.Host.x64;
 
@@ -31,6 +32,7 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
     private readonly Dictionary<ushort, short> _hmiCache = new();
     private readonly WriteOnChangeCache _writeCache = new(fullRefreshIntervalCycles: 25);
     private readonly Queue<SidecarConnectionEvent> _pendingStateEvents = new();
+    private readonly object _clientCloseLock = new();
 
     private PlcDriverKind _activeDriver = PlcDriverKind.BuiltinIec;
     private SidecarHandshakeConfig? _activeConfig;
@@ -44,9 +46,39 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
     private string? _cachedMitsubishiRunDevice;
     private int _cyclesSinceCpuPoll;
     private string? _lastStatusPollError;
+    private bool _s7DisableMultiWrite;
+    private bool _firstLiveCycleLogged;
+    private long _lastSlowCycleLogTimestamp;
+    private long _liveSessionEpoch;
+    private long _abortedEpoch = -1;
 
     public PlcConnectionState State { get; private set; } = PlcConnectionState.Configured;
     public uint SessionEpoch { get; private set; }
+
+    public void RequestAbortEpoch(uint sessionEpoch)
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref _abortedEpoch);
+            if (current >= sessionEpoch) break;
+            if (Interlocked.CompareExchange(ref _abortedEpoch, sessionEpoch, current) == current) break;
+        }
+        _mockAdapter.RequestAbortEpoch(sessionEpoch);
+
+        // Immediately close active TCP PLC sockets so an in-flight blocked Read/Write unblocks
+        // instead of completing a late DI/AI write after the client has already frozen.
+        lock (_clientCloseLock)
+        {
+            if (sessionEpoch >= Volatile.Read(ref _liveSessionEpoch))
+            {
+                try { _s7Client?.Close(); } catch { /* ignore */ }
+                try { _mcClient?.Close(); } catch { /* ignore */ }
+                try { _modbusClient?.Close(); } catch { /* ignore */ }
+            }
+        }
+    }
+
+    public bool IsEpochAborted(uint sessionEpoch) => Volatile.Read(ref _abortedEpoch) >= sessionEpoch;
 
     public SidecarConnectionEvent? DequeuePendingStateEvent()
     {
@@ -86,6 +118,8 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
     public void ConfigureSession(uint sessionEpoch, bool cpuRunning)
     {
         SessionEpoch = sessionEpoch;
+        Volatile.Write(ref _liveSessionEpoch, sessionEpoch);
+        Volatile.Write(ref _abortedEpoch, -1);
         _mockAdapter.ConfigureSession(sessionEpoch, cpuRunning);
         State = _mockAdapter.State;
     }
@@ -106,8 +140,13 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
     {
         CloseLiveClients();
         SessionEpoch = config.SessionEpoch;
+        Volatile.Write(ref _liveSessionEpoch, config.SessionEpoch);
+        Volatile.Write(ref _abortedEpoch, -1);
         _activeConfig = config;
         _lastStatusPollError = null;
+        _s7DisableMultiWrite = false;
+        _firstLiveCycleLogged = false;
+        _lastSlowCycleLogTimestamp = 0;
         _hmiCache.Clear();
         _writeCache.Clear();
         _cachedMitsubishiRunDevice = null;
@@ -332,6 +371,8 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             var statusLabel = statusByte.HasValue
                 ? $"0x{statusByte.Value:X2} {(cpuRunning ? "RUN" : "STOP")}"
                 : (cpuRunning ? "RUN" : "STOP");
+            Console.Error.WriteLine(
+                $"[x64] s7_handshake_ok cpu={cpuType} host={host}:{port} rack={rack} slot={slot} status={statusLabel} elapsedMs={handshakeMs:F1} mappings={config.IoMappings?.Count ?? 0} cycleMs={config.CycleIntervalMs}");
             return new SidecarConnectionEvent(
                 SessionEpoch,
                 State,
@@ -826,13 +867,19 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
 
     private byte[]? HandleLiveIoCycle(IoCycleFrame incoming)
     {
-        if (incoming.SessionEpoch != SessionEpoch) return null;
+        if (incoming.SessionEpoch != SessionEpoch ||
+            IsEpochAborted(incoming.SessionEpoch) ||
+            State == PlcConnectionState.DisconnectedFrozen)
+        {
+            return null;
+        }
 
+        var cycleSw = Stopwatch.StartNew();
         var doBits = new byte[SidecarProtocolConstants.BitPayloadBytes];
         var aoValues = new short[SidecarProtocolConstants.AnalogChannelCount];
 
         // Periodically poll real PLC CPU RUN/STOP status (every cycle while BridgeReady so RUN
-        // transition is immediate, and every 5 cycles = 100ms while PlcRunSynced).
+        // transition is immediate, and every 5 cycles while PlcRunSynced).
         var shouldPollCpu = State == PlcConnectionState.BridgeReady || (++_cyclesSinceCpuPoll >= 5);
         if (shouldPollCpu)
         {
@@ -966,19 +1013,42 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         }
 
         var mappings = _activeConfig?.IoMappings;
+        var writeCount = 0;
+        var readSpanCount = 0;
+        var allowForceRefresh = !shouldPollCpu;
+        var epoch = incoming.SessionEpoch;
         try
         {
+            if (IsEpochAborted(epoch))
+            {
+                return null;
+            }
             if (_s7Client is not null && _s7Client.IsConnected)
             {
-                SyncSiemensIo(_s7Client, incoming, mappings, doBits, aoValues, _writeCache);
+                (writeCount, readSpanCount) = SyncSiemensIo(
+                    _s7Client,
+                    incoming,
+                    mappings,
+                    doBits,
+                    aoValues,
+                    _writeCache,
+                    allowForceRefresh);
             }
             else if (_mcClient is not null)
             {
-                SyncMitsubishiMcIo(_mcClient, incoming, mappings, doBits, aoValues, _writeCache);
+                (writeCount, readSpanCount) = SyncMitsubishiMcIo(
+                    _mcClient,
+                    incoming,
+                    mappings,
+                    doBits,
+                    aoValues,
+                    _writeCache,
+                    allowForceRefresh,
+                    () => IsEpochAborted(epoch));
             }
             else if (_modbusClient is not null)
             {
-                ModbusMappedIoSynchronizer.SyncCoalesced(
+                (writeCount, readSpanCount) = ModbusMappedIoSynchronizer.SyncCoalesced(
                     _modbusClient,
                     _modbusBrand,
                     _modbusZeroBased,
@@ -986,11 +1056,22 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                     mappings,
                     doBits,
                     aoValues,
-                    _writeCache);
+                    _writeCache,
+                    allowForceRefresh,
+                    () => IsEpochAborted(epoch));
             }
             else if (_mx64ComObject is not null && _mx64ComType is not null)
             {
-                SyncMxComIo(_mx64ComObject, _mx64ComType, incoming, mappings, doBits, aoValues, _writeCache);
+                (writeCount, readSpanCount) = SyncMxComIo(
+                    _mx64ComObject,
+                    _mx64ComType,
+                    incoming,
+                    mappings,
+                    doBits,
+                    aoValues,
+                    _writeCache,
+                    allowForceRefresh,
+                    () => IsEpochAborted(epoch));
             }
             else
             {
@@ -1006,8 +1087,13 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         }
         catch (Exception ex)
         {
-            var errText = SidecarDetailFormatter.FormatException(ex);
-            Console.Error.WriteLine($"[x64] io_cycle_error driver={_activeDriver}: {errText}");
+            if (IsEpochAborted(epoch))
+            {
+                FreezeOnDisconnect();
+                return null;
+            }
+            var errText = BatchIoPlanner.FormatS7WriteException(ex);
+            Console.Error.WriteLine($"[x64] io_cycle_error driver={_activeDriver} elapsedMs={cycleSw.Elapsed.TotalMilliseconds:F1}: {errText}");
             TransitionLiveState(
                 PlcConnectionState.DisconnectedFrozen,
                 SidecarDiagnosticCodes.ConnectionFailed,
@@ -1018,12 +1104,43 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             return null;
         }
 
+        if (IsEpochAborted(epoch))
+        {
+            return null;
+        }
+
+        cycleSw.Stop();
+        var cycleElapsedMs = cycleSw.Elapsed.TotalMilliseconds;
+        var configuredCycleMs = Math.Max(10, _activeConfig?.CycleIntervalMs ?? 20);
+        if (!_firstLiveCycleLogged)
+        {
+            _firstLiveCycleLogged = true;
+            Console.Error.WriteLine(
+                $"[x64] first_io_cycle_ok driver={_activeDriver} state={State} elapsedMs={cycleElapsedMs:F1} writes={writeCount} readSpans={readSpanCount} cycleMs={configuredCycleMs}");
+        }
+        else if (cycleElapsedMs >= Math.Max(120, configuredCycleMs * 3))
+        {
+            var nowTs = Stopwatch.GetTimestamp();
+            if (_lastSlowCycleLogTimestamp == 0 ||
+                Stopwatch.GetElapsedTime(_lastSlowCycleLogTimestamp, nowTs).TotalSeconds >= 5.0)
+            {
+                _lastSlowCycleLogTimestamp = nowTs;
+                Console.Error.WriteLine(
+                    $"[x64] slow_io_cycle driver={_activeDriver} elapsedMs={cycleElapsedMs:F1} writes={writeCount} readSpans={readSpanCount} cycleMs={configuredCycleMs}");
+            }
+        }
+
         return SidecarFrameCodec.EncodeIoCycle(new IoCycleFrame(SessionEpoch, incoming.Tick, doBits, aoValues));
     }
 
     private byte[]? HandleLiveHmiDelta(HmiRegDeltaFrame incoming)
     {
-        if (incoming.SessionEpoch != SessionEpoch) return null;
+        if (incoming.SessionEpoch != SessionEpoch ||
+            IsEpochAborted(incoming.SessionEpoch) ||
+            State == PlcConnectionState.DisconnectedFrozen)
+        {
+            return null;
+        }
 
         var outbound = new List<HmiRegDeltaEntry>();
         var bindings = _activeConfig?.HmiBindings;
@@ -1042,6 +1159,7 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         {
             foreach (var entry in incoming.Entries)
             {
+                if (IsEpochAborted(incoming.SessionEpoch)) return null;
                 _hmiCache[entry.RegIndex] = entry.Value;
                 if (bindingByIdx.TryGetValue(entry.RegIndex, out var addr))
                 {
@@ -1051,6 +1169,7 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
 
             foreach (var (regIndex, addr) in bindingByIdx)
             {
+                if (IsEpochAborted(incoming.SessionEpoch)) return null;
                 var liveVal = ReadLiveHmiRegister(addr);
                 if (liveVal.HasValue && (!_hmiCache.TryGetValue(regIndex, out var prev) || prev != liveVal.Value))
                 {
@@ -1061,6 +1180,11 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         }
         catch (Exception ex)
         {
+            if (IsEpochAborted(incoming.SessionEpoch))
+            {
+                FreezeOnDisconnect();
+                return null;
+            }
             var errText = SidecarDetailFormatter.FormatException(ex);
             Console.Error.WriteLine($"[x64] hmi_delta_error driver={_activeDriver}: {errText}");
             TransitionLiveState(
@@ -1085,24 +1209,95 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         _ => defaultOutput ? DataType.Output : DataType.Input,
     };
 
-    private static void SyncSiemensIo(
+    private readonly record struct PendingSiemensWrite(
+        ParsedPlcAddress Parsed,
+        DataType DataType,
+        bool IsBit,
+        bool BitValue,
+        short WordValue);
+
+    private static void WriteSingleSiemensItem(Plc plc, PendingSiemensWrite item)
+    {
+        if (item.IsBit)
+        {
+            plc.WriteBit(item.DataType, item.Parsed.DbNumber, item.Parsed.ByteOrIndex, item.Parsed.BitIndex, item.BitValue);
+        }
+        else
+        {
+            plc.Write(item.DataType, item.Parsed.DbNumber, item.Parsed.ByteOrIndex, item.WordValue);
+        }
+    }
+
+    private void FlushSiemensWrites(Plc plc, uint sessionEpoch, IReadOnlyList<PendingSiemensWrite> pendingWrites)
+    {
+        if (pendingWrites.Count == 0 || IsEpochAborted(sessionEpoch)) return;
+
+        var chunks = BatchIoPlanner.ChunkItems(pendingWrites, BatchIoPlanner.DefaultMaxS7WriteItemsPerPdu);
+        foreach (var chunk in chunks)
+        {
+            if (IsEpochAborted(sessionEpoch)) return;
+
+            if (!_s7DisableMultiWrite && chunk.Count > 1)
+            {
+                var dataItems = new DataItem[chunk.Count];
+                for (var i = 0; i < chunk.Count; i++)
+                {
+                    var w = chunk[i];
+                    dataItems[i] = new DataItem
+                    {
+                        DataType = w.DataType,
+                        VarType = w.IsBit ? VarType.Bit : VarType.Int,
+                        DB = w.Parsed.DbNumber,
+                        StartByteAdr = w.Parsed.ByteOrIndex,
+                        BitAdr = w.IsBit ? (byte)w.Parsed.BitIndex : (byte)0,
+                        Count = 1,
+                        Value = w.IsBit ? w.BitValue : w.WordValue,
+                    };
+                }
+
+                try
+                {
+                    plc.Write(dataItems);
+                    continue;
+                }
+                catch (Exception ex) when (plc.IsConnected && BatchIoPlanner.IsPreExecutionS7MultiWriteRejection(ex))
+                {
+                    // Safe fallback ONLY on pre-execution PDU/protocol rejection (zero items applied).
+                    // Post-response item errors (`AggregateException`) NEVER re-write already-succeeded items.
+                    _s7DisableMultiWrite = true;
+                    Console.Error.WriteLine(
+                        $"[x64] s7_multi_write_fallback count={chunk.Count}: {SidecarDetailFormatter.FormatException(ex)}");
+                }
+            }
+
+            foreach (var w in chunk)
+            {
+                if (IsEpochAborted(sessionEpoch)) return;
+                WriteSingleSiemensItem(plc, w);
+            }
+        }
+    }
+
+    private (int WriteCount, int ReadSpanCount) SyncSiemensIo(
         Plc plc,
         IoCycleFrame incoming,
         IReadOnlyList<SidecarIoMappingRule>? mappings,
         byte[] doBits,
         short[] aoValues,
-        WriteOnChangeCache writeCache)
+        WriteOnChangeCache writeCache,
+        bool allowForceRefresh)
     {
         if (mappings is null || mappings.Count == 0)
         {
-            return;
+            return (0, 0);
         }
 
-        var forceRefresh = writeCache.BeginCycleForceRefresh();
+        var forceRefresh = writeCache.BeginCycleForceRefresh(allowForceRefresh);
+        var pendingWrites = new List<PendingSiemensWrite>();
         var doReadRules = new List<(ParsedPlcAddress Parsed, int Slot)>();
         var aoReadRules = new List<(ParsedPlcAddress Parsed, int Slot)>();
 
-        // 1. Write DI / AI only when changed (or during periodic 500ms refresh)
+        // 1. Collect changed DI / AI writes (batched into <= 8 items per S7 PDU with safe fallback)
         foreach (var rule in mappings)
         {
             if (!SidecarPlcAddressParser.TryParse(PlcAddressBrand.Siemens, rule.PlcAddress, out var parsed) || parsed is null)
@@ -1122,8 +1317,12 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 var bitVal = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot);
                 if (writeCache.ShouldWriteBit(parsed.Canonical, bitVal, forceRefresh))
                 {
-                    var dataType = ResolveSiemensDataType(parsed.Area);
-                    plc.WriteBit(dataType, parsed.DbNumber, parsed.ByteOrIndex, parsed.BitIndex, bitVal);
+                    pendingWrites.Add(new PendingSiemensWrite(
+                        parsed,
+                        ResolveSiemensDataType(parsed.Area),
+                        IsBit: true,
+                        BitValue: bitVal,
+                        WordValue: 0));
                 }
             }
             else if (kind == "DO" && parsed.IsBit &&
@@ -1137,8 +1336,12 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 var val = incoming.AnalogPayload[aiSlot];
                 if (writeCache.ShouldWriteWord(parsed.Canonical, val, forceRefresh))
                 {
-                    var dataType = ResolveSiemensDataType(parsed.Area);
-                    plc.Write(dataType, parsed.DbNumber, parsed.ByteOrIndex, val);
+                    pendingWrites.Add(new PendingSiemensWrite(
+                        parsed,
+                        ResolveSiemensDataType(parsed.Area),
+                        IsBit: false,
+                        BitValue: false,
+                        WordValue: val));
                 }
             }
             else if (kind == "AO" && !parsed.IsBit &&
@@ -1147,6 +1350,9 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 aoReadRules.Add((parsed, aoSlot));
             }
         }
+
+        FlushSiemensWrites(plc, incoming.SessionEpoch, pendingWrites);
+        if (IsEpochAborted(incoming.SessionEpoch)) return (pendingWrites.Count, 0);
 
         // 2. Coalesced block ReadBytes for all DO bits & AO words (reduces 14-29 calls to 1-2 calls!)
         var readDescriptors = new List<(string Area, int DbNumber, int ByteOffset, int WidthBytes)>(
@@ -1162,7 +1368,7 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
             readDescriptors.Add((areaKey, p.DbNumber, p.ByteOrIndex, 2));
         }
 
-        if (readDescriptors.Count == 0) return;
+        if (readDescriptors.Count == 0) return (pendingWrites.Count, 0);
 
         var spans = BatchIoPlanner.CoalesceByteSpans(readDescriptors);
         foreach (var span in spans)
@@ -1206,21 +1412,28 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 }
             }
         }
+
+        return (pendingWrites.Count, spans.Count);
     }
 
-    private static void SyncMitsubishiMcIo(
+    private static (int WriteCount, int ReadSpanCount) SyncMitsubishiMcIo(
         MitsubishiClient mc,
         IoCycleFrame incoming,
         IReadOnlyList<SidecarIoMappingRule>? mappings,
         byte[] doBits,
         short[] aoValues,
-        WriteOnChangeCache writeCache)
+        WriteOnChangeCache writeCache,
+        bool allowForceRefresh,
+        Func<bool> isAborted)
     {
-        if (mappings is null || mappings.Count == 0) return;
+        if (mappings is null || mappings.Count == 0) return (0, 0);
 
-        var forceRefresh = writeCache.BeginCycleForceRefresh();
+        var forceRefresh = writeCache.BeginCycleForceRefresh(allowForceRefresh);
+        var writeCount = 0;
+        var readCount = 0;
         foreach (var rule in mappings)
         {
+            if (isAborted()) return (writeCount, readCount);
             if (!SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, rule.PlcAddress, out var parsed) || parsed is null)
             {
                 continue;
@@ -1238,11 +1451,13 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 var val = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot);
                 if (writeCache.ShouldWriteBit(parsed.Canonical, val, forceRefresh))
                 {
+                    if (isAborted()) return (writeCount, readCount);
                     var wr = mc.Write(parsed.Canonical, val);
                     if (!wr.IsSucceed)
                     {
                         throw new IOException($"mc3e_write_bit_failed({parsed.Canonical}): {SidecarDetailFormatter.Sanitize(wr.Err)}");
                     }
+                    writeCount += 1;
                 }
             }
             else if (kind == "DO" && parsed.IsBit &&
@@ -1254,6 +1469,7 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                     throw new IOException($"mc3e_read_bit_failed({parsed.Canonical}): {SidecarDetailFormatter.Sanitize(read.Err)}");
                 }
                 SidecarPlcAddressParser.SetBit(doBits, doSlot, read.Value);
+                readCount += 1;
             }
             else if (kind == "AI" && !parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aiSlot))
@@ -1261,11 +1477,13 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 var val = incoming.AnalogPayload[aiSlot];
                 if (writeCache.ShouldWriteWord(parsed.Canonical, val, forceRefresh))
                 {
+                    if (isAborted()) return (writeCount, readCount);
                     var wr = mc.Write(parsed.Canonical, val);
                     if (!wr.IsSucceed)
                     {
                         throw new IOException($"mc3e_write_word_failed({parsed.Canonical}): {SidecarDetailFormatter.Sanitize(wr.Err)}");
                     }
+                    writeCount += 1;
                 }
             }
             else if (kind == "AO" && !parsed.IsBit &&
@@ -1277,8 +1495,10 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                     throw new IOException($"mc3e_read_word_failed({parsed.Canonical}): {SidecarDetailFormatter.Sanitize(read.Err)}");
                 }
                 aoValues[aoSlot] = read.Value;
+                readCount += 1;
             }
         }
+        return (writeCount, readCount);
     }
 
     private static (bool IsRunning, byte? StatusByte, string? ErrorText) ProbeSiemensCpuRunning(Plc plc)
@@ -1358,20 +1578,25 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         return (false, false, lastErr ?? "mx64_get_device_failed");
     }
 
-    private static void SyncMxComIo(
+    private static (int WriteCount, int ReadSpanCount) SyncMxComIo(
         object comObj,
         Type comType,
         IoCycleFrame incoming,
         IReadOnlyList<SidecarIoMappingRule>? mappings,
         byte[] doBits,
         short[] aoValues,
-        WriteOnChangeCache writeCache)
+        WriteOnChangeCache writeCache,
+        bool allowForceRefresh,
+        Func<bool> isAborted)
     {
-        if (mappings is null || mappings.Count == 0) return;
+        if (mappings is null || mappings.Count == 0) return (0, 0);
 
-        var forceRefresh = writeCache.BeginCycleForceRefresh();
+        var forceRefresh = writeCache.BeginCycleForceRefresh(allowForceRefresh);
+        var writeCount = 0;
+        var readCount = 0;
         foreach (var rule in mappings)
         {
+            if (isAborted()) return (writeCount, readCount);
             if (!SidecarPlcAddressParser.TryParse(PlcAddressBrand.Mitsubishi, rule.PlcAddress, out var parsed) || parsed is null)
             {
                 continue;
@@ -1389,12 +1614,14 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 var bitVal = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot);
                 if (writeCache.ShouldWriteBit(parsed.Canonical, bitVal, forceRefresh))
                 {
+                    if (isAborted()) return (writeCount, readCount);
                     var rc = Convert.ToInt32(
                         comType.InvokeMember("SetDevice", BindingFlags.InvokeMethod, null, comObj, [parsed.Canonical, bitVal ? 1 : 0]) ?? -1);
                     if (rc != 0)
                     {
                         throw new IOException($"mx64_set_device_failed({parsed.Canonical}):0x{rc:X8}");
                     }
+                    writeCount += 1;
                 }
             }
             else if (kind == "DO" && parsed.IsBit &&
@@ -1410,6 +1637,7 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                     throw new IOException($"mx64_get_device_failed({parsed.Canonical}):0x{rc:X8}");
                 }
                 SidecarPlcAddressParser.SetBit(doBits, doSlot, Convert.ToInt32(args[1]) != 0);
+                readCount += 1;
             }
             else if (kind == "AI" && !parsed.IsBit &&
                 SidecarPlcAddressParser.TryResolveRuleAnalogSlot(rule, parsed, out var aiSlot))
@@ -1417,12 +1645,14 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                 var val = incoming.AnalogPayload[aiSlot];
                 if (writeCache.ShouldWriteWord(parsed.Canonical, val, forceRefresh))
                 {
+                    if (isAborted()) return (writeCount, readCount);
                     var rc = Convert.ToInt32(
                         comType.InvokeMember("SetDevice", BindingFlags.InvokeMethod, null, comObj, [parsed.Canonical, (int)val]) ?? -1);
                     if (rc != 0)
                     {
                         throw new IOException($"mx64_set_device_failed({parsed.Canonical}):0x{rc:X8}");
                     }
+                    writeCount += 1;
                 }
             }
             else if (kind == "AO" && !parsed.IsBit &&
@@ -1438,8 +1668,10 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
                     throw new IOException($"mx64_get_device_failed({parsed.Canonical}):0x{rc:X8}");
                 }
                 aoValues[aoSlot] = checked((short)Math.Clamp(Convert.ToInt32(args[1]), short.MinValue, short.MaxValue));
+                readCount += 1;
             }
         }
+        return (writeCount, readCount);
     }
 
     private void WriteLiveHmiRegister(string plcAddress, short value)
@@ -1603,14 +1835,17 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
 
     private void CloseLiveClients()
     {
-        try { _s7Client?.Close(); } catch { /* ignore */ }
-        _s7Client = null;
+        lock (_clientCloseLock)
+        {
+            try { _s7Client?.Close(); } catch { /* ignore */ }
+            _s7Client = null;
 
-        try { _mcClient?.Close(); } catch { /* ignore */ }
-        _mcClient = null;
+            try { _mcClient?.Close(); } catch { /* ignore */ }
+            _mcClient = null;
 
-        try { _modbusClient?.Close(); } catch { /* ignore */ }
-        _modbusClient = null;
+            try { _modbusClient?.Close(); } catch { /* ignore */ }
+            _modbusClient = null;
+        }
 
         if (_mx64ComObject is not null && _mx64ComType is not null)
         {
@@ -1622,6 +1857,9 @@ public sealed class X64PlcBridgeRouter : IPlcBridgeDriver, IDisposable
         }
         _mx64ComObject = null;
         _mx64ComType = null;
+        _s7DisableMultiWrite = false;
+        _firstLiveCycleLogged = false;
+        _lastSlowCycleLogTimestamp = 0;
         _hmiCache.Clear();
         _writeCache.Clear();
         _cachedMitsubishiRunDevice = null;

@@ -583,11 +583,12 @@ export function buildPlcConnectionStepDiagnostics(input: {
         detail: `此前同步 ${bridge.syncedCycleCount} 周期`,
       }
     } else if (cause === 'wall_clock_watchdog') {
+      const limitMs = Math.round(bridge.watchdogTimeoutMs ?? 60)
       cycleStep = {
         id: 'cycle',
         label: '周期读写',
         tone: 'err',
-        summary: '单周期超 60 ms · 已冻结',
+        summary: `同步超时（>${limitMs} ms）· 已冻结`,
         detail: `实际丢帧 ${bridge.missedCycles} 次 · 此前同步 ${bridge.syncedCycleCount} 周期`,
       }
     } else if (cause === 'driver_error') {

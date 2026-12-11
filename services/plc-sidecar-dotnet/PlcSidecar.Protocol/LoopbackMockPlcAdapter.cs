@@ -8,6 +8,8 @@ public interface IPlcBridgeDriver
     SidecarConnectionEvent ApplyHandshake(SidecarHandshakeConfig config);
     byte[]? HandleBinaryFrame(ReadOnlySpan<byte> frameBytes);
     SidecarConnectionEvent? DequeuePendingStateEvent() => null;
+    void RequestAbortEpoch(uint sessionEpoch) { }
+    bool IsEpochAborted(uint sessionEpoch) => false;
     void FreezeOnDisconnect();
 }
 
@@ -261,7 +263,7 @@ public static class ModbusMappedIoSynchronizer
     ///   using optional `WriteOnChangeCache` to skip redundant writes on steady cycles.
     /// - Coalesces DO/AO reads into contiguous block requests (`ReadCoilsBlock`/`ReadHoldingRegistersBlock`/etc.).
     /// </summary>
-    public static void SyncCoalesced(
+    public static (int WriteCount, int ReadSpanCount) SyncCoalesced(
         IModbusIoTransport transport,
         PlcAddressBrand brand,
         bool zeroBased,
@@ -269,19 +271,27 @@ public static class ModbusMappedIoSynchronizer
         IReadOnlyList<SidecarIoMappingRule>? mappings,
         byte[] doBits,
         short[] aoValues,
-        WriteOnChangeCache? writeCache = null)
+        WriteOnChangeCache? writeCache = null,
+        bool allowForceRefresh = true,
+        Func<bool>? isAborted = null)
     {
         if (mappings is null || mappings.Count == 0)
         {
-            return;
+            return (0, 0);
         }
 
-        var forceWrite = writeCache?.BeginCycleForceRefresh() ?? true;
+        var forceWrite = writeCache?.BeginCycleForceRefresh(allowForceRefresh) ?? true;
+        var writeCount = 0;
+        var readSpanCount = 0;
         var doReadTargets = new List<(ModbusRegisterKind Kind, int WireAddr, int Slot)>();
         var aoReadTargets = new List<(ModbusRegisterKind Kind, int WireAddr, int Slot)>();
 
         foreach (var rule in mappings)
         {
+            if (isAborted?.Invoke() == true)
+            {
+                return (writeCount, readSpanCount);
+            }
             if (!SidecarPlcAddressParser.TryParse(brand, rule.PlcAddress, out var parsed) || parsed is null)
             {
                 continue;
@@ -301,7 +311,9 @@ public static class ModbusMappedIoSynchronizer
                 var val = SidecarPlcAddressParser.GetBit(incoming.BitPayload, diSlot);
                 if (writeCache is null || writeCache.ShouldWriteBit($"C:{wireAddr}", val, forceWrite))
                 {
+                    if (isAborted?.Invoke() == true) return (writeCount, readSpanCount);
                     transport.WriteCoil(wireAddr, val);
+                    writeCount += 1;
                 }
             }
             else if (kind == "DO" &&
@@ -316,7 +328,9 @@ public static class ModbusMappedIoSynchronizer
                 var val = incoming.AnalogPayload[aiSlot];
                 if (writeCache is null || writeCache.ShouldWriteWord($"HR:{wireAddr}", val, forceWrite))
                 {
+                    if (isAborted?.Invoke() == true) return (writeCount, readSpanCount);
                     transport.WriteHoldingRegister(wireAddr, val);
+                    writeCount += 1;
                 }
             }
             else if (kind == "AO" &&
@@ -333,6 +347,7 @@ public static class ModbusMappedIoSynchronizer
                 doReadTargets.Select(t => (t.Kind, t.WireAddr)));
             foreach (var span in bitSpans)
             {
+                if (isAborted?.Invoke() == true) return (writeCount, readSpanCount);
                 var targetsInSpan = doReadTargets
                     .Where(t => t.Kind == span.Kind &&
                         t.WireAddr >= span.StartAddress &&
@@ -343,6 +358,7 @@ public static class ModbusMappedIoSynchronizer
                     var block = span.Kind == ModbusRegisterKind.DiscreteInput
                         ? transport.ReadDiscreteInputsBlock(span.StartAddress, span.Count)
                         : transport.ReadCoilsBlock(span.StartAddress, span.Count);
+                    readSpanCount += 1;
                     foreach (var target in targetsInSpan)
                     {
                         var offset = target.WireAddr - span.StartAddress;
@@ -356,9 +372,11 @@ public static class ModbusMappedIoSynchronizer
                 {
                     foreach (var target in targetsInSpan)
                     {
+                        if (isAborted?.Invoke() == true) return (writeCount, readSpanCount);
                         var single = span.Kind == ModbusRegisterKind.DiscreteInput
                             ? transport.ReadDiscreteInputsBlock(target.WireAddr, 1)
                             : transport.ReadCoilsBlock(target.WireAddr, 1);
+                        readSpanCount += 1;
                         if (single.Length > 0)
                         {
                             SidecarPlcAddressParser.SetBit(doBits, target.Slot, single[0]);
@@ -374,6 +392,7 @@ public static class ModbusMappedIoSynchronizer
                 aoReadTargets.Select(t => (t.Kind, t.WireAddr)));
             foreach (var span in wordSpans)
             {
+                if (isAborted?.Invoke() == true) return (writeCount, readSpanCount);
                 var targetsInSpan = aoReadTargets
                     .Where(t => t.Kind == span.Kind &&
                         t.WireAddr >= span.StartAddress &&
@@ -384,6 +403,7 @@ public static class ModbusMappedIoSynchronizer
                     var block = span.Kind == ModbusRegisterKind.InputRegister
                         ? transport.ReadInputRegistersBlock(span.StartAddress, span.Count)
                         : transport.ReadHoldingRegistersBlock(span.StartAddress, span.Count);
+                    readSpanCount += 1;
                     foreach (var target in targetsInSpan)
                     {
                         var offset = target.WireAddr - span.StartAddress;
@@ -397,9 +417,11 @@ public static class ModbusMappedIoSynchronizer
                 {
                     foreach (var target in targetsInSpan)
                     {
+                        if (isAborted?.Invoke() == true) return (writeCount, readSpanCount);
                         var single = span.Kind == ModbusRegisterKind.InputRegister
                             ? transport.ReadInputRegistersBlock(target.WireAddr, 1)
                             : transport.ReadHoldingRegistersBlock(target.WireAddr, 1);
+                        readSpanCount += 1;
                         if (single.Length > 0)
                         {
                             aoValues[target.Slot] = single[0];
@@ -408,6 +430,8 @@ public static class ModbusMappedIoSynchronizer
                 }
             }
         }
+
+        return (writeCount, readSpanCount);
     }
 
     private static bool IsRecoverableModbusBlockAddressException(IOException ex)
@@ -427,9 +451,22 @@ public sealed class LoopbackMockPlcAdapter : IPlcBridgeDriver
     private readonly HashSet<ushort> _dirtyPlcHmiIndices = [];
     private Func<byte[], short[], short[], (byte[] DoBits, short[] AoValues)> _logic;
     private bool _cpuRunning;
+    private long _abortedEpoch = -1;
 
     public PlcConnectionState State { get; private set; } = PlcConnectionState.Configured;
     public uint SessionEpoch { get; private set; }
+
+    public void RequestAbortEpoch(uint sessionEpoch)
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref _abortedEpoch);
+            if (current >= sessionEpoch) break;
+            if (Interlocked.CompareExchange(ref _abortedEpoch, sessionEpoch, current) == current) break;
+        }
+    }
+
+    public bool IsEpochAborted(uint sessionEpoch) => Volatile.Read(ref _abortedEpoch) >= sessionEpoch;
 
     public LoopbackMockPlcAdapter(
         Func<byte[], short[], short[], (byte[] DoBits, short[] AoValues)>? logic = null)
@@ -520,6 +557,7 @@ public sealed class LoopbackMockPlcAdapter : IPlcBridgeDriver
     public void ConfigureSession(uint sessionEpoch, bool cpuRunning)
     {
         SessionEpoch = sessionEpoch;
+        Volatile.Write(ref _abortedEpoch, -1);
         _cpuRunning = cpuRunning;
         State = cpuRunning ? PlcConnectionState.PlcRunSynced : PlcConnectionState.BridgeReady;
     }
@@ -577,7 +615,7 @@ public sealed class LoopbackMockPlcAdapter : IPlcBridgeDriver
 
     private byte[]? HandleIoCycle(IoCycleFrame incoming)
     {
-        if (incoming.SessionEpoch != SessionEpoch)
+        if (incoming.SessionEpoch != SessionEpoch || IsEpochAborted(incoming.SessionEpoch))
         {
             return null;
         }
@@ -601,7 +639,7 @@ public sealed class LoopbackMockPlcAdapter : IPlcBridgeDriver
 
     private byte[]? HandleHmiDelta(HmiRegDeltaFrame incoming)
     {
-        if (incoming.SessionEpoch != SessionEpoch)
+        if (incoming.SessionEpoch != SessionEpoch || IsEpochAborted(incoming.SessionEpoch))
         {
             return null;
         }
