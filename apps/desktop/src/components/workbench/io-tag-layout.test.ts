@@ -15,6 +15,19 @@ function rectsOverlap(
 }
 
 describe('layoutNonOverlappingIoTags (plc_coding & standard 3D I/O tags)', () => {
+  it('keeps floor and door tags clear of the shaft in a 60px coding preview', () => {
+    const placed = layoutNonOverlappingIoTags([
+      { key: 'hl_floor_2', anchorX: 644, anchorY: 32, address: 'Q0.6', label: '2F 楼层显示灯', active: true, forced: false },
+      { key: 'sq_door_open', anchorX: 630, anchorY: 29, address: 'I0.5', label: '门全开到位开关 SQ5', forced: false },
+    ], { width: 1280, height: 60, exclusions: [{ x: 585, y: 0, width: 100, height: 60 }] })
+    for (const tag of placed) {
+      expect(tag.y + tag.height / 2).toBeLessThanOrEqual(60)
+      expect(tag.x + tag.width / 2 < 585 || tag.x - tag.width / 2 > 685).toBe(true)
+      expect(tag.showLeader).toBe(true)
+    }
+    expect(rectsOverlap(placed[0]!, placed[1]!)).toBe(false)
+  })
+
   it('extracts concise hardware designators for low-height compact mode', () => {
     expect(extractCompactIoTagSuffix('启动按钮 SB1', 'I0.0')).toBe('SB1')
     expect(extractCompactIoTagSuffix('停止按钮 SB2', 'I0.1')).toBe('SB2')

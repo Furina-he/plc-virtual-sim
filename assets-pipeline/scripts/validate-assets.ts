@@ -121,8 +121,9 @@ const VALID_MOUNT_RE = /^MOUNT__DIN35(?:_[A-Za-z0-9_]+)?$/
 const VALID_PIVOT_RE = /^PIVOT__[A-Za-z0-9_]+$/
 const VALID_PART_RE = /^PART__L\d+_[A-Za-z0-9_]+$/
 const VALID_EMIT_RE = /^EMIT__[A-Za-z0-9_]+$/
+const VALID_ANCHOR_RE = /^ANCHOR__[A-Za-z0-9_]+$/
 
-const SUSPICIOUS_PREFIX_RE = /^(TERM|MOUNT|PIVOT|PART|EMIT)_/
+const SUSPICIOUS_PREFIX_RE = /^(TERM|MOUNT|PIVOT|PART|EMIT|ANCHOR)_/
 
 const RUNTIME_HELPER_SPECS: Readonly<Record<string, CircuitDeviceSpec>> = {
   'source-pwr': { id: 'src', designator: 'PWR', kind: 'THREE_PHASE_SOURCE' },
@@ -279,6 +280,7 @@ export const REQUIRED_BENCHMARK_SCENE_ASSETS: readonly string[] = [
   'elevator-cabin',
   'surface-grinder',
   'gantry-frame',
+  'stage-deck',
   'stage-spotlight',
   'stage-moving-head',
   'transfer-cart',
@@ -288,6 +290,16 @@ export const REQUIRED_BENCHMARK_SCENE_ASSETS: readonly string[] = [
   'feed-hopper',
   'buzzer-podium',
   'shaft-structure',
+  'fountain-basin',
+  'plating-tank',
+  'plating-basket',
+  'plating-hoist',
+  'rail-track',
+  'sorting-bin',
+  'sorting-chute',
+  'parallel-gripper',
+  'process-tube',
+  'metal-workpiece',
 ]
 
 const EXPECTED_PEDIA_PIVOT_PARENTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
@@ -428,6 +440,8 @@ export function validateGlbDocument(
       matched = true
     } else if (VALID_EMIT_RE.test(name)) {
       emitters.push(name)
+      matched = true
+    } else if (VALID_ANCHOR_RE.test(name)) {
       matched = true
     } else if (SUSPICIOUS_PREFIX_RE.test(name)) {
       issues.push({

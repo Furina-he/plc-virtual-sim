@@ -148,7 +148,7 @@ describe('.glb asset validator', () => {
     expect(report.issues.some((i) => i.code === 'misplaced_action_pivot')).toBe(true)
   })
 
-  it('validates all 108 production .glb assets (39 Pedia incl. 1P fuse variant, 44 Cabinet, 25 Scenes), Lenze VFD pivot hierarchy, and reproducible sources manifest', async () => {
+  it('validates production .glb assets, Lenze VFD pivot hierarchy, and reproducible sources manifest', async () => {
     const repoRoot = resolve(import.meta.dirname, '../..')
     const manifestPath = resolve(repoRoot, 'assets-pipeline/asset-manifest.json')
     const sourcesPath = resolve(repoRoot, 'assets-pipeline/sources-manifest.json')
@@ -172,9 +172,25 @@ describe('.glb asset validator', () => {
       sha256: string
     }>
     const sourceKeySet = new Set(sources.map((s) => `${s.url}::${s.sha256.toLowerCase()}`))
-    expect(manifest.assets.length).toBeGreaterThanOrEqual(108)
+    expect(manifest.assets.length).toBeGreaterThanOrEqual(119)
+    const gripper = readFileSync(resolve(repoRoot, 'assets/scenes/parallel-gripper.glb'))
+    const gltf = JSON.parse(gripper.toString('utf8', 20, 20 + gripper.readUInt32LE(12))) as {
+      nodes: Array<{ name?: string; mesh?: number }>
+    }
+    for (const name of ['GRIPPER_BODY', 'JAW_LEFT', 'JAW_RIGHT']) {
+      expect(gltf.nodes.filter((node) => node.name === name && node.mesh !== undefined)).toHaveLength(1)
+    }
+    const pusher = readFileSync(resolve(repoRoot, 'assets/scenes/pneumatic-pusher.glb'))
+    const cylinder = JSON.parse(pusher.toString('utf8', 20, 20 + pusher.readUInt32LE(12))) as {
+      nodes: Array<{ name?: string; mesh?: number }>
+      meshes: Array<{ name?: string }>
+    }
+    const movingParts = cylinder.nodes.map((node) => node.name ?? cylinder.meshes[node.mesh ?? -1]?.name)
+    for (const name of ['Chrome_piston_rod', 'Rod_nut_M16x1.5']) {
+      expect(movingParts.filter((part) => part === name)).toHaveLength(1)
+    }
     expect(manifest.assets.filter((a) => a.mode === 'pedia')).toHaveLength(39)
-    expect(manifest.assets.filter((a) => a.mode === 'scene')).toHaveLength(25)
+    expect(manifest.assets.filter((a) => a.mode === 'scene')).toHaveLength(36)
 
     for (const item of manifest.assets) {
       expect(item.license.length).toBeGreaterThan(0)

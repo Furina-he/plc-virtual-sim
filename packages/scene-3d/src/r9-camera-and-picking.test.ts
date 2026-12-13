@@ -184,6 +184,12 @@ describe('Phase R9a/R9b 3D camera, tool-aware picking, and wire mesh signatures'
     expect(miss).toBeNull()
   })
 
+  it('does not pick across a clipped wire gap and preserves the original 3D segment index', () => {
+    const projected = [{ wireId: 'motor', points: [[0, 50], [40, 50], null, [100, 50], [140, 50]] }] as const
+    expect(pickClosestWireByScreenPolyline(70, 50, projected)).toBeNull()
+    expect(pickClosestWireByScreenPolyline(120, 50, projected)?.segmentIndex).toBe(3)
+  })
+
   it('tracks bendOffset and single-end screw tightness in wire mesh signature', () => {
     const baseWire = {
       id: 'w1',

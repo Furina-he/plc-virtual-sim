@@ -31,7 +31,7 @@
   plc-virtual-sim.exe                       # Electron 主程序（支持 --verify-coi 离线自检）
   resources\
     app.asar                                # 前端 UI、3D 视口与 100Hz SimWorker 仿真内核
-    assets\                                 # 108 项离线压缩 .glb 模型与 studio HDRI
+    assets\                                 # 离线压缩 .glb 模型与 studio HDRI
     sidecar\
       plc-bridge-x64.exe                    # .NET 10 自包含 x64 桥接服务（S7 / PLCSIM / MC / MX v5 / Generic Modbus TCP）
       plc-bridge-mx86.exe                   # .NET 10 自包含 x86 STA 专用桥接（32 位 MX Component v4）
@@ -56,7 +56,7 @@ $AppDir = "<填写解压或安装目录，例如 D:\plc-sim-test>"
 # & "$AppDir\resources\sidecar\plc-bridge-x64.exe" --probe-plc 192.168.0.1
 # & "$AppDir\resources\sidecar\plc-bridge-x64.exe" --probe-plc 192.168.1.10:5020
 
-# 2. 离线打包态自检（验证 app:// COI、SharedArrayBuffer、WASM、108 项资产、双 Sidecar 与 3D 百科切换耗时）
+# 2. 离线打包态自检（验证 app:// COI、SharedArrayBuffer、WASM、离线资产、双 Sidecar 与 3D 百科切换耗时）
 $p = Start-Process -FilePath "$AppDir\plc-virtual-sim.exe" -ArgumentList "--verify-coi" -NoNewWindow -Wait -PassThru
 Write-Host "VERIFY_COI_EXIT_CODE=$($p.ExitCode)"
 ```

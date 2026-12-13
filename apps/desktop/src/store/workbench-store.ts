@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import {
   CURRENT_PLCPROJ_SCHEMA_VERSION,
   resolveSavedLadderSourceForMode,
+  withoutLadderDraftMode,
   type BenchMeterId,
   type BenchMeterLayout,
   type ConstructionMode,
@@ -20,6 +21,7 @@ import type { MultimeterMode } from '@plc-sim/circuit-solver'
 import {
   DEFAULT_BENCH_METER_POSITIONS,
   DEFAULT_CABINET_FOCUS_TARGET,
+  DUAL_MOTOR_METER_POSITIONS,
   FPS_EYE_HEIGHT_M,
   type CameraFrameState,
   type KeyboardFocusItem,
@@ -28,9 +30,11 @@ import {
 import { AUTOMATION_SCENES, ELECTRICAL_LABS } from '@plc-sim/training-packs'
 import { benchAudio } from '../lib/bench-audio'
 import { notify } from '../lib/notify'
+import { migrateGuidedPrograms } from '../labs/guided-migration'
 import {
   hasElectricalProjectCustomizations,
   isBenchmarkAutomationSceneId,
+  migrateElectricalRails,
   reconcileAutomationSceneComponents,
 } from '../labs/lab-layouts'
 import { DEFAULT_PEDIA_DEVICE_ID } from '../pedia/pedia-helpers'
@@ -76,21 +80,23 @@ export interface BenchMetersRuntimeState {
 export function createDefaultBenchMetersState(
   isAutomation = false,
   activeMeter: BenchMeterId | null = null,
+  dualMotor = false,
 ): BenchMetersRuntimeState {
+  const positions = dualMotor ? DUAL_MOTOR_METER_POSITIONS : DEFAULT_BENCH_METER_POSITIONS
   return {
     dmm: {
       deployed: !isAutomation || activeMeter === 'dmm',
-      position: [...DEFAULT_BENCH_METER_POSITIONS.dmm],
+      position: [...positions.dmm],
       redJack: 'V_OHM',
       blackJack: 'COM',
     },
     clamp: {
       deployed: activeMeter === 'clamp',
-      position: [...DEFAULT_BENCH_METER_POSITIONS.clamp],
+      position: [...positions.clamp],
     },
     tacho: {
       deployed: activeMeter === 'tacho',
-      position: [...DEFAULT_BENCH_METER_POSITIONS.tacho],
+      position: [...positions.tacho],
     },
   }
 }
@@ -99,9 +105,14 @@ export function hydrateBenchMetersFromProject(
   project: PlcProject,
   isAutomation: boolean,
 ): BenchMetersRuntimeState {
-  const base = createDefaultBenchMetersState(isAutomation)
+  const dualMotor = project.sceneId === 'E-03' || project.components.filter((item) => item.catalogId === 'motor-3ph').length > 1
+  const base = createDefaultBenchMetersState(isAutomation, null, dualMotor)
   const saved = project.benchMeters
   if (!saved) return base
+  const restorePosition = (id: BenchMeterId, position: Vec3): Vec3 =>
+    dualMotor && position.every((value, axis) => value === DEFAULT_BENCH_METER_POSITIONS[id][axis])
+      ? base[id].position
+      : [...position]
   const dmmSaved = saved.dmm
   const clampSaved = saved.clamp
   const tachoSaved = saved.tacho
@@ -109,16 +120,16 @@ export function hydrateBenchMetersFromProject(
     dmm: dmmSaved
       ? {
           deployed: dmmSaved.deployed,
-          position: [...dmmSaved.position],
+          position: restorePosition('dmm', dmmSaved.position),
           redJack: dmmSaved.redJack ?? 'V_OHM',
           blackJack: dmmSaved.blackJack ?? 'COM',
         }
       : base.dmm,
     clamp: clampSaved
-      ? { deployed: clampSaved.deployed, position: [...clampSaved.position] }
+      ? { deployed: clampSaved.deployed, position: restorePosition('clamp', clampSaved.position) }
       : base.clamp,
     tacho: tachoSaved
-      ? { deployed: tachoSaved.deployed, position: [...tachoSaved.position] }
+      ? { deployed: tachoSaved.deployed, position: restorePosition('tacho', tachoSaved.position) }
       : base.tacho,
   }
 }
@@ -954,6 +965,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
   benchMeters: createDefaultBenchMetersState(
     boot.resolvedScene.isAutomation,
     boot.initialBenchMeter,
+    boot.resolvedScene.sceneId === 'E-03',
   ),
   benchCardCollapsed: false,
   benchZoomModalOpen: false,
@@ -1050,7 +1062,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
         drawerOpen: openCoding ? false : true,
         drawerTab: nextDrawerTab,
         activeBenchMeter: !isAuto && entryMode === 'troubleshoot' ? 'dmm' : null,
-        benchMeters: createDefaultBenchMetersState(isAuto),
+        benchMeters: createDefaultBenchMetersState(isAuto, null, resolved.sceneId === 'E-03'),
         benchCardCollapsed: false,
         benchZoomModalOpen: false,
         layoutArrangeMode: false,
@@ -1065,8 +1077,9 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
   setPlcProgramMode: (plcProgramMode) => set({ plcProgramMode }),
   setLadderDirty: (ladderDirty) => set({ ladderDirty }),
 
-  loadProject: (project, filePath, options) =>
+  loadProject: (original, filePath, options) =>
     set((s) => {
+      const project = migrateGuidedPrograms(migrateElectricalRails(original))
       const resolved = resolveSceneDescriptor(project.sceneId)
       const isExam = Boolean(project.encryptedFaults)
       const nextEntryMode: ElectricalEntryMode =
@@ -1127,9 +1140,11 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
             : 'select',
         selectedWireId: null,
         notice: {
-          severity: 'ok',
+          severity: savedProgram?.guidedBackup ? 'partial' : 'ok',
           code: 'project_loaded',
-          message: isExam
+          message: savedProgram?.guidedBackup
+            ? '旧答案无法自动迁移，原文已保留。请在引导编程中点击「查看旧草稿」。'
+            : isExam
             ? `已加载加密考核工程「${project.name}」，请前往「排故」面板输入口令解锁考题`
             : `已加载工程「${project.name}」`,
         },
@@ -1370,14 +1385,30 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
 
   clearSceneDraft: async (sceneId, modeKey) => {
     const key = makeSceneDraftKey(sceneId, modeKey)
+    const removeMode = (snapshot: PlcProject) =>
+      snapshot.sceneId === sceneId && sceneId.startsWith('A-') && (modeKey === 'guided' || modeKey === 'autonomous')
+        ? withoutLadderDraftMode(snapshot, modeKey)
+        : snapshot
+    const desktopAutosave = typeof window !== 'undefined' ? window.plcDesktop?.autosave : undefined
+    const result = await desktopAutosave?.clearSlot?.(sceneId, modeKey)
+    if (result && !result.ok) throw new Error('autosave_clear_failed')
     memoryDraftSnapshots.delete(key)
+    for (const [slot, snapshot] of memoryDraftSnapshots) {
+      if (snapshot.sceneId === sceneId) memoryDraftSnapshots.set(slot, removeMode(snapshot))
+    }
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.removeItem(`${BROWSER_DRAFT_SNAP_PREFIX}${key}`)
+        if (!desktopAutosave && sceneId.startsWith('A-')) {
+          for (const other of ['guided', 'autonomous', 'demo']) {
+            const siblingKey = `${BROWSER_DRAFT_SNAP_PREFIX}${makeSceneDraftKey(sceneId, other)}`
+            const raw = window.localStorage.getItem(siblingKey)
+            if (raw) window.localStorage.setItem(siblingKey, JSON.stringify(removeMode(JSON.parse(raw))))
+          }
+        }
       } catch {
         // ignore
       }
-      await window.plcDesktop?.autosave?.clearSlot?.(sceneId, modeKey).catch(() => {})
     }
     set((s) => {
       const nextDrafts = { ...s.sceneDraftsByKey }
@@ -1421,6 +1452,15 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
           : null
         if (nextRecent) persistLightweightRecentIndex(nextRecent)
         else clearStoredRecentIndex()
+      } else if (nextRecent?.projectSnapshot?.sceneId === sceneId) {
+        const snapshot = removeMode(nextRecent.projectSnapshot)
+        if (snapshot !== nextRecent.projectSnapshot) {
+          nextRecent = { ...nextRecent, projectSnapshot: snapshot }
+          if (desktopAutosave) persistLightweightRecentIndex(nextRecent)
+          else if (typeof window !== 'undefined') {
+            window.localStorage.setItem(RECENT_SESSION_STORAGE_KEY, JSON.stringify(nextRecent))
+          }
+        }
       }
       return {
         sceneDraftsByKey: nextDrafts,
@@ -1872,6 +1912,10 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
             modeKey,
           )),
     )
+    if (
+      !hasSavedLadderProgram && recentSession.sceneId.startsWith('A-') &&
+      (modeKey === 'guided' || modeKey === 'autonomous') && get().sceneDraftsByKey[draftKey]?.hasSavedLadderProgram
+    ) return false
     const hasCustomParameters = Boolean(
       recentSession.hasCustomParameters ||
         (recentSession.projectSnapshot &&
@@ -1976,7 +2020,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
           ...(hasCustomParameters ? { hasCustomParameters: true } : {}),
           projectSnapshot: enrichedSession.projectSnapshot,
         })
-        if (seq !== latestAutosaveSeq) {
+        if (seq !== latestAutosaveSeq || result?.preserved) {
           return false
         }
         if (result?.ok) {

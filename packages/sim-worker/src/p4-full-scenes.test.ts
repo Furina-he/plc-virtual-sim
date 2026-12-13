@@ -120,6 +120,77 @@ describe('P4 Full 20/20 Automation Scenes Headless Regression & Safety Interlock
     expect(snap2.safety.activeAlarms.some((a) => a.ruleId === 'elevator_curtain_close_violation')).toBe(true)
   })
 
+  it('A-07 carries exactly one piece through pickup, release and replenishment', () => {
+    const coordinator = new AutomationSceneCoordinator(new UpiSeqLockBuffer())
+    coordinator.loadScene('A-07', { autoStartBuiltinDemo: true })
+    const states = new Set<string>()
+    for (let tick = 1; tick <= 800; tick++) {
+      const snapshot = coordinator.step(0.01, tick, false)!
+      const locations = snapshot.sensors.filter((sensor) => sensor.triggered).map((sensor) => sensor.id)
+      if (snapshot.metrics.armHolding) locations.push('gripper')
+      if (snapshot.metrics.armExchange !== undefined && !locations.includes('sq_part_right')) locations.push('exchange')
+      expect(locations).toHaveLength(1)
+      states.add(locations[0]!)
+    }
+    expect([...states]).toEqual(['sq_part_left', 'gripper', 'sq_part_right', 'exchange'])
+  })
+
+  it('A-13 pushes each parcel on contact and counts it only on arrival in its bin', () => {
+    const coordinator = new AutomationSceneCoordinator(new UpiSeqLockBuffer())
+    coordinator.loadScene('A-13', { autoStartBuiltinDemo: true })
+    const counts: [number, number, number] = [0, 0, 0]
+    const pushed = new Set<number>()
+    const sliding = new Set<number>()
+    for (let tick = 1; tick <= 900 && counts[2] === 0; tick++) {
+      const snapshot = coordinator.step(0.01, tick, false)!
+      const transfer = snapshot.metrics.mailTransfer
+      const reportedCounts = snapshot.metrics.mailSortedCounts!
+      if (transfer) {
+        const activeChute = transfer.chute
+        expect(reportedCounts[activeChute - 1]).toBe(counts[activeChute - 1])
+        const ram = snapshot.actuators.find((actuator) => actuator.id === `pusher_${activeChute}`)!
+        if (transfer.progress > 0 && transfer.progress < 0.23) {
+          expect(ram.normalized01).toBeGreaterThan(0.48)
+          pushed.add(activeChute)
+        }
+        if (transfer.progress > 0.5 && transfer.progress < 1) sliding.add(activeChute)
+      }
+      for (let index = 0; index < counts.length; index++) {
+        if (reportedCounts[index] === counts[index]) continue
+        expect(reportedCounts[index]).toBe(counts[index]! + 1)
+        expect(sliding.has(index + 1)).toBe(true)
+        counts[index] = reportedCounts[index]!
+      }
+    }
+    expect([...pushed]).toEqual([1, 2, 3])
+    expect([...sliding]).toEqual([1, 2, 3])
+    expect(counts).toEqual([1, 1, 1])
+  })
+
+  it('A-20 counts a product once it lands, with the carton stationary throughout the fall', () => {
+    const coordinator = new AutomationSceneCoordinator(new UpiSeqLockBuffer())
+    coordinator.loadScene('A-20', { autoStartBuiltinDemo: true })
+    const phases = new Set<number>()
+    let landed = 0
+    let falling = false
+    for (let tick = 1; tick <= 900 && landed < 6; tick++) {
+      const snapshot = coordinator.step(0.01, tick, false)!
+      const progress = snapshot.metrics.productFall
+      if (progress !== undefined) {
+        expect(snapshot.conveyors[1]!.running).toBe(false)
+        expect(progress).toBeLessThan(1)
+        phases.add(progress)
+        falling = true
+      } else if (falling) {
+        landed++
+        falling = false
+      }
+      expect(snapshot.metrics.itemsInCurrentBox).toBe(landed)
+    }
+    expect(phases.size).toBeGreaterThan(10)
+    expect(landed).toBe(6)
+  })
+
   it('A-07 Manipulator safety interlock: lateral motion while lowered & opposing cylinder valves alarm', () => {
     const upi = new UpiSeqLockBuffer()
     const coord = new AutomationSceneCoordinator(upi)

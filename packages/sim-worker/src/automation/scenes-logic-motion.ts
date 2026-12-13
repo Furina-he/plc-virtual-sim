@@ -1,3 +1,4 @@
+import { CARTON_CONVEYOR, MAIL_CONVEYOR } from '@plc-sim/core'
 import {
   ConveyorBeltTrait,
   LinearActuatorTrait,
@@ -628,12 +629,10 @@ export const A07_DEF: BenchmarkSceneDefinition = {
           rightClearTimer = 0.6
           completedCycles += 1
         }
-        if (partOnRight) {
-          rightClearTimer -= dt
-          if (rightClearTimer <= 0) {
-            partOnRight = false
-            partOnLeft = true
-          }
+        if (rightClearTimer > 0 && armZ.positionM < armZ.maxM * 0.75) {
+          rightClearTimer = Math.max(0, rightClearTimer - dt)
+          partOnRight = rightClearTimer > 0.52
+          partOnLeft = rightClearTimer === 0
         }
 
         const pLeft = sPartLeft.sample(partOnLeft, dt)
@@ -680,7 +679,9 @@ export const A07_DEF: BenchmarkSceneDefinition = {
                 : '空载回位中',
             armXNorm: Number((armX.positionM / armX.maxM).toFixed(3)),
             armZNorm: Number((armZ.positionM / armZ.maxM).toFixed(3)),
-            armClamped: partInGripper || Boolean(emitter.channels.yv_clamp),
+            armClamped: Boolean(emitter.channels.yv_clamp),
+            armHolding: partInGripper,
+            armExchange: rightClearTimer > 0 ? 1 - rightClearTimer / 0.6 : undefined,
           },
           operatorControls: { ...controls },
         }
@@ -901,7 +902,7 @@ export const A13_DEF: BenchmarkSceneDefinition = {
     lamp_sorting: { kind: 'PORT', portId: 'lamp_sorting' },
   },
   createRuntime(): AutomationSceneRuntime {
-    const belt = new ConveyorBeltTrait({ id: 'mail_belt', lengthM: 2.4, nominalSpeedMps: 0.9 })
+    const belt = new ConveyorBeltTrait({ id: 'mail_belt', lengthM: MAIL_CONVEYOR.lengthM, nominalSpeedMps: 0.9 })
     const p1 = new LinearActuatorTrait({ id: 'pusher_1', maxM: 0.2, speedMps: 1.4 })
     const p2 = new LinearActuatorTrait({ id: 'pusher_2', maxM: 0.2, speedMps: 1.4 })
     const p3 = new LinearActuatorTrait({ id: 'pusher_3', maxM: 0.2, speedMps: 1.4 })
@@ -923,7 +924,9 @@ export const A13_DEF: BenchmarkSceneDefinition = {
     let nextParcelCode = 1
     let currentParcelCode = 0
     let misrouted = false
+    let stopPending = false
     const chuteCounts: [number, number, number] = [0, 0, 0]
+    let transfer: { chute: number; progress: number; positionM: number } | undefined
 
     return {
       definition: A13_DEF,
@@ -944,7 +947,9 @@ export const A13_DEF: BenchmarkSceneDefinition = {
         completedCycles = 0
         nextParcelCode = 1
         currentParcelCode = 0
+        transfer = undefined
         misrouted = false
+        stopPending = false
         chuteCounts[0] = 0
         chuteCounts[1] = 0
         chuteCounts[2] = 0
@@ -952,6 +957,10 @@ export const A13_DEF: BenchmarkSceneDefinition = {
         controls.btn_stop = false
       },
       setOperatorControl(id, value) {
+        if (id === 'btn_stop' && value) {
+          controls.btn_start = false
+          stopPending = true
+        }
         controls[id] = value
       },
       getOperatorControls() {
@@ -961,6 +970,8 @@ export const A13_DEF: BenchmarkSceneDefinition = {
         simTime += dt
         lastTick = tick
 
+        const stopRequested = stopPending || Boolean(controls.btn_stop)
+        stopPending = false
         const runBelt = Boolean(io.doValues.km_main_belt)
         const push1 = Boolean(io.doValues.yv_push_1)
         const push2 = Boolean(io.doValues.yv_push_2)
@@ -970,8 +981,23 @@ export const A13_DEF: BenchmarkSceneDefinition = {
         p2.step(dt, { extend: push2, retract: !push2 })
         p3.step(dt, { extend: push3, retract: !push3 })
 
+        if (transfer) {
+          if (transfer.progress < 0.23) {
+            const actuator = [p1, p2, p3][transfer.chute - 1]!
+            const contact = Math.max(0, (actuator.positionM / actuator.maxM - 0.48) / 0.52)
+            transfer.progress = Math.max(transfer.progress, contact * 0.23)
+          } else {
+            transfer.progress += dt / 0.55
+          }
+          if (transfer.progress >= 1) {
+            chuteCounts[transfer.chute - 1]! += 1
+            completedCycles = Math.min(...chuteCounts)
+            transfer = undefined
+          }
+        }
+
         // Feed one coded parcel at a time cleanly so queue tracking is deterministic
-        if (runBelt && belt.items.length === 0) {
+        if (runBelt && belt.items.length === 0 && (!transfer || transfer.progress >= 0.23)) {
           currentParcelCode = nextParcelCode
           nextParcelCode = nextParcelCode >= 3 ? 1 : nextParcelCode + 1
           belt.spawnItem(0.08, 0.18)
@@ -983,22 +1009,23 @@ export const A13_DEF: BenchmarkSceneDefinition = {
         }
 
         const scanHit = sScan.sample(belt.hasItemInWindow(0.22, 0.44), dt)
-        const c1Hit = sC1.sample(belt.hasItemInWindow(0.88, 1.06), dt)
-        const c2Hit = sC2.sample(belt.hasItemInWindow(1.38, 1.56), dt)
-        const c3Hit = sC3.sample(belt.hasItemInWindow(1.88, 2.06), dt)
-        const endHit = sEnd.sample(belt.hasItemInWindow(2.2, 2.4), dt)
+        const atChute = (index: 0 | 1 | 2) => {
+          const start = MAIL_CONVEYOR.chuteStartM[index]
+          return (transfer?.chute === index + 1 && transfer.progress < 0.23) ||
+            belt.hasItemInWindow(start, start + MAIL_CONVEYOR.detectionWidthM)
+        }
+        const c1Hit = sC1.sample(atChute(0), dt)
+        const c2Hit = sC2.sample(atChute(1), dt)
+        const c3Hit = sC3.sample(atChute(2), dt)
+        const endHit = sEnd.sample(belt.hasItemInWindow(2.2, MAIL_CONVEYOR.lengthM), dt)
 
         // Check diversion at chutes 1..3
         const checkDivert = (chuteNum: 1 | 2 | 3, hit: boolean, push: boolean) => {
           if (hit && push && belt.items.length > 0) {
             if (currentParcelCode === chuteNum) {
-              chuteCounts[chuteNum - 1]! += 1
+              transfer = { chute: chuteNum, progress: 0, positionM: belt.items[0]!.positionM }
               belt.items.length = 0
               misrouted = false
-              const minSorted = Math.min(chuteCounts[0], chuteCounts[1], chuteCounts[2])
-              if (minSorted > completedCycles) {
-                completedCycles = minSorted
-              }
             } else {
               misrouted = true
               belt.items.length = 0
@@ -1024,7 +1051,7 @@ export const A13_DEF: BenchmarkSceneDefinition = {
         return {
           diValues: {
             btn_start: Boolean(controls.btn_start),
-            btn_stop: Boolean(controls.btn_stop),
+            btn_stop: stopRequested,
             code_bit_0: scanHit && (currentParcelCode & 1) !== 0,
             code_bit_1: scanHit && (currentParcelCode & 2) !== 0,
             sq_scan_gate: scanHit,
@@ -1052,6 +1079,7 @@ export const A13_DEF: BenchmarkSceneDefinition = {
             completedCycles,
             phaseLabel: `分拣计件 [1#=${chuteCounts[0]} / 2#=${chuteCounts[1]} / 3#=${chuteCounts[2]}]`,
             mailSortedCounts: [chuteCounts[0], chuteCounts[1], chuteCounts[2]],
+            mailTransfer: transfer ? { ...transfer } : undefined,
           },
           operatorControls: { ...controls },
         }
@@ -1528,7 +1556,7 @@ export const A20_DEF: BenchmarkSceneDefinition = {
   },
   createRuntime(): AutomationSceneRuntime {
     const prodBelt = new ConveyorBeltTrait({ id: 'upper_prod_belt', lengthM: 1.2, nominalSpeedMps: 0.95 })
-    const boxBelt = new ConveyorBeltTrait({ id: 'lower_box_belt', lengthM: 1.8, nominalSpeedMps: 0.85 })
+    const boxBelt = new ConveyorBeltTrait({ id: 'lower_box_belt', lengthM: CARTON_CONVEYOR.lengthM, nominalSpeedMps: 0.85 })
     const stopper = new LinearActuatorTrait({ id: 'box_stopper', maxM: 0.15, speedMps: 1.5 })
     const sBoxReady = new ProximitySensorTrait({ id: 'sq_box_ready' })
     const sDrop = new ProximitySensorTrait({ id: 'sq_product_drop' })
@@ -1546,6 +1574,9 @@ export const A20_DEF: BenchmarkSceneDefinition = {
     let itemsInBox = 0
     let prodFeedTimer = 0
     let dropPulseTimer = 0
+    let fallElapsed: number | undefined
+    let stopPending = false
+    let resetPending = false
     let spillOccurred = false
 
     return {
@@ -1565,12 +1596,20 @@ export const A20_DEF: BenchmarkSceneDefinition = {
         itemsInBox = 0
         prodFeedTimer = 0
         dropPulseTimer = 0
+        fallElapsed = undefined
         spillOccurred = false
         controls.btn_start = true
         controls.btn_stop = false
         controls.btn_reset = false
+        stopPending = false
+        resetPending = false
       },
       setOperatorControl(id, value) {
+        if (value && (id === 'btn_stop' || id === 'btn_reset')) {
+          controls.btn_start = false
+          if (id === 'btn_stop') stopPending = true
+          else resetPending = true
+        }
         controls[id] = value
       },
       getOperatorControls() {
@@ -1580,10 +1619,23 @@ export const A20_DEF: BenchmarkSceneDefinition = {
         simTime += dt
         lastTick = tick
 
-        const runBox = Boolean(io.doValues.km_box_belt)
-        const runProd = Boolean(io.doValues.km_prod_belt)
+        const stopRequested = stopPending || Boolean(controls.btn_stop)
+        const resetRequested = resetPending || Boolean(controls.btn_reset)
+        stopPending = false
+        resetPending = false
+        const runBox = Boolean(io.doValues.km_box_belt) && !resetRequested
+        const runProd = Boolean(io.doValues.km_prod_belt) && !resetRequested
         const stopCyl = Boolean(io.doValues.yv_box_stopper)
 
+        if (resetRequested) {
+          itemsInBox = 0
+          fallElapsed = undefined
+          dropPulseTimer = 0
+          prodFeedTimer = 0
+          prodBelt.reset()
+          sDrop.reset()
+          spillOccurred = false
+        }
         stopper.step(dt, { extend: stopCyl, retract: !stopCyl })
 
         // Spawn empty carton if lower belt is empty
@@ -1593,9 +1645,8 @@ export const A20_DEF: BenchmarkSceneDefinition = {
           spillOccurred = false
         }
 
-        // Move lower carton; clamp at 0.85m filling dock when stopper is extended
-        const boxAtDock = boxBelt.hasItemInWindow(0.8, 0.92)
-        const boxCanMove = runBox && !(stopCyl && boxAtDock)
+        const boxAtDock = boxBelt.hasItemInWindow(CARTON_CONVEYOR.dockStartM, CARTON_CONVEYOR.dockEndM)
+        const boxCanMove = runBox && !(boxAtDock && (stopCyl || !stopper.atMinLimit))
         const boxRes = boxBelt.step(dt, { run: boxCanMove }, null)
         if (boxRes.dischargedCount > 0 && itemsInBox >= 6) {
           completedCycles += 1
@@ -1611,10 +1662,13 @@ export const A20_DEF: BenchmarkSceneDefinition = {
           }
         }
         const prodRes = prodBelt.step(dt, { run: runProd }, null)
-        if (prodRes.dischargedCount > 0) {
+        if (prodRes.dischargedCount > 0) fallElapsed = 0
+        if (fallElapsed !== undefined) fallElapsed += dt
+        if (fallElapsed !== undefined && fallElapsed >= 0.23) {
+          fallElapsed = undefined
           dropPulseTimer = 0.12
           if (boxAtDock && !boxCanMove) {
-            itemsInBox += prodRes.dischargedCount
+            itemsInBox += 1
           } else {
             spillOccurred = true
           }
@@ -1623,7 +1677,7 @@ export const A20_DEF: BenchmarkSceneDefinition = {
 
         const readyHit = sBoxReady.sample(boxAtDock, dt)
         const dropHit = sDrop.sample(dropPulseTimer > 0, dt)
-        const exitHit = sExit.sample(boxBelt.hasItemInWindow(1.56, 1.8), dt)
+        const exitHit = sExit.sample(boxBelt.hasItemInWindow(CARTON_CONVEYOR.exitStartM, CARTON_CONVEYOR.lengthM), dt)
 
         safety.evaluate('packing_drop_without_box', spillOccurred, {
           severity: 'error',
@@ -1645,11 +1699,11 @@ export const A20_DEF: BenchmarkSceneDefinition = {
         return {
           diValues: {
             btn_start: Boolean(controls.btn_start),
-            btn_stop: Boolean(controls.btn_stop),
+            btn_stop: stopRequested,
             sq_box_ready: readyHit,
             sq_product_drop: dropHit,
             sq_box_exit: exitHit,
-            btn_reset: Boolean(controls.btn_reset),
+            btn_reset: resetRequested,
           },
           aiNormalized: {},
         }
@@ -1671,6 +1725,7 @@ export const A20_DEF: BenchmarkSceneDefinition = {
             phaseLabel: `当前箱内 ${itemsInBox}/6 件 · 累计满箱 ${completedCycles} 箱`,
             packedBoxCount: completedCycles,
             itemsInCurrentBox: itemsInBox,
+            productFall: fallElapsed === undefined ? undefined : fallElapsed / 0.23,
           },
           operatorControls: { ...controls },
         }

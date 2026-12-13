@@ -76,7 +76,7 @@ describe('R8c 3D Device Pedia XYZ clipping planes & offline silkscreen helpers',
       toneMapping: THREE.NoToneMapping,
       toneMappingExposure: 1,
       outputColorSpace: THREE.SRGBColorSpace,
-      shadowMap: { enabled: false, type: THREE.PCFSoftShadowMap },
+      shadowMap: { enabled: false, type: THREE.BasicShadowMap },
       setPixelRatio: () => {},
       setSize: () => {},
       render: () => {},
@@ -116,6 +116,7 @@ describe('R8c 3D Device Pedia XYZ clipping planes & offline silkscreen helpers',
         onClippingChange: (cfg) => clippingUpdates.push(cfg),
       })
       expect(vp.webglAvailable).toBe(true)
+      expect(fakeRenderer.shadowMap.type).toBe(THREE.PCFShadowMap)
 
       vp.setClipping({
         x: { enabled: true, positionPct: 10, flipped: false },

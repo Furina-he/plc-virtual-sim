@@ -7,6 +7,7 @@ import { z } from 'zod'
  */
 
 export const CURRENT_PLCPROJ_SCHEMA_VERSION = 2 as const
+export const GUIDED_TEMPLATE_VERSION = 2
 
 export const PlcProgramModeSchema = z.enum(['demo', 'guided', 'autonomous'])
 export type PlcProgramMode = z.infer<typeof PlcProgramModeSchema>
@@ -41,6 +42,8 @@ export const PlcSceneProgramSchema = z.object({
    * Backward compatible with existing v2 `.plcproj` archives lacking `byMode`.
    */
   byMode: PlcSceneProgramByModeSchema.optional(),
+  guidedTemplateVersion: z.number().int().optional(),
+  guidedBackup: z.string().optional(),
   /**
    * Per-mode version-keyed completion stamps (`downloadedSource` / `selfCheckPassedSource`)
    * so reopening a draft or passing self-check in the popout window never loses or fabricates progress.
@@ -106,11 +109,12 @@ export function upsertScenePlcProgram(
   return {
     ...(existingMap ?? {}),
     [sceneId]: {
+      ...prev,
       mode,
       source,
       updatedAtIso,
       byMode: nextByMode,
-      ...(prev?.progressByMode ? { progressByMode: prev.progressByMode } : {}),
+      ...(mode === 'guided' ? { guidedTemplateVersion: GUIDED_TEMPLATE_VERSION } : {}),
     },
   }
 }
@@ -139,6 +143,7 @@ export function upsertScenePlcProgramProgress(
   return {
     ...(existingMap ?? {}),
     [sceneId]: {
+      ...prev,
       mode: prev?.mode ?? mode,
       source: prev?.source ?? '',
       updatedAtIso: prev?.updatedAtIso ?? updatedAtIso,
@@ -439,6 +444,37 @@ export const PlcProjectSchema = z.object({
 })
 export type PlcProject = z.infer<typeof PlcProjectSchema>
 
+export function withoutLadderDraftMode(project: PlcProject, mode: 'guided' | 'autonomous'): PlcProject {
+  const sceneId = project.sceneId
+  const record = project.plcPrograms?.[sceneId]
+  if (!record) return project
+  const hasGuidedData = mode === 'guided' && (record.guidedTemplateVersion !== undefined || record.guidedBackup !== undefined)
+  if (record.mode !== mode && record.byMode?.[mode] === undefined && !record.progressByMode?.[mode] && !hasGuidedData) return project
+  const next = { ...record }
+  if (next.byMode) {
+    next.byMode = { ...next.byMode }
+    delete next.byMode[mode]
+  }
+  if (next.progressByMode) {
+    next.progressByMode = { ...next.progressByMode }
+    delete next.progressByMode[mode]
+  }
+  if (mode === 'guided') {
+    delete next.guidedBackup
+    delete next.guidedTemplateVersion
+  }
+  const other = mode === 'guided' ? 'autonomous' : 'guided'
+  if (record.mode === mode) {
+    next.mode = other
+    next.source = resolveSavedLadderSourceForMode(record, other) ?? ''
+  }
+  const plcPrograms = { ...project.plcPrograms, [sceneId]: next }
+  if (!next.source && record.mode === mode && !next.guidedBackup && !next.progressByMode?.[other]) {
+    delete plcPrograms[sceneId]
+  }
+  return { ...project, plcPrograms }
+}
+
 /**
  * Pure forward-migration entry point for `.plcproj` files.
  * Migrates v1 -> v2 (optional `plcPrograms` map for built-in LD editor) losslessly.
@@ -461,6 +497,9 @@ export function migratePlcProject(raw: unknown): PlcProject {
   }
   return PlcProjectSchema.parse(candidate)
 }
+
+export const MAIL_CONVEYOR = { lengthM: 2.4, chuteStartM: [0.88, 1.38, 1.88], detectionWidthM: 0.18 } as const
+export const CARTON_CONVEYOR = { lengthM: 1.8, dockStartM: 0.8, dockEndM: 0.92, exitStartM: 1.56 } as const
 
 /**
  * Shared single-source-of-truth intersection geometry for A-03 Traffic Light Control.

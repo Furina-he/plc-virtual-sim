@@ -141,7 +141,7 @@ export const GUIDED_LADDER_TEMPLATES: Readonly<Record<PlcEditorOpenSceneId, read
     {
       id: 'a03-ew-green',
       rungIndex: 9,
-      trail: [2],
+      trail: [2, 0, 0],
       expectedKind: 'coil',
       expectedMode: 'normal',
       hint: '补全东西向绿灯输出线圈',
@@ -370,7 +370,7 @@ export const GUIDED_LADDER_TEMPLATES: Readonly<Record<PlcEditorOpenSceneId, read
     {
       id: 'a13-belt',
       rungIndex: 6,
-      trail: [1],
+      trail: [1, 0, 0],
       expectedKind: 'coil',
       expectedMode: 'normal',
       hint: '补全主分拣输送带电机线圈',
@@ -511,7 +511,7 @@ export const GUIDED_LADDER_TEMPLATES: Readonly<Record<PlcEditorOpenSceneId, read
     },
     {
       id: 'a20-ctu-pv',
-      rungIndex: 3,
+      rungIndex: 4,
       trail: [3],
       expectedKind: 'box',
       expectedBoxType: 'CTU',
@@ -520,7 +520,7 @@ export const GUIDED_LADDER_TEMPLATES: Readonly<Record<PlcEditorOpenSceneId, read
     },
     {
       id: 'a20-prod-belt',
-      rungIndex: 10,
+      rungIndex: 9,
       trail: [2],
       expectedKind: 'coil',
       expectedMode: 'normal',

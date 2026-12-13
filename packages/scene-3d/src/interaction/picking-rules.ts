@@ -99,6 +99,7 @@ export function resolveWireToolLeftPointerDown(params: {
   } | null
   readonly terminalDeviceMinSpacingPx: number
   readonly componentHitId: string | null
+  readonly componentIsClosedMotorBox?: boolean
   readonly componentMinTerminalSpacingPx: number
 }): WireToolLeftPointerDownOutcome {
   if (params.terminalHit) {
@@ -135,6 +136,8 @@ export interface ProjectedTerminalPoint {
 }
 
 export interface NearbyTerminalBadge {
+  readonly labelX?: number
+  readonly labelY?: number
   readonly componentId: string
   readonly terminalId: string
   readonly key: string
@@ -147,7 +150,7 @@ export interface NearbyTerminalBadge {
 
 export interface ProjectedWirePolyline {
   readonly wireId: string
-  readonly points: readonly (readonly [number, number])[]
+  readonly points: readonly (readonly [number, number] | null)[]
 }
 
 export interface WireScreenPickHit {
@@ -289,11 +292,12 @@ export function pickClosestWireByScreenPolyline(
   for (const poly of polylines) {
     const pts = poly.points
     for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i]!
-      const b = pts[i + 1]!
-      const d = distancePointToSegment2D(cursorX, cursorY, a[0], a[1], b[0], b[1])
-      if (d <= tolerancePx && (!best || d < best.distPx)) {
-        best = { wireId: poly.wireId, distPx: d, segmentIndex: i }
+      const start = pts[i]
+      const end = pts[i + 1]
+      if (!start || !end) continue
+      const distance = distancePointToSegment2D(cursorX, cursorY, start[0], start[1], end[0], end[1])
+      if (distance <= tolerancePx && (!best || distance < best.distPx)) {
+        best = { wireId: poly.wireId, distPx: distance, segmentIndex: i }
       }
     }
   }
@@ -307,6 +311,7 @@ export type PrimaryClickActionIntent =
   | { readonly kind: 'wire'; readonly wireId: string }
   | { readonly kind: 'component'; readonly componentId: string }
   | { readonly kind: 'motor_bridge'; readonly componentId: string }
+  | { readonly kind: 'motor_box_cover'; readonly componentId: string }
   | { readonly kind: 'meter_interact'; readonly meterId: string; readonly part: string }
 
 export interface PrimaryClickProbeContext {
@@ -317,6 +322,7 @@ export interface PrimaryClickProbeContext {
   readonly terminalDeviceMinSpacingPx: number
   readonly wireHitId: string | null
   readonly componentHitId: string | null
+  readonly componentIsClosedMotorBox?: boolean
   readonly componentMinTerminalSpacingPx: number
   readonly motorBridgeHitComponentId: string | null
   readonly meterHit: { readonly meterId: string; readonly part: string } | null
@@ -347,6 +353,10 @@ export function resolvePrimaryClickIntent(ctx: PrimaryClickProbeContext): Primar
   }
 
   if (ctx.tool === 'wire' || ctx.tool === 'screwdriver' || ctx.tool === 'probe') {
+    // Allow direct click on a closed motor terminal-box cover right inside `wire` tool (no forced switch to `select`)
+    if (ctx.tool === 'wire' && ctx.componentHitId && ctx.componentIsClosedMotorBox) {
+      return { kind: 'motor_box_cover', componentId: ctx.componentHitId }
+    }
     if (ctx.terminalHit) {
       if (ctx.terminalDeviceMinSpacingPx < MIN_TERMINAL_PICK_SPACING_PX) {
         return { kind: 'zoom_device', componentId: ctx.terminalHit.componentId }

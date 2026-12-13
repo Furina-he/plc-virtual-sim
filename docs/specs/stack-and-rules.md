@@ -45,13 +45,15 @@
    - **Windows Sidecar 进程托管：** 统一由 `apps/desktop/electron/sidecar-supervisor.ts` 以 `windowsHide: true`（禁止黑框闪烁）拉起并注入一次性 `sessionToken`，父进程退出时 Sidecar 监听 `stdin` 闭合自动释放句柄退出。
    - **结构化诊断与权限感知提示：** `SimWorker` 与 `.NET Sidecar` 仅向上返回结构化错误标识与参数（不直接抛原始 C# COM 堆栈）；针对端口 `102` 冲突等系统级问题，须区分管理员权限与机房普通学生账号给出诚实可行的恢复指引。
    - **测试态真实工业硬件隔离：** 单元与集成测试环境下，真实 TCP `102` / `SLMP` 客户端与原生 `ActUtlType` / `S7ProSim` COM 激活器必须拒绝真实外部连接，统一走内存态 `LoopbackMockPlcAdapter`（`packages/core/src/contracts/sidecar.ts` 与 `services/plc-sidecar-dotnet/PlcSidecar.Protocol/LoopbackMockPlcAdapter.cs`）。
+   - **桌面验收存档隔离**由 Electron 主进程在就绪前设置 `userData` 和 `sessionData`。未打包的 Mock 应用启用远程调试端口且未指定用户目录时，每次启动使用独立临时目录，退出时尝试清理。普通开发和正式使用的存档路径不变。批量检查脚本只在确认应用为 Mock 且 `isolatedPreview` 为真后切换课题，自选配置目录不作为临时目录清理。
    - **统一 GB/T 4728 矢量原理图与弹窗同步：** 大厅原理预览、工作台交互式原理图、Electron 独立原理图对照窗与 3D 百科符号统一复用一套标准 `GB/T 4728` 符号原语与带 `data-terminal` 锚点的原理图文档定义，禁止维护多套互相失步的硬编码方框简图；独立对照窗与主工作台经由主进程安全 IPC / 广播通道实时双向同步高亮、连线与断电校验。
    - **前端撤销重做安全边界（`zundo`）：** `Ctrl+Z / Ctrl+Y` 仅回放/恢复前端编辑态拓扑（导线增删改接、导轨器件装拆、I/O 映射表与 HMI 控件编辑），必须严格服从 `SimWorker` 断电安全互锁（带电时阻断撤销拆线并提示断电），且绝不允许撤销或重置 `SimWorker` 内核持有的考核题目答案、误拆审计记录或带电违章次数。
    - **面向学生零代码术语纪律：** 面向学生的主界面文案、排故目标选项、I/O 映射名称、状态栏与 3D 浮标严禁直接暴露代码内部 ID（如 `w_src_qf_l1`、`OPEN_CIRCUIT`、`SOFT_IO_MAPPING`、`btn_start`、`Worker`、`Kernel`、`COI`、`UPI 1024B`、`tris/ms`、`接线数据源` 等）；内部技术键仅置于 `data-*` / `aria-label` 或后台日志，严禁暴露给面向学生的前端界面。
-   - **三维模型现成获取与转换管线（禁止从零建模）：**
-     1. **直接复用开源 `.glb`：** 传送带、光电传感器、箱体托盘等通用产线件优先复用 `Open-Industry-Project` (MIT) 等宽松协议仓库现成网格；环境背景道具优先选用 `CC0 / MIT / CC-BY` 公开低模库（按要求在 `THIRD_PARTY_NOTICES.md` 署名）。
-     2. **原厂免费 3D CAD 自动转换：** 断路器、接触器、继电器、PLC、变频器、气缸与台面测量仪表/手持工具等标准工业件，优先从西门子 SiePortal CAx、三菱电机 CAD 库、施耐德/正泰、SMC/亚德客或嘉立创 FA 标准件库下载现成免费 `STEP/IGES/glTF` 模型，经脚本化转换与 `@gltf-transform/core` 减面压缩后补挂语义锚点，**严禁从零手搓元器件或仪表网格或用简陋 `BoxGeometry` 方块冒充工业元器件**（仅动态路径导线、柔性仪表表笔悬垂线、激光测速束、液面与电火花/粒子效果使用程序化几何体）。
-     3. **多候选质感对比优选铁律：** 每次新增或替换三维模型、台体资产或 PBR 贴图前，须**至少横向对比 3 个宽松协议候选**（开源 `.glb` / Poly Haven `CC0` / 原厂免费 `STEP` CAD / 授权姊妹仓资产），从**几何轮廓与倒角精度、PBR 材质质感（洁净度、哑光/金属层次、拒绝锈蚀脏旧与塑料玩具感）、面数与显存占用、教学主体可读性**四维对比，并**读图核验候选渲染缩略图**后再择优入库，优先选择质感好、质量高的模型。
+   - **三维模型四级获取、精修与自建兜底管线：**
+     1. **第 1 级 — 原厂免费 3D CAD 与宽松开源 `.glb` 优先（标准工业件与通用件）：** 断路器、接触器、继电器、PLC、变频器、气缸、传感器与测量仪表等标准工业件，优先采用西门子 SiePortal CAx、三菱电机 CAD 库、ETI、Lenze、Rockwell、SMC/嘉立创 FA 等公开免费 `STEP/IGES/glTF`；通用产线与环境道具优先采用 `Open-Industry-Project` (MIT)、Innerscene (`CC0`)、Poly Haven (`CC0`)、`FreeCAD-library` (`CC-BY`) 等宽松协议库（统一登记于 `THIRD_PARTY_NOTICES.md`）。每次新增或替换前须**至少横向对比 3 个宽松协议候选**并读图核验几何轮廓、PBR 质感、面数/显存与教学可读性。
+     2. **第 2 级 — `assets-pipeline` 脚本化二次加工：** 轮廓合格但存在冗余节点、朝向/原点偏差、法线发糊或材质脏旧/过曝时，优先在 `assets-pipeline/scripts/process-assets.ts` 与 `assets-pipeline/scripts/material-presets.ts` 中通过节点裁剪、多件原厂 CAD 装配、硬边法线拆分与七类工业 PBR 校准修复。
+     3. **第 3 级 — 专业 3D 建模软件二次精修：** 上游大轮廓准确但存在活动件焊死、拓扑破面、UV 拉伸或细节缺失时，允许在专业 3D 建模软件（如 Blender）中基于**未压缩原始源模型**（不可直接导入 Meshopt 压缩后的生产 `.glb`）执行拆件、重拓扑、倒角与材质分槽，导出无压缩源 `.glb` 交由 `assets-pipeline` 统一压缩与校验。
+     4. **第 4 级 — 专业 3D 建模软件自建兜底（限非标装置）：** 仅当横向比选 `≥ 3` 个宽松协议上游候选均无合格或语义贴切的原型（典型如非标自动化工艺场景装置）时，允许使用专业 3D 建模软件（如 Blender）按真实物理尺寸建模产出源 `.glb`；自建与精修源资产均须纳入仓库可复现源清单（登记版权/自研归属与 SHA-256），统一经过七类 PBR 校准、Meshopt 压缩、锚点契约与 `pnpm validate:assets` 门禁。**任何层级均严禁在 Three.js 渲染代码中用 `BoxGeometry` 等基础几何体拼凑冒充工业元器件或静态设备**（仅动态路径导线、柔性仪表表笔悬垂线、激光测速束、液面、抛物线水幕、舞台聚光灯锥与电火花/粒子效果允许运行时程序化生成）。
 
 ---
 

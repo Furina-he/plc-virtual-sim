@@ -191,6 +191,11 @@ export function pushSnapshotToViewport(
         armXNorm: m.armXNorm,
         armZNorm: m.armZNorm,
         armClamped: m.armClamped,
+        armHolding: m.armHolding,
+        armExchange: m.armExchange,
+        mailSortedCounts: m.mailSortedCounts,
+        mailTransfer: m.mailTransfer,
+        productFall: m.productFall,
         platingTankIndex: m.platingTankIndex,
         cartStation: m.cartStation,
         packedBoxCount: m.packedBoxCount,
@@ -430,9 +435,12 @@ function computeDiscreteEdgeSignature(
     `${audit.multimeterFuseBlown ? 1 : 0}:${audit.examMode}:${audit.canSubmitTicket ? 1 : 0}`
   const bridgeSig = `${snap.plcBridge.driver}:${snap.plcBridge.state}:${snap.plcBridge.sessionEpoch}:${snap.plcBridge.diagnosticCode}`
   const auto = snap.automation
+  const processState = auto?.hmiBindings.length
+    ? JSON.stringify([auto.diPortValues, auto.doPortValues])
+    : auto?.sceneSnapshot.metrics.phaseLabel
   const autoSig = auto
     ? `${auto.sceneSnapshot.sceneId}:${auto.builtinPlcRunning ? 1 : 0}:${auto.builtinPlcProgramSource ?? 'demo'}:${auto.sceneSnapshot.safety.activeAlarms.length}:` +
-      `${auto.sceneSnapshot.metrics.phaseLabel}:${auto.sceneSnapshot.metrics.completedCycles}:` +
+      `${processState}:${auto.sceneSnapshot.metrics.completedCycles}:` +
       `${auto.wiringMode}:${auto.ioMappings.length}:${JSON.stringify(auto.sceneSnapshot.operatorControls)}`
     : ''
 

@@ -146,6 +146,7 @@ export interface SidecarPlcProbeIpcResult {
 export interface DesktopBridgeApi {
   getRuntimeInfo(): Promise<{
     mode: 'mock' | 'standard'
+    isolatedPreview?: boolean
     origin: string
     appVersion?: string
     electronVersion?: string
@@ -189,7 +190,7 @@ export interface DesktopBridgeApi {
     open(): Promise<ProjectOpenIpcResult>
   }
   autosave?: {
-    save(draft: AutosaveDraftIpcPayload): Promise<{ ok: boolean; error?: string }>
+    save(draft: AutosaveDraftIpcPayload): Promise<{ ok: boolean; preserved?: boolean; error?: string }>
     load(): Promise<AutosaveLoadIpcResult>
     clear(): Promise<{ ok: boolean; cleared: boolean }>
     list?(): Promise<{ drafts: AutosaveDraftSummaryIpc[] }>

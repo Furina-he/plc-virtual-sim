@@ -155,18 +155,13 @@ All production 3D assets under `assets/` are converted strictly from permissive 
   - `assets/scenes/seven-seg-display.glb` — derived from `Electronics Parts/Displays/Display 7 segmentos/Archivos/Display 7 segmentos.step`
 - **Attribution Notice:** Derived from `FreeCAD-library` community contributions under `CC-BY-3.0`; no endorsement by the FreeCAD project or contributors is implied.
 
-### Open-Industry-Project 3D Equipment (`MIT`)
-
-- **Upstream Repository:** `https://github.com/Open-Industry-Project/Open-Industry-Project` (pinned commit `69f40e81fa2327f6e209cb395a0c84cacce7e199`)
-- **License:** MIT License
-- **Converted Scene Assets:**
-  - `assets/scenes/gantry-frame.glb` (`public/models/Gantry.glb`)
-
 ### Innerscene 3D Parts Library (`CC0-1.0`)
 
 - **Upstream Portal:** `https://www.innerscene.com/tools/library/3d-parts`
 - **License:** CC0 1.0 Universal (Public Domain Dedication)
 - **Converted Device & Scene Assets:**
+  - `assets/scenes/gantry-frame.glb` (`lighting-truss-8-m-with-moving-heads-and-par-cans-generic-8e392911`, static fixture nodes stripped to produce pure aluminum box-truss portal frame)
+  - `assets/scenes/stage-deck.glb` (`modular-stage-riser-2-x-1-m-400-mm-high-7145760e`, matte-black anti-slip modular stage riser deck)
   - `assets/cabinet/meter-dmm.glb`, `assets/pedia/meter-dmm.pedia.glb` (`meter-hand-multimeter-adf942f0`)
   - `assets/cabinet/meter-clamp.glb`, `assets/pedia/meter-clamp.pedia.glb` (`clamp-meter-54655161`)
   - `assets/cabinet/tool-voltage-pen.glb` (`driver-hand-screwdriver-61ecc731`, electrician translucent-amber voltage test pen)
@@ -176,10 +171,20 @@ All production 3D assets under `assets/` are converted strictly from permissive 
   - `assets/scenes/conveyor-belt.glb` (`flat-belt-conveyor-1500-mm-belt-500-mm-end-drive-2f36b525`)
   - `assets/scenes/workpiece-crate.glb` (`carry-tote-storage-bin-66182ec7`)
   - `assets/scenes/pneumatic-pusher.glb` (`iso-15552-tie-rod-pneumatic-cylinder-63-mm-bore-x-160-mm-str-de99225a`)
-  - `assets/scenes/optical-scanner.glb` (`walk-through-metal-detector-security-arch-df418638`)
+  - `assets/scenes/optical-scanner.glb` (`fixed-mount-scanner-over-a-conveyor-08fcf5e5`, embedded conveyor & parcel nodes stripped to produce narrow overhead optical vision scanner portal)
   - `assets/scenes/feed-hopper.glb` (`pellet-hopper-23a01c7f`)
-  - `assets/scenes/buzzer-podium.glb` (`robot-controller-cabinet-with-teach-pendant-6e2eeaff`)
-  - `assets/scenes/shaft-structure.glb` (`frame-scaffold-tower-two-lifts-16dce245`)
+  - `assets/scenes/buzzer-podium.glb` (`exhibition-podium-with-sloped-top-6df979fc`, sloped-top contestant quiz podium desk)
+  - `assets/scenes/fountain-basin.glb` (`round-swimming-pool-with-built-in-seating-ledge-eebda501`, open circular stone-coped mosaic fountain basin)
+  - `assets/scenes/plating-tank.glb` (`low-poly-farm-water-trough-95273a8a`, open-top rectangular industrial electroplating vat)
+  - `assets/scenes/plating-basket.glb` (`grid-carry-basket-6e6f3064`, open steel wire electroplating dipping basket)
+  - `assets/scenes/plating-hoist.glb` (`electric-hoist-on-beam-trolley-9b98505c`, electric chain hoist on beam trolley)
+  - `assets/scenes/rail-track.glb` (`rail-track-section-10-m-60231487`, twin steel industrial rail track on sleepers)
+  - `assets/scenes/sorting-bin.glb` (`stack-bin-storage-bin-31047c8f`, open-front parcel sorting bin)
+  - `assets/scenes/sorting-chute.glb` (`aluminium-u-channel-100-x-50-x-5-mm-1-m-15b57dfa`, shortened aluminium U section)
+  - `assets/scenes/process-tube.glb` (`aluminium-round-tube-10-mm-outside-diameter-1-mm-wall-1-m-18d60b9e`, stock tube for the fountain manifold, jets and reactor connections)
+  - `assets/scenes/parallel-gripper.glb` (`six-axis-industrial-robot-with-gripper-79975a18`, isolated tool flange with independently moving jaws)
+  - `assets/scenes/metal-workpiece.glb` (`machined-test-part-nist-ftc-06-step-5a9cf56e`, NIST FTC-06 machined steel workpiece billet)
+  - `assets/scenes/shaft-structure.glb` (`elevator-shaft-section-machine-room-less-cutaway-92237b38`, static car & closed landing doors stripped and walls glazed for cutaway 3-floor inspection)
   - `assets/scenes/water-tower.glb` (`silo-with-legs-a52efa8a`)
   - `assets/scenes/water-reservoir.glb` (`buffer-tank-2000-l-insulated-generic-314cb1f6`)
   - `assets/scenes/water-pump.glb` (`end-suction-chilled-water-pump-on-inertia-base-generic-a285fe62`)
@@ -193,7 +198,7 @@ All production 3D assets under `assets/` are converted strictly from permissive 
   - `assets/scenes/elevator-cabin.glb` (`elevator-cabin-open-doors-771cde9a`)
   - `assets/scenes/stage-spotlight.glb` (`par-64-can-on-hook-clamp-75e29e28`)
   - `assets/scenes/stage-moving-head.glb` (`moving-head-wash-with-led-cells-fb34dee4`)
-  - `assets/scenes/transfer-cart.glb` (`roll-platform-platform-cart-8c87f71c`)
+  - `assets/scenes/transfer-cart.glb` (`freight-wagon-764e8b2c`, open-top steel industrial rail hopper transfer car with flanged bogies)
   - `assets/scenes/cardboard-carton.glb` (`cardboard-box-open-c4bba03d`)
 
 ### Sketchfab / Objaverse 3D Model Attribution (`CC-BY-4.0`)

@@ -17,6 +17,7 @@ import type {
   ProjectedAutomationTagAnchor,
   ProjectedGuideWireHint,
   TerminalHoverInfo,
+  WireHoverInfo,
 } from '@plc-sim/scene-3d'
 import {
   BookOpen,
@@ -24,12 +25,16 @@ import {
   Cpu,
   Crosshair,
   Gauge,
+  Layers,
+  Maximize2,
+  Minimize2,
   Move,
   Network,
   PanelLeft,
   PanelRight,
   RotateCcw,
   Sliders,
+  Sparkles,
   Tag,
   Trash2,
   Volume2,
@@ -111,6 +116,7 @@ export interface WorkbenchStageOverlaysProps {
   readonly cameraMode: 'fps' | 'focus'
   readonly activeCameraPreset: CameraPresetId
   readonly showCurrentFlow: boolean
+  readonly ductCoversOpen?: boolean
   readonly show3dIoTags: boolean
   readonly show3dControlHint?: boolean
   readonly layoutArrangeMode?: boolean
@@ -141,6 +147,7 @@ export interface WorkbenchStageOverlaysProps {
     readonly tooltip: string
   } | null
   readonly hoverTerm: TerminalHoverInfo | null
+  readonly hoverWire?: WireHoverInfo | null
   readonly nearbyTerminals?: readonly NearbyTerminalBadge[]
   readonly resolved3dIoTags?: readonly Resolved3dIoTag[]
   readonly projectedAutoTags?: readonly ProjectedAutomationTagAnchor[]
@@ -280,6 +287,7 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 function Stage3dIoTagsOverlay(props: {
+  readonly sceneId: string
   readonly projectedAutoTags: readonly ProjectedAutomationTagAnchor[]
   readonly resolved3dIoTagsProp?: readonly Resolved3dIoTag[]
   readonly simSnapProp?: SerializedCircuitSnapshot | null
@@ -296,7 +304,7 @@ function Stage3dIoTagsOverlay(props: {
   const storeAuto = useSimTelemetryStore((s) => (needsStoreAuto ? (s.uiSnapshot?.automation ?? null) : null))
   const auto = props.simSnapProp !== undefined ? props.simSnapProp?.automation ?? null : storeAuto
 
-  const tags: readonly Resolved3dIoTag[] = useMemo(() => {
+  const allTags: readonly Resolved3dIoTag[] = useMemo(() => {
     if (props.resolved3dIoTagsProp !== undefined) return props.resolved3dIoTagsProp
     if (!auto) return []
     const visibleAnchors = props.projectedAutoTags.filter((a) => a.visible)
@@ -438,30 +446,33 @@ function Stage3dIoTagsOverlay(props: {
     return results
   }, [props.resolved3dIoTagsProp, auto, props.projectedAutoTags, showAddresses])
 
-  const placed = useMemo(
-    () =>
-      layoutNonOverlappingIoTags(
-        tags.map((t) => ({
-          key: t.key,
-          anchorX: t.screenX,
-          anchorY: t.screenY,
-          address: t.address,
-          label: t.label,
-          direction: t.direction,
-          active: t.active,
-          analogText: t.analogText,
-          forced: t.forced,
-        })),
-        {
-          width: props.maxX,
-          height: props.maxY,
-          exclusions: props.reserveTopLeftCapsule
-            ? [{ x: 0, y: 0, width: Math.min(310, Math.round(props.maxX * 0.42)), height: 42 }]
-            : [],
-        },
-      ),
-    [tags, props.maxX, props.maxY, props.reserveTopLeftCapsule],
-  )
+  const tags = useMemo(() => {
+    if (props.sceneId !== 'A-19') return allTags
+    const floor = `hl_floor_${auto?.sceneSnapshot.metrics.elevatorFloor ?? 1}`
+    return allTags.filter((tag) => tag.forced || tag.active || tag.portId === floor ||
+      tag.portId === 'sq_door_open' || (props.maxY >= 180 && tag.portId.startsWith('hl_dir_')) || props.maxY >= 300)
+  }, [allTags, props.sceneId, props.maxY, auto?.sceneSnapshot.metrics.elevatorFloor])
+
+  const placed = useMemo(() => {
+    const exclusions = []
+    if (props.reserveTopLeftCapsule) {
+      exclusions.push({ x: 0, y: 0, width: Math.min(310, Math.round(props.maxX * 0.42)), height: 42 })
+    }
+    if (props.maxY < 110) exclusions.push({ x: props.maxX - 178, y: 0, width: 178, height: 42 })
+    if (props.maxX >= 500 && ['A-04', 'A-07', 'A-08', 'A-11', 'A-12', 'A-13', 'A-14', 'A-15', 'A-17', 'A-18', 'A-19', 'A-20'].includes(props.sceneId)) {
+      const anchors = allTags.filter((tag) => !/^(?:btn|sel)_/.test(tag.portId)).map((tag) => tag.screenX)
+      if (anchors.length) {
+        const margin = Math.min(72, Math.max(24, props.maxY * 0.12))
+        const left = Math.min(...anchors) - margin
+        const right = Math.max(...anchors) + margin
+        exclusions.push({ x: left, y: 0, width: right - left, height: props.maxY })
+      }
+    }
+    return layoutNonOverlappingIoTags(
+      tags.map((tag) => ({ ...tag, anchorX: tag.screenX, anchorY: tag.screenY })),
+      { width: props.maxX, height: props.maxY, exclusions },
+    )
+  }, [tags, allTags, props.sceneId, props.maxX, props.maxY, props.reserveTopLeftCapsule])
 
   if (tags.length === 0) return null
 
@@ -523,7 +534,7 @@ function Stage3dIoTagsOverlay(props: {
                 aria-label={tag.label ? `${tag.address} ${tag.label}` : tag.address}
                 style={{ left: `${leftPx}px`, top: `${topPx}px` }}
                 className={cn(
-                  'mono pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-sm border text-xs shadow-sm',
+                  'mono pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-sm border text-xs shadow-sm transition-colors',
                   isCompact ? 'h-[22px] gap-1 px-1.5' : 'h-6 gap-1.5 px-2',
                   tag.forced
                     ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]'
@@ -831,7 +842,10 @@ export interface WorkbenchStageTopBarProps {
   readonly cameraMode: 'fps' | 'focus'
   readonly activeCameraPreset: CameraPresetId
   readonly showCurrentFlow: boolean
+  readonly ductCoversOpen?: boolean
   readonly show3dIoTags: boolean
+  readonly showStageDarkroomToggle?: boolean
+  readonly stageDarkroomActive?: boolean
   readonly layoutArrangeMode?: boolean
   readonly audioMuted?: boolean
   readonly activeBenchMeter?: BenchMeterId | null
@@ -839,9 +853,16 @@ export interface WorkbenchStageTopBarProps {
   readonly onSelectCameraPreset: (preset: CameraPresetId) => void
   readonly onResetCameraView: () => void
   readonly onToggleCurrentFlow: () => void
+  readonly onToggleDuctCoversOpen?: () => void
+  readonly showMotorNumbers?: boolean
+  readonly onToggleMotorNumbers?: () => void
   readonly onToggle3dIoTags: () => void
+  readonly onToggleStageDarkroom?: () => void
   readonly onToggleBottomDock: () => void
   readonly onToggleLadderDock?: () => void
+  readonly observingStage?: boolean
+  readonly onToggleObservation?: () => void
+  readonly onExpandProgramming?: () => void
   readonly onToggleBenchMeterCard?: () => void
   readonly onToggleLayoutArrangeMode?: () => void
   readonly onToggleAudioMuted?: () => void
@@ -953,6 +974,24 @@ export function WorkbenchStageTopBar(props: WorkbenchStageTopBarProps) {
           </TooltipTrigger>
           <TooltipContent side="bottom">复位默认工位视角</TooltipContent>
         </Tooltip>
+        {props.onToggleObservation && (
+          <>
+            <Separator orientation="vertical" className="mx-0.5 h-4" />
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button type="button" variant={props.observingStage ? 'default' : 'outline'} size="xs"
+                  className="h-6 gap-1 text-xs" aria-pressed={props.observingStage}
+                  data-testid="stage-observe-btn" onClick={props.onToggleObservation}>
+                  {props.observingStage ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+                  {props.observingStage ? '返回分栏' : '观察 3D'}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {props.observingStage ? '返回原来的梯形图与三维分栏（Esc）' : '放大工艺画面，保留程序运行和编辑位置'}
+              </TooltipContent>
+            </Tooltip>
+          </>
+        )}
       </div>
 
       {/* Right: Context Overlays & High-Frequency Mode Toggles */}
@@ -978,7 +1017,39 @@ export function WorkbenchStageTopBar(props: WorkbenchStageTopBarProps) {
               <TooltipContent side="bottom">开关三维设备实时 I/O 悬浮标签</TooltipContent>
             </Tooltip>
 
-            {props.onToggleLadderDock && (
+            {props.showStageDarkroomToggle && props.onToggleStageDarkroom && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={props.stageDarkroomActive ? 'secondary' : 'ghost'}
+                    aria-pressed={Boolean(props.stageDarkroomActive)}
+                    onClick={props.onToggleStageDarkroom}
+                    data-testid="stage-toggle-darkroom-btn"
+                    className={cn(
+                      'h-6 gap-1 px-2 text-xs',
+                      props.stageDarkroomActive && 'bg-primary/12 text-primary',
+                    )}
+                  >
+                    <Sparkles className="size-3.5" />
+                    <span>{props.stageDarkroomActive ? '退出暗室' : '暗室光效'}</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  仅将 3D 演艺舞台切换为暗室光效以突出灯光/水幕色彩，不改变全局亮色界面主题
+                </TooltipContent>
+              </Tooltip>
+            )}
+
+            {props.onExpandProgramming && (
+              <Button type="button" variant="outline" size="xs" className="h-6 gap-1 text-xs"
+                data-testid="ladder-maximize-btn" onClick={props.onExpandProgramming}>
+                <Code2 className="size-3.5" />
+                全幅编程
+              </Button>
+            )}
+            {props.onToggleLadderDock && !props.observingStage && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -1039,6 +1110,37 @@ export function WorkbenchStageTopBar(props: WorkbenchStageTopBarProps) {
               </TooltipTrigger>
               <TooltipContent side="bottom">高亮带电导线与得电回路</TooltipContent>
             </Tooltip>
+
+            {props.onToggleMotorNumbers && (
+              <Button type="button" size="xs" variant={props.showMotorNumbers ? 'secondary' : 'ghost'}
+                className="h-6 gap-1 px-2 text-xs" onClick={props.onToggleMotorNumbers}
+                aria-pressed={props.showMotorNumbers} aria-label="电机端号">
+                <Tag className="size-3.5" />端号
+              </Button>
+            )}
+            {props.onToggleDuctCoversOpen && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={props.ductCoversOpen ? 'secondary' : 'ghost'}
+                    onClick={props.onToggleDuctCoversOpen}
+                    data-testid="stage-toggle-duct-cover-btn"
+                    className={cn(
+                      'h-6 gap-1 px-2 text-xs',
+                      props.ductCoversOpen && 'bg-primary/12 text-primary',
+                    )}
+                  >
+                    <Layers className="size-3.5" />
+                    <span>{props.ductCoversOpen ? '合槽盖' : '掀槽盖'}</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  一键掀开或合上 PVC 走线槽透明盖板，直视槽内分道走线
+                </TooltipContent>
+              </Tooltip>
+            )}
 
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1166,6 +1268,12 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
 
   const maxX = stageBounds.width > 0 ? Math.max(180, stageBounds.width) : 320
   const maxY = stageBounds.height > 0 ? Math.max(110, stageBounds.height) : 240
+  const wire = props.hoverWire
+  const badgeX = (value: number) => clamp(Math.round(value - 42), 8, Math.max(8, maxX - 132))
+  const badgeY = (value: number) => clamp(Math.round(value - 30), 8, Math.max(8, maxY - 32))
+  const mergeBadges = wire?.fromVisible && wire.toVisible &&
+    Math.abs(badgeX(wire.fromScreenX) - badgeX(wire.toScreenX)) < 136 &&
+    Math.abs(badgeY(wire.fromScreenY) - badgeY(wire.toScreenY)) < 28
 
   return (
     <>
@@ -1248,15 +1356,23 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
           aria-hidden="true"
           data-testid="nearby-terminal-badges"
         >
+          {props.nearbyTerminals!.some((badge) => badge.labelX !== undefined) && (
+            <svg className="absolute inset-0 h-full w-full" aria-hidden="true">
+              {props.nearbyTerminals!.map((badge) => (
+                <line key={badge.key} x1={badge.screenX} y1={badge.screenY}
+                  x2={badge.labelX} y2={badge.labelY} stroke="var(--primary)" strokeWidth={1.5} />
+              ))}
+            </svg>
+          )}
           {props.nearbyTerminals!.map((b) => (
             <span
               key={b.key}
               style={{
-                left: `${clamp(Math.round(b.screenX), 24, Math.max(24, maxX - 24))}px`,
-                top: `${clamp(Math.round(b.screenY - 14), 44, Math.max(44, maxY - 56))}px`,
+                left: `${clamp(b.labelX ?? Math.round(b.screenX), 24, Math.max(24, maxX - 24))}px`,
+                top: `${clamp(b.labelY ?? Math.round(b.screenY - 14), 44, Math.max(44, maxY - 56))}px`,
               }}
               className={cn(
-                'mono absolute -translate-x-1/2 -translate-y-1/2 rounded-sm border px-1 py-0.5 text-[10px] leading-none font-semibold shadow-xs',
+                'mono absolute -translate-x-1/2 -translate-y-1/2 rounded-sm border px-1 py-0.5 text-xs leading-none font-semibold shadow-xs',
                 b.hasUnfastenedWire
                   ? 'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]'
                   : 'border-border bg-popover/90 text-popover-foreground',
@@ -1425,17 +1541,60 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
         )
       })()}
 
+      {/* 3D Hovered Wire Endpoint Badges (highlights full route & shows start/end terminal labels) */}
+      {!props.hoverTerm && props.hoverWire && (
+        <>
+          {mergeBadges && (
+            <div data-testid="wire-hover-pair-badge"
+              className="mono pointer-events-none absolute z-30 -translate-x-1/2 rounded-sm border border-primary/50 bg-popover/95 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-popover-foreground shadow-sm"
+              style={{ left: clamp((wire.fromScreenX + wire.toScreenX) / 2, 90, maxX - 90), top: badgeY(Math.min(wire.fromScreenY, wire.toScreenY)) }}>
+              {wire.fromLabel} → {wire.toLabel}{wire.wireNumber && ` #${wire.wireNumber}`}
+            </div>
+          )}
+          {!mergeBadges && props.hoverWire.fromVisible && (
+            <div
+              data-testid="wire-hover-from-badge"
+              className="pointer-events-none absolute z-30 flex items-center gap-1 rounded-sm border border-primary/50 bg-popover/95 px-2 py-0.5 text-xs font-medium text-popover-foreground shadow-sm"
+              style={{
+                left: badgeX(props.hoverWire.fromScreenX),
+                top: badgeY(props.hoverWire.fromScreenY),
+              }}
+            >
+              <span className="text-primary">起</span>
+              <span className="mono">{props.hoverWire.fromLabel}</span>
+              {props.hoverWire.wireNumber ? (
+                <span className="mono text-muted-foreground">#{props.hoverWire.wireNumber}</span>
+              ) : null}
+            </div>
+          )}
+          {!mergeBadges && props.hoverWire.toVisible && (
+            <div
+              data-testid="wire-hover-to-badge"
+              className="pointer-events-none absolute z-30 flex items-center gap-1 rounded-sm border border-primary/50 bg-popover/95 px-2 py-0.5 text-xs font-medium text-popover-foreground shadow-sm"
+              style={{
+                left: badgeX(props.hoverWire.toScreenX),
+                top: badgeY(props.hoverWire.toScreenY),
+              }}
+            >
+              <span className="text-primary">止</span>
+              <span className="mono">{props.hoverWire.toLabel}</span>
+            </div>
+          )}
+        </>
+      )}
+
       {/* 3D I/O Tags for Automation Scenes (A-03 always displays honest live lamp state pills; addresses expand with 3D I/O) */}
       {props.isAutomationScene &&
         (props.show3dIoTags || activeProject.sceneId === 'A-03') &&
         ((props.resolved3dIoTags?.length ?? 0) > 0 || (props.projectedAutoTags?.length ?? 0) > 0) && (
           <Stage3dIoTagsOverlay
+            sceneId={activeProject.sceneId}
             projectedAutoTags={props.projectedAutoTags ?? []}
             resolved3dIoTagsProp={props.resolved3dIoTags}
             simSnapProp={props.simSnap}
             showAddresses={props.show3dIoTags}
             maxX={maxX}
-            maxY={maxY}
+            maxY={stageBounds.height || maxY}
             reserveTopLeftCapsule={!props.leftDockOpen}
             onToggle3dIoTagForce={props.onToggle3dIoTagForce}
             onToggle3dIoAnalogForce={props.onToggle3dIoAnalogForce}

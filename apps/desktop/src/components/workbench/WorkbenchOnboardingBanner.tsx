@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { HelpCircle, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ChevronDown, ChevronUp, HelpCircle, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
@@ -8,6 +8,8 @@ export interface WorkbenchOnboardingBannerProps {
   readonly open: boolean
   readonly isAutomationScene: boolean
   readonly avoidTopRight?: boolean
+  /** When true (e.g. bottom ladder/schematic dock open or short 3D strip), auto-minimizes to a non-occluding corner pill. */
+  readonly compactViewport?: boolean
   readonly onClose: () => void
   readonly onDisableAll?: () => void
 }
@@ -54,15 +56,63 @@ export function WorkbenchOnboardingBanner({
   open,
   isAutomationScene,
   avoidTopRight = false,
+  compactViewport = false,
   onClose,
   onDisableAll,
 }: WorkbenchOnboardingBannerProps) {
   const [stepIdx, setStepIdx] = useState(0)
+  const [expandedInCompact, setExpandedInCompact] = useState(false)
+
+  useEffect(() => {
+    if (!compactViewport) {
+      setExpandedInCompact(false)
+    }
+  }, [compactViewport])
+
   if (!open) return null
 
   const steps = isAutomationScene ? AUTOMATION_STEPS : ELECTRICAL_STEPS
   const safeIdx = Math.min(stepIdx, steps.length - 1)
   const current = steps[safeIdx]!
+
+  if (compactViewport && !expandedInCompact) {
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.14, ease: 'easeOut' }}
+        data-testid="workbench-onboarding-banner"
+        data-onboarding-kind={isAutomationScene ? 'automation' : 'electrical'}
+        data-minimized="true"
+        className="pointer-events-auto absolute bottom-2.5 left-2.5 z-20 flex items-center gap-0.5 rounded-md border border-border bg-card/92 p-0.5 shadow-md backdrop-blur-xs"
+      >
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          onClick={() => setExpandedInCompact(true)}
+          data-testid="workbench-onboarding-expand"
+          className="h-6 gap-1.5 px-2 text-xs font-medium text-foreground"
+        >
+          <HelpCircle className="size-3.5 text-primary" />
+          <span>
+            快速上手 ({safeIdx + 1}/{steps.length})
+          </span>
+          <ChevronUp className="size-3 text-muted-foreground" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          onClick={onClose}
+          aria-label="关闭新手引导"
+          className="size-6 text-muted-foreground hover:text-foreground"
+        >
+          <X className="size-3" />
+        </Button>
+      </motion.div>
+    )
+  }
 
   return (
     <motion.div
@@ -71,6 +121,7 @@ export function WorkbenchOnboardingBanner({
       transition={{ duration: 0.16, ease: 'easeOut' }}
       data-testid="workbench-onboarding-banner"
       data-onboarding-kind={isAutomationScene ? 'automation' : 'electrical'}
+      data-minimized="false"
       className={
         avoidTopRight
           ? 'pointer-events-auto absolute bottom-10 left-3 z-20 w-80'
@@ -85,15 +136,28 @@ export function WorkbenchOnboardingBanner({
               快速上手 ({safeIdx + 1}/{steps.length}) · {current.title}
             </span>
           </CardTitle>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            onClick={onClose}
-            aria-label="关闭新手引导"
-          >
-            <X className="size-3.5" />
-          </Button>
+          <div className="flex items-center gap-0.5">
+            {compactViewport && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                onClick={() => setExpandedInCompact(false)}
+                aria-label="收起为角标"
+              >
+                <ChevronDown className="size-3.5" />
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              onClick={onClose}
+              aria-label="关闭新手引导"
+            >
+              <X className="size-3.5" />
+            </Button>
+          </div>
         </CardHeader>
         <CardContent className="px-3 py-0">
           <p className="text-xs leading-relaxed text-muted-foreground">{current.body}</p>

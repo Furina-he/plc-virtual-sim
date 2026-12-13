@@ -25,3 +25,4 @@
 | [ADR-008](./008-virtual-family-ui-layout-upgrade.md) | 姊妹仓 `virtual` 同源家族 UI 与教学布局升级（并否决 `ui-vault`） | `Accepted` | 2026-12-05 |
 | [ADR-009](./009-free-3d-interaction-and-diegetic-instruments.md) | 高自由度 3D 直接交互内核与深拟真台面 3D 实体仪器体系（R9） | `Accepted` | 2026-12-07 |
 | [ADR-010](./010-plc-editor-and-ux-deepening.md) | 内置 LD 编程闭环、全链路 UX 深化、机房稳态 3D 质感与交互手感加固（P7） | `Accepted` | 2026-12-07 |
+| [ADR-011](./011-compact-bench-wiring-tia-ladder-and-scene-assets.md) | 基础电工紧凑挂板、电机接线盒与无重叠走线、博途风格梯形图及全量 3D 场景资产重建（P10） | `Accepted` | 2026-12-12 |

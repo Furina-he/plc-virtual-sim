@@ -81,6 +81,8 @@ interface AssetRecipe {
   readonly targetWidthM?: number
   readonly targetHeightM?: number
   readonly maxDimensionM?: number
+  readonly postScaleAxis?: readonly [number, number, number]
+  readonly excludeNodePattern?: RegExp
   readonly rotation?: AxisRotation
   readonly originMode: 'din-back-center' | 'bottom-center' | 'center'
   readonly pivotName?: `PIVOT__${string}`
@@ -907,6 +909,8 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     targetHeightM: 0.36,
     rotation: 'none',
     originMode: 'bottom-center',
+    pivotName: 'PIVOT__TURRET',
+    extraPivotName: 'PIVOT__SHOULDER',
     cabinetTargetTris: 4_500,
     pediaTargetTris: 4_500,
   },
@@ -940,9 +944,11 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    targetHeightM: 0.16,
-    rotation: 'none',
+    targetHeightM: 0.095,
+    rotation: 'rotX-90',
     originMode: 'bottom-center',
+    pivotName: 'PIVOT__DOOR_LEFT',
+    extraPivotName: 'PIVOT__DOOR_RIGHT',
     cabinetTargetTris: 3_500,
     pediaTargetTris: 3_500,
   },
@@ -955,6 +961,7 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     targetHeightM: 0.44,
     rotation: 'rotX180',
     originMode: 'bottom-center',
+    pivotName: 'PIVOT__WHEEL',
     cabinetTargetTris: 14_000,
     pediaTargetTris: 14_000,
   },
@@ -964,11 +971,25 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    targetWidthM: 0.72,
+    targetWidthM: 0.86,
+    excludeNodePattern: /Cabinets and booth|Lamps, warm/i,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 5_000,
-    pediaTargetTris: 5_000,
+    cabinetTargetTris: 6_000,
+    pediaTargetTris: 6_000,
+  },
+  {
+    outputStem: 'stage-deck',
+    rawKey: 'stage-deck',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetWidthM: 0.94,
+    postScaleAxis: [1.0, 0.36, 1.0],
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 2_500,
+    pediaTargetTris: 2_500,
   },
   {
     outputStem: 'stage-spotlight',
@@ -1000,11 +1021,14 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    maxDimensionM: 0.14,
+    targetWidthM: 0.34,
+    postScaleAxis: [0.54, 1.18, 1.48],
+    excludeNodePattern:
+      /bolt|helical suspension|ladder|brake hose|handbrake|brake piston|brake actuation|brake cylinder|brake linkage|brake pipe|reservoir|bearing guide|sideframe welded pad|knuckle|hose coupling|axle bearing housing/i,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 3_500,
-    pediaTargetTris: 3_500,
+    cabinetTargetTris: 7_500,
+    pediaTargetTris: 7_500,
   },
   {
     outputStem: 'cardboard-carton',
@@ -1036,7 +1060,9 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    maxDimensionM: 0.22,
+    targetHeightM: 0.25,
+    postScaleAxis: [1.0, 1.0, 1.32],
+    excludeNodePattern: /Cardboard|Labels and plaques|Rubber bumpers|Steel rollers/i,
     rotation: 'none',
     originMode: 'bottom-center',
     cabinetTargetTris: 2_500,
@@ -1060,11 +1086,11 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    maxDimensionM: 0.15,
+    targetHeightM: 0.21,
     rotation: 'none',
     originMode: 'bottom-center',
-    cabinetTargetTris: 2_200,
-    pediaTargetTris: 2_200,
+    cabinetTargetTris: 2_000,
+    pediaTargetTris: 2_000,
   },
   {
     outputStem: 'shaft-structure',
@@ -1072,11 +1098,139 @@ const SCENE_RECIPES: readonly AssetRecipe[] = [
     outputCategory: 'scene',
     buildPedia: false,
     dinMounted: false,
-    targetHeightM: 0.56,
+    targetHeightM: 0.64,
+    postScaleAxis: [1.55, 1.0, 1.15],
+    excludeNodePattern: /Car with sling|Landing door panel/i,
     rotation: 'none',
     originMode: 'bottom-center',
+    cabinetTargetTris: 6_500,
+    pediaTargetTris: 6_500,
+  },
+  {
+    outputStem: 'fountain-basin',
+    rawKey: 'fountain-basin',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetWidthM: 0.56,
+    postScaleAxis: [1.0, 0.55, 1.0],
+    excludeNodePattern: /Entry step|Step nosing|Skimmer/i,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 5_500,
+    pediaTargetTris: 5_500,
+  },
+  {
+    outputStem: 'plating-tank',
+    rawKey: 'plating-tank',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetWidthM: 0.165,
+    postScaleAxis: [1.0, 1.85, 1.45],
+    excludeNodePattern: /Contained water volume/i,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 1_200,
+    pediaTargetTris: 1_200,
+  },
+  {
+    outputStem: 'plating-basket',
+    rawKey: 'plating-basket',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.095,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 3_000,
+    pediaTargetTris: 3_000,
+  },
+  {
+    outputStem: 'plating-hoist',
+    rawKey: 'plating-hoist',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.16,
+    rotation: 'rotX-90',
+    originMode: 'center',
     cabinetTargetTris: 4_500,
     pediaTargetTris: 4_500,
+  },
+  {
+    outputStem: 'rail-track',
+    rawKey: 'rail-track',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    targetWidthM: 0.92,
+    postScaleAxis: [1.0, 1.35, 1.12],
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 5_000,
+    pediaTargetTris: 5_000,
+  },
+  {
+    outputStem: 'sorting-bin',
+    rawKey: 'sorting-bin',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.135,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 2_000,
+    pediaTargetTris: 2_000,
+  },
+  {
+    outputStem: 'parallel-gripper',
+    rawKey: 'parallel-gripper',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    excludeNodePattern: /^(?!Axis_6_tool_roll_and_gripper)/i,
+    targetHeightM: 0.048,
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 500,
+    pediaTargetTris: 500,
+  },
+  {
+    outputStem: 'process-tube',
+    rawKey: 'process-tube',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    rotation: 'none',
+    originMode: 'center',
+    cabinetTargetTris: 500,
+    pediaTargetTris: 500,
+  },
+  {
+    outputStem: 'sorting-chute',
+    rawKey: 'sorting-chute',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    postScaleAxis: [0.142, 0.72, 1],
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 500,
+    pediaTargetTris: 500,
+  },
+  {
+    outputStem: 'metal-workpiece',
+    rawKey: 'metal-workpiece',
+    outputCategory: 'scene',
+    buildPedia: false,
+    dinMounted: false,
+    maxDimensionM: 0.088,
+    postScaleAxis: [1.0, 0.68, 0.72],
+    rotation: 'none',
+    originMode: 'bottom-center',
+    cabinetTargetTris: 2_500,
+    pediaTargetTris: 2_500,
   },
 ]
 
@@ -1490,6 +1644,13 @@ function applyDeviceSpecificPbrOverrides(
     }
   }
 
+  if (stem === 'parallel-gripper' || stem === 'sorting-chute' || stem === 'process-tube') {
+    const steel = makeMat('brushed_aluminium', [0.46, 0.53, 0.61, 1], 0.74, 0.38)
+    const jaw = makeMat('jaw_dark_steel', [0.09, 0.13, 0.18, 1], 0.68, 0.4)
+    for (const node of scene.listChildren()) setNodeMat(node, node.getName().includes('JAW') ? jaw : steel)
+    return
+  }
+
   // 1. Named-material calibration for textured/stripped CC0 instruments & rectifier board
   if (stem === 'meter-clamp') {
     for (const mat of doc.getRoot().listMaterials()) {
@@ -1789,6 +1950,142 @@ function applyDeviceSpecificPbrOverrides(
     }
     return
   }
+
+  if (stem === 'water-pump') {
+    // Restore authentic industrial two-tone finish after oversized 2K solid-color albedo strip:
+    // crimson cast-iron pump volute + cobalt-blue induction motor + dark frame + concrete plinth.
+    const pumpRedMat = makeMat('p10d_pump_casing_red', [0.50, 0.055, 0.055, 1], 0.74, 0.38)
+    const motorBlueMat = makeMat('p10d_motor_housing_blue', [0.045, 0.20, 0.46, 1], 0.74, 0.40)
+    const stubBlueMat = makeMat('p10d_stub_flange_blue', [0.06, 0.30, 0.52, 1], 0.78, 0.36)
+    const baseDarkMat = makeMat('p10d_base_frame_dark', [0.09, 0.11, 0.14, 1], 0.72, 0.44)
+    const plinthMat = makeMat('p10d_concrete_plinth', [0.24, 0.26, 0.29, 1], 0.0, 0.72)
+    const steelMat = makeMat('p10d_steel_galvanised', [0.62, 0.66, 0.70, 1], 0.82, 0.36)
+    for (const node of doc.getRoot().listNodes()) {
+      const full = node.getName().toLowerCase()
+      const part = full.includes(' - ') ? full.split(' - ').pop()! : full
+      if (part.includes('pump casings') || part.includes('red')) setNodeMat(node, pumpRedMat)
+      else if (part.includes('motors')) setNodeMat(node, motorBlueMat)
+      else if (part.includes('stubs') || part.includes('chilled')) setNodeMat(node, stubBlueMat)
+      else if (part.includes('concrete') || part.includes('plinth')) setNodeMat(node, plinthMat)
+      else if (part.includes('base frames') || part.includes('dark grey')) setNodeMat(node, baseDarkMat)
+      else if (part.includes('steel') || part.includes('galvan')) setNodeMat(node, steelMat)
+    }
+    return
+  }
+
+  if (stem === 'fountain-basin') {
+    const copingMat = makeMat('p10d_fountain_coping', [0.36, 0.34, 0.30, 1], 0.0, 0.72)
+    const mosaicMat = makeMat('p10d_fountain_mosaic', [0.04, 0.18, 0.32, 1], 0.0, 0.68)
+    const shellMat = makeMat('p10d_fountain_concrete', [0.16, 0.19, 0.22, 1], 0.0, 0.74)
+    const waterMat = makeMat('p10d_pool_water_surface', [0.12, 0.50, 0.72, 0.48], 0.0, 0.10, true)
+    const steelMat = makeMat('p10d_fountain_stainless', [0.64, 0.68, 0.72, 1], 0.82, 0.36)
+    const lightMat = makeMat('p10d_pool_light_glow', [0.18, 0.68, 0.92, 1], 0.0, 0.30)
+    lightMat.setEmissiveFactor([0.12, 0.45, 0.68])
+    for (const node of doc.getRoot().listNodes()) {
+      const nm = node.getName().toLowerCase()
+      if (nm.includes('coping')) setNodeMat(node, copingMat)
+      else if (nm.includes('water surface')) setNodeMat(node, waterMat)
+      else if (nm.includes('light lens')) setNodeMat(node, lightMat)
+      else if (nm.includes('drain') || nm.includes('ring') || nm.includes('flange') || nm.includes('nozzle') || nm.includes('eyeball')) {
+        setNodeMat(node, steelMat)
+      } else if (nm.includes('shell')) {
+        const mesh = node.getMesh()
+        if (mesh) {
+          for (const prim of mesh.listPrimitives()) {
+            const pm = (prim.getMaterial()?.getName() ?? '').toLowerCase()
+            prim.setMaterial(pm.includes('mosaic') ? mosaicMat : shellMat)
+          }
+        }
+      }
+    }
+    return
+  }
+
+  if (stem === 'plating-tank') {
+    const vatMat = makeMat('p10d_vat_stainless', [0.32, 0.37, 0.43, 1], 0.78, 0.38)
+    for (const node of doc.getRoot().listNodes()) setNodeMat(node, vatMat)
+    return
+  }
+
+  if (stem === 'plating-basket') {
+    const wireMat = makeMat('p10d_basket_stainless_wire', [0.56, 0.61, 0.66, 1], 0.82, 0.36)
+    const gripMat = makeMat('p10d_basket_insulated_grip', [0.14, 0.17, 0.21, 1], 0.0, 0.70)
+    for (const node of doc.getRoot().listNodes()) {
+      const nm = node.getName().toLowerCase()
+      setNodeMat(node, nm.includes('grip') || nm.includes('handle') ? gripMat : wireMat)
+    }
+    return
+  }
+
+  if (stem === 'transfer-cart') {
+    const bodyRedMat = makeMat('p10d_railcar_red_steel', [0.52, 0.085, 0.055, 1], 0.74, 0.40)
+    const bogieDarkMat = makeMat('p10d_railcar_iron_dark', [0.10, 0.11, 0.13, 1], 0.76, 0.42)
+    const wheelSteelMat = makeMat('p10d_railcar_steel', [0.62, 0.66, 0.70, 1], 0.84, 0.36)
+    for (const node of doc.getRoot().listNodes()) {
+      const mesh = node.getMesh()
+      if (!mesh) continue
+      for (const prim of mesh.listPrimitives()) {
+        const pm = (prim.getMaterial()?.getName() ?? '').toLowerCase()
+        if (pm.includes('red')) prim.setMaterial(bodyRedMat)
+        else if (pm.includes('polished') || pm.includes('steel') || pm.includes('brass')) prim.setMaterial(wheelSteelMat)
+        else prim.setMaterial(bogieDarkMat)
+      }
+    }
+    return
+  }
+
+  if (stem === 'buzzer-podium') {
+    const bodyMat = makeMat('p10d_podium_body_slate', [0.13, 0.17, 0.23, 1], 0.0, 0.68)
+    const panelMat = makeMat('p10d_podium_front_panel', [0.22, 0.28, 0.36, 1], 0.0, 0.66)
+    const topMat = makeMat('p10d_podium_sloped_top', [0.33, 0.36, 0.40, 1], 0.0, 0.68)
+    const trimMat = makeMat('p10d_podium_trim_dark', [0.06, 0.07, 0.09, 1], 0.0, 0.70)
+    for (const node of doc.getRoot().listNodes()) {
+      const nm = node.getName().toLowerCase()
+      if (nm.includes('table') || nm.includes('counter')) setNodeMat(node, topMat)
+      else if (nm.includes('graphic') || nm.includes('banner')) setNodeMat(node, panelMat)
+      else if (nm.includes('black') || nm.includes('socket')) setNodeMat(node, trimMat)
+      else setNodeMat(node, bodyMat)
+    }
+    return
+  }
+
+  if (stem === 'optical-scanner') {
+    const frameAluMat = makeMat('p10d_scanner_alu_frame', [0.60, 0.64, 0.68, 1], 0.80, 0.36)
+    const bodyBlackMat = makeMat('p10d_scanner_housing_black', [0.07, 0.08, 0.10, 1], 0.0, 0.66)
+    const lensRedMat = makeMat('p10d_scanner_window_red', [0.58, 0.04, 0.04, 0.80], 0.0, 0.10, true)
+    for (const node of doc.getRoot().listNodes()) {
+      const nm = node.getName().toLowerCase()
+      if (nm.includes('scan window')) setNodeMat(node, lensRedMat)
+      else if (nm.includes('housing') || nm.includes('black')) setNodeMat(node, bodyBlackMat)
+      else setNodeMat(node, frameAluMat)
+    }
+    return
+  }
+
+  if (stem === 'sorting-bin') {
+    const binMat = makeMat('p10d_sorting_bin_polymer', [0.16, 0.30, 0.40, 1], 0.0, 0.68)
+    for (const node of doc.getRoot().listNodes()) setNodeMat(node, binMat)
+    return
+  }
+
+  if (stem === 'metal-workpiece') {
+    const billetMat = makeMat('p10d_machined_steel_billet', [0.58, 0.62, 0.67, 1], 0.84, 0.35)
+    for (const node of doc.getRoot().listNodes()) setNodeMat(node, billetMat)
+    return
+  }
+
+  if (stem === 'robot-arm-6axis') {
+    const baseMat = makeMat('p10d_robot_base_charcoal', [0.10, 0.12, 0.15, 1], 0.0, 0.68)
+    const linkMat = makeMat('p10d_robot_link_industrial', [0.34, 0.36, 0.39, 1], 0.0, 0.66)
+    const flangeMat = makeMat('p10d_robot_flange_steel', [0.66, 0.70, 0.74, 1], 0.82, 0.36)
+    for (const node of doc.getRoot().listNodes()) {
+      const nm = node.getName().toLowerCase()
+      if (nm.includes('flange')) setNodeMat(node, flangeMat)
+      else if (nm.includes('dark grey') || nm.includes('base,')) setNodeMat(node, baseMat)
+      else setNodeMat(node, linkMat)
+    }
+    return
+  }
 }
 
 /**
@@ -1809,7 +2106,7 @@ function enhanceIndustrialPbrMaterials(doc: Document, recipe: AssetRecipe, bound
     // Preserve authored metallic-roughness maps on textured GLBs
     if (mat.getMetallicRoughnessTexture()) continue
     // Preserve materials already explicitly authored by device-specific PBR overrides
-    if (/^(relay_|pilot_lamp_|beacon_|motor_|s7_|fx_|hmi_|laser_|valve_|photo_diffuse_|terminal_|pt100_|cap_|level_)/.test(mat.getName())) {
+    if (/^(p10d_|relay_|pilot_lamp_|beacon_|motor_|s7_|fx_|hmi_|laser_|valve_|photo_diffuse_|terminal_|pt100_|cap_|level_)/.test(mat.getName())) {
       continue
     }
 
@@ -2052,7 +2349,11 @@ function normalizeGeometryInPlace(doc: Document, recipe: AssetRecipe): BBox3 {
     oz = cz
   }
 
-  // 3. Apply translation + uniform scale into positions
+  // 3. Apply translation + scale (uniform or explicit postScaleAxis) into positions
+  const axisScale: readonly [number, number, number] = recipe.postScaleAxis ?? [1, 1, 1]
+  const sxOut = scale * axisScale[0]
+  const syOut = scale * axisScale[1]
+  const szOut = scale * axisScale[2]
   visitedPos.clear()
   for (const mesh of doc.getRoot().listMeshes()) {
     for (const prim of mesh.listPrimitives()) {
@@ -2061,16 +2362,231 @@ function normalizeGeometryInPlace(doc: Document, recipe: AssetRecipe): BBox3 {
         visitedPos.add(posAcc)
         const arr = posAcc.getArray() as Float32Array
         for (let i = 0; i < arr.length; i += 3) {
-          arr[i] = (arr[i]! - ox) * scale
-          arr[i + 1] = (arr[i + 1]! - oy) * scale
-          arr[i + 2] = (arr[i + 2]! - oz) * scale
+          arr[i] = (arr[i]! - ox) * sxOut
+          arr[i + 1] = (arr[i + 1]! - oy) * syOut
+          arr[i + 2] = (arr[i + 2]! - oz) * szOut
         }
         posAcc.setArray(arr)
+      }
+      if (recipe.postScaleAxis) {
+        const normAcc = prim.getAttribute('NORMAL')
+        if (normAcc) {
+          const arr = normAcc.getArray() as Float32Array
+          for (let i = 0; i < arr.length; i += 3) {
+            const nx = arr[i]! / axisScale[0]
+            const ny = arr[i + 1]! / axisScale[1]
+            const nz = arr[i + 2]! / axisScale[2]
+            const len = Math.hypot(nx, ny, nz) || 1
+            arr[i] = nx / len
+            arr[i + 1] = ny / len
+            arr[i + 2] = nz / len
+          }
+          normAcc.setArray(arr)
+        }
       }
     }
   }
 
   return computeDocBounds(doc)
+}
+
+function separateGripperJaws(doc: Document): void {
+  const scene = doc.getRoot().listScenes()[0]!
+  const tool = scene.listChildren().find((node) => node.getName().startsWith('Axis_6_tool_roll_and_gripper'))
+  const primitive = tool?.getMesh()?.listPrimitives()[0]
+  const indices = primitive?.getIndices()?.getArray()
+  if (!primitive || !indices || !tool) throw new Error('Missing indexed Axis 6 gripper CAD')
+  for (const attribute of ['POSITION', 'NORMAL']) {
+    const accessor = primitive.getAttribute(attribute)!
+    const coords = accessor.getArray() as Float32Array
+    for (let offset = 0; offset < coords.length; offset += 3) {
+      const [forward, lateral, up] = [coords[offset]!, coords[offset + 1]!, coords[offset + 2]!]
+      coords[offset] = lateral + (attribute === 'POSITION' ? 0.15 : 0)
+      coords[offset + 1] = -0.6 * forward + 0.8 * up
+      coords[offset + 2] = 0.8 * forward + 0.6 * up
+    }
+    accessor.setArray(coords)
+  }
+  const position = primitive.getAttribute('POSITION')!
+  const groups: number[][] = [[], [], []]
+  for (let offset = 0; offset < indices.length; offset += 3) {
+    const triangle = [indices[offset]!, indices[offset + 1]!, indices[offset + 2]!]
+    const points = triangle.map((index) => position.getElement(index, [0, 0, 0]))
+    const finger = points.some((point) => point[1]! < 0.14)
+    groups[finger ? (points[0]![0]! < 0 ? 1 : 2) : 0]!.push(...triangle)
+  }
+  const buffer = doc.getRoot().listBuffers()[0]!
+  for (const [index, name] of ['GRIPPER_BODY', 'JAW_LEFT', 'JAW_RIGHT'].entries()) {
+    const faces = groups[index]!
+    if (!faces.length) throw new Error(`No CAD triangles for ${name}`)
+    const part = doc.createPrimitive().setMaterial(primitive.getMaterial())
+    for (const attribute of ['POSITION', 'NORMAL']) {
+      const original = primitive.getAttribute(attribute)!
+      const values = faces.flatMap((vertex) => original.getElement(vertex, [0, 0, 0]))
+      part.setAttribute(attribute, doc.createAccessor().setType('VEC3').setBuffer(buffer).setArray(new Float32Array(values)))
+    }
+    scene.addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(part)))
+  }
+  const originalMesh = tool.getMesh()!
+  tool.dispose()
+  originalMesh.dispose()
+}
+
+function pruneExcludedNodes(doc: Document, recipe: AssetRecipe): void {
+  if (!recipe.excludeNodePattern) return
+  const scene = doc.getRoot().listScenes()[0]
+  if (!scene) return
+  const toRemove: GltfNode[] = []
+  for (const node of doc.getRoot().listNodes()) {
+    const name = `${node.getName()} ${node.getMesh()?.getName() ?? ''}`
+    if (recipe.excludeNodePattern.test(name)) {
+      toRemove.push(node)
+    }
+  }
+  for (const node of toRemove) {
+    const parent = node.getParentNode()
+    if (parent) parent.removeChild(node)
+    else scene.removeChild(node)
+    const mesh = node.getMesh()
+    node.setMesh(null)
+    node.dispose()
+    if (mesh && mesh.listParents().length <= 1) {
+      mesh.dispose()
+    }
+  }
+}
+
+/**
+ * Widens the open-position cabin door leaves slightly inward toward the door opening center
+ * so sliding `PIVOT__DOOR_LEFT / PIVOT__DOOR_RIGHT` inward closes the doorway flush with zero gap,
+ * while sliding outward retracts both panels cleanly inside the cabin wall bounds.
+ */
+/**
+ * Filters the combined aluminium frame mesh in `fixed-mount-scanner-over-a-conveyor` to retain
+ * strictly the narrow overhead optical scanner portal arch (`|x| <= 0.08`) while dropping the
+ * horizontal conveyor frame rails & legs so the portal straddles `conveyor-belt.glb` cleanly.
+ */
+function trimOpticalScannerConveyorGeometry(doc: Document, recipe: AssetRecipe): void {
+  if (recipe.outputStem !== 'optical-scanner') return
+  for (const node of doc.getRoot().listNodes()) {
+    if (!/aluminium frames/i.test(node.getName())) continue
+    const mesh = node.getMesh()
+    if (!mesh) continue
+    for (const prim of mesh.listPrimitives()) {
+      const posAcc = prim.getAttribute('POSITION')
+      if (!posAcc) continue
+      const pos = posAcc.getArray() as Float32Array
+      const indAcc = prim.getIndices()
+      const rawInd = indAcc
+        ? Array.from(indAcc.getArray() as ArrayLike<number>)
+        : Array.from({ length: Math.floor(pos.length / 3) }, (_, i) => i)
+      const kept: number[] = []
+      for (let t = 0; t + 2 < rawInd.length; t += 3) {
+        const i0 = rawInd[t]!
+        const i1 = rawInd[t + 1]!
+        const i2 = rawInd[t + 2]!
+        const maxAbsX = Math.max(
+          Math.abs(pos[i0 * 3]!),
+          Math.abs(pos[i1 * 3]!),
+          Math.abs(pos[i2 * 3]!),
+        )
+        if (maxAbsX <= 0.085) {
+          kept.push(i0, i1, i2)
+        }
+      }
+      if (kept.length >= 3) {
+        if (indAcc) {
+          indAcc.setArray(new Uint32Array(kept))
+        } else {
+          const buf = doc.getRoot().listBuffers()[0] ?? doc.createBuffer()
+          const newInd = doc.createAccessor('optical_arch_indices').setArray(new Uint32Array(kept)).setBuffer(buf)
+          prim.setIndices(newInd)
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Re-centers `robot-arm-6axis.glb` strictly on its bolted `Base` pedestal center `(x=0, z=0)`
+ * so yaw rotation never swings the pedestal off-center across the worktable.
+ */
+function centerRobotArmOnPedestal(doc: Document, recipe: AssetRecipe): BBox3 | null {
+  if (recipe.outputStem !== 'robot-arm-6axis') return null
+  const baseBox = computeNamedSubpartBounds(doc, /^base\b/i)
+  if (!baseBox) return null
+  const shiftX = (baseBox.min[0] + baseBox.max[0]) / 2
+  const shiftZ = (baseBox.min[2] + baseBox.max[2]) / 2
+  const shiftY = baseBox.min[1]
+  const visitedPos = new Set<unknown>()
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const posAcc = prim.getAttribute('POSITION')
+      if (!posAcc || visitedPos.has(posAcc)) continue
+      visitedPos.add(posAcc)
+      const arr = posAcc.getArray() as Float32Array
+      for (let i = 0; i < arr.length; i += 3) {
+        arr[i] = arr[i]! - shiftX
+        arr[i + 1] = arr[i + 1]! - shiftY
+        arr[i + 2] = arr[i + 2]! - shiftZ
+      }
+      posAcc.setArray(arr)
+    }
+  }
+  return computeDocBounds(doc)
+}
+
+function shiftNodeVerticesInPlace(node: GltfNode, dx: number, dy: number, dz: number): void {
+  const mesh = node.getMesh()
+  if (!mesh) return
+  const visited = new Set<unknown>()
+  for (const prim of mesh.listPrimitives()) {
+    const posAcc = prim.getAttribute('POSITION')
+    if (!posAcc || visited.has(posAcc)) continue
+    visited.add(posAcc)
+    const arr = posAcc.getArray() as Float32Array
+    for (let i = 0; i < arr.length; i += 3) {
+      arr[i] = arr[i]! + dx
+      arr[i + 1] = arr[i + 1]! + dy
+      arr[i + 2] = arr[i + 2]! + dz
+    }
+    posAcc.setArray(arr)
+  }
+}
+
+function prepareElevatorCabinDoorPanels(doc: Document, recipe: AssetRecipe): void {
+  if (recipe.outputStem !== 'elevator-cabin') return
+  for (const node of doc.getRoot().listNodes()) {
+    const name = node.getName()
+    if (name !== 'Open_door_-1' && name !== 'Open_door_1') continue
+    const mesh = node.getMesh()
+    if (!mesh) continue
+    let minX = Infinity
+    let maxX = -Infinity
+    for (const prim of mesh.listPrimitives()) {
+      const pos = prim.getAttribute('POSITION')
+      if (!pos) continue
+      const arr = pos.getArray() as Float32Array
+      for (let i = 0; i < arr.length; i += 3) {
+        if (arr[i]! < minX) minX = arr[i]!
+        if (arr[i]! > maxX) maxX = arr[i]!
+      }
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(maxX)) continue
+    // Anchor outer edge (`minX` for left door, `maxX` for right door) and widen inner edge by 1.48x
+    // so each panel covers half the doorway cleanly when closed.
+    const anchorX = name === 'Open_door_-1' ? minX : maxX
+    const factor = 1.48
+    for (const prim of mesh.listPrimitives()) {
+      const pos = prim.getAttribute('POSITION')
+      if (!pos) continue
+      const arr = pos.getArray() as Float32Array
+      for (let i = 0; i < arr.length; i += 3) {
+        arr[i] = anchorX + (arr[i]! - anchorX) * factor
+      }
+      pos.setArray(arr)
+    }
+  }
 }
 
 function resolveAuthoritativeTerminalIds(recipe: AssetRecipe): string[] {
@@ -2089,34 +2605,111 @@ function resolveAuthoritativeTerminalIds(recipe: AssetRecipe): string[] {
   return []
 }
 
+function computeNamedSubpartBounds(doc: Document, pattern: RegExp): BBox3 | null {
+  const bMin: [number, number, number] = [Infinity, Infinity, Infinity]
+  const bMax: [number, number, number] = [-Infinity, -Infinity, -Infinity]
+  let found = false
+  for (const node of doc.getRoot().listNodes()) {
+    const nm = `${node.getName()} ${node.getMesh()?.getName() ?? ''}`
+    if (!pattern.test(nm)) continue
+    const mesh = node.getMesh()
+    if (!mesh) continue
+    for (const prim of mesh.listPrimitives()) {
+      const pos = prim.getAttribute('POSITION')
+      if (!pos) continue
+      const arr = pos.getArray() as Float32Array
+      for (let i = 0; i < arr.length; i += 3) {
+        const vx = arr[i]!
+        const vy = arr[i + 1]!
+        const vz = arr[i + 2]!
+        if (vx < bMin[0]) bMin[0] = vx
+        if (vy < bMin[1]) bMin[1] = vy
+        if (vz < bMin[2]) bMin[2] = vz
+        if (vx > bMax[0]) bMax[0] = vx
+        if (vy > bMax[1]) bMax[1] = vy
+        if (vz > bMax[2]) bMax[2] = vz
+        found = true
+      }
+    }
+  }
+  return found ? { min: bMin, max: bMax } : null
+}
+
+interface MotorCadBoxAnchors {
+  readonly morsettieraBox: BBox3 | null
+  readonly cableGlandBox: BBox3 | null
+}
+
 function placeTerminalAnchors(
   doc: Document,
   scene: ReturnType<Document['getRoot']>['listScenes'] extends () => (infer S)[] ? S : never,
   bounds: BBox3,
   terminalIds: readonly string[],
   recipe: AssetRecipe,
+  motorCadBoxes?: MotorCadBoxAnchors,
 ): void {
   const width = Math.max(0.01, bounds.max[0] - bounds.min[0])
   const height = Math.max(0.01, bounds.max[1] - bounds.min[1])
   const depth = Math.max(0.01, bounds.max[2] - bounds.min[2])
 
   if (recipe.outputStem === 'motor-3ph') {
-    // Place 6-post terminals U1/V1/W1 and W2/U2/V2 inside the top terminal box
-    const topY = bounds.max[1] - height * 0.14
-    const frontRowZ = bounds.min[2] + depth * 0.56
-    const rearRowZ = bounds.min[2] + depth * 0.44
-    const spreadX = Math.min(0.048, width * 0.24)
+    // Use pre-quantization real CAD ceramic terminal block (`Morsettiera`) & M25 gland (`PRESSACAVO M25`)
+    // bounds in normalized local space (`rotY90` + `originMode: bottom-center`):
+    // long 3-post axis runs along Z (becomes world +X when motor is rotated +90 deg on bench),
+    // 2-row axis runs along X (local -X becomes world +Z front row U1/V1/W1; +X becomes world -Z rear row W2/U2/V2).
+    const mBox = motorCadBoxes?.morsettieraBox ?? null
+    const gBox = motorCadBoxes?.cableGlandBox ?? null
+
+    let postTopY: number
+    let xFront: number
+    let xRear: number
+    let zLeft: number
+    let zMid: number
+    let zRight: number
+
+    if (mBox) {
+      const mSpanX = mBox.max[0] - mBox.min[0]
+      const mSpanZ = mBox.max[2] - mBox.min[2]
+      // Sit right atop the 6 real porcelain terminal studs inside the open terminal box cavity
+      postTopY = mBox.max[1] + 0.0018
+      xFront = mBox.min[0] + mSpanX * 0.27
+      xRear = mBox.max[0] - mSpanX * 0.27
+      zLeft = mBox.min[2] + mSpanZ * 0.20
+      zMid = (mBox.min[2] + mBox.max[2]) * 0.5
+      zRight = mBox.max[2] - mSpanZ * 0.20
+    } else {
+      postTopY = bounds.max[1] - height * 0.14
+      xFront = -0.008
+      xRear = 0.008
+      zLeft = -0.015
+      zMid = 0
+      zRight = 0.015
+    }
+
     const coords: Record<string, [number, number, number]> = {
-      U1: [-spreadX, topY, frontRowZ],
-      V1: [0, topY, frontRowZ],
-      W1: [spreadX, topY, frontRowZ],
-      W2: [-spreadX, topY, rearRowZ],
-      U2: [0, topY, rearRowZ],
-      V2: [spreadX, topY, rearRowZ],
+      U1: [xFront, postTopY, zLeft],
+      V1: [xFront, postTopY, zMid],
+      W1: [xFront, postTopY, zRight],
+      W2: [xRear, postTopY, zLeft],
+      U2: [xRear, postTopY, zMid],
+      V2: [xRear, postTopY, zRight],
     }
     for (const id of terminalIds) {
-      const p = coords[id] ?? [0, topY, frontRowZ]
+      const p = coords[id] ?? [xFront, postTopY, zMid]
       scene.addChild(doc.createNode(`TERM__${id}`).setTranslation(p))
+    }
+
+    // Attach M25 cable gland entry anchor (`ANCHOR__CABLE_GLAND`) at the outer mouth of `PRESSACAVO M25`
+    if (gBox) {
+      scene.addChild(
+        doc
+          .createNode('ANCHOR__CABLE_GLAND')
+          .setTranslation([
+            (gBox.min[0] + gBox.max[0]) * 0.5,
+            (gBox.min[1] + gBox.max[1]) * 0.5,
+            gBox.min[2],
+          ]),
+      )
     }
     return
   }
@@ -2495,7 +3088,7 @@ function attachExplosionAndPivotHierarchy(
             pivotNode.addChild(info.node)
             continue
           }
-          if (extraPivotNode && /coperchio scatola/.test(lower)) {
+          if (extraPivotNode && /coperchio scatola|guarnizione scatola-coperchio/.test(lower)) {
             if (!extraPivotNode.getParentNode()) partGroup.addChild(extraPivotNode)
             extraPivotNode.addChild(info.node)
             continue
@@ -2524,7 +3117,7 @@ function attachExplosionAndPivotHierarchy(
     // Cabinet mode or non-explodable integrated pedia asset (e.g. terminal-block-xt)
     if (pivotNode && recipe.outputStem === 'motor-3ph') {
       const rotorParts = nodeInfos.filter((i) => /albero|parallel/i.test(i.name))
-      const coverParts = nodeInfos.filter((i) => /coperchio scatola/i.test(i.name))
+      const coverParts = nodeInfos.filter((i) => /coperchio scatola|guarnizione scatola-coperchio/i.test(i.name))
       if (rotorParts.length > 0) {
         scene.addChild(pivotNode)
         for (const r of rotorParts) {
@@ -2538,6 +3131,94 @@ function attachExplosionAndPivotHierarchy(
           scene.removeChild(c.node)
           extraPivotNode.addChild(c.node)
         }
+      }
+    } else if (pivotNode && recipe.outputStem === 'elevator-cabin') {
+      const leftDoorParts = nodeInfos.filter((i) => i.name === 'Open_door_-1')
+      const rightDoorParts = nodeInfos.filter((i) => i.name === 'Open_door_1')
+      if (leftDoorParts.length > 0) {
+        scene.addChild(pivotNode)
+        for (const p of leftDoorParts) {
+          scene.removeChild(p.node)
+          pivotNode.addChild(p.node)
+        }
+      }
+      if (extraPivotNode && rightDoorParts.length > 0) {
+        scene.addChild(extraPivotNode)
+        for (const p of rightDoorParts) {
+          scene.removeChild(p.node)
+          extraPivotNode.addChild(p.node)
+        }
+      }
+    } else if (pivotNode && recipe.outputStem === 'robot-arm-6axis') {
+      // Base stays bolted at scene root (x=0, y=0, z=0); PIVOT__TURRET yaws strictly on pedestal axis;
+      // PIVOT__SHOULDER pitches Lower Arm + Forearm + Wrist around the real shoulder hinge pin.
+      const turretParts = nodeInfos.filter((i) => /^turret\b/i.test(i.name))
+      const armChainParts = nodeInfos.filter((i) => /^(lower arm|forearm|wrist)\b/i.test(i.name))
+      const lowerArmInfo = nodeInfos.find((i) => /^lower arm\b/i.test(i.name))
+      const flangeInfo = nodeInfos.find((i) => /^wrist\b/i.test(i.name) && /flange/i.test(i.name))
+      scene.addChild(pivotNode)
+      for (const tp of turretParts) {
+        scene.removeChild(tp.node)
+        pivotNode.addChild(tp.node)
+      }
+      if (extraPivotNode && armChainParts.length > 0) {
+        const lowerBox = lowerArmInfo ? computeMeshBounds(lowerArmInfo.node.getMesh()!) : null
+        const shoulderX = lowerBox ? (lowerBox.min[0] + lowerBox.max[0]) * 0.35 : 0
+        const shoulderY = lowerBox ? lowerBox.min[1] + 0.025 : 0.165
+        const shoulderZ = lowerBox ? (lowerBox.min[2] + lowerBox.max[2]) * 0.5 : 0
+        extraPivotNode.setTranslation([shoulderX, shoulderY, shoulderZ])
+        pivotNode.addChild(extraPivotNode)
+        for (const ap of armChainParts) {
+          scene.removeChild(ap.node)
+          shiftNodeVerticesInPlace(ap.node, -shoulderX, -shoulderY, -shoulderZ)
+          extraPivotNode.addChild(ap.node)
+        }
+        if (flangeInfo) {
+          const flangeBox = computeMeshBounds(flangeInfo.node.getMesh()!)
+          const fx = (flangeBox.min[0] + flangeBox.max[0]) / 2
+          const fy = flangeBox.min[1]
+          const fz = (flangeBox.min[2] + flangeBox.max[2]) / 2
+          extraPivotNode.addChild(doc.createNode('ANCHOR__TOOL_FLANGE').setTranslation([fx, fy, fz]))
+        }
+      }
+    } else if (pivotNode && recipe.outputStem === 'surface-grinder') {
+      // Group the abrasive grinding wheel disc and center spindle flange under PIVOT__WHEEL
+      // centered precisely on the horizontal Z spindle shaft so rotation.z spins cleanly.
+      const wheelParts = nodeInfos.filter((i) => {
+        const b = computeMeshBounds(i.node.getMesh()!)
+        const dx = b.max[0] - b.min[0]
+        const dy = b.max[1] - b.min[1]
+        const dz = b.max[2] - b.min[2]
+        return (
+          i.center[0] >= -0.015 &&
+          i.center[0] <= 0.012 &&
+          i.center[1] >= 0.20 &&
+          i.center[1] <= 0.24 &&
+          i.center[2] >= 0.036 &&
+          i.center[2] <= 0.045 &&
+          dx >= 0.03 &&
+          dx <= 0.10 &&
+          dy >= 0.03 &&
+          dy <= 0.10 &&
+          dz <= 0.012
+        )
+      })
+      if (wheelParts.length > 0) {
+        const outer = wheelParts.reduce((a, b) => {
+          const ba = computeMeshBounds(a.node.getMesh()!)
+          const bb = computeMeshBounds(b.node.getMesh()!)
+          return ba.max[0] - ba.min[0] >= bb.max[0] - bb.min[0] ? a : b
+        })
+        const [wx, wy, wz] = outer.center
+        pivotNode.setTranslation([wx, wy, wz])
+        scene.addChild(pivotNode)
+        for (const wp of wheelParts) {
+          scene.removeChild(wp.node)
+          shiftNodeVerticesInPlace(wp.node, -wx, -wy, -wz)
+          pivotNode.addChild(wp.node)
+        }
+      } else {
+        scene.addChild(pivotNode)
       }
     } else if (pivotNode && recipe.explosionStrategy === 'vfd-cad-named' && nodeInfos.length > 1) {
       const keypadParts = nodeInfos.filter((i) => classifyVfdPartBucket(i.name, i.center, bounds) === 3)
@@ -3217,10 +3898,22 @@ async function buildSingleOutput(params: {
   const { io, rawGlbPath, rawDir, outPath, recipe, mode, sourceInfo, repoRoot } = params
   const doc = await io.read(rawGlbPath)
 
-  // Flatten nested glTF transforms, optimize VRAM, and normalize CAD geometry into physical meters
+  // Flatten nested glTF transforms, prune excluded nodes, optimize VRAM, and normalize CAD geometry into physical meters
   bakeNodeTransformsIntoMeshes(doc)
+  pruneExcludedNodes(doc, recipe)
+  if (recipe.outputStem === 'parallel-gripper') separateGripperJaws(doc)
+  trimOpticalScannerConveyorGeometry(doc, recipe)
   optimizeTexturesForVramBudget(doc)
-  const bounds = normalizeGeometryInPlace(doc, recipe)
+  const normalizedBounds = normalizeGeometryInPlace(doc, recipe)
+  const bounds = centerRobotArmOnPedestal(doc, recipe) ?? normalizedBounds
+  prepareElevatorCabinDoorPanels(doc, recipe)
+  const motorCadBoxes: MotorCadBoxAnchors | undefined =
+    recipe.outputStem === 'motor-3ph'
+      ? {
+          morsettieraBox: computeNamedSubpartBounds(doc, /^morsettiera\b/i),
+          cableGlandBox: computeNamedSubpartBounds(doc, /pressacavo/i),
+        }
+      : undefined
 
   // Calibrate industrial linear-space PBR materials & transparent dust/lens covers
   enhanceIndustrialPbrMaterials(doc, recipe, bounds)
@@ -3256,7 +3949,7 @@ async function buildSingleOutput(params: {
   purgeTransmissionDocumentExtension(doc)
   const scene = doc.getRoot().listScenes()[0]!
   const terminalIds = resolveAuthoritativeTerminalIds(recipe)
-  placeTerminalAnchors(doc, scene, bounds, terminalIds, recipe)
+  placeTerminalAnchors(doc, scene, bounds, terminalIds, recipe, motorCadBoxes)
 
   mkdirSync(dirname(outPath), { recursive: true })
   await io.write(outPath, doc)

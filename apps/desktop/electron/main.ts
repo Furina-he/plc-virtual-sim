@@ -16,6 +16,7 @@ import {
 } from './project-storage'
 import {
   cleanupVerifyCoiUserDataDir,
+  resolveMockPreviewUserDataDir,
   resolveVerifyCoiUserDataDir,
 } from './verify-coi-isolation'
 import { BlockedNetworkLogBuffer, isOfflineAllowedRequestUrl } from './network-policy'
@@ -85,12 +86,15 @@ protocol.registerSchemesAsPrivileged([
 app.commandLine.appendSwitch('disable-renderer-backgrounding')
 app.commandLine.appendSwitch('disable-background-timer-throttling')
 
-// Isolate userData BEFORE app.whenReady() during `--verify-coi` so self-checks never
-// read or overwrite real student `.autosave.json` drafts.
 const isVerifyCoi = process.argv.includes('--verify-coi')
-const isolatedVerifyUserDataDir = resolveVerifyCoiUserDataDir(process.argv)
+const isolatedVerifyUserDataDir = resolveVerifyCoiUserDataDir(process.argv) ??
+  resolveMockPreviewUserDataDir(process.argv, process.env.PLC_SIM_MODE, app.isPackaged)
 if (isolatedVerifyUserDataDir) {
   app.setPath('userData', isolatedVerifyUserDataDir)
+  app.setPath('sessionData', isolatedVerifyUserDataDir)
+  if (app.getPath('userData') !== isolatedVerifyUserDataDir || app.getPath('sessionData') !== isolatedVerifyUserDataDir) {
+    throw new Error('Unable to isolate Electron verification storage')
+  }
 }
 
 let mainWindow: BrowserWindow | null = null
@@ -277,6 +281,7 @@ function registerIpcHandlers(): void {
     const roots = getSidecarSearchRoots()
     return {
       mode: process.env.PLC_SIM_MODE === 'mock' ? 'mock' : 'standard',
+      isolatedPreview: !isVerifyCoi && isolatedVerifyUserDataDir !== null,
       origin: APP_ORIGIN,
       appVersion: app.getVersion(),
       electronVersion: process.versions.electron,
@@ -808,8 +813,8 @@ function registerIpcHandlers(): void {
     'autosave:save',
     (_evt, draft: Omit<AutosaveDraftRecord, 'schemaVersion'>) => {
       try {
-        saveAutosaveDraft(app.getPath('userData'), draft)
-        return { ok: true }
+        const saved = saveAutosaveDraft(app.getPath('userData'), draft)
+        return { ok: true, preserved: saved === null }
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }

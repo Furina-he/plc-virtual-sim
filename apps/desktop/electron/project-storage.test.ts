@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { CURRENT_PLCPROJ_SCHEMA_VERSION, type PlcProject } from '@plc-sim/core'
+import { CURRENT_PLCPROJ_SCHEMA_VERSION, resolveSavedLadderSourceForMode, type PlcProject } from '@plc-sim/core'
 import {
   AUTOSAVE_DRAFTS_DIRNAME,
   AUTOSAVE_FILENAME,
@@ -123,6 +123,82 @@ describe('.plcproj atomic persistence & AC-5 lossless round-trip', () => {
 })
 
 describe('R8b-2: Atomic userData .autosave.json session draft storage', () => {
+  it.each(['guided', 'autonomous'] as const)('restarts only %s when a legacy session contains both programs', (mode) => {
+    const dir = mkdtempSync(join(tmpdir(), 'plc-sim-shared-draft-'))
+    tempDirs.push(dir)
+    const project = createStarterPlcProject('A-20', '自动装箱')
+    const updatedAtIso = '2026-12-09T10:00:00.000Z'
+    const byMode = { guided: '|btn_start| (?)', autonomous: '|btn_stop| (lamp_run)' }
+    const record = {
+      mode: 'guided', source: byMode.guided, byMode, updatedAtIso, guidedBackup: '旧引导原稿',
+      progressByMode: { guided: { downloadedSource: byMode.guided }, autonomous: { downloadedSource: byMode.autonomous } },
+    }
+    writeFileSync(resolveAutosaveFilePath(dir), JSON.stringify({
+      sceneId: project.sceneId, title: project.name, entryMode: 'guided', updatedAtIso,
+      projectSnapshot: { ...project, plcPrograms: { 'A-20': record } },
+    }))
+    const other = mode === 'guided' ? 'autonomous' : 'guided'
+    expect(clearScopedAutosaveDraft(dir, project.sceneId, mode)).toBe(true)
+    expect(loadScopedAutosaveDraft(dir, project.sceneId, mode).draft).toBeNull()
+    const retained = loadScopedAutosaveDraft(dir, project.sceneId, other).draft!
+    const program = retained.projectSnapshot.plcPrograms?.[project.sceneId]
+    expect(resolveSavedLadderSourceForMode(program, other)).toBe(byMode[other])
+    expect(resolveSavedLadderSourceForMode(program, mode)).toBeNull()
+    expect(program?.progressByMode).toEqual({ [other]: record.progressByMode[other] })
+    expect(program?.guidedBackup).toBe(other === 'guided' ? record.guidedBackup : undefined)
+    saveAutosaveDraft(dir, retained)
+    expect(listAutosaveDraftSummaries(dir).map((draft) => draft.modeKey)).toEqual([other])
+    expect(loadScopedAutosaveDraft(dir, project.sceneId, mode).draft).toBeNull()
+  })
+
+  it('keeps a legacy program across a course change without replacing an independent draft', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'plc-sim-legacy-switch-'))
+    tempDirs.push(dir)
+    const project = createStarterPlcProject('A-13', '邮件分拣')
+    const updatedAtIso = '2026-12-09T10:00:00.000Z'
+    const draft = {
+      sceneId: project.sceneId, title: project.name, wiringMode: project.wiringMode, wireCount: 0,
+      entryMode: 'autonomous' as const, completedSteps: 2, totalSteps: 4, updatedAtIso,
+    }
+    const saved = saveAutosaveDraft(dir, {
+      ...draft, plcProgramMode: 'autonomous',
+      projectSnapshot: { ...project, plcPrograms: { 'A-13': { mode: 'autonomous', source: 'independent', updatedAtIso } } },
+    })
+    const record = { mode: 'guided', source: 'answers', byMode: { guided: 'answers', autonomous: 'old' }, updatedAtIso }
+    writeFileSync(resolveAutosaveFilePath(dir), JSON.stringify({
+      ...draft, entryMode: 'guided', updatedAtIso: '2026-12-09T12:00:00.000Z',
+      projectSnapshot: { ...project, plcPrograms: { 'A-13': record } },
+    }))
+    const next = createStarterPlcProject('A-20', '自动装箱')
+    saveAutosaveDraft(dir, { ...draft, sceneId: next.sceneId, title: next.name, projectSnapshot: next })
+    expect(loadAutosaveDraft(dir).draft?.sceneId).toBe(next.sceneId)
+    expect(loadScopedAutosaveDraft(dir, project.sceneId, 'autonomous').draft).toEqual(saved)
+    expect(loadScopedAutosaveDraft(dir, project.sceneId, 'guided').draft?.projectSnapshot.plcPrograms?.['A-13']).toEqual(record)
+  })
+
+  it.each(['guided', 'autonomous'] as const)('preserves the saved %s ladder on blank entry until an explicit restart', (mode) => {
+    const dir = mkdtempSync(join(tmpdir(), 'plc-sim-protected-ladder-'))
+    tempDirs.push(dir)
+    const base = createStarterPlcProject('A-20', '自动装箱')
+    const updatedAtIso = '2026-12-09T10:00:00.000Z'
+    const blank = {
+      sceneId: base.sceneId, title: base.name, wiringMode: base.wiringMode, entryMode: mode,
+      plcProgramMode: mode, wireCount: 0, completedSteps: 0, totalSteps: 4, updatedAtIso, filePath: null, projectSnapshot: base,
+    }
+    const source = 'PROGRAM Main\nVAR\nEND_VAR\nLADDER\n  |btn_start| (?);\nEND_LADDER\nEND_PROGRAM'
+    const saved = saveAutosaveDraft(dir, {
+      ...blank, completedSteps: 2,
+      projectSnapshot: { ...base, plcPrograms: { 'A-20': { mode, source, updatedAtIso } } },
+    })
+    expect(saved?.hasSavedLadderProgram).toBe(true)
+    expect(saveAutosaveDraft(dir, blank)).toBeNull()
+    expect(loadScopedAutosaveDraft(dir, base.sceneId, mode).draft).toEqual(saved)
+    expect(loadAutosaveDraft(dir).draft).toEqual(saved)
+    expect(clearScopedAutosaveDraft(dir, base.sceneId, mode)).toBe(true)
+    expect(saveAutosaveDraft(dir, blank)?.completedSteps).toBe(0)
+    expect(loadScopedAutosaveDraft(dir, base.sceneId, mode).draft?.hasSavedLadderProgram).toBeUndefined()
+  })
+
   it('writes atomically, reloads losslessly, quarantines corrupted drafts, and clears cleanly', () => {
     const userDataDir = mkdtempSync(join(tmpdir(), 'plc-autosave-test-'))
     tempDirs.push(userDataDir)

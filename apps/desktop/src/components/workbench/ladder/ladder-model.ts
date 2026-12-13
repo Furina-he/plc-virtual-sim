@@ -9,8 +9,10 @@ import {
 import {
   addPath,
   branchOf,
+  declareInstance,
   elementAt,
   isBranch,
+  lex,
   removeSelected,
   selKind,
   type LadderEdit,
@@ -27,6 +29,15 @@ export type LadderDisplayFormat = 'name_addr' | 'addr_only' | 'symbol_only'
 
 export type LadderVarDirection = 'INPUT' | 'OUTPUT' | 'LOCAL'
 
+export interface LadderHmiBindingInput {
+  readonly regIndex: number
+  readonly name: string
+  readonly siemensAddress: string
+  readonly mitsubishiAddress: string
+  readonly direction: 'HMI_TO_PLC' | 'PLC_TO_HMI' | 'BIDIRECTIONAL'
+  readonly unit?: string
+}
+
 export interface LadderVariableRow {
   readonly symbol: string
   readonly address: string
@@ -37,6 +48,8 @@ export interface LadderVariableRow {
   readonly direction: LadderVarDirection
   readonly portId?: string
   readonly isLocalAllocated?: boolean
+  readonly isHmiRegister?: boolean
+  readonly comment?: string
 }
 
 export interface LadderPaletteItemSpec {
@@ -248,25 +261,66 @@ export const LADDER_PALETTE_GROUPS: readonly {
 export const ALL_LADDER_PALETTE_ITEMS: readonly LadderPaletteItemSpec[] =
   LADDER_PALETTE_GROUPS.flatMap((g) => g.items)
 
-/** Extracts declared variables by VAR section from IEC source text. */
+/** Extracts declared variables by VAR section from IEC source text, including trailing `(* ... *)` / `// ...` comments. */
 export function parseDeclaredVariables(source: string): readonly {
   readonly name: string
   readonly type: string
   readonly section: 'VAR_INPUT' | 'VAR_OUTPUT' | 'VAR'
+  readonly comment?: string
 }[] {
-  const result: { name: string; type: string; section: 'VAR_INPUT' | 'VAR_OUTPUT' | 'VAR' }[] = []
-  const blockRe = /\b(VAR_INPUT|VAR_OUTPUT|VAR)\b([\s\S]*?)\bEND_VAR\b/gi
-  let m: RegExpExecArray | null
-  while ((m = blockRe.exec(source)) !== null) {
-    const sec = m[1]!.toUpperCase() as 'VAR_INPUT' | 'VAR_OUTPUT' | 'VAR'
-    const body = m[2] ?? ''
-    const declRe = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?::=[^;]*)?;/gm
-    let d: RegExpExecArray | null
-    while ((d = declRe.exec(body)) !== null) {
-      result.push({ name: d[1]!, type: d[2]!.toUpperCase(), section: sec })
+  const result: {
+    name: string
+    type: string
+    section: 'VAR_INPUT' | 'VAR_OUTPUT' | 'VAR'
+    comment?: string
+  }[] = []
+  let tokens: ReturnType<typeof lex>
+  try {
+    tokens = lex(source)
+  } catch {
+    return result
+  }
+  let section: 'VAR_INPUT' | 'VAR_OUTPUT' | 'VAR' | undefined
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index]!
+    if (token.kind === 'kw') {
+      if (token.value === 'VAR_INPUT' || token.value === 'VAR_OUTPUT' || token.value === 'VAR') section = token.value
+      if (token.value === 'END_VAR') section = undefined
+      if (token.value === 'LADDER') break
     }
+    if (!section || token.kind !== 'ident' || tokens[index + 1]?.value !== ':') continue
+    const type = tokens[index + 2]?.value.toUpperCase()
+    if (!type) continue
+    while (index < tokens.length && tokens[index]!.value !== ';' && tokens[index]!.value !== 'END_VAR') index++
+    const end = tokens[index]
+    if (end?.value !== ';') break
+    const tail = source.slice(end.pos.offset + 1, tokens[index + 1]?.pos.offset)
+    const match = /^[ \t]*(?:\(\*([^\n]*?)\*\)|\/\/([^\n]*))/.exec(tail)
+    const comment = (match?.[1] ?? match?.[2])?.trim()
+    result.push({ name: token.value, type, section, ...(comment ? { comment } : {}) })
   }
   return result
+}
+
+/**
+ * Declares a new local variable in the POU's `VAR` block, appending a standard IEC trailing
+ * Chinese comment `(* ... *)` when provided.
+ */
+export function declareLocalVariableWithComment(
+  source: string,
+  index: number,
+  name: string,
+  type: string,
+  comment?: string,
+): string {
+  const declared = declareInstance(source, index, name, type)
+  if (declared === source) return source
+  const cleanedComment = comment?.replace(/\*\)/g, '* )').replace(/\(\*/g, '( *').replace(/[\r\n]+/g, ' ').trim()
+  if (!cleanedComment) return declared
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const escapedType = type.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const lineRe = new RegExp(`(^|\\n)([ \\t]*${escapedName}[ \\t]*:[ \\t]*${escapedType}[ \\t]*;)`)
+  return declared.replace(lineRe, (line) => `${line} (* ${cleanedComment} *)`)
 }
 
 function canonicalAddress(brand: PlcBrand, raw: string): string {
@@ -292,8 +346,18 @@ export function buildLadderVariableTable(params: {
   readonly brand: PlcBrand
   readonly targetProfile: PlcTargetProfile
   readonly source: string
+  readonly hmiBindings?: readonly LadderHmiBindingInput[]
+  readonly hmiSymbolRegs?: Readonly<Record<string, number>>
 }): readonly LadderVariableRow[] {
-  const { ports, ioMappings, brand, targetProfile, source } = params
+  const { ports, ioMappings, brand, targetProfile, source, hmiBindings, hmiSymbolRegs } = params
+  const hmiByReg = new Map<number, LadderHmiBindingInput>()
+  for (const b of hmiBindings ?? []) {
+    hmiByReg.set(b.regIndex, b)
+  }
+  const hmiRegBySymUpper = new Map<string, number>()
+  for (const [sym, regIdx] of Object.entries(hmiSymbolRegs ?? {})) {
+    hmiRegBySymUpper.set(sym.toUpperCase(), regIdx)
+  }
   const baselineTemplate = generateDefaultIoTemplate(
     brand,
     targetProfile,
@@ -358,8 +422,34 @@ export function buildLadderVariableTable(params: {
 
   // Local variables from source `VAR` sections
   const parsedVars = parseDeclaredVariables(source)
+  const mitsubishi = brand === 'MITSUBISHI'
+  const reserved = new Set<number>()
+  const reservedRelays = new Set<number>()
+  const wordWidth = mitsubishi ? 1 : 2
+  const reserve = (start: number, width: number) => {
+    for (let offset = 0; offset < width; offset++) reserved.add(start + offset)
+  }
+  const fixedAddresses = [
+    ...currentAddrByPortId.values(),
+    ...(hmiBindings ?? []).map((binding) => mitsubishi ? binding.mitsubishiAddress : binding.siemensAddress),
+  ]
+  for (const fixed of fixedAddresses) {
+    const match = mitsubishi ? /^D(\d+)$/i.exec(fixed) : /^%?M(?:[WD])?(\d+)(?:\.\d+)?$/i.exec(fixed)
+    if (match) reserve(Number(match[1]), /^%?MD/i.test(fixed) ? 4 : /^%?MW/i.test(fixed) ? 2 : 1)
+    if (mitsubishi && /^M\d+$/i.test(fixed)) reservedRelays.add(Number(fixed.slice(1)))
+  }
+  let word = mitsubishi ? 0 : 20
+  const numericAddresses = new Map<string, string>()
+  for (const variable of parsedVars) {
+    if (variable.section !== 'VAR' || !['INT', 'DINT'].includes(variable.type)) continue
+    const wide = variable.type === 'DINT'
+    const width = wordWidth * (wide ? 2 : 1)
+    while (Array.from({ length: width }, (_, offset) => reserved.has(word + offset)).some(Boolean)) word += wordWidth
+    numericAddresses.set(variable.name, `${mitsubishi ? 'D' : wide ? 'MD' : 'MW'}${word}`)
+    reserve(word, width)
+    word += width
+  }
   let boolIdx = 0
-  let intIdx = 0
   let timerIdx = 0
   let counterIdx = 0
 
@@ -368,13 +458,25 @@ export function buildLadderVariableTable(params: {
     declaredSymbols.add(v.name.toUpperCase())
     if (v.section !== 'VAR') {
       // Extra HMI or VAR_INPUT/VAR_OUTPUT symbol (e.g. A-09/A-10/A-14/A-15)
+      const hmiRegIdx = hmiRegBySymUpper.get(v.name.toUpperCase())
+      const hmiSpec = hmiRegIdx !== undefined ? hmiByReg.get(hmiRegIdx) : undefined
+      const hmiAddr = hmiSpec
+        ? brand === 'MITSUBISHI'
+          ? hmiSpec.mitsubishiAddress
+          : hmiSpec.siemensAddress
+        : v.section === 'VAR_INPUT'
+          ? 'HMI/IN'
+          : 'HMI/OUT'
+      const hmiLabel = hmiSpec?.name ?? v.comment ?? v.name
       rows.push({
         symbol: v.name,
-        address: v.section === 'VAR_INPUT' ? 'HMI/IN' : 'HMI/OUT',
-        deviceLabel: v.name,
+        address: hmiAddr,
+        deviceLabel: hmiLabel,
         rebound: false,
         dataType: v.type,
         direction: v.section === 'VAR_INPUT' ? 'INPUT' : 'OUTPUT',
+        ...(hmiSpec ? { isHmiRegister: true } : {}),
+        ...(v.comment ? { comment: v.comment } : {}),
       })
       continue
     }
@@ -385,12 +487,13 @@ export function buildLadderVariableTable(params: {
     } else if (v.type === 'CTU' || v.type === 'CTD' || v.type === 'CTUD') {
       address = `C${counterIdx++}`
     } else if (v.type === 'INT' || v.type === 'DINT') {
-      address = brand === 'MITSUBISHI' ? `D${intIdx}` : `MW${20 + intIdx * 2}`
-      intIdx += 1
+      address = numericAddresses.get(v.name)!
     } else {
       if (brand === 'MITSUBISHI') {
+        while (reservedRelays.has(100 + boolIdx)) boolIdx++
         address = `M${100 + boolIdx}`
       } else {
+        while (reserved.has(10 + Math.floor(boolIdx / 8))) boolIdx += 8
         const byteOff = 10 + Math.floor(boolIdx / 8)
         const bitOff = boolIdx % 8
         address = `M${byteOff}.${bitOff}`
@@ -401,11 +504,12 @@ export function buildLadderVariableTable(params: {
     rows.push({
       symbol: v.name,
       address,
-      deviceLabel: '软 PLC 内部分配',
+      deviceLabel: v.comment || '内部中间变量',
       rebound: false,
       dataType: v.type,
       direction: 'LOCAL',
       isLocalAllocated: true,
+      ...(v.comment ? { comment: v.comment } : {}),
     })
   }
 
@@ -823,35 +927,73 @@ export function closeParallelBranchOnSelection(
   return removeSelected(rungs, { rung: sel.rung, trail: [...bTrail, branch.paths.length - 1] })
 }
 
+/** Formats a PLC address in TIA Portal style (`%I0.0` / `%Q0.0` / `%M10.0` / `%MW20`) for Siemens, native for Mitsubishi/Modbus. */
+export function formatTiaDisplayAddress(address: string, brand: PlcBrand): string {
+  const trimmed = address.trim()
+  if (!trimmed || trimmed === '—' || trimmed.startsWith('HMI/') || trimmed.startsWith('%')) {
+    return trimmed
+  }
+  if (brand === 'SIEMENS') {
+    if (/^(?:I|Q|IW|QW|M|MW|MD)\d/i.test(trimmed)) {
+      return `%${trimmed}`
+    }
+  }
+  return trimmed
+}
+
+/** Splits a two-part rung comment (`首行标题\n次行起工艺/步序说明`) cleanly for TIA network headers. */
+export function splitRungComment(comment: string): {
+  readonly title: string
+  readonly description: string
+} {
+  const normalized = comment.replace(/\r\n/g, '\n').trim()
+  if (!normalized) return { title: '', description: '' }
+  const idx = normalized.indexOf('\n')
+  if (idx < 0) return { title: normalized, description: '' }
+  return {
+    title: normalized.slice(0, idx).trim(),
+    description: normalized.slice(idx + 1).trim(),
+  }
+}
+
 export function formatElementLabels(params: {
   readonly operand: string
   readonly varMap: ReadonlyMap<string, LadderVariableRow>
   readonly format: LadderDisplayFormat
-}): { readonly top: string; readonly bottom: string; readonly isUndefined: boolean } {
+  readonly brand?: PlcBrand
+}): { readonly top: string; readonly bottom: string; readonly isUndefined: boolean; readonly chineseName: string; readonly addressText: string } {
   const op = params.operand.trim()
   if (!op || op === '?') {
-    return { top: '?', bottom: '', isUndefined: false }
+    return { top: '?', bottom: '', isUndefined: false, chineseName: '', addressText: '' }
   }
   // Support FB output member syntax e.g. `t_step.Q`
   const baseName = op.includes('.') ? op.split('.')[0]! : op
   const suffix = op.includes('.') ? op.slice(baseName.length) : ''
   const row = params.varMap.get(baseName.toUpperCase())
   if (!row) {
-    return { top: op, bottom: '未定义', isUndefined: true }
+    return { top: op, bottom: '未定义', isUndefined: true, chineseName: '', addressText: op }
   }
-  const addrText = row.address && row.address !== '—' ? `${row.address}${suffix}` : `${op}`
-  const nameText = row.isLocalAllocated ? `${op}` : `${row.deviceLabel}${suffix}`
+  const rawAddr = row.address && row.address !== '—' ? `${row.address}${suffix}` : `${op}`
+  const addrText = params.brand ? formatTiaDisplayAddress(rawAddr, params.brand) : rawAddr
+  const hasMeaningfulLabel =
+    Boolean(row.deviceLabel) &&
+    row.deviceLabel !== '内部中间变量' &&
+    row.deviceLabel !== '软 PLC 内部分配'
+  const chineseName = hasMeaningfulLabel ? `${row.deviceLabel}${suffix}` : op
 
   if (params.format === 'addr_only') {
-    return { top: addrText, bottom: '', isUndefined: false }
+    return { top: addrText, bottom: '', isUndefined: false, chineseName, addressText: addrText }
   }
   if (params.format === 'symbol_only') {
-    return { top: op, bottom: '', isUndefined: false }
+    return { top: op, bottom: '', isUndefined: false, chineseName, addressText: addrText }
   }
+  // TIA Portal style: address (`%I0.0` / `M10.0`) on top + `"中文名"` below (or symbol fallback)
   return {
-    top: nameText,
-    bottom: addrText,
+    top: addrText,
+    bottom: `"${chineseName}"`,
     isUndefined: false,
+    chineseName,
+    addressText: addrText,
   }
 }
 

@@ -1,20 +1,24 @@
 import * as THREE from 'three'
 import {
+  allocateCabinetWireRoutes,
   buildObstacleClearedWirePolyline,
-  computeInterDeviceRiserXs,
   DEFAULT_CABINET_DIN35_RAILS,
   DEFAULT_CABINET_DUCT_LAYOUT,
+  getCabinetDin35Rails,
+  getCabinetDuctLayout,
+  getWireRadiusMeters,
   isWireEndpointTightened,
-  routeBenchWireThroughDucts,
-  routeWireThroughDucts,
   snapXToDin35Grid,
   terminalKey,
   tryPlaceOnDin35Rail,
+  type CabinetBoardPreset,
   type DeviceObstacleBox,
   type Din35MountedSpan,
+  type Din35RailSpec,
   type MotorBridgeMode,
   type Vec3,
   type WireColor,
+  type WireDuctLayout,
   type WireInstance,
 } from '@plc-sim/core'
 import {
@@ -29,6 +33,7 @@ import {
   DualCameraController,
   FPS_EYE_HEIGHT_M,
   MIN_ORBIT_DISTANCE_M,
+  MOTOR_BENCH_FOCUS_TARGET,
   normalizeWheelDeltaYToPx,
   TERMINAL_PICK_RADIUS_PX,
   type CameraFrameState,
@@ -90,6 +95,7 @@ import {
   type ViewportAutomationSnapshot,
 } from './automation-stage'
 import {
+  BENCH_METER_COLLISION_RADIUS_M,
   BENCH_SURFACE_Y,
   BenchInstrumentsController,
   createNeonVoltagePencilHandle,
@@ -621,6 +627,19 @@ export interface AutomationDirectControlEvent {
   readonly pressed: boolean
 }
 
+export interface WireHoverInfo {
+  readonly wireId: string
+  readonly wireNumber?: string
+  readonly fromLabel: string
+  readonly toLabel: string
+  readonly fromScreenX: number
+  readonly fromScreenY: number
+  readonly fromVisible: boolean
+  readonly toScreenX: number
+  readonly toScreenY: number
+  readonly toVisible: boolean
+}
+
 export interface TrainingRoomViewportOptions {
   readonly container: HTMLElement
   readonly sampleAssetUrl?: string
@@ -637,6 +656,7 @@ export interface TrainingRoomViewportOptions {
   readonly onKeyboardConfirm?: (result: KeyboardConfirmResult) => void
   readonly onTerminalPick?: (evt: TerminalPickEvent) => void
   readonly onTerminalHover?: (info: TerminalHoverInfo | null) => void
+  readonly onWireHover?: (info: WireHoverInfo | null) => void
   readonly onNearbyTerminalsChange?: (badges: readonly NearbyTerminalBadge[]) => void
   readonly onGuideHintProjected?: (hint: ProjectedGuideWireHint | null) => void
   readonly onContextualTighten?: (evt: TerminalPickEvent) => void
@@ -648,6 +668,7 @@ export interface TrainingRoomViewportOptions {
   readonly onComponentClick?: (componentId: string, meta?: ComponentClickMeta) => void
   readonly onSwitchPressChange?: (componentId: string, pressed: boolean, shiftKey?: boolean) => void
   readonly onMotorBridgeClick?: (componentId: string) => void
+  readonly onMotorBoxCoverClick?: (componentId: string) => void
   readonly onDeviceKnobDelta?: (componentId: string, deltaNorm: number, shiftKey?: boolean) => void
   readonly onComponentMoveCommit?: (evt: ComponentMoveCommitEvent) => void
   readonly onDeviceContextMenu?: (componentId: string, clientX: number, clientY: number) => void
@@ -681,8 +702,10 @@ export interface TrainingRoomViewportHandle {
   focusTerminalPair?(fromKey: string, toKey: string): void
   focusCabinetContent?(): void
   focusBenchOverview?(): void
+  focusMotorBench?(): void
   focusBenchMeter?(meterId: BenchMeterId): void
   setStageBayMode?(mode: StageBayMode): void
+  setCabinetBoardPreset?(preset: CabinetBoardPreset): void
   syncSceneLayout(
     components: readonly WorkbenchMountedVisual[],
     wires: readonly WireInstance[],
@@ -703,6 +726,8 @@ export interface TrainingRoomViewportHandle {
   commitDinDragDrop?(clientX: number, clientY: number): DinRailPlaceEvent | null
   setHighlightedWire(wireId: string | null): void
   setSelectedWire?(wireId: string | null): void
+  setDuctCoversOpen?(open: boolean): void
+  setMotorTerminalNumbers?(visible: boolean): void
   setWrongWireIds?(wireIds: readonly string[]): void
   setRubberBandTargetTerminal?(terminalKey: string | null): void
   focusAutomationStage?(): void
@@ -967,9 +992,11 @@ interface MountedDeviceRuntime {
   readonly localSize: THREE.Vector3
   readonly labelSprite: THREE.Sprite | null
   readonly faceplateMesh: THREE.Mesh | null
+  readonly dinCarrierMesh: THREE.Mesh | null
   readonly powerMeterDisplay: PowerMeter3pDisplayHandle | null
   readonly cadEdgeMaterials: THREE.LineBasicMaterial[]
   readonly terminalPosts: Map<string, TerminalPostHandle>
+  readonly terminalLight?: THREE.PointLight
   readonly pivotRest: Map<string, { pos: THREE.Vector3; rot: THREE.Euler }>
   readonly emitterMeshes: THREE.Mesh[]
   bridgeGroup: THREE.Group | null
@@ -982,6 +1009,31 @@ interface WireMeshRuntime {
   readonly looseRings: THREE.Mesh[]
   readonly polyline: readonly Vec3[]
   readonly midpoint: THREE.Vector3
+}
+
+class WireTubePath extends THREE.CurvePath<THREE.Vector3> {
+  override getPointAt(fraction: number, target = new THREE.Vector3()): THREE.Vector3 {
+    const offset = fraction * this.curves.length
+    const index = Math.min(Math.floor(offset), this.curves.length - 1)
+    return this.curves[index]!.getPoint(offset - index, target)
+  }
+
+  override getTangentAt(fraction: number, target = new THREE.Vector3()): THREE.Vector3 {
+    const offset = fraction * this.curves.length
+    const index = Math.round(offset)
+    if (index > 0 && index < this.curves.length && Math.abs(index - offset) < 1e-7) {
+      const incoming = this.curves[index - 1]!.getTangent(1)
+      this.curves[index]!.getTangent(0, target)
+      if (incoming.dot(target) > -0.99999) target.add(incoming).normalize()
+      return target
+    }
+    return this.curves[Math.min(Math.floor(offset), this.curves.length - 1)]!.getTangent(0, target)
+  }
+
+  override getSpacedPoints(divisions = this.curves.length): THREE.Vector3[] {
+    if (!this.curves.length) return []
+    return Array.from({ length: divisions + 1 }, (_, index) => this.getPointAt(index / divisions))
+  }
 }
 
 /**
@@ -1007,24 +1059,28 @@ export function buildSafeWireTubeCurve(
   readonly curve: THREE.CurvePath<THREE.Vector3>
   readonly tubularSegments: number
 } {
+  const benchLead = rawWaypoints.length > 1 && (rawWaypoints[0]![1] < 1.05 || rawWaypoints[rawWaypoints.length - 1]![1] < 1.05)
   const polyline = buildObstacleClearedWirePolyline(rawWaypoints, obstacles, {
     ignoreComponentIds: options.ignoreComponentIds,
+    bevelRadiusM: benchLead ? 0.002 : undefined,
   })
-  const curve = new THREE.CurvePath<THREE.Vector3>()
-  let totalLen = 0
-  for (let i = 0; i < polyline.length - 1; i++) {
-    const a = polyline[i]!
-    const b = polyline[i + 1]!
-    const va = new THREE.Vector3(a[0], a[1], a[2])
-    const vb = new THREE.Vector3(b[0], b[1], b[2])
-    const segLen = va.distanceTo(vb)
-    if (segLen > 1e-5) {
-      curve.add(new THREE.LineCurve3(va, vb))
-      totalLen += segLen
+  const curve = new WireTubePath()
+  for (let index = 1; index < polyline.length; index++) {
+    const start = new THREE.Vector3(...polyline[index - 1]!)
+    const end = new THREE.Vector3(...polyline[index]!)
+    const length = start.distanceTo(end)
+    if (length < 1e-5) continue
+    if (length > 0.012) {
+      const afterStart = start.clone().lerp(end, 0.004 / length)
+      const beforeEnd = end.clone().lerp(start, 0.004 / length)
+      curve.add(new THREE.LineCurve3(start, afterStart))
+      curve.add(new THREE.LineCurve3(afterStart, beforeEnd))
+      curve.add(new THREE.LineCurve3(beforeEnd, end))
+    } else {
+      curve.add(new THREE.LineCurve3(start, end))
     }
   }
-  const tubularSegments = Math.min(128, Math.max(24, Math.ceil(totalLen / 0.008)))
-  return { polyline, curve, tubularSegments }
+  return { polyline, curve, tubularSegments: curve.curves.length }
 }
 
 export function mountTrainingRoomViewport(
@@ -1099,6 +1155,7 @@ export function mountTrainingRoomViewport(
   let lastPointerY = 0
   let hoveredTerminal: TerminalHoverInfo | null = null
   let lastNearbyBadgesSig = ''
+  let showMotorTerminalNumbers = false
   let pressedSwitchId: string | null = null
   let pressedSwitchShiftLatched = false
   let pressedAutoControl: { readonly controlId: string | null; readonly portId: string | null } | null = null
@@ -1337,7 +1394,7 @@ export function mountTrainingRoomViewport(
   renderer.toneMapping = THREE.NeutralToneMapping
   renderer.toneMappingExposure = currentTheme === 'dark' ? DARK_ROOM_PALETTE.exposure : LIGHT_ROOM_PALETTE.exposure
   renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.domElement.style.display = 'block'
   renderer.domElement.style.width = '100%'
   renderer.domElement.style.height = '100%'
@@ -1508,6 +1565,60 @@ export function mountTrainingRoomViewport(
   backplane.receiveShadow = true
   workstationGroup.add(backplane)
 
+  // Compact basic-electrical hang-board assembly (`0.96×0.76 m` anodized-aluminum framed perforated panel)
+  const compactBoardGroup = new THREE.Group()
+  compactBoardGroup.name = 'CompactElectricalHangBoard'
+  const compactBoardPlateMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    map: backplaneTexLight,
+    roughness: 0.62,
+    metalness: 0.10,
+  })
+  const compactBoardFrameMat = new THREE.MeshStandardMaterial({
+    color: '#94a3b8',
+    roughness: 0.34,
+    metalness: 0.72,
+  })
+  const compactBoardW = 0.96
+  const compactBoardH = 0.76
+  const compactBoardCy = 1.41
+  const compactBoardPlate = new THREE.Mesh(
+    new THREE.PlaneGeometry(compactBoardW, compactBoardH),
+    compactBoardPlateMat,
+  )
+  compactBoardPlate.position.set(0, compactBoardCy, -2.0582)
+  compactBoardPlate.receiveShadow = true
+  compactBoardGroup.add(compactBoardPlate)
+  const frameT = 0.018
+  const frameD = 0.012
+  const topBar = new THREE.Mesh(
+    new THREE.BoxGeometry(compactBoardW + frameT * 2, frameT, frameD),
+    compactBoardFrameMat,
+  )
+  topBar.position.set(0, compactBoardCy + compactBoardH / 2 + frameT / 2, -2.054)
+  topBar.castShadow = true
+  const botBar = new THREE.Mesh(
+    new THREE.BoxGeometry(compactBoardW + frameT * 2, frameT, frameD),
+    compactBoardFrameMat,
+  )
+  botBar.position.set(0, compactBoardCy - compactBoardH / 2 - frameT / 2, -2.054)
+  botBar.castShadow = true
+  const leftBar = new THREE.Mesh(
+    new THREE.BoxGeometry(frameT, compactBoardH, frameD),
+    compactBoardFrameMat,
+  )
+  leftBar.position.set(-(compactBoardW / 2 + frameT / 2), compactBoardCy, -2.054)
+  leftBar.castShadow = true
+  const rightBar = new THREE.Mesh(
+    new THREE.BoxGeometry(frameT, compactBoardH, frameD),
+    compactBoardFrameMat,
+  )
+  rightBar.position.set(compactBoardW / 2 + frameT / 2, compactBoardCy, -2.054)
+  rightBar.castShadow = true
+  compactBoardGroup.add(topBar, botBar, leftBar, rightBar)
+  compactBoardGroup.visible = false
+  workstationGroup.add(compactBoardGroup)
+
   const cabinetBench = buildCabinetTrainingBench(currentTheme, fallbackOakTex, benchMaxAniso)
   workstationGroup.add(cabinetBench.group)
 
@@ -1534,7 +1645,7 @@ export function mountTrainingRoomViewport(
   motorWorktopShadow.position.set(0, 0.8516, -1.76)
   workstationGroup.add(motorWorktopShadow)
 
-  // Real profiled hat-section DIN35 zinc-plated steel rails
+  // Real profiled hat-section DIN35 zinc-plated steel rails (dynamically sized for compact vs wide preset)
   const railMaterial = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     map: railTexLight,
@@ -1546,40 +1657,127 @@ export function mountTrainingRoomViewport(
     roughness: 0.26,
     metalness: 0.84,
   })
-  const addDin35Rail = (y: number): void => {
-    const web = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.036, 0.014), railMaterial)
-    web.position.set(0, y, -2.048)
-    web.castShadow = true
-    web.receiveShadow = true
-    const topLip = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.005, 0.018), railFlangeMat)
-    topLip.position.set(0, y + 0.0175, -2.046)
-    const botLip = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.005, 0.018), railFlangeMat)
-    botLip.position.set(0, y - 0.0175, -2.046)
-    workstationGroup.add(web, topLip, botLip)
-  }
-  addDin35Rail(1.58)
-  addDin35Rail(1.24)
+  const dinCarrierMat = new THREE.MeshStandardMaterial({
+    color: '#2b3644',
+    roughness: 0.62,
+    metalness: 0.16,
+  })
+  const dinRailsGroup = new THREE.Group()
+  dinRailsGroup.name = 'CabinetDin35Rails'
+  workstationGroup.add(dinRailsGroup)
 
-  // 3D Slotted PVC wire ducts
+  let activeCabinetBoardPreset: CabinetBoardPreset = 'wide'
+  let activeDinRails: readonly Din35RailSpec[] = DEFAULT_CABINET_DIN35_RAILS
+  let activeCabinetDuctLayout: WireDuctLayout = DEFAULT_CABINET_DUCT_LAYOUT
+  let ductCoversOpen = false
+
+  const clearGroupMeshes = (grp: THREE.Group): void => {
+    while (grp.children.length > 0) {
+      const ch = grp.children[0]!
+      grp.remove(ch)
+      if (ch instanceof THREE.Mesh) ch.geometry.dispose()
+    }
+  }
+
+  const rebuildDinRailsGeometry = (rails: readonly Din35RailSpec[]): void => {
+    clearGroupMeshes(dinRailsGroup)
+    for (const r of rails) {
+      const len = Math.max(0.56, r.maxX - r.minX + 0.04)
+      const cx = (r.minX + r.maxX) * 0.5
+      const web = new THREE.Mesh(new THREE.BoxGeometry(len, 0.036, 0.014), railMaterial)
+      web.position.set(cx, r.y, -2.048)
+      web.castShadow = true
+      web.receiveShadow = true
+      const topLip = new THREE.Mesh(new THREE.BoxGeometry(len, 0.005, 0.018), railFlangeMat)
+      topLip.position.set(cx, r.y + 0.0175, -2.046)
+      const botLip = new THREE.Mesh(new THREE.BoxGeometry(len, 0.005, 0.018), railFlangeMat)
+      botLip.position.set(cx, r.y - 0.0175, -2.046)
+      dinRailsGroup.add(web, topLip, botLip)
+    }
+  }
+  rebuildDinRailsGeometry(activeDinRails)
+
+  // 3D Slotted PVC wire ducts: open U-channel backplate + slotted side walls + translucent/toggleable clip-on covers
   const ductMaterial = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     map: ductTexLight,
     roughness: 0.68,
     metalness: 0.02,
   })
-  for (const yPos of DEFAULT_CABINET_DUCT_LAYOUT.horizontalDuctYs) {
-    const duct = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.044, 0.036), ductMaterial)
-    duct.position.set(0, yPos, -2.038)
-    duct.castShadow = true
-    duct.receiveShadow = true
-    workstationGroup.add(duct)
+  const ductBackMaterial = new THREE.MeshStandardMaterial({
+    color: '#cbd5e1',
+    roughness: 0.72,
+    metalness: 0.02,
+  })
+  const ductCoverMaterial = new THREE.MeshStandardMaterial({
+    color: '#dbe4ee',
+    map: ductTexLight,
+    roughness: 0.36,
+    metalness: 0.02,
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+  })
+  const ductBodyGroup = new THREE.Group()
+  ductBodyGroup.name = 'CabinetPvcDuctBodies'
+  const ductCoversGroup = new THREE.Group()
+  ductCoversGroup.name = 'CabinetPvcDuctCovers'
+  workstationGroup.add(ductBodyGroup, ductCoversGroup)
+
+  const rebuildPvcDuctGeometry = (layout: WireDuctLayout): void => {
+    clearGroupMeshes(ductBodyGroup)
+    clearGroupMeshes(ductCoversGroup)
+    const minX = Math.min(...layout.verticalRiserXs)
+    const maxX = Math.max(...layout.verticalRiserXs)
+    const minY = Math.min(...layout.horizontalDuctYs)
+    const maxY = Math.max(...layout.horizontalDuctYs)
+    const horizLen = Math.max(0.76, maxX - minX + 0.04)
+    const horizCenterX = (minX + maxX) * 0.5
+    const vertLen = Math.max(0.54, maxY - minY + 0.044)
+    const vertCenterY = (minY + maxY) * 0.5
+
+    // U-channel back floor at Z = -2.0545, slotted comb side walls spanning Z = -2.053..-2.020 (33 mm deep cavity)
+    // Translucent snap-on lid at Z = -2.0192 (toggleable open via setDuctCoversOpen)
+    for (const yPos of layout.horizontalDuctYs) {
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(horizLen, 0.044, 0.003), ductBackMaterial)
+      floor.position.set(horizCenterX, yPos, -2.0545)
+      floor.receiveShadow = true
+      const topWall = new THREE.Mesh(new THREE.BoxGeometry(horizLen, 0.004, 0.034), ductMaterial)
+      topWall.position.set(horizCenterX, yPos + 0.020, -2.037)
+      topWall.castShadow = true
+      topWall.receiveShadow = true
+      const botWall = new THREE.Mesh(new THREE.BoxGeometry(horizLen, 0.004, 0.034), ductMaterial)
+      botWall.position.set(horizCenterX, yPos - 0.020, -2.037)
+      botWall.castShadow = true
+      botWall.receiveShadow = true
+      ductBodyGroup.add(floor, topWall, botWall)
+
+      const cover = new THREE.Mesh(new THREE.PlaneGeometry(horizLen, 0.042), ductCoverMaterial)
+      cover.position.set(horizCenterX, yPos, -2.019)
+      cover.renderOrder = 2
+      cover.raycast = () => {}
+      ductCoversGroup.add(cover)
+    }
+    for (const xPos of [minX - 0.015, maxX + 0.015]) {
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(0.036, vertLen, 0.003), ductBackMaterial)
+      floor.position.set(xPos, vertCenterY, -2.0545)
+      const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.004, vertLen, 0.032), ductMaterial)
+      leftWall.position.set(xPos - 0.016, vertCenterY, -2.037)
+      leftWall.castShadow = true
+      const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.004, vertLen, 0.032), ductMaterial)
+      rightWall.position.set(xPos + 0.016, vertCenterY, -2.037)
+      rightWall.castShadow = true
+      ductBodyGroup.add(floor, leftWall, rightWall)
+
+      const cover = new THREE.Mesh(new THREE.PlaneGeometry(0.034, vertLen), ductCoverMaterial)
+      cover.position.set(xPos, vertCenterY, -2.0192)
+      cover.renderOrder = 2
+      cover.raycast = () => {}
+      ductCoversGroup.add(cover)
+    }
+    ductCoversGroup.visible = !ductCoversOpen
   }
-  for (const xPos of [-0.635, 0.635]) {
-    const riser = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.86, 0.034), ductMaterial)
-    riser.position.set(xPos, 1.42, -2.038)
-    riser.castShadow = true
-    workstationGroup.add(riser)
-  }
+  rebuildPvcDuctGeometry(activeCabinetDuctLayout)
 
   // Bottom brushed electrolytic copper PE grounding busbar
   const copperBusMat = new THREE.MeshStandardMaterial({
@@ -2077,11 +2275,26 @@ export function mountTrainingRoomViewport(
     benchShadowMat.opacity = p.shadowOpacity
     worktopShadowMat.opacity = theme === 'dark' ? 0.34 : 0.22
     backplaneMaterial.map = theme === 'dark' ? backplaneTexDark : backplaneTexLight
+    backplaneMaterial.color.set(
+      activeCabinetBoardPreset === 'compact'
+        ? theme === 'dark'
+          ? '#7b8794'
+          : '#cbd5e1'
+        : '#ffffff',
+    )
     backplaneMaterial.needsUpdate = true
+    compactBoardPlateMat.map = theme === 'dark' ? backplaneTexDark : backplaneTexLight
+    compactBoardPlateMat.needsUpdate = true
+    compactBoardFrameMat.color.set(theme === 'dark' ? '#64748b' : '#94a3b8')
+    dinCarrierMat.color.set(theme === 'dark' ? '#253140' : '#334155')
     railMaterial.map = theme === 'dark' ? railTexDark : railTexLight
     railMaterial.needsUpdate = true
     ductMaterial.map = theme === 'dark' ? ductTexDark : ductTexLight
     ductMaterial.needsUpdate = true
+    ductBackMaterial.color.set(theme === 'dark' ? '#2c3746' : '#cbd5e1')
+    ductCoverMaterial.map = theme === 'dark' ? ductTexDark : ductTexLight
+    ductCoverMaterial.color.set(theme === 'dark' ? '#334155' : '#dbe4ee')
+    ductCoverMaterial.needsUpdate = true
     syncBackdropMode()
     for (const rt of mountedDevices.values()) {
       updateCadEdgeTheme(rt.cadEdgeMaterials, theme)
@@ -2248,7 +2461,7 @@ export function mountTrainingRoomViewport(
       roughness: 0.85,
       metalness: 0.0,
       transparent: dimmed,
-      opacity: dimmed ? 0.22 : 1.0,
+      opacity: dimmed ? 0.18 : 1.0,
       depthWrite: !dimmed,
     })
     if (emissiveKind === 'overcurrent') {
@@ -2538,17 +2751,58 @@ export function mountTrainingRoomViewport(
     wireMidHandle.position.set(sel.midpoint.x, sel.midpoint.y, sel.midpoint.z + 0.010)
   }
 
+  let hoveredWireId: string | null = null
+  let lastEmittedWireHoverSig = ''
+  const emitWireHover = (info: WireHoverInfo | null): void => {
+    const sig = info
+      ? `${info.wireId}|${info.fromVisible}:${Math.round(info.fromScreenX)},${Math.round(info.fromScreenY)}|${info.toVisible}:${Math.round(info.toScreenX)},${Math.round(info.toScreenY)}`
+      : ''
+    if (sig === lastEmittedWireHoverSig) return
+    lastEmittedWireHoverSig = sig
+    options.onWireHover?.(info)
+  }
+
+  const clearWireHover = (): void => {
+    const changed = hoveredWireId !== null
+    hoveredWireId = null
+    emitWireHover(null)
+    if (changed) applyWireEmissives()
+  }
+
+  const projectHoveredWire = (): void => {
+    if (!hoveredWireId) return
+    const wire = wireRuntimes.find((entry) => entry.wire.id === hoveredWireId)?.wire
+    if (!wire || !workstationGroup.visible) return clearWireHover()
+    const point = (componentId: string, terminalId: string) => {
+      const key = terminalKey(componentId, terminalId)
+      const projected = terminalWorldPos.get(key)?.clone().project(threeCamera)
+      return {
+        label: `${terminalMetaMap.get(key)?.designator ?? componentId.toUpperCase()}:${terminalId}`,
+        screenX: ((projected?.x ?? 0) + 1) * 0.5 * container.clientWidth,
+        screenY: (1 - (projected?.y ?? 0)) * 0.5 * container.clientHeight,
+        visible: Boolean(projected && Math.max(Math.abs(projected.x), Math.abs(projected.y), Math.abs(projected.z)) <= 1),
+      }
+    }
+    const from = point(wire.fromComponentId, wire.fromTerminalId)
+    const to = point(wire.toComponentId, wire.toTerminalId)
+    emitWireHover({
+      wireId: wire.id, wireNumber: wire.labelTube,
+      fromLabel: from.label, fromScreenX: from.screenX, fromScreenY: from.screenY, fromVisible: from.visible,
+      toLabel: to.label, toScreenX: to.screenX, toScreenY: to.screenY, toVisible: to.visible,
+    })
+  }
+
   const applyWireEmissives = (): void => {
     const overSet = new Set(latestSnapshot.overcurrentWireIds ?? [])
     const energizedSet = new Set(latestSnapshot.energizedWireIds ?? [])
     const focusTermKey = hoveredTerminal?.key ?? null
-    const focusActive = Boolean(selectedWireId || highlightedWireId || focusTermKey)
+    const focusActive = Boolean(selectedWireId || highlightedWireId || hoveredWireId || focusTermKey)
 
     for (const wr of wireRuntimes) {
       const isOver = overSet.has(wr.wire.id)
       const isWrong = wrongWireIdSet.has(wr.wire.id)
       const isSelected = selectedWireId === wr.wire.id
-      const isHi = highlightedWireId === wr.wire.id
+      const isHi = highlightedWireId === wr.wire.id || hoveredWireId === wr.wire.id
       const touchesHoveredTerm =
         focusTermKey !== null &&
         (terminalKey(wr.wire.fromComponentId, wr.wire.fromTerminalId) === focusTermKey ||
@@ -2613,9 +2867,24 @@ export function mountTrainingRoomViewport(
     return boxes
   }
 
+  const allocatedBaseWaypointsByWireId = new Map<string, readonly Vec3[]>()
+
+  const resolveMotorCableGlands = (): Map<string, Vec3> => {
+    const glands = new Map<string, Vec3>()
+    for (const [componentId, rt] of mountedDevices) {
+      const gland = rt.asset.root.getObjectByName('ANCHOR__CABLE_GLAND')
+      if (gland) {
+        const wPos = new THREE.Vector3()
+        gland.getWorldPosition(wPos)
+        glands.set(componentId, [wPos.x, wPos.y, wPos.z])
+      }
+    }
+    return glands
+  }
+
   const buildWireRuntimeEntry = (
     wire: WireInstance,
-    idx: number,
+    baseWaypoints: readonly Vec3[],
     deviceObstacles: readonly DeviceObstacleBox[],
   ): (typeof wireRuntimes)[number] | null => {
     const fromKey = terminalKey(wire.fromComponentId, wire.fromTerminalId)
@@ -2624,56 +2893,11 @@ export function mountTrainingRoomViewport(
     const toVec = terminalWorldPos.get(toKey)
     if (!fromVec || !toVec) return null
 
-    const fromTuple: Vec3 = [fromVec.x, fromVec.y, fromVec.z + 0.0045]
-    const toTuple: Vec3 = [toVec.x, toVec.y, toVec.z + 0.0045]
+    const fromTuple: Vec3 = [fromVec.x, fromVec.y, fromVec.z + (fromVec.y < 1.05 ? 0.002 : 0.0045)]
+    const toTuple: Vec3 = [toVec.x, toVec.y, toVec.z + (toVec.y < 1.05 ? 0.002 : 0.0045)]
     const endpointIds = [wire.fromComponentId, wire.toComponentId]
 
-    const isBenchRoute = fromTuple[1] < 1.05 || toTuple[1] < 1.05
-    let waypoints: Vec3[]
-    if (wire.waypoints.length >= 2) {
-      waypoints = [fromTuple, ...wire.waypoints.slice(1, -1), toTuple]
-    } else if (isBenchRoute) {
-      waypoints = routeBenchWireThroughDucts(fromTuple, toTuple, idx, {
-        obstacles: deviceObstacles,
-        ignoreComponentIds: endpointIds,
-      })
-    } else {
-      const dynamicRiserXs = computeInterDeviceRiserXs(deviceObstacles)
-      const goingRight = toTuple[0] >= fromTuple[0]
-      let ductLaneOffsetM: number
-      let riserLaneOffsetM: number
-      if (wire.color === 'L1_YELLOW') {
-        ductLaneOffsetM = -0.006
-        riserLaneOffsetM = goingRight ? 0.005 : -0.005
-      } else if (wire.color === 'L2_GREEN') {
-        ductLaneOffsetM = 0
-        riserLaneOffsetM = 0
-      } else if (wire.color === 'L3_RED') {
-        ductLaneOffsetM = 0.006
-        riserLaneOffsetM = goingRight ? -0.005 : 0.005
-      } else {
-        const laneSlot = (idx % 5) - 2
-        ductLaneOffsetM = laneSlot * 0.0038
-        riserLaneOffsetM = laneSlot * 0.0028
-      }
-      const routed = routeWireThroughDucts(fromTuple, toTuple, DEFAULT_CABINET_DUCT_LAYOUT, {
-        obstacles: deviceObstacles,
-        ignoreComponentIds: endpointIds,
-        dynamicRiserXs,
-        ductLaneOffsetM,
-        riserLaneOffsetM,
-      })
-      // Keep duct trunks just proud of the slotted PVC duct front plane (-2.020 m) with subtle per-wire depth relief
-      // so individual L1/L2/L3 phase runs stay legible instead of sinking behind the opaque duct face.
-      const baseDuctFrontZ = -2.0185
-      const zJitter = ((idx % 5) - 2) * 0.0008
-      waypoints = routed.map((pt, pIdx) => {
-        if (pIdx === 0 || pIdx === routed.length - 1) return pt
-        const z = pt[2] <= -2.02 ? baseDuctFrontZ + zJitter : pt[2] + zJitter
-        return [pt[0], pt[1], z] as Vec3
-      })
-    }
-
+    let waypoints: Vec3[] = baseWaypoints.map((p) => [p[0], p[1], p[2]] as Vec3)
     if (waypoints.length < 2) return null
     const bend =
       activeBendWireId === wire.id && activeBendCurrent ? activeBendCurrent : wire.bendOffset
@@ -2708,7 +2932,7 @@ export function mountTrainingRoomViewport(
     )
     if (safeCurve.curves.length === 0) return null
     const midpoint = safeCurve.getPoint(0.5)
-    const radius = Math.min(0.0032, Math.max(0.0015, 0.0011 + Math.sqrt(wire.crossSectionMm2) * 0.0008))
+    const radius = getWireRadiusMeters(wire.crossSectionMm2)
     const geo = new THREE.TubeGeometry(safeCurve, tubularSegments, radius, 8, false)
     const mat = getSharedWireMaterial(wire.color, 'base', false)
 
@@ -2740,15 +2964,15 @@ export function mountTrainingRoomViewport(
     const rtIdx = wireRuntimes.findIndex((r) => r.wire.id === wireId)
     if (rtIdx < 0) return
     const prev = wireRuntimes[rtIdx]!
+    const baseWaypoints = allocatedBaseWaypointsByWireId.get(wireId) ?? prev.polyline
     wiresGroup.remove(prev.mesh)
     prev.mesh.geometry.dispose()
     for (const ring of prev.looseRings) {
       wiresGroup.remove(ring)
     }
-    const wireIdx = currentWires.findIndex((w) => w.id === wireId)
     const nextEntry = buildWireRuntimeEntry(
       prev.wire,
-      wireIdx >= 0 ? wireIdx : rtIdx,
+      baseWaypoints,
       activeBendObstacles,
     )
     if (nextEntry) {
@@ -2761,13 +2985,26 @@ export function mountTrainingRoomViewport(
   const rebuildWireMeshes = (wires: readonly WireInstance[]): void => {
     currentWires = wires
     clearWireMeshes()
+    allocatedBaseWaypointsByWireId.clear()
 
     const deviceObstacles = collectDeviceObstacleBoxes()
-
-    wires.forEach((wire, idx) => {
-      const entry = buildWireRuntimeEntry(wire, idx, deviceObstacles)
-      if (entry) wireRuntimes.push(entry)
+    const termTupleMap = new Map<string, Vec3>()
+    for (const [k, v] of terminalWorldPos.entries()) {
+      termTupleMap.set(k, [v.x, v.y, v.z])
+    }
+    const allocatedRoutes = allocateCabinetWireRoutes({
+      wires,
+      terminalPositions: termTupleMap,
+      obstacles: deviceObstacles,
+      layout: activeCabinetDuctLayout,
+      cableGlands: resolveMotorCableGlands(),
     })
+
+    for (const alloc of allocatedRoutes) {
+      allocatedBaseWaypointsByWireId.set(alloc.wire.id, alloc.waypoints)
+      const entry = buildWireRuntimeEntry(alloc.wire, alloc.waypoints, deviceObstacles)
+      if (entry) wireRuntimes.push(entry)
+    }
 
     refreshTerminalScrewTightness()
     applyWireEmissives()
@@ -2791,6 +3028,9 @@ export function mountTrainingRoomViewport(
         rt.faceplateMesh.material.map?.dispose()
         rt.faceplateMesh.material.dispose()
       }
+    }
+    if (rt.dinCarrierMesh) {
+      rt.dinCarrierMesh.geometry.dispose()
     }
     rt.powerMeterDisplay?.dispose()
     for (const edgeMat of rt.cadEdgeMaterials) {
@@ -2925,6 +3165,13 @@ export function mountTrainingRoomViewport(
             asset.root.position.set(-center.x, -center.y, -box.min.z)
           }
           devContainer.add(asset.root)
+          let terminalLight: THREE.PointLight | undefined
+          if (spec.engineKind === 'MOTOR_3P') {
+            terminalLight = new THREE.PointLight('#fff6e6', 0.036, 0.23, 2)
+            terminalLight.position.set(-0.036, 0.255, 0.018)
+            terminalLight.visible = false
+            devContainer.add(terminalLight)
+          }
 
           // Mount crisp industrial faceplate silkscreen decal on rectangular DIN housings
           // or live 3-line red DSEG7 screen for POWER_METER_3P
@@ -2996,11 +3243,31 @@ export function mountTrainingRoomViewport(
             devContainer.add(labelSprite)
           }
 
+          // Add standard modular DIN35 rail-mount carrier housing behind push-buttons & indicator lamps
+          // so lower-rail operator controls sit flush on the DIN35 rail (strictly behind terminals at z <= 20 mm)
+          let dinCarrierMesh: THREE.Mesh | null = null
+          if (spec.engineKind === 'PUSH_BUTTON' || spec.engineKind === 'INDICATOR_LAMP') {
+            const cw = Math.max(spec.engineKind === 'PUSH_BUTTON' ? 0.044 : 0.036, size.x * 0.96)
+            const ch = Math.max(0.064, size.y * 1.18)
+            const cd = spec.engineKind === 'PUSH_BUTTON' ? 0.018 : 0.020
+            dinCarrierMesh = new THREE.Mesh(new THREE.BoxGeometry(cw, ch, cd), dinCarrierMat)
+            dinCarrierMesh.name = `DinCarrier_${spec.id}`
+            dinCarrierMesh.position.set(0, 0, cd * 0.5 + 0.0005)
+            dinCarrierMesh.castShadow = true
+            dinCarrierMesh.receiveShadow = true
+            dinCarrierMesh.userData.componentId = spec.id
+            devContainer.add(dinCarrierMesh)
+          }
+
           // Mount physical 3D nickel-plated recessed screw-clamp terminal posts on every TERM__*
           const terminalPosts = new Map<string, TerminalPostHandle>()
           for (const [anchorName, termNode] of asset.anchors.terminals.entries()) {
             const termId = anchorName.replace(/^TERM__/, '')
             const post = createTerminalPostInstance(sharedTerminalAssets)
+            if (spec.engineKind === 'MOTOR_3P') {
+              // Top-mounted porcelain motor terminal studs point vertically upward (+Y)
+              post.group.rotation.x = -Math.PI / 2
+            }
             termNode.add(post.group)
             terminalPosts.set(termId, post)
           }
@@ -3037,9 +3304,11 @@ export function mountTrainingRoomViewport(
             localSize: size.clone(),
             labelSprite,
             faceplateMesh,
+            dinCarrierMesh,
             powerMeterDisplay,
             cadEdgeMaterials,
             terminalPosts,
+            terminalLight,
             pivotRest,
             emitterMeshes,
             bridgeGroup: null,
@@ -3118,8 +3387,23 @@ export function mountTrainingRoomViewport(
           pNode.position.z = rest.pos.z - (st?.pressed ? 0.007 : 0)
         } else if (pName.includes('BOX_COVER')) {
           const open = st?.terminalBoxOpen ?? false
-          pNode.position.y = rest.pos.y + (open ? 0.045 : 0)
-          pNode.rotation.x = rest.rot.x - (open ? 0.38 : 0)
+          if (rt.terminalLight) rt.terminalLight.visible = open
+          if (rt.labelSprite) {
+            if (open) rt.labelSprite.position.set(-0.078, 0.109, 0.014)
+            else rt.labelSprite.position.set(0, rt.localSize.y + 0.025, 0.045)
+          }
+          // When opened, smoothly remove cover and lay it neatly flat on the pale oak benchtop beside the motor
+          const targetX = rest.pos.x - (open && rt.container.position.x < -0.15 ? 0.13 : 0)
+          const targetY = rest.pos.y + (open ? -0.188 : 0)
+          const targetZ = rest.pos.z + (open ? 0.255 : 0)
+          const targetRotY = rest.rot.y + (open ? 0.12 : 0)
+          const alpha = reducedMotion ? 1 : Math.min(1, Math.max(0.08, dtSec * 14))
+          pNode.position.x += (targetX - pNode.position.x) * alpha
+          pNode.position.y += (targetY - pNode.position.y) * alpha
+          pNode.position.z += (targetZ - pNode.position.z) * alpha
+          pNode.rotation.x = rest.rot.x
+          pNode.rotation.y += (targetRotY - pNode.rotation.y) * alpha
+          pNode.rotation.z = rest.rot.z
         }
       }
 
@@ -3202,7 +3486,7 @@ export function mountTrainingRoomViewport(
   const getExistingDinSpans = (): Din35MountedSpan[] => {
     const spans: Din35MountedSpan[] = []
     for (const rt of mountedDevices.values()) {
-      for (const rail of DEFAULT_CABINET_DIN35_RAILS) {
+      for (const rail of activeDinRails) {
         if (Math.abs(rt.spec.position[1] - rail.y) < 0.06) {
           spans.push({
             componentId: rt.spec.id,
@@ -3250,7 +3534,11 @@ export function mountTrainingRoomViewport(
     return null
   }
 
+  const isMotorBoxClosed = (componentId: string): boolean =>
+    mountedDevices.get(componentId)?.spec.engineKind === 'MOTOR_3P' && !latestSnapshot.devices[componentId]?.terminalBoxOpen
+
   const isTerminalWorldPosOccluded = (componentId: string, worldPos: THREE.Vector3): boolean => {
+    if (isMotorBoxClosed(componentId)) return true
     occlusionDir.copy(worldPos).sub(threeCamera.position)
     const dist = occlusionDir.length()
     if (dist <= 0.02) return false
@@ -3427,18 +3715,26 @@ export function mountTrainingRoomViewport(
     }
     if (panelDeviceCount === 0 || railBox.isEmpty()) {
       railBox.set(
-        new THREE.Vector3(-0.62, 1.12, -2.06),
-        new THREE.Vector3(0.62, 1.88, -1.78),
+        activeCabinetBoardPreset === 'compact'
+          ? new THREE.Vector3(-0.46, 1.08, -2.06)
+          : new THREE.Vector3(-0.62, 1.12, -2.06),
+        activeCabinetBoardPreset === 'compact'
+          ? new THREE.Vector3(0.46, 1.74, -1.86)
+          : new THREE.Vector3(0.62, 1.88, -1.78),
       )
     } else {
-      railBox.expandByVector(new THREE.Vector3(0.08, 0.08, 0.04))
+      railBox.expandByVector(
+        activeCabinetBoardPreset === 'compact'
+          ? new THREE.Vector3(0.055, 0.055, 0.03)
+          : new THREE.Vector3(0.08, 0.08, 0.04),
+      )
     }
     const center = railBox.getCenter(new THREE.Vector3())
     const azimuth = 0.03
     const elevation = 0.04
     const dist = Math.max(
-      0.88,
-      Math.min(1.42, computeTightFramingDistance(railBox, azimuth, elevation, 0.88, 0.14)),
+      0.52,
+      Math.min(1.42, computeTightFramingDistance(railBox, azimuth, elevation, 0.86, 0.14)),
     )
     const cosE = Math.cos(elevation)
     const lookY = center.y
@@ -3491,6 +3787,31 @@ export function mountTrainingRoomViewport(
     })
   }
 
+  const focusMotorBench = (): void => {
+    const motors = [...mountedDevices.values()].filter((device) => device.spec.engineKind === 'MOTOR_3P')
+    if (motors.length < 2) {
+      enterWorkstationFocus(MOTOR_BENCH_FOCUS_TARGET)
+      return
+    }
+    const bounds = new THREE.Box3()
+    for (const motor of motors) {
+      const size = motor.localSize
+      const body = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(0, size.y / 2, 0), size)
+      motor.container.updateWorldMatrix(true, false)
+      bounds.union(body.applyMatrix4(motor.container.matrixWorld))
+    }
+    const center = bounds.getCenter(new THREE.Vector3())
+    const elevation = 0.9
+    const distance = computeTightFramingDistance(bounds, 0, elevation, 0.89, 0.72)
+    enterWorkstationFocus({
+      id: 'motor-bench-group',
+      label: '多电机接线盒俯视',
+      orbitKind: 'motor-bench',
+      cameraPosition: [center.x, center.y + Math.sin(elevation) * distance, center.z + Math.cos(elevation) * distance],
+      lookAt: [center.x, center.y, center.z],
+    })
+  }
+
   const focusComponentById = (componentId: string): void => {
     const rt = mountedDevices.get(componentId)
     if (!rt) return
@@ -3499,8 +3820,8 @@ export function mountTrainingRoomViewport(
     const isMotor = rt.spec.engineKind === 'MOTOR_3P'
     const stats = computeDeviceTerminalGeometry(componentId)
     const viewportH = Math.max(1, container.clientHeight)
-    // For horizontal motor terminal box, foreshorten effective spacing slightly for elevated viewing angle
-    const effectiveSpacingM = isMotor ? stats.minWorldSpacingM * 0.72 : stats.minWorldSpacingM
+    // Steep 48° overhead close-up on motor terminal box so all 6 porcelain studs clear the 31.7 mm front wall
+    const effectiveSpacingM = isMotor ? stats.minWorldSpacingM * 0.78 : stats.minWorldSpacingM
     const focusDist = computeMinSpacingFocusDistanceM({
       minWorldSpacingM: effectiveSpacingM,
       fovDeg: threeCamera.fov,
@@ -3508,13 +3829,13 @@ export function mountTrainingRoomViewport(
       targetSpacingPx: 26,
       termDepthOffsetM: 0,
       minDistanceM: MIN_ORBIT_DISTANCE_M,
-      maxCloseUpDistanceM: isMotor ? 0.56 : 0.48,
+      maxCloseUpDistanceM: isMotor ? 0.44 : 0.48,
     })
     const lookPoint: Vec3 = stats.centroid
       ? [stats.centroid.x, stats.centroid.y, stats.centroid.z]
-      : [wp.x, wp.y + (isMotor ? 0.08 : 0), wp.z]
-    const azimuth = isMotor ? 0.14 : 0
-    const elevation = isMotor ? 0.62 : 0.04
+      : [wp.x, wp.y + (isMotor ? 0.16 : 0), wp.z]
+    const azimuth = isMotor ? 0.12 : 0
+    const elevation = isMotor ? 0.84 : 0.04
     const orbitKind = isMotor ? 'motor-bench' : 'cabinet'
     if (cameraCtrl.getState().mode === 'focus') {
       cameraCtrl.setFocusPoi(lookPoint, {
@@ -3614,7 +3935,7 @@ export function mountTrainingRoomViewport(
     })
   }
 
-  const projectAllTerminals = (rect: DOMRect): ProjectedTerminalPoint[] => {
+  const projectAllTerminals = (rect: DOMRect, motorOnly = false): ProjectedTerminalPoint[] => {
     const out: ProjectedTerminalPoint[] = []
     const proj = new THREE.Vector3()
     const camPos = threeCamera.position
@@ -3623,6 +3944,7 @@ export function mountTrainingRoomViewport(
     const devForward = new THREE.Vector3()
     threeCamera.getWorldDirection(camDir)
     for (const [key, worldPos] of terminalWorldPos.entries()) {
+      if (motorOnly && !/:[UVW][12]$/.test(key)) continue
       toTerm.subVectors(worldPos, camPos)
       if (toTerm.dot(camDir) <= 0.02) continue
       proj.copy(worldPos).project(threeCamera)
@@ -3630,8 +3952,13 @@ export function mountTrainingRoomViewport(
       if (proj.z < -1 || proj.z > 1 || Math.abs(proj.x) > 1.02 || Math.abs(proj.y) > 1.02) continue
       const meta = terminalMetaMap.get(key)
       if (!meta) continue
-      // Backface culling for cabinet DIN devices (whose terminals face local +Z)
+      // Backface culling for cabinet DIN devices (whose terminals face local +Z);
+      // hide covered motor studs until the terminal box lid is opened
       const rt = mountedDevices.get(meta.componentId)
+      if (motorOnly && rt?.spec.engineKind !== 'MOTOR_3P') continue
+      if (isMotorBoxClosed(meta.componentId)) {
+        continue
+      }
       if (rt && rt.spec.engineKind !== 'MOTOR_3P') {
         devForward.set(0, 0, 1).applyQuaternion(rt.container.quaternion).normalize()
         const termToCam = toTerm.clone().negate().normalize()
@@ -3660,10 +3987,13 @@ export function mountTrainingRoomViewport(
     const proj = new THREE.Vector3()
     for (const wr of wireRuntimes) {
       if (wr.polyline.length < 2) continue
-      const pts: [number, number][] = []
+      const pts: ([number, number] | null)[] = []
       for (const p of wr.polyline) {
         proj.set(p[0], p[1], p[2]).project(threeCamera)
-        if (proj.z < -1 || proj.z > 1) continue
+        if (!Number.isFinite(proj.z) || proj.z < -1 || proj.z > 1) {
+          pts.push(null)
+          continue
+        }
         pts.push([
           (proj.x * 0.5 + 0.5) * rect.width,
           (-proj.y * 0.5 + 0.5) * rect.height,
@@ -3679,11 +4009,40 @@ export function mountTrainingRoomViewport(
   const emitNearbyBadges = (badges: readonly NearbyTerminalBadge[]): void => {
     if (!options.onNearbyTerminalsChange) return
     const sig = badges
-      .map((b) => `${b.key}:${Math.round(b.screenX / 2)},${Math.round(b.screenY / 2)},${b.hasUnfastenedWire ? 1 : 0}`)
+      .map((b) => `${b.key}:${Math.round(b.screenX / 2)},${Math.round(b.screenY / 2)},${b.hasUnfastenedWire ? 1 : 0},${b.labelX},${b.labelY}`)
       .join('|')
     if (sig === lastNearbyBadgesSig) return
     lastNearbyBadgesSig = sig
     options.onNearbyTerminalsChange(badges)
+  }
+
+  const projectMotorNumbers = (): void => {
+    const rect = renderer.domElement.getBoundingClientRect()
+    const points = projectAllTerminals(rect, true)
+    const badges: NearbyTerminalBadge[] = []
+    for (const id of new Set(points.map((point) => point.componentId))) {
+      const posts = points.filter((point) => point.componentId === id)
+      const centerY = posts.reduce((sum, post) => sum + post.screenY, 0) / posts.length
+      for (const row of ['1', '2']) {
+        const group = posts.filter((post) => post.terminalId.endsWith(row)).sort((first, second) => first.screenX - second.screenX)
+        if (!group.length) continue
+        const centerX = group.reduce((sum, post) => sum + post.screenX, 0) / group.length
+        const below = group.reduce((sum, post) => sum + post.screenY, 0) / group.length > centerY
+        const edge = below ? Math.max(...posts.map((post) => post.screenY)) : Math.min(...posts.map((post) => post.screenY))
+        group.forEach((post, index) => {
+          const offset = index - (group.length - 1) / 2
+          const labelX = centerX + Math.sign(offset) * Math.max(Math.abs(post.screenX - centerX), Math.abs(offset) * 36)
+          badges.push({
+            ...post,
+            distPx: 0,
+            hasUnfastenedWire: Boolean(post.hasUnfastenedWire),
+            labelX: THREE.MathUtils.clamp(Math.round(labelX), 24, rect.width - 24),
+            labelY: THREE.MathUtils.clamp(Math.round(edge + (below ? 35 : -35)), 44, rect.height - 56),
+          })
+        })
+      }
+    }
+    emitNearbyBadges(badges)
   }
 
   const updateRubberBandBetween = (
@@ -3848,10 +4207,10 @@ export function mountTrainingRoomViewport(
 
     if (raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
       const rail =
-        Math.abs(planeHit.y - DEFAULT_CABINET_DIN35_RAILS[0]!.y) <=
-        Math.abs(planeHit.y - DEFAULT_CABINET_DIN35_RAILS[1]!.y)
-          ? DEFAULT_CABINET_DIN35_RAILS[0]!
-          : DEFAULT_CABINET_DIN35_RAILS[1]!
+        Math.abs(planeHit.y - activeDinRails[0]!.y) <=
+        Math.abs(planeHit.y - activeDinRails[1]!.y)
+          ? activeDinRails[0]!
+          : activeDinRails[1]!
       const res = tryPlaceOnDin35Rail({
         candidateX: planeHit.x,
         widthM: dinPreviewSpec.widthM,
@@ -3936,13 +4295,22 @@ export function mountTrainingRoomViewport(
         obs.push({
           x: pos[0],
           z: pos[2],
-          radius: id === 'dmm' ? 0.095 : id === 'clamp' ? 0.075 : 0.072,
+          radius: BENCH_METER_COLLISION_RADIUS_M[id],
         })
       }
     }
     for (const rt of mountedDevices.values()) {
       if (rt.spec.engineKind === 'MOTOR_3P') {
         obs.push({ x: rt.container.position.x, z: rt.container.position.z, radius: 0.19 })
+        if (latestSnapshot.devices[rt.spec.id]?.terminalBoxOpen) {
+          const cover = rt.asset.anchors.pivots.get('PIVOT__BOX_COVER')
+          if (cover) {
+            const box = new THREE.Box3().setFromObject(cover)
+            const center = box.getCenter(new THREE.Vector3())
+            const size = box.getSize(new THREE.Vector3())
+            obs.push({ x: center.x, z: center.z, radius: Math.hypot(size.x, size.z) / 2 })
+          }
+        }
       }
     }
     return obs
@@ -4023,36 +4391,18 @@ export function mountTrainingRoomViewport(
     return raycastMountedComponentHit()?.componentId ?? null
   }
 
-  const raycastAutomationTarget = (): {
-    readonly controlId: string | null
-    readonly portId: string | null
-    readonly partId: string | null
-    readonly hitPoint: THREE.Vector3
-  } | null => {
-    if (!automationStage.root.visible) return null
-    const hits = raycaster.intersectObjects(automationStage.root.children, true)
-    for (const hit of hits) {
-      let cur: THREE.Object3D | null = hit.object
-      let controlId: string | null = null
-      let portId: string | null = null
-      let partId: string | null = null
-      while (cur && cur !== automationStage.root) {
-        if (!controlId && typeof cur.userData?.automationControlId === 'string') {
-          controlId = cur.userData.automationControlId
-        }
-        if (!portId && typeof cur.userData?.automationPortId === 'string') {
-          portId = cur.userData.automationPortId
-        }
-        if (!partId && typeof cur.userData?.automationPartId === 'string') {
-          partId = cur.userData.automationPartId
-        }
-        cur = cur.parent
-      }
-      if (controlId || portId || partId) {
-        return { controlId, portId, partId, hitPoint: hit.point.clone() }
-      }
-    }
-    return null
+  const pickVisibleWire = (screenX: number, screenY: number, rect: DOMRect, componentHit: ReturnType<typeof raycastMountedComponentHit>) => {
+    const hit = pickClosestWireByScreenPolyline(screenX, screenY, projectAllWirePolylines(rect), WIRE_SCREEN_PICK_TOLERANCE_PX)
+    if (!hit || !componentHit) return hit
+    const wire = wireRuntimes.find((entry) => entry.wire.id === hit.wireId)
+    if (!wire) return null
+    const start = wire.polyline[hit.segmentIndex]
+    const end = wire.polyline[hit.segmentIndex + 1]
+    if (!start || !end) return null
+    const closest = new THREE.Vector3()
+    raycaster.ray.distanceSqToSegment(new THREE.Vector3(...start), new THREE.Vector3(...end), undefined, closest)
+    const depth = threeCamera.position.distanceTo(closest) - getWireRadiusMeters(wire.wire.crossSectionMm2)
+    return depth > threeCamera.position.distanceTo(componentHit.hitPoint) + 0.001 ? null : hit
   }
 
   const projectComponentScreenCenter = (componentId: string, rect: DOMRect): ComponentClickMeta => {
@@ -4324,6 +4674,10 @@ export function mountTrainingRoomViewport(
     const compId = compHit?.componentId ?? null
 
     if (activeTool === 'wire' && !layoutArrangeMode) {
+      // Clicking a closed motor terminal box lid in wire mode directly removes the lid on click release
+      if (compId && isMotorBoxClosed(compId)) {
+        return
+      }
       const projected = projectAllTerminals(rect)
       const termSpacing = nearTerm
         ? computeMinDeviceTerminalSpacingPx(nearTerm.componentId, projected)
@@ -4404,7 +4758,7 @@ export function mountTrainingRoomViewport(
     }
 
     // 5. Automation Process Island direct button/sensor hold (R9d)
-    const autoTarget = raycastAutomationTarget()
+    const autoTarget = automationStage.pickTarget(raycaster)
     if (autoTarget && (autoTarget.controlId || autoTarget.portId)) {
       pressedAutoControl = { controlId: autoTarget.controlId, portId: autoTarget.portId }
       options.onAutomationControlPress?.({ ...pressedAutoControl, pressed: true })
@@ -4470,44 +4824,15 @@ export function mountTrainingRoomViewport(
 
     const px = evt.clientX - rect.left
     const py = evt.clientY - rect.top
-    const wirePolylineHit = pickClosestWireByScreenPolyline(
-      px,
-      py,
-      projectAllWirePolylines(rect),
-      WIRE_SCREEN_PICK_TOLERANCE_PX,
-    )
     const compHit = raycastMountedComponentHit()
     const compHitId = compHit?.componentId ?? null
-    let wireHitId = wirePolylineHit?.wireId ?? null
-    // In `select` mode, ignore a 2D-projected wire that runs physically BEHIND the hit device housing
-    // (e.g., backplane wires behind QF1 must not swallow clicks on QF1's breaker face).
-    if (wireHitId && compHit && activeTool === 'select') {
-      const wireRt = wireRuntimes.find((r) => r.wire.id === wireHitId)
-      if (wireRt && wireRt.polyline.length >= 2) {
-        const segIdx = Math.min(wirePolylineHit!.segmentIndex, wireRt.polyline.length - 2)
-        const pa = wireRt.polyline[segIdx]!
-        const pb = wireRt.polyline[segIdx + 1]!
-        const segMid = new THREE.Vector3(
-          (pa[0] + pb[0]) * 0.5,
-          (pa[1] + pb[1]) * 0.5,
-          (pa[2] + pb[2]) * 0.5,
-        )
-        const wireDist = Math.min(
-          threeCamera.position.distanceTo(segMid),
-          threeCamera.position.distanceTo(new THREE.Vector3(pa[0], pa[1], pa[2])),
-          threeCamera.position.distanceTo(new THREE.Vector3(pb[0], pb[1], pb[2])),
-        )
-        const compDist = threeCamera.position.distanceTo(compHit.hitPoint)
-        if (compDist < wireDist - 0.004) {
-          wireHitId = null
-        }
-      }
-    }
+    const wireHitId = pickVisibleWire(px, py, rect, compHit)?.wireId ?? null
     const compSpacing = compHitId
       ? computeMinDeviceTerminalSpacingPx(compHitId, projectedTerms)
       : Infinity
     const motorBridgeHitComponentId = raycastMotorBridge()
     const meterHit = raycastBenchMeter()
+    const componentIsClosedMotorBox = Boolean(compHitId && isMotorBoxClosed(compHitId))
 
     const intent = resolvePrimaryClickIntent({
       tool: activeTool,
@@ -4518,6 +4843,7 @@ export function mountTrainingRoomViewport(
       wireHitId,
       componentHitId: compHitId,
       componentMinTerminalSpacingPx: compSpacing,
+      componentIsClosedMotorBox,
       motorBridgeHitComponentId,
       meterHit,
     })
@@ -4525,6 +4851,9 @@ export function mountTrainingRoomViewport(
     switch (intent.kind) {
       case 'zoom_device':
         focusComponentById(intent.componentId)
+        return
+      case 'motor_box_cover':
+        options.onMotorBoxCoverClick?.(intent.componentId)
         return
       case 'meter_interact':
         options.onBenchMeterInteract?.({
@@ -4661,10 +4990,10 @@ export function mountTrainingRoomViewport(
           }
         } else if (raycaster.ray.intersectPlane(cabinetPlane, planeHit)) {
           const rail =
-            Math.abs(planeHit.y - DEFAULT_CABINET_DIN35_RAILS[0]!.y) <=
-            Math.abs(planeHit.y - DEFAULT_CABINET_DIN35_RAILS[1]!.y)
-              ? DEFAULT_CABINET_DIN35_RAILS[0]!
-              : DEFAULT_CABINET_DIN35_RAILS[1]!
+            Math.abs(planeHit.y - activeDinRails[0]!.y) <=
+            Math.abs(planeHit.y - activeDinRails[1]!.y)
+              ? activeDinRails[0]!
+              : activeDinRails[1]!
           const otherSpans = getExistingDinSpans().filter(
             (s) => s.componentId !== activeDeviceDrag!.componentId,
           )
@@ -4684,7 +5013,9 @@ export function mountTrainingRoomViewport(
               res.value.snappedPosition[2],
             )
           } else {
-            const snappedX = snapXToDin35Grid(Math.max(-0.58, Math.min(0.58, planeHit.x)))
+            const snappedX = snapXToDin35Grid(
+              Math.max(rail.minX, Math.min(rail.maxX, planeHit.x)),
+            )
             activeDeviceDrag.currentPos = [snappedX, rail.y, rail.z]
             activeDeviceDrag.currentRailId = rail.id
             activeDeviceDrag.valid = false
@@ -4828,6 +5159,7 @@ export function mountTrainingRoomViewport(
     }
 
     if (!shouldProjectHoverTerminals(toViewportDragKind(dragMode))) {
+      clearWireHover()
       return
     }
 
@@ -4838,6 +5170,7 @@ export function mountTrainingRoomViewport(
         terminalHoverEmitter.emit(null)
         applyWireEmissives()
       }
+      clearWireHover()
       emitNearbyBadges([])
       disposeRubberBand()
       renderer.domElement.style.cursor = 'default'
@@ -4857,6 +5190,7 @@ export function mountTrainingRoomViewport(
         terminalHoverEmitter.emit(null)
         applyWireEmissives()
       }
+      clearWireHover()
       emitNearbyBadges([])
       return
     }
@@ -4937,10 +5271,10 @@ export function mountTrainingRoomViewport(
     }
 
     // Emit up to 4 non-overlapping nearby terminal badges (only when terminal tools active & >= 28px spaced)
-    if (
-      !layoutArrangeMode &&
-      (activeTool === 'wire' || activeTool === 'screwdriver' || activeTool === 'probe' || meterProbeActive)
-    ) {
+    if (showMotorTerminalNumbers) {
+      projectMotorNumbers()
+    } else if (!layoutArrangeMode &&
+      (activeTool === 'wire' || activeTool === 'screwdriver' || activeTool === 'probe' || meterProbeActive)) {
       const nearby = selectNearbyTerminalBadges(px, py, projectedTerms, {
         excludeKey: hoveredTerminal?.key ?? null,
       })
@@ -4953,7 +5287,8 @@ export function mountTrainingRoomViewport(
     ndc.x = (px / Math.max(1, rect.width)) * 2 - 1
     ndc.y = -(py / Math.max(1, rect.height)) * 2 + 1
     raycaster.setFromCamera(ndc, threeCamera)
-    const compHoverId = hitTerm?.componentId ?? raycastMountedComponent()
+    const hoveredComponent = hitTerm ? null : raycastMountedComponentHit()
+    const compHoverId = hitTerm?.componentId ?? hoveredComponent?.componentId
     const compMinSpacing = compHoverId
       ? computeMinDeviceTerminalSpacingPx(compHoverId, projectedTerms)
       : Infinity
@@ -4961,10 +5296,20 @@ export function mountTrainingRoomViewport(
       (activeTool === 'wire' || activeTool === 'screwdriver' || activeTool === 'probe' || meterProbeActive) &&
       compMinSpacing < MIN_TERMINAL_PICK_SPACING_PX
 
+    // Direct 3D wire hover highlight + endpoint badge projection (dim unrelated wires to 0.18 opacity)
     const wireHover =
-      activeTool === 'cutter' || activeTool === 'select'
-        ? pickClosestWireByScreenPolyline(px, py, projectAllWirePolylines(rect), WIRE_SCREEN_PICK_TOLERANCE_PX)
+      !hitTerm && !layoutArrangeMode && workstationGroup.visible && wireRuntimes.length > 0
+        ? pickVisibleWire(px, py, rect, hoveredComponent)
         : null
+    if (wireHover) {
+      const prevHoveredWire = hoveredWireId
+      hoveredWireId = wireHover.wireId
+      if (prevHoveredWire !== hoveredWireId) {
+        applyWireEmissives()
+      }
+    } else if (hoveredWireId !== null) {
+      clearWireHover()
+    }
     const meterHover = raycastBenchMeter()
     const overHandle =
       Boolean(selectedWireId && wireMidHandle.visible) &&
@@ -5173,17 +5518,13 @@ export function mountTrainingRoomViewport(
       ndc.x = ((evt.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
       ndc.y = -((evt.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
       raycaster.setFromCamera(ndc, threeCamera)
-      const wireHit = pickClosestWireByScreenPolyline(
-        evt.clientX - rect.left,
-        evt.clientY - rect.top,
-        projectAllWirePolylines(rect),
-        WIRE_SCREEN_PICK_TOLERANCE_PX,
-      )
+      const componentHit = raycastMountedComponentHit()
+      const wireHit = pickVisibleWire(evt.clientX - rect.left, evt.clientY - rect.top, rect, componentHit)
       if (wireHit) {
         options.onWireContextMenu?.(wireHit.wireId, evt.clientX, evt.clientY)
         return
       }
-      const compId = raycastMountedComponent()
+      const compId = componentHit?.componentId
       if (compId) {
         options.onDeviceContextMenu?.(compId, evt.clientX, evt.clientY)
         return
@@ -5228,7 +5569,7 @@ export function mountTrainingRoomViewport(
     }
 
     // Double-click 3D automation mechanism -> smooth POI focus on that mechanism (R9d)
-    const autoHit = islandGroup.visible ? raycastAutomationTarget() : null
+    const autoHit = islandGroup.visible ? automationStage.pickTarget(raycaster) : null
     if (autoHit) {
       cameraCtrl.setFocusPoi([autoHit.hitPoint.x, autoHit.hitPoint.y, autoHit.hitPoint.z], {
         distance: 0.72,
@@ -5289,6 +5630,8 @@ export function mountTrainingRoomViewport(
   window.addEventListener('blur', onWindowBlur)
   renderer.domElement.addEventListener('wheel', onWheel, { passive: false })
 
+  const isLowStageStrip = () => container.clientHeight > 0 && container.clientHeight <= 270
+  let wasLowStageStrip = isLowStageStrip()
   const resizeObserver = new ResizeObserver(() => {
     if (disposed || !renderer) return
     const w = Math.max(1, container.clientWidth)
@@ -5296,6 +5639,12 @@ export function mountTrainingRoomViewport(
     threeCamera.aspect = w / h
     threeCamera.updateProjectionMatrix()
     renderer.setSize(w, h)
+    const lowStrip = isLowStageStrip()
+    if (lowStrip !== wasLowStageStrip && automationStage.getActiveSceneId() === 'A-14' &&
+        !userInteractedWithStageCamera && cameraCtrl.getState().focusedTargetId === 'automation-stage-fit') {
+      focusAutomationStageRef()
+    }
+    wasLowStageStrip = lowStrip
     renderer.render(scene, threeCamera)
   })
   resizeObserver.observe(container)
@@ -5416,6 +5765,8 @@ export function mountTrainingRoomViewport(
     }
 
     renderer.render(scene, threeCamera)
+    projectHoveredWire()
+    if (showMotorTerminalNumbers && nowMs - lastTagEmitMs >= 64) projectMotorNumbers()
 
     // Project true 3D I/O tag anchors at ~16Hz (DOM `layoutNonOverlappingIoTags` owns clamping & anti-overlap
     // so leader anchor dots remain pinned to the actual 3D signal head / pushbutton instead of pre-shifted coords).
@@ -5452,8 +5803,10 @@ export function mountTrainingRoomViewport(
       })
       return
     }
-    const isLowStrip = container.clientHeight > 0 && container.clientHeight <= 270
-    const isTrafficIntersection = automationStage.getActiveSceneId() === 'A-03'
+    const isLowStrip = isLowStageStrip()
+    const sceneId = automationStage.getActiveSceneId()
+    const isTrafficIntersection = sceneId === 'A-03'
+    const isReactorPreview = isLowStrip && sceneId === 'A-14'
     const framedBox = box.clone()
     if (isTrafficIntersection) {
       // Elevate and zoom closely onto the flat crossroad deck + field console, cropping away drawers, desk edge & rear rail
@@ -5463,7 +5816,7 @@ export function mountTrainingRoomViewport(
       // In `plc_coding` wide low-height strips, focus tightly on tabletop + active mechanism
       // so compact scenes (e.g. A-01 7-segment display) stay large and crisp instead of shrinking.
       framedBox.min.y = Math.max(0.83, Math.min(framedBox.min.y, 0.855))
-      framedBox.expandByVector(new THREE.Vector3(0.08, 0.03, 0.08))
+      if (!isReactorPreview) framedBox.expandByVector(new THREE.Vector3(0.08, 0.03, 0.08))
     } else {
       // Include bevelled oak tabletop edge & drawer upper profile so small/large scenes alike
       // sit solidly grounded on the physical island bench while mechanisms stay dominant hero.
@@ -5476,13 +5829,8 @@ export function mountTrainingRoomViewport(
     }
     const center = framedBox.getCenter(new THREE.Vector3())
     const azimuth = isTrafficIntersection ? 0.04 : isLowStrip ? 0.12 : 0.15
-    const elevation = isTrafficIntersection
-      ? isLowStrip
-        ? 0.56
-        : 0.68
-      : isLowStrip
-        ? 0.30
-        : 0.41
+    const stripElevation = isReactorPreview ? 0.14 : 0.30
+    const elevation = isTrafficIntersection ? (isLowStrip ? 0.56 : 0.68) : (isLowStrip ? stripElevation : 0.41)
     const dist = isTrafficIntersection
       ? Math.max(
           0.95,
@@ -5501,7 +5849,8 @@ export function mountTrainingRoomViewport(
             Math.min(1.92, computeTightFramingDistance(framedBox, azimuth, elevation, 0.85, 0.24)),
           )
     const cosE = Math.cos(elevation)
-    const lookY = isTrafficIntersection ? center.y - 0.02 : center.y + (isLowStrip ? 0.02 : 0.05)
+    const stripOffsetY = isReactorPreview ? -0.03 : 0.02
+    const lookY = center.y + (isTrafficIntersection ? -0.02 : isLowStrip ? stripOffsetY : 0.05)
     enterWorkstationFocus({
       id: 'automation-stage-fit',
       label: '工艺岛台视角',
@@ -5531,8 +5880,28 @@ export function mountTrainingRoomViewport(
     focusTerminalPair,
     focusCabinetContent,
     focusBenchOverview,
+    focusMotorBench,
     focusBenchMeter,
     setStageBayMode: applyStageBayMode,
+    setCabinetBoardPreset: (preset) => {
+      if (activeCabinetBoardPreset === preset) return
+      activeCabinetBoardPreset = preset
+      activeDinRails = getCabinetDin35Rails(preset)
+      activeCabinetDuctLayout = getCabinetDuctLayout(preset)
+      compactBoardGroup.visible = preset === 'compact'
+      backplaneMaterial.color.set(
+        preset === 'compact'
+          ? currentTheme === 'dark'
+            ? '#7b8794'
+            : '#cbd5e1'
+          : '#ffffff',
+      )
+      rebuildDinRailsGeometry(activeDinRails)
+      rebuildPvcDuctGeometry(activeCabinetDuctLayout)
+      if (currentWires.length > 0) {
+        rebuildWireMeshes(currentWires)
+      }
+    },
     syncSceneLayout,
     syncWires: (wires) => {
       currentWires = wires
@@ -5632,6 +6001,14 @@ export function mountTrainingRoomViewport(
       selectedWireId = wireId
       applyWireEmissives()
       refreshSelectedWireHandles()
+    },
+    setMotorTerminalNumbers: (visible) => {
+      showMotorTerminalNumbers = visible
+      if (!visible) emitNearbyBadges([])
+    },
+    setDuctCoversOpen: (open) => {
+      ductCoversOpen = open
+      ductCoversGroup.visible = !open
     },
     setWrongWireIds: (wireIds) => {
       wrongWireIdSet = new Set(wireIds)
@@ -5752,6 +6129,16 @@ export function mountTrainingRoomViewport(
       railTexDark?.dispose()
       ductTexLight?.dispose()
       ductTexDark?.dispose()
+      clearGroupMeshes(dinRailsGroup)
+      clearGroupMeshes(compactBoardGroup)
+      clearGroupMeshes(ductBodyGroup)
+      clearGroupMeshes(ductCoversGroup)
+      compactBoardPlateMat.dispose()
+      compactBoardFrameMat.dispose()
+      dinCarrierMat.dispose()
+      ductMaterial.dispose()
+      ductBackMaterial.dispose()
+      ductCoverMaterial.dispose()
       peStripeTex?.dispose()
       renderer.dispose()
       if (renderer.domElement.parentElement === container) {

@@ -10,9 +10,9 @@ import {
 } from '@dnd-kit/core'
 import {
   assignDynamicIoSlots,
-  DEFAULT_CABINET_DIN35_RAILS,
   detectIoMappingConflicts,
   generateDefaultIoTemplate,
+  getCabinetDin35Rails,
   isWireFullyTightened,
   parsePlcProbeTarget,
   resolveDriverIoProfile,
@@ -68,6 +68,7 @@ import {
   type ProjectedGuideWireHint,
   type TerminalHoverInfo,
   type TrainingRoomViewportHandle,
+  type WireHoverInfo,
   type WireRewireCommitEvent,
   type WorkstationFocusTarget,
 } from '@plc-sim/scene-3d'
@@ -114,6 +115,7 @@ import {
   mountedComponentsToDeviceSpecs,
   mountedComponentsToViewportVisuals,
   reconcileAutomationSceneComponents,
+  resolveCabinetBoardPreset,
   resolveGlbUrlForCatalogItem,
   syncComponentBridgeAndParams,
   type MountableCatalogDevice,
@@ -199,6 +201,7 @@ import {
   type PendingWorkbenchAlert,
 } from './workbench/WorkbenchAlertDialogs'
 import { WorkbenchBottomBar, type CameraPresetId } from './workbench/WorkbenchBottomBar'
+import { migrateGuidedPrograms } from '@/labs/guided-migration'
 import { WorkbenchBottomDock } from './workbench/WorkbenchBottomDock'
 import { WorkbenchInspectorTabs } from './workbench/WorkbenchInspectorTabs'
 import { WorkbenchOnboardingBanner } from './workbench/WorkbenchOnboardingBanner'
@@ -290,6 +293,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const [hmiModalOpen, setHmiModalOpen] = useState(false)
   const [popoutOpen, setPopoutOpen] = useState(false)
   const [schematicMaximized, setSchematicMaximized] = useState(false)
+  const [expandedPane, setExpandedPane] = useState<'stage' | 'ladder' | null>(null)
   const [ladderPopoutOpen, setLadderPopoutOpen] = useState(false)
   const [pendingAlert, setPendingAlert] = useState<PendingWorkbenchAlert | null>(null)
   const latestLadderDraftRef = useRef<{
@@ -307,9 +311,11 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   const [ticketSubmittedPassed, setTicketSubmittedPassed] = useState(false)
   const [ladderCodingStatus, setLadderCodingStatus] = useState<PlcCodingGuidanceStatus | null>(null)
   const [showCurrentFlow, setShowCurrentFlow] = useState(true)
+  const [ductCoversOpen, setDuctCoversOpen] = useState(false)
   const [wireHintActive, setWireHintActive] = useState(false)
   const [show3dIoTags, setShow3dIoTags] = useState(true)
   const [hoverTerm, setHoverTerm] = useState<TerminalHoverInfo | null>(null)
+  const [hoverWire, setHoverWire] = useState<WireHoverInfo | null>(null)
   const [nearbyTerminals, setNearbyTerminals] = useState<readonly NearbyTerminalBadge[]>([])
   const [projectedGuideHint, setProjectedGuideHint] = useState<ProjectedGuideWireHint | null>(null)
   const [unpreparedWirePrompt, setUnpreparedWirePrompt] = useState<{
@@ -367,6 +373,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     | null
   >(null)
   const [motorBoxOpenIds, setMotorBoxOpenIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [showMotorNumbers, setShowMotorNumbers] = useState(false)
   const [tubeEditDraft, setTubeEditDraft] = useState('')
 
   // Instrument states
@@ -506,6 +513,23 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
   const isAutomationScene = isBenchmarkAutomationSceneId(activeProject.sceneId)
   const isSoftIoAutomationMode = isAutomationScene && activeProject.wiringMode === 'SOFT_IO_MAPPING'
+  const ladderOpen = isAutomationScene && bottomDockOpen && bottomDockTab === 'ladder'
+  const observingStage = ladderOpen && isSoftIoAutomationMode && expandedPane === 'stage'
+  const programmingFullScreen = ladderOpen && expandedPane === 'ladder'
+  const autoSizeLadder = isSoftIoAutomationMode && layoutPreset === 'plc_coding'
+  const [codingHeight, setCodingHeight] = useState('64%')
+  const fitLadderHeight = useCallback((height: number) => {
+    const panel = bottomPanelRef.current?.getSize()
+    if (!panel?.inPixels) return
+    const percent = Math.ceil(height * panel.asPercentage / panel.inPixels)
+    setCodingHeight(`${Math.min(80, Math.max(50, percent))}%`)
+  }, [bottomPanelRef])
+  const codingDockSize = autoSizeLadder ? codingHeight : layoutPreset === 'plc_coding' ? '80%' : '59%'
+  const bottomDockSize = bottomDockTab === 'ladder' ? codingDockSize : '42%'
+
+  useEffect(() => {
+    setExpandedPane(null)
+  }, [projectSessionNonce, layoutPreset, bottomDockTab, bottomDockOpen, isSoftIoAutomationMode])
   const effectiveWires = hasSimTopology ? topologyWires : activeProject.wires
   const latestEffectiveWiresRef = useRef<readonly WireInstance[]>(effectiveWires)
   latestEffectiveWiresRef.current = effectiveWires
@@ -656,7 +680,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   // Even with both sidebars open at 1280px, center 3D stage enjoys 772px (>= 640px).
   useEffect(() => {
     const left = leftPanelRef.current
-    const bottom = bottomPanelRef.current
     const right = rightPanelRef.current
 
     if (left) {
@@ -665,14 +688,6 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       } else {
         if (left.isCollapsed()) left.expand()
         left.resize(232)
-      }
-    }
-    if (bottom) {
-      if (!bottomDockOpen) {
-        if (!bottom.isCollapsed()) bottom.collapse()
-      } else {
-        if (bottom.isCollapsed()) bottom.expand()
-        bottom.resize(bottomDockTab === 'ladder' ? '59%' : '42%')
       }
     }
     if (right) {
@@ -685,13 +700,21 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
   }, [
     leftDockOpen,
-    bottomDockOpen,
-    bottomDockTab,
     drawerOpen,
     leftPanelRef,
-    bottomPanelRef,
     rightPanelRef,
   ])
+
+  useEffect(() => {
+    const bottom = bottomPanelRef.current
+    if (!bottom) return
+    if (!bottomDockOpen) {
+      if (!bottom.isCollapsed()) bottom.collapse()
+    } else {
+      if (bottom.isCollapsed()) bottom.expand()
+      bottom.resize(bottomDockSize)
+    }
+  }, [bottomDockOpen, bottomDockSize, bottomPanelRef, layoutPreset, projectSessionNonce])
 
   // Auto re-frame 3D automation island when toggling bottom ladder/I/O dock so low-strip coding mode stays sharp
   useEffect(() => {
@@ -704,7 +727,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       }
     }, 180)
     return () => window.clearTimeout(timer)
-  }, [isAutomationScene, activeProject.sceneId, bottomDockOpen, bottomDockTab, cameraMode, activeCameraPreset])
+  }, [isAutomationScene, activeProject.sceneId, bottomDockOpen, bottomDockTab, bottomDockSize, cameraMode, activeCameraPreset])
 
   // Keep automation / electrical drawer tabs domain-consistent
   useEffect(() => {
@@ -745,6 +768,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     onComponentAction: (_componentId: string, _meta?: ComponentClickMeta) => {},
     onSwitchPressChange: (_componentId: string, _pressed: boolean, _shiftKey?: boolean) => {},
     onMotorBridgeClick: (_componentId: string) => {},
+    onMotorBoxCoverClick: (_componentId: string) => {},
     onDeviceKnobDelta: (_componentId: string, _deltaNorm: number, _shiftKey?: boolean) => {},
     onComponentMoveCommit: (_evt: ComponentMoveCommitEvent) => {},
     onDeviceContextMenu: (_componentId: string, _clientX: number, _clientY: number) => {},
@@ -908,6 +932,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         )
       },
       onTerminalHover: (info) => setHoverTerm(info),
+      onWireHover: (info) => setHoverWire(info),
       onNearbyTerminalsChange: (badges) => setNearbyTerminals(badges),
       onGuideHintProjected: (hint) => setProjectedGuideHint(hint),
       onContextualTighten: (evt) => {
@@ -926,6 +951,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       onSwitchPressChange: (componentId, pressed, shiftKey) =>
         handlersRef.current.onSwitchPressChange(componentId, pressed, shiftKey),
       onMotorBridgeClick: (componentId) => handlersRef.current.onMotorBridgeClick(componentId),
+      onMotorBoxCoverClick: (componentId) => handlersRef.current.onMotorBoxCoverClick(componentId),
       onDeviceKnobDelta: (componentId, deltaNorm, shiftKey) =>
         handlersRef.current.onDeviceKnobDelta(componentId, deltaNorm, shiftKey),
       onComponentMoveCommit: (evt) => handlersRef.current.onComponentMoveCommit(evt),
@@ -960,6 +986,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
 
     const bootProject = useWorkbenchStore.getState().activeProject
     handle.setStageBayMode?.(resolveStageBayMode(bootProject.sceneId, bootProject.wiringMode))
+    handle.setCabinetBoardPreset?.(resolveCabinetBoardPreset(bootProject.sceneId, bootProject.components))
     const initial = resolveDefaultPresetForScene(bootProject.sceneId)
     handle.enterWorkstationFocus(initial.target)
     setActiveCameraPreset(initial.preset)
@@ -971,14 +998,28 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     }
   }, [setCameraState, setKeyboardFocus, setTerminals])
 
+  const supportsStageDarkroom =
+    activeProject.sceneId === 'A-11' || activeProject.sceneId === 'A-12'
+  const [stageDarkroomOverride, setStageDarkroomOverride] = useState(false)
+
   useEffect(() => {
-    viewportRef.current?.setTheme(theme)
-  }, [theme])
+    if (!supportsStageDarkroom || theme === 'dark') {
+      setStageDarkroomOverride(false)
+    }
+  }, [supportsStageDarkroom, theme])
+
+  const effectiveViewportTheme =
+    supportsStageDarkroom && stageDarkroomOverride ? 'dark' : theme
+
+  useEffect(() => {
+    viewportRef.current?.setTheme(effectiveViewportTheme)
+  }, [effectiveViewportTheme])
 
   useEffect(() => {
     const bayMode = resolveStageBayMode(activeProject.sceneId, activeProject.wiringMode)
     viewportRef.current?.setStageBayMode?.(bayMode)
-  }, [activeProject.sceneId, activeProject.wiringMode])
+    viewportRef.current?.setCabinetBoardPreset?.(resolveCabinetBoardPreset(activeProject.sceneId, activeProject.components))
+  }, [activeProject.sceneId, activeProject.wiringMode, activeProject.components])
 
   useEffect(() => {
     viewportRef.current?.setKeyboardInteractionMode(activeTool === 'wire' ? 'wire' : 'tool')
@@ -2000,6 +2041,15 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
   }, [showCurrentFlow])
 
   useEffect(() => {
+    viewportRef.current?.setDuctCoversOpen?.(ductCoversOpen)
+  }, [ductCoversOpen])
+
+  const canShowMotorNumbers = motorBoxOpenIds.size > 0 && activeCameraPreset === 'motor' && cameraMode === 'focus' && !isAutomationScene
+  useEffect(() => {
+    viewportRef.current?.setMotorTerminalNumbers?.(canShowMotorNumbers && showMotorNumbers)
+  }, [canShowMotorNumbers, showMotorNumbers, projectSessionNonce])
+
+  useEffect(() => {
     viewportRef.current?.setHighlightedComponent?.(highlightedComponentId)
   }, [highlightedComponentId])
 
@@ -2095,7 +2145,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         else vp.enterWorkstationFocus(DEFAULT_CABINET_FOCUS_TARGET)
         return
       case 'motor':
-        vp.enterWorkstationFocus(MOTOR_BENCH_FOCUS_TARGET)
+        if (vp.focusMotorBench) vp.focusMotorBench()
+        else vp.enterWorkstationFocus(MOTOR_BENCH_FOCUS_TARGET)
         return
       case 'island':
         if (vp.focusAutomationStage) vp.focusAutomationStage()
@@ -2140,6 +2191,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       clearUnpreparedWirePrompt()
     } else if (schematicMaximized) {
       setSchematicMaximized(false)
+    } else if (expandedPane) {
+      setExpandedPane(null)
     } else if (rewireMode) {
       setRewireMode(null)
     } else if (selectedWireId) {
@@ -2167,6 +2220,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     unpreparedWirePrompt,
     clearUnpreparedWirePrompt,
     schematicMaximized,
+    expandedPane,
     rewireMode,
     selectedWireId,
     tuningDeviceId,
@@ -2739,6 +2793,81 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     [],
   )
 
+  const openMotorTerminalBoxAndFocus = useCallback(
+    (componentId: string, focusCamera = true) => {
+      setMotorBoxOpenIds((prev) => {
+        if (prev.has(componentId)) return prev
+        const next = new Set(prev)
+        next.add(componentId)
+        return next
+      })
+      if (focusCamera) {
+        viewportRef.current?.focusComponentById?.(componentId)
+        setActiveCameraPreset('motor')
+      }
+    },
+    [],
+  )
+
+  const isMotorComponentId = useCallback(
+    (componentId: string): boolean =>
+      activeProject.components.some(
+        (c) =>
+          c.id === componentId &&
+          (c.catalogId === 'motor-3ph' || c.parameters?.engineKind === 'MOTOR_3P'),
+      ),
+    [activeProject.components],
+  )
+
+  const focusGuidedEndpoint = useCallback((fromKey: string, toKey: string) => {
+    const start = wireStartTerm && terminalKey(wireStartTerm.componentId, wireStartTerm.terminalId)
+    const target = start === fromKey ? toKey : fromKey
+    const componentId = target.split(':')[0]!
+    if (isMotorComponentId(componentId)) {
+      openMotorTerminalBoxAndFocus(componentId)
+    } else {
+      viewportRef.current?.focusComponentById?.(componentId)
+      setActiveCameraPreset('cabinet')
+    }
+  }, [wireStartTerm, isMotorComponentId, openMotorTerminalBoxAndFocus])
+
+  const guidedFocusKey = useRef('')
+  useEffect(() => {
+    const hint = guidanceEval.nextWireHint
+    if (electricalEntryMode !== 'guided' || guidanceEval.antiSpoilerLocked || !hint || activeTool !== 'wire') {
+      guidedFocusKey.current = ''
+      return
+    }
+    const motor = [hint.fromKey, hint.toKey].map((key) => key.split(':')[0]!).find(isMotorComponentId)
+    if (!motor && !guidedFocusKey.current) return
+    if (motor && !terminals.some((terminal) => terminal.componentId === motor)) return
+    const start = wireStartTerm && terminalKey(wireStartTerm.componentId, wireStartTerm.terminalId)
+    if (start && start !== hint.fromKey && start !== hint.toKey) return
+    const signature = `${projectSessionNonce}:${hint.fromKey}:${hint.toKey}:${start ?? ''}`
+    if (signature === guidedFocusKey.current) return
+    if (motor) openMotorTerminalBoxAndFocus(motor, false)
+    const frame = window.requestAnimationFrame(() => {
+      guidedFocusKey.current = motor ? signature : ''
+      focusGuidedEndpoint(hint.fromKey, hint.toKey)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [
+    activeTool, terminals, projectSessionNonce, wireStartTerm, focusGuidedEndpoint,
+    electricalEntryMode,
+    guidanceEval.antiSpoilerLocked,
+    guidanceEval.nextWireHint,
+    isMotorComponentId,
+    openMotorTerminalBoxAndFocus,
+  ])
+
+  const handleMotorBoxCoverClick = useCallback(
+    (componentId: string) => {
+      benchAudio.playSwitchClick(false)
+      openMotorTerminalBoxAndFocus(componentId, true)
+    },
+    [openMotorTerminalBoxAndFocus],
+  )
+
   const handleMotorBridgeClick = useCallback(
     (componentId: string) => {
       const snap = simClientRef.current?.getLatestSnapshot()
@@ -3039,9 +3168,12 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         await handleMountDeviceAtPosition(item, freePos)
         return
       }
+      const activeRails = getCabinetDin35Rails(
+        resolveCabinetBoardPreset(useWorkbenchStore.getState().activeProject.sceneId, liveComponents),
+      )
       const spans: Din35MountedSpan[] = []
       for (const c of liveComponents) {
-        for (const rail of DEFAULT_CABINET_DIN35_RAILS) {
+        for (const rail of activeRails) {
           if (Math.abs(c.position[1] - rail.y) < 0.06) {
             spans.push({
               componentId: c.id,
@@ -3056,7 +3188,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           }
         }
       }
-      for (const rail of DEFAULT_CABINET_DIN35_RAILS) {
+      for (const rail of activeRails) {
         for (
           let x = rail.minX + item.widthM / 2 + 0.01;
           x <= rail.maxX - item.widthM / 2;
@@ -3173,6 +3305,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       onComponentAction: (c, meta) => handleComponentAction(c, meta),
       onSwitchPressChange: (c, pressed, shift) => handleSwitchPressChange(c, pressed, shift),
       onMotorBridgeClick: (c) => handleMotorBridgeClick(c),
+      onMotorBoxCoverClick: (c) => handleMotorBoxCoverClick(c),
       onDeviceKnobDelta: (c, delta, shift) => handleDeviceKnobDelta(c, delta, shift),
       onComponentMoveCommit: (evt) => handleComponentMoveCommit(evt),
       onDeviceContextMenu: (componentId, clientX, clientY) => {
@@ -3214,6 +3347,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     handleComponentAction,
     handleSwitchPressChange,
     handleMotorBridgeClick,
+    handleMotorBoxCoverClick,
     handleDeviceKnobDelta,
     handleComponentMoveCommit,
     handleBenchMeterInteract,
@@ -3335,6 +3469,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
           void handleUndoRedo('redo')
           break
         case 'terminal_click': {
+          if (isMotorComponentId(act.componentId)) {
+            openMotorTerminalBoxAndFocus(act.componentId, true)
+          }
           const des =
             activeProject.components.find((c) => c.id === act.componentId)?.designator ??
             act.componentId.toUpperCase()
@@ -3353,6 +3490,8 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
       buildPopoutPayload,
       activeProject.components,
       drawerTab,
+      isMotorComponentId,
+      openMotorTerminalBoxAndFocus,
       handleTerminalAction,
       handleWireAction,
       handleRemoveWireById,
@@ -4632,6 +4771,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         void simClientRef.current?.setBenchSupplyOn(false)
         return
       case 'motor_bridge':
+        openMotorTerminalBoxAndFocus('m1', true)
         void handleSetMotorBridge('m1', 'NONE')
         return
       case 'wire': {
@@ -4642,11 +4782,20 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
         setWireCrossSectionMm2(hint.crossSectionMm2)
         setWireAutoSpecLocked(false)
         setWireHintActive(true)
-        if (viewportRef.current?.focusTerminalPair) {
+        const fromCompId = hint.fromKey.split(':')[0] ?? ''
+        const toCompId = hint.toKey.split(':')[0] ?? ''
+        const motorTargetId = isMotorComponentId(fromCompId)
+          ? fromCompId
+          : isMotorComponentId(toCompId)
+            ? toCompId
+            : null
+        if (motorTargetId) {
+          openMotorTerminalBoxAndFocus(motorTargetId, false)
+          focusGuidedEndpoint(hint.fromKey, hint.toKey)
+        } else if (viewportRef.current?.focusTerminalPair) {
           viewportRef.current.focusTerminalPair(hint.fromKey, hint.toKey)
-        } else {
-          const fromCompId = hint.fromKey.split(':')[0]
-          if (fromCompId) viewportRef.current?.focusComponentById?.(fromCompId)
+        } else if (fromCompId) {
+          viewportRef.current?.focusComponentById?.(fromCompId)
         }
         return
       }
@@ -4714,6 +4863,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
     openDrawerTab,
     openBottomDockTab,
     handleActivateBenchDmm,
+    focusGuidedEndpoint,
+    isMotorComponentId,
+    openMotorTerminalBoxAndFocus,
   ])
 
   const markPortForceVerified = useCallback((portId: string) => {
@@ -4906,10 +5058,13 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
             nextMode,
           )
           const savedDraft = await loadScopedDraftSnapshot(sceneId, nextMode)
-          const diskProgram = savedDraft?.plcPrograms?.[sceneId]
+          const diskProgram = savedDraft ? migrateGuidedPrograms(savedDraft).plcPrograms?.[sceneId] : undefined
           const diskSource = resolveSavedLadderSourceForMode(diskProgram, nextMode)
           const diskProgress = resolveLadderProgressForMode(diskProgram, nextMode)
           if (diskSource && diskSource !== existingInProject) {
+            if (diskProgram?.guidedBackup && nextMode === 'guided') {
+              useWorkbenchStore.getState().setNotice({ severity: 'partial', code: 'guided_backup', message: '旧引导草稿无法自动迁移，已在工程中保留原文并打开新模板。' })
+            }
             const nowIso = diskProgram?.updatedAtIso ?? new Date().toISOString()
             updateActiveProject((prev) => {
               let nextPrograms = upsertScenePlcProgram(
@@ -4928,6 +5083,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   nowIso,
                 )
               }
+              if (diskProgram?.guidedBackup) nextPrograms[sceneId] = { ...nextPrograms[sceneId]!, guidedBackup: diskProgram.guidedBackup }
               return { ...prev, plcPrograms: nextPrograms }
             }, false)
             clearLadderSessionDraft(`${ladderDraftScopeKey}::${sceneId}:${nextMode}`)
@@ -5531,10 +5687,14 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               className="h-full w-full"
             >
               {/* Top: 3D Training Stage (`Docked Top Bar | Clean 3D Canvas | Docked Bottom Tool Bar`) */}
-              <ResizablePanel id="wb-center-stage" minSize={220}>
+              <ResizablePanel id="wb-center-stage" minSize={bottomDockTab === 'ladder' ? 128 : 220}>
                 <section
-                  className="flex h-full w-full flex-col overflow-clip bg-background"
+                  className={observingStage
+                    ? 'fixed inset-x-0 top-10 bottom-[26px] z-35 flex flex-col overflow-clip bg-background'
+                    : 'flex h-full w-full flex-col overflow-clip bg-background'}
                   data-testid="workbench-stage"
+                  data-observing={observingStage}
+                  inert={programmingFullScreen}
                   aria-label="三维实训视口"
                 >
                   <WorkbenchStageTopBar
@@ -5546,15 +5706,27 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     cameraMode={cameraMode}
                     activeCameraPreset={activeCameraPreset}
                     showCurrentFlow={showCurrentFlow}
+                    ductCoversOpen={ductCoversOpen}
                     show3dIoTags={show3dIoTags}
+                    showStageDarkroomToggle={supportsStageDarkroom && theme === 'light'}
+                    stageDarkroomActive={stageDarkroomOverride}
                     layoutArrangeMode={layoutArrangeMode}
                     audioMuted={audioMuted}
                     activeBenchMeter={activeBenchMeter}
                     drawerOpen={drawerOpen}
                     onSelectCameraPreset={handleSelectCameraPreset}
                     onResetCameraView={handleResetCameraView}
+                    observingStage={observingStage}
+                    onToggleObservation={isSoftIoAutomationMode && ladderOpen
+                      ? () => setExpandedPane(observingStage ? null : 'stage')
+                      : undefined}
+                    onExpandProgramming={isSoftIoAutomationMode && ladderOpen && !programmingFullScreen ? () => setExpandedPane('ladder') : undefined}
                     onToggleCurrentFlow={() => setShowCurrentFlow((v) => !v)}
+                    onToggleDuctCoversOpen={() => setDuctCoversOpen((v) => !v)}
+                    showMotorNumbers={showMotorNumbers}
+                    onToggleMotorNumbers={canShowMotorNumbers ? () => setShowMotorNumbers((visible) => !visible) : undefined}
                     onToggle3dIoTags={() => setShow3dIoTags((v) => !v)}
+                    onToggleStageDarkroom={() => setStageDarkroomOverride((v) => !v)}
                     onToggleBottomDock={() => {
                       if (bottomDockOpen && (!isSoftIoAutomationMode || bottomDockTab === 'plc_io')) {
                         setBottomDockOpen(false)
@@ -5566,7 +5738,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     onToggleLadderDock={
                       isSoftIoAutomationMode
                         ? () => {
-                            if (bottomDockOpen && bottomDockTab === 'ladder') {
+                            if (observingStage) {
+                              setExpandedPane(null)
+                            } else if (bottomDockOpen && bottomDockTab === 'ladder') {
                               setBottomDockOpen(false)
                             } else {
                               openBottomDockTab('ladder')
@@ -5583,7 +5757,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     }}
                     onToggleLayoutArrangeMode={() => setLayoutArrangeMode(!layoutArrangeMode)}
                     onToggleAudioMuted={() => setAudioMuted(!audioMuted)}
-                    onOpenRightDock={() => setDrawerOpen(true)}
+                    onOpenRightDock={() => {
+                      setExpandedPane(null)
+                      setDrawerOpen(true)
+                    }}
                   />
 
                   <div
@@ -5662,6 +5839,7 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     miniStepTitle={guidanceEval.heroAction.title}
                     plcProgramSourcePill={plcProgramSourcePill}
                     hoverTerm={hoverTerm}
+                    hoverWire={hoverWire}
                     nearbyTerminals={nearbyTerminals}
                     projectedAutoTags={projectedAutoTags}
                     tuningDeviceId={tuningDeviceId}
@@ -5930,10 +6108,19 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     onResetThermalRelay={(id) => void simClientRef.current?.resetThermalRelay(id)}
                     onSetVfdPu={(id, cmd) => void simClientRef.current?.setVfdPuCommand(id, cmd)}
                     onToggleContinuousWiring={() => setContinuousWiring((v) => !v)}
-                    onHoverQuickTarget={(k) => viewportRef.current?.setRubberBandTargetTerminal?.(k)}
+                    onHoverQuickTarget={(k) => {
+                      viewportRef.current?.setRubberBandTargetTerminal?.(k)
+                      const targetCompId = k ? k.split(':')[0] ?? '' : ''
+                      if (targetCompId && isMotorComponentId(targetCompId)) {
+                        openMotorTerminalBoxAndFocus(targetCompId, false)
+                      }
+                    }}
                     onSelectQuickTarget={(toCompId, toTermId) => {
                       const start = wireStartTerm
                       if (!start) return
+                      if (isMotorComponentId(toCompId)) {
+                        openMotorTerminalBoxAndFocus(toCompId, true)
+                      }
                       viewportRef.current?.setRubberBandTargetTerminal?.(null)
                       void handleAddWireBetween(
                         start.componentId,
@@ -5961,7 +6148,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                   <WorkbenchOnboardingBanner
                     open={showWorkbenchOnboarding}
                     isAutomationScene={isAutomationScene}
-                    avoidTopRight={Boolean(activeBenchMeter)}
+                    avoidTopRight={Boolean(activeBenchMeter) || isAutomationScene}
+                    compactViewport={
+                      (bottomDockOpen && !observingStage) || (stageBounds.height > 0 && stageBounds.height < 360)
+                    }
                     onClose={() => {
                       markOnboardingSurfaceDone(isAutomationScene ? 'automation' : 'electrical')
                       setOnboardingNonce((v) => v + 1)
@@ -6028,9 +6218,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
               <ResizablePanel
                 panelRef={bottomPanelRef}
                 id="wb-bottom-dock"
-                defaultSize={bottomDockOpen ? (bottomDockTab === 'ladder' ? '59%' : '42%') : 0}
+                defaultSize={bottomDockOpen ? bottomDockSize : 0}
                 minSize={180}
-                maxSize="64%"
+                maxSize={bottomDockTab === 'ladder' ? '82%' : '64%'}
                 collapsible
                 collapsedSize={0}
                 onResize={(size) => {
@@ -6069,6 +6259,10 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                     wrongWireIds={guidanceEval.wrongWireIds}
                     popoutOpen={popoutOpen}
                     schematicMaximized={schematicMaximized}
+                    observingStage={observingStage}
+                    ladderMaximized={programmingFullScreen}
+                    onInitialLadderHeight={autoSizeLadder ? fitLadderHeight : undefined}
+                    onToggleLadderMaximized={() => setExpandedPane(programmingFullScreen ? null : 'ladder')}
                     onToggleSchematicMaximized={() => setSchematicMaximized((v) => !v)}
                     ladderPopoutOpen={ladderPopoutOpen}
                     ladderDraftScopeKey={ladderDraftScopeKey}
@@ -6093,6 +6287,9 @@ export function WorkbenchShell({ onOpenProjectFile, onSaveProjectFile }: Workben
                       if (drawerTab === 'fault') setPickedSuspectTargetId(compId)
                     }}
                     onClickSchematicTerminal={(compId, termId, shift) => {
+                      if (isMotorComponentId(compId)) {
+                        openMotorTerminalBoxAndFocus(compId, true)
+                      }
                       const des =
                         activeProject.components.find((c) => c.id === compId)?.designator ??
                         compId.toUpperCase()

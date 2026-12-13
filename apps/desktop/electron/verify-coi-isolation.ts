@@ -18,6 +18,17 @@ export function resolveVerifyCoiUserDataDir(
   return createTempDir(join(baseTempDir, 'plc-sim-verify-coi-'))
 }
 
+export function resolveMockPreviewUserDataDir(
+  argv: readonly string[],
+  mode: string | undefined,
+  packaged: boolean,
+): string | null {
+  if (mode !== 'mock' || packaged) return null
+  if (!argv.some((arg) => /^--remote-debugging-port(?:=|$)/.test(arg))) return null
+  if (argv.some((arg) => /^--user-data-dir(?:=|$)/.test(arg))) return null
+  return mkdtempSync(join(tmpdir(), 'plc-sim-mock-preview-'))
+}
+
 export function cleanupVerifyCoiUserDataDir(dirPath: string | null): void {
   if (!dirPath) return
   try {

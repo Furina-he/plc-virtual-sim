@@ -43,6 +43,7 @@ import {
   compileAndDiagnoseLadder,
   deriveGuidedLadderSource,
   extractDeclaredVarTypes,
+  getBenchmarkSceneDefinition,
   type BenchmarkAutomationSceneId,
   type LadderCompileResult,
   type LadderDiagnosticEntry,
@@ -55,10 +56,13 @@ import {
   getGuidedLadderBlanks,
   isPlcEditorOpenScene,
 } from '@plc-sim/training-packs'
+import { restoreGuidedSource } from '@/labs/guided-migration'
 import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Download,
   ExternalLink,
   GitBranch,
@@ -88,6 +92,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Kbd } from '@/components/ui/kbd'
 import {
   Select,
@@ -97,6 +102,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
+import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   WORKBENCH_HOTKEY_MAP,
@@ -129,6 +135,7 @@ import {
   buildLadderVariableTable,
   closeParallelBranchOnSelection,
   computeLadderWatchSignature,
+  declareLocalVariableWithComment,
   evaluateLadderPowerFlow,
   isLadderSourceSyncedWithRunning,
   openParallelBranchOnSelection,
@@ -140,6 +147,8 @@ import {
 export type LadderEditorStatus = 'empty' | 'editing' | 'compiled' | 'error'
 
 export interface LadderEditorViewProps {
+  readonly inactive?: boolean
+  readonly onInitialHeight?: (height: number) => void
   readonly sceneId: BenchmarkAutomationSceneId
   readonly mode: PlcProgramMode
   /** Stable session scope key (e.g. `${projectId}:${sessionNonce}`) so drafts survive dock collapse without leaking across projects. */
@@ -149,6 +158,7 @@ export interface LadderEditorViewProps {
   readonly ports: readonly SceneSignalPort[]
   readonly ioMappings: readonly IoMappingEntry[]
   readonly savedProgramSource?: string | null
+  readonly guidedBackup?: string
   /** Mode tag of `savedProgramSource` when known; mismatched saved sources are ignored. */
   readonly savedProgramMode?: PlcProgramMode | null
   /** Normalized ladder source version explicitly downloaded & run by the student for `mode`. */
@@ -248,12 +258,7 @@ export function buildInitialSourceForMode(params: {
     params.savedProgramMode === params.mode
   if (modeMatches && params.savedProgramSource && params.savedProgramSource.includes('LADDER')) {
     if (params.mode === 'guided' && isPlcEditorOpenScene(params.sceneId)) {
-      // Structure is locked in guided mode; reject any structurally mismatched source (e.g. a legacy autonomous save)
-      const demoRungCount = readLadder(demo)[0]?.rungs.length ?? 0
-      const savedRungCount = readLadder(params.savedProgramSource)[0]?.rungs.length ?? -1
-      if (savedRungCount === demoRungCount && demoRungCount > 0) {
-        return params.savedProgramSource
-      }
+      return restoreGuidedSource(params.sceneId, params.savedProgramSource).source
     } else {
       return params.savedProgramSource
     }
@@ -325,6 +330,26 @@ export function LadderEditorView(props: LadderEditorViewProps) {
   // Draft preservation across bottom-dock collapse/expand, tab switches & external-PLC lock/unlock
   const draftScope = props.draftScopeKey ?? 'default'
   const sessionKey = `${draftScope}::${sceneId}:${effectiveMode}`
+  const editorRef = useRef<HTMLDivElement>(null)
+  const canvasRef = useRef<HTMLDivElement>(null)
+  const thirdNetworkRef = useRef<HTMLDivElement>(null)
+  const { onInitialHeight } = props
+  useEffect(() => {
+    if (!onInitialHeight) return
+    const frame = requestAnimationFrame(() => {
+      const editor = editorRef.current
+      const canvas = canvasRef.current
+      const network = thirdNetworkRef.current
+      if (!editor || !canvas) return
+      const bounds = canvas.getBoundingClientRect()
+      const controlsHeight = editor.getBoundingClientRect().height - bounds.height
+      const height = network
+        ? controlsHeight + network.getBoundingClientRect().bottom - bounds.top + canvas.scrollTop + 6
+        : 418
+      onInitialHeight(height)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [sessionKey, onInitialHeight])
 
   const initialDraft = effectiveMode === 'demo' ? undefined : getLadderSessionDraft(sessionKey)
   const [source, setSource] = useState<string>(
@@ -347,6 +372,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
   const [copiedRung, setCopiedRung] = useState<Rung | null>(null)
   const [isDraggingPalette, setIsDraggingPalette] = useState(false)
   const [diagExpanded, setDiagExpanded] = useState(false)
+  const [collapsedRungs, setCollapsedRungs] = useState<ReadonlySet<number>>(() => new Set())
 
   // Compile & self-check states
   const [compileStatus, setCompileStatus] = useState<LadderEditorStatus>(() => {
@@ -379,12 +405,13 @@ export function LadderEditorView(props: LadderEditorViewProps) {
   // AlertDialogs (unsaved mode switch & re-download while running)
   const [pendingModeSwitch, setPendingModeSwitch] = useState<PlcProgramMode | null>(null)
   const [confirmRedownloadOpen, setConfirmRedownloadOpen] = useState(false)
+  const [backupOpen, setBackupOpen] = useState(false)
 
   // History counters for toolbar buttons
   const [historyCounts, setHistoryCounts] = useState({ undoCount: 0, redoCount: 0 })
 
   // Live online monitoring state (updated at <= 20Hz ONLY inside LadderEditorView with dirty check)
-  const [liveState, setLiveState] = useState<{
+  const [sampledState, setSampledState] = useState<{
     readonly watch: Readonly<Record<string, TagValue>> | null
     readonly powerFlow: LadderPowerFlowSnapshot
   }>({ watch: null, powerFlow: EMPTY_POWER_FLOW })
@@ -397,8 +424,8 @@ export function LadderEditorView(props: LadderEditorViewProps) {
   const prevSavedSourceRef = useRef(props.savedProgramSource)
 
   // Activate isolated `ladder` hotkey scope while mounted
-  useLadderHotkeyScope(true)
-  useModalHotkeyIsolation(pendingModeSwitch !== null || confirmRedownloadOpen)
+  useLadderHotkeyScope(!props.inactive)
+  useModalHotkeyIsolation(pendingModeSwitch !== null || confirmRedownloadOpen || backupOpen)
 
   // Re-initialize source when scene or mode changes (or a loaded .plcproj provides a new savedProgramSource)
   useEffect(() => {
@@ -423,6 +450,10 @@ export function LadderEditorView(props: LadderEditorViewProps) {
     const nextDirty = Boolean(cachedDraft && (sessionChanged || cachedDraft.dirty) && cachedDraft.dirty)
 
     setSource(nextSource)
+    if (sessionChanged) {
+      setCollapsedRungs(new Set())
+      setDiagExpanded(false)
+    }
     setSel({ rung: 0, trail: [] })
     setDirty(nextDirty)
     props.onDirtyChange?.(nextDirty)
@@ -468,6 +499,21 @@ export function LadderEditorView(props: LadderEditorViewProps) {
 
   const varTypes = useMemo(() => extractDeclaredVarTypes(source), [source])
 
+  const sceneHmiMeta = useMemo(() => {
+    const def = getBenchmarkSceneDefinition(sceneId)
+    const symbolRegs: Record<string, number> = {}
+    for (const [sym, entry] of Object.entries(def?.demoStInputMap ?? {})) {
+      if (entry.kind === 'HMI') symbolRegs[sym] = entry.regIndex
+    }
+    for (const [sym, entry] of Object.entries(def?.demoStOutputMap ?? {})) {
+      if (entry.kind === 'HMI') symbolRegs[sym] = entry.regIndex
+    }
+    return {
+      hmiBindings: def?.hmiBindings,
+      hmiSymbolRegs: symbolRegs,
+    }
+  }, [sceneId])
+
   const variables = useMemo(
     () =>
       buildLadderVariableTable({
@@ -476,8 +522,10 @@ export function LadderEditorView(props: LadderEditorViewProps) {
         brand,
         targetProfile,
         source,
+        hmiBindings: sceneHmiMeta.hmiBindings,
+        hmiSymbolRegs: sceneHmiMeta.hmiSymbolRegs,
       }),
-    [ports, ioMappings, brand, targetProfile, source],
+    [ports, ioMappings, brand, targetProfile, source, sceneHmiMeta],
   )
 
   const varMap = useMemo(
@@ -492,14 +540,31 @@ export function LadderEditorView(props: LadderEditorViewProps) {
   varTypesRef.current = varTypes
 
   const prevEdgeLevelsRef = useRef<Map<string, boolean>>(new Map())
+  const syncHmiMonitor = Boolean(sceneHmiMeta.hmiBindings?.length) && props.watchOverride === undefined
+  const hmiFrame = useSimTelemetryStore((state) =>
+    syncHmiMonitor && onlineMonitorEnabled ? state.uiSnapshot?.automation : null,
+  )
+  const liveState = useMemo(() => {
+    if (!syncHmiMonitor) return sampledState
+    if (!hmiFrame || hmiFrame.sceneId !== sceneId) return { watch: null, powerFlow: EMPTY_POWER_FLOW }
+    const watch = hmiFrame.builtinWatch
+    const powerFlow = evaluateLadderPowerFlow({
+      rungs,
+      watch,
+      running: !externalPlcActive && hmiFrame.builtinPlcRunning,
+      synced: isLadderSourceSyncedWithRunning(source, hmiFrame.builtinPlcSource),
+      varTypes,
+    })
+    return { watch, powerFlow }
+  }, [syncHmiMonitor, sampledState, hmiFrame, sceneId, rungs, externalPlcActive, source, varTypes])
 
   useEffect(() => {
     prevEdgeLevelsRef.current.clear()
-    if (!onlineMonitorEnabled) {
+    if (!onlineMonitorEnabled || syncHmiMonitor) {
       if (lastPowerSigRef.current !== 'off' || lastWatchSigRef.current !== 'off') {
         lastPowerSigRef.current = 'off'
         lastWatchSigRef.current = 'off'
-        setLiveState({ watch: null, powerFlow: EMPTY_POWER_FLOW })
+        setSampledState({ watch: null, powerFlow: EMPTY_POWER_FLOW })
       }
       return
     }
@@ -532,7 +597,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
       if (nextFlow.signature !== lastPowerSigRef.current || watchSig !== lastWatchSigRef.current) {
         lastPowerSigRef.current = nextFlow.signature
         lastWatchSigRef.current = watchSig
-        setLiveState({ watch, powerFlow: nextFlow })
+        setSampledState({ watch, powerFlow: nextFlow })
       }
     }
 
@@ -541,6 +606,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
     return () => clearInterval(timer)
   }, [
     onlineMonitorEnabled,
+    syncHmiMonitor,
     externalPlcActive,
     builtinPlcRunning,
     props.watchOverride,
@@ -633,15 +699,22 @@ export function LadderEditorView(props: LadderEditorViewProps) {
     ],
   )
 
+  const shiftCollapsed = useCallback((index: number, delta: 1 | -1) => {
+    setCollapsedRungs((previous) => new Set([...previous]
+      .filter((current) => delta > 0 || current !== index)
+      .map((current) => current < index ? current : current + delta)))
+  }, [])
+
   const applyRungMutation = useCallback(
     (nextRungs: readonly Rung[], nextSel?: LadderSel | null, baseSource = source) => {
       const nextSource = writeLadder(baseSource, 0, nextRungs)
+      if (nextRungs.length > rungs.length && nextSel) shiftCollapsed(nextSel.rung, 1)
       if (nextSel !== undefined) {
         setSel(nextSel)
       }
       commitSourceEdit(nextSource, true)
     },
-    [source, commitSourceEdit],
+    [source, commitSourceEdit, rungs.length, shiftCollapsed],
   )
 
   const handleInsertPaletteItem = useCallback(
@@ -741,13 +814,15 @@ export function LadderEditorView(props: LadderEditorViewProps) {
     }
     if (!isStructureEditable) return
     const edit = removeSelected(rungs, sel)
+    if (selKind(sel) === 'rung') shiftCollapsed(sel.rung, -1)
     applyRungMutation(edit.rungs, edit.sel)
-  }, [sel, isReadOnly, effectiveMode, sceneId, rungs, isStructureEditable, applyRungMutation])
+  }, [sel, isReadOnly, effectiveMode, sceneId, rungs, isStructureEditable, applyRungMutation, shiftCollapsed])
 
   const handleUndo = useCallback(() => {
     if (isReadOnly) return
     const prev = undoLadderHistory()
     if (prev !== null) {
+      setCollapsedRungs(new Set())
       setHistoryCounts(getLadderHistoryCounts())
       commitSourceEdit(prev, false)
     }
@@ -757,18 +832,23 @@ export function LadderEditorView(props: LadderEditorViewProps) {
     if (isReadOnly) return
     const next = redoLadderHistory()
     if (next !== null) {
+      setCollapsedRungs(new Set())
       setHistoryCounts(getLadderHistoryCounts())
       commitSourceEdit(next, false)
     }
   }, [isReadOnly, commitSourceEdit])
 
   const handleAddLocalVariable = useCallback(
-    (name: string, type: 'BOOL' | 'INT' | 'TON' | 'TOF' | 'CTU'): string | null => {
+    (
+      name: string,
+      type: 'BOOL' | 'INT' | 'TON' | 'TOF' | 'CTU',
+      comment?: string,
+    ): string | null => {
       if (isReadOnly) return '当前为只读模式'
       if (varMap.has(name.toUpperCase())) {
         return `变量 "${name}" 已存在`
       }
-      const nextSource = declareInstance(source, 0, name, type)
+      const nextSource = declareLocalVariableWithComment(source, 0, name, type, comment)
       if (nextSource === source) {
         return '无法向当前程序添加局部变量声明'
       }
@@ -777,6 +857,25 @@ export function LadderEditorView(props: LadderEditorViewProps) {
     },
     [isReadOnly, varMap, source, commitSourceEdit],
   )
+
+  const allRungsCollapsed = rungs.length > 0 && rungs.every((_, index) => collapsedRungs.has(index))
+
+  const handleToggleAllRungsCollapse = useCallback(() => {
+    if (allRungsCollapsed) {
+      setCollapsedRungs(new Set())
+    } else {
+      setCollapsedRungs(new Set(rungs.map((_, idx) => idx)))
+    }
+  }, [allRungsCollapsed, rungs])
+
+  const handleToggleCollapseRung = useCallback((rungIndex: number) => {
+    setCollapsedRungs((prev) => {
+      const next = new Set(prev)
+      if (next.has(rungIndex)) next.delete(rungIndex)
+      else next.add(rungIndex)
+      return next
+    })
+  }, [])
 
   // Scoped `ladder` hotkeys (`feature-plc-editor.md` §6.2)
   useScopedHotkey(
@@ -991,6 +1090,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
       ? compileResult.diagnostics.filter((d) => d.code === 'blank_operand').length
       : 0
   const guidedBlanksFilled = Math.max(0, guidedBlanksTotal - guidedBlanksRemaining)
+  const onlyGuidedBlanks = guidedBlanksRemaining > 0 && guidedBlanksRemaining === compileResult.diagnostics.length
   const onCodingStatusChangeRef = useRef(props.onCodingStatusChange)
   onCodingStatusChangeRef.current = props.onCodingStatusChange
   const instructionCount = useMemo(() => countRungInstructions(rungs), [rungs])
@@ -1053,6 +1153,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
       onDragCancel={() => setIsDraggingPalette(false)}
     >
       <div
+        ref={editorRef}
         className="flex h-full w-full flex-col overflow-clip bg-card text-foreground"
         data-testid="ladder-editor-view"
         data-ladder-mode={effectiveMode}
@@ -1308,7 +1409,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
               value={displayFormat}
               onValueChange={(v) => setDisplayFormat(v as LadderDisplayFormat)}
             >
-              <SelectTrigger className="h-6 w-24 text-[11px]" data-testid="ladder-display-format">
+              <SelectTrigger className="h-6 w-24 text-xs" data-testid="ladder-display-format">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1324,6 +1425,30 @@ export function LadderEditorView(props: LadderEditorViewProps) {
               </SelectContent>
             </Select>
 
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={rungs.length === 0}
+                  onClick={handleToggleAllRungsCollapse}
+                  data-testid="ladder-toggle-all-collapse-btn"
+                  className="h-6 gap-1 px-1.5 text-[11px]"
+                >
+                  {allRungsCollapsed ? (
+                    <ChevronsUpDown className="size-3" />
+                  ) : (
+                    <ChevronsDownUp className="size-3" />
+                  )}
+                  <span>{allRungsCollapsed ? '全部展开' : '全部折叠'}</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {allRungsCollapsed ? '展开所有梯形图网络' : '折叠所有网络仅查看标题总览'}
+              </TooltipContent>
+            </Tooltip>
+
             <div className="flex items-center gap-0.5 rounded-sm border border-border bg-card px-1">
               <Button
                 type="button"
@@ -1335,7 +1460,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
               >
                 <ZoomOut className="size-3" />
               </Button>
-              <span className="mono w-9 text-center text-[11px] tabular-nums">{zoomPct}%</span>
+              <span className="mono w-9 text-center text-xs tabular-nums">{zoomPct}%</span>
               <Button
                 type="button"
                 size="icon-xs"
@@ -1357,12 +1482,14 @@ export function LadderEditorView(props: LadderEditorViewProps) {
                 if (compileResult.diagnostics.length > 0) setDiagExpanded((v) => !v)
               }}
               data-testid="ladder-compile-badge"
+              aria-expanded={compileResult.diagnostics.length > 0 ? diagExpanded : undefined}
               className={cn(
-                'h-6 gap-1 rounded-sm px-2 text-[11px] font-medium',
+                'h-6 gap-1 rounded-sm px-2 text-xs font-medium',
                 compileStatus === 'compiled' &&
                   'border-[var(--signal-ok-border)] bg-[var(--signal-ok-bg)] text-[var(--signal-ok-text)]',
-                compileStatus === 'error' &&
+                compileStatus === 'error' && !onlyGuidedBlanks &&
                   'border-[var(--signal-err-border)] bg-[var(--signal-err-bg)] text-[var(--signal-err-text)]',
+                onlyGuidedBlanks && 'border-primary/30 bg-primary/5 text-primary',
                 compileStatus === 'editing' &&
                   'border-[var(--signal-warn-border)] bg-[var(--signal-warn-bg)] text-[var(--signal-warn-text)]',
               )}
@@ -1370,7 +1497,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
               {compileStatus === 'compiled' && '已编译 ✓'}
               {compileStatus === 'editing' && '编辑中…'}
               {compileStatus === 'empty' && '空白程序'}
-              {compileStatus === 'error' && `错误 (${errorDiags.length})`}
+              {compileStatus === 'error' && (onlyGuidedBlanks ? `${diagExpanded ? '收起' : '查看'}待填 (${guidedBlanksRemaining})` : `错误 (${errorDiags.length})`)}
             </Button>
 
             {!props.hidePopoutButton && props.onOpenPopout && (
@@ -1403,7 +1530,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
             {LADDER_PALETTE_GROUPS.map((group, gIdx) => (
               <div key={group.id} className="flex items-center gap-1">
                 {gIdx > 0 && <Separator orientation="vertical" className="h-4" />}
-                <span className="text-[10px] font-medium text-muted-foreground">{group.title}</span>
+                <span className="text-xs font-medium text-muted-foreground">{group.title}</span>
                 {group.items.map((spec) => (
                   <PaletteDraggableButton
                     key={spec.id}
@@ -1473,12 +1600,28 @@ export function LadderEditorView(props: LadderEditorViewProps) {
             data-testid="ladder-guided-strip"
           >
             <div className="flex items-center gap-2">
-              <Badge variant="secondary" className="mono h-5 px-1.5 text-[11px] text-primary">
+              <Badge variant="secondary" className="mono h-5 px-1.5 text-xs text-primary">
                 引导填空 {guidedBlanksFilled}/{guidedBlanksTotal}
               </Badge>
-              <span className="text-muted-foreground">
-                点击虚线高亮的 <strong className="text-primary">? 待填</strong> 槽位选择正确操作数或定时参数，结构元素已锁定防误删
-              </span>
+              {props.guidedBackup ? (
+                <Dialog open={backupOpen} onOpenChange={setBackupOpen}>
+                  <span className="text-[var(--signal-warn-text)]">旧答案未能自动迁移，已保留原文。</span>
+                  <DialogTrigger asChild>
+                    <Button type="button" variant="outline" size="xs">查看旧草稿</Button>
+                  </DialogTrigger>
+                  <DialogContent className="sm:max-w-2xl">
+                    <DialogHeader>
+                      <DialogTitle>旧引导草稿 · {props.sceneId}</DialogTitle>
+                      <DialogDescription>可以复制原文，对照新模板重新填写。旧草稿会随工程保存。</DialogDescription>
+                    </DialogHeader>
+                    <Textarea readOnly aria-label="旧引导草稿原文" className="mono h-[52vh] text-xs" value={props.guidedBackup} />
+                  </DialogContent>
+                </Dialog>
+              ) : (
+                <span className="text-muted-foreground">
+                  点击虚线高亮的 <strong className="text-primary">? 待填</strong> 槽位选择正确操作数或定时参数，结构元素已锁定防误删
+                </span>
+              )}
             </div>
           </div>
         )}
@@ -1536,6 +1679,9 @@ export function LadderEditorView(props: LadderEditorViewProps) {
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
             <div className="min-h-0 flex-1 overflow-clip">
               <LadderCanvas
+                canvasRef={canvasRef}
+                thirdNetworkRef={thirdNetworkRef}
+                compactBranches={Boolean(onInitialHeight) && effectiveMode === 'demo' && sceneId === 'A-14'}
                 sceneId={sceneId}
                 mode={effectiveMode}
                 brand={brand}
@@ -1549,9 +1695,12 @@ export function LadderEditorView(props: LadderEditorViewProps) {
                 varTypes={varTypes}
                 diagnostics={compileResult.diagnostics}
                 powerFlow={liveState.powerFlow}
+                liveWatch={liveState.watch}
                 onlineMonitorEnabled={onlineMonitorEnabled}
                 hasCopiedRung={copiedRung !== null}
                 isDraggingPalette={isDraggingPalette}
+                collapsedRungs={collapsedRungs}
+                onToggleCollapseRung={handleToggleCollapseRung}
                 onSelect={setSel}
                 onUpdateElementOperand={handleUpdateElementOperand}
                 onUpdateBoxPin={handleUpdateBoxPin}
@@ -1561,10 +1710,14 @@ export function LadderEditorView(props: LadderEditorViewProps) {
                 }}
                 onDeleteRung={(idx) => {
                   const edit = removeSelected(rungs, { rung: idx, trail: [] })
+                  shiftCollapsed(idx, -1)
                   applyRungMutation(edit.rungs, edit.sel)
                 }}
                 onMoveRung={(idx, delta) => {
                   const edit = moveRung(rungs, idx, delta)
+                  const destination = edit.sel?.rung ?? idx
+                  setCollapsedRungs((previous) => new Set([...previous].map((index) =>
+                    index === idx ? destination : index === destination ? idx : index)))
                   applyRungMutation(edit.rungs, edit.sel)
                 }}
                 onCopyRung={(idx) => {
@@ -1594,7 +1747,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
             </div>
 
             {/* Compact Collapsible Chinese Diagnostics Bar (1 line by default, expandable) */}
-            {(errorDiags.length > 0 || warnDiags.length > 0) && (
+            {(errorDiags.length > 0 || warnDiags.length > 0) && (!onlyGuidedBlanks || diagExpanded) && (
               <div
                 className={cn(
                   'shrink-0 border-t border-border bg-sidebar px-2.5 py-1',
@@ -1633,7 +1786,7 @@ export function LadderEditorView(props: LadderEditorViewProps) {
                       ),
                     )}
                   </div>
-                  {compileResult.diagnostics.length > 1 && (
+                  {(compileResult.diagnostics.length > 1 || onlyGuidedBlanks) && (
                     <Button
                       type="button"
                       size="xs"

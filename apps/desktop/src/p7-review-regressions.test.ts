@@ -55,6 +55,39 @@ afterEach(() => {
 })
 
 describe('P7 Review Regressions (P7a / P7b)', () => {
+  it('keeps the saved program on blank entry and clears only the requested mode from cached snapshots', async () => {
+    const store = useWorkbenchStore.getState()
+    const project = buildProjectFromAutomationScene('A-13')
+    const sceneId = project.sceneId
+    const updatedAtIso = '2026-12-09T10:00:00.000Z'
+    const guided = upsertScenePlcProgram(undefined, sceneId, 'guided', 'guided source', updatedAtIso)
+    const both = upsertScenePlcProgram(guided, sceneId, 'autonomous', 'independent source', updatedAtIso)
+    const session = {
+      sceneId, title: project.name, wiringMode: project.wiringMode, wireCount: 0,
+      completedSteps: 2, totalSteps: 4, updatedAtIso,
+    }
+    try {
+      for (const mode of ['guided', 'autonomous'] as const) {
+        expect(await store.saveRecentSession({
+          ...session, entryMode: mode, plcProgramMode: mode, projectSnapshot: { ...project, plcPrograms: both },
+        })).toBe(true)
+      }
+      expect(await store.saveRecentSession({
+        ...session, entryMode: 'guided', plcProgramMode: 'guided', completedSteps: 0, projectSnapshot: project,
+      })).toBe(false)
+      expect(useWorkbenchStore.getState().recentSession?.plcProgramMode).toBe('autonomous')
+      expect((await store.loadScopedDraftSnapshot(sceneId, 'guided'))?.plcPrograms?.[sceneId]?.byMode?.guided).toBe('guided source')
+      await store.clearSceneDraft(sceneId, 'guided')
+      const retained = await store.loadScopedDraftSnapshot(sceneId, 'autonomous')
+      expect(retained?.plcPrograms?.[sceneId]?.byMode).toEqual({ autonomous: 'independent source' })
+      expect(useWorkbenchStore.getState().recentSession?.projectSnapshot).toEqual(retained)
+      expect(await store.loadScopedDraftSnapshot(sceneId, 'guided')).toBeNull()
+    } finally {
+      await store.clearSceneDraft(sceneId, 'guided')
+      await store.clearSceneDraft(sceneId, 'autonomous')
+    }
+  })
+
   it('F1: preserves unsaved ladder draft & undo stack across dock unmount/remount and flushes saveRecentSession', async () => {
     const key = 'proj-1:1::A-01:autonomous'
     const baseSrc = 'PROGRAM Main\nVAR\n  x : BOOL;\nEND_VAR\nLADDER\nEND_LADDER\nEND_PROGRAM'

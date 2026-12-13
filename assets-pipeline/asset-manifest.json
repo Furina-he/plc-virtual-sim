@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "materialPipelineVersion": "p7c-v1",
-  "generatedAt": "2026-12-09T05:12:05.940Z",
+  "generatedAt": "2026-12-12T10:07:48.694Z",
   "environment": {
     "outputPath": "assets/env/studio_small_09_1k.hdr",
     "sourceVendor": "Poly Haven (Sergej Majboroda)",
@@ -319,7 +319,7 @@
       "sourceUrl": "https://configuratorv3.electroadda.com/c/3D_drawings_download/CA100L-B3-IC411-2-4-6-8-TB%20TOP.STEP",
       "license": "Manufacturer Public 3D CAD (Electro Adda)",
       "sourceSha256": "9ec5848ef68beede0859629ea739fed8daf46439751b14f89e8319b41adc680c",
-      "outputSha256": "81a7885022723bd5b54f685d3e87ee5f9c1cc831a18d79f09ad2ca7652de2ae1",
+      "outputSha256": "1e8cb42f8f9d5b00c215d9d9f617922c9f0748226086cd6add170fa948e8b1fd",
       "triangleCount": 5854
     },
     {
@@ -332,7 +332,7 @@
       "sourceUrl": "https://configuratorv3.electroadda.com/c/3D_drawings_download/CA100L-B3-IC411-2-4-6-8-TB%20TOP.STEP",
       "license": "Manufacturer Public 3D CAD (Electro Adda)",
       "sourceSha256": "9ec5848ef68beede0859629ea739fed8daf46439751b14f89e8319b41adc680c",
-      "outputSha256": "7d6bac91a80828defbc6ff47c79566a615bae09baa2bb92ecd75ddf6ca50cf56",
+      "outputSha256": "1bd26b70a20ae54dd65de1d0a406bf7cb937b4e0c76231a69e82bb64cd48ffc8",
       "triangleCount": 16600
     },
     {
@@ -1121,7 +1121,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/end-suction-chilled-water-pump-on-inertia-base-generic-a285fe62/download",
       "license": "CC0-1.0",
       "sourceSha256": "1596b06fd5b1590b4d933aae8d413a2dba47bc804c4ca96a34f62e7633f999b4",
-      "outputSha256": "392445731082f8927dacb7077ae06470c6a5c2ee97a1fe19b0561ddbf183c4e4",
+      "outputSha256": "ee53f5b6db75c92ff18e3df23b6dc162f35105240282f0593b90c913b5152d46",
       "triangleCount": 904
     },
     {
@@ -1154,7 +1154,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/6-axis-robot-small-7-kg-700-mm-reach-working-pose-edded341/download",
       "license": "CC0-1.0",
       "sourceSha256": "4ebf562225c27f4d95f7a326cb4974149dd07092f5184c19fd702e0e5fd66ebf",
-      "outputSha256": "d5f91b838b92a34be707f25501a159d910ddb33bc45d3c4c75c30da5524b66c9",
+      "outputSha256": "8fcc8ae355942ad06120035abb2aa8a5687eb9b530d1a9dacd429e705571c3c5",
       "triangleCount": 1424
     },
     {
@@ -1187,7 +1187,7 @@
       "sourceUrl": "https://www.innerscene.com/api/library/elevator-cabin-open-doors-771cde9a/download",
       "license": "CC0-1.0",
       "sourceSha256": "95c241b4ea7f977167d171466a6aeb4a3499fd3cf87b213c5f0cf1c7011fb206",
-      "outputSha256": "68448561598d9e8fe66bf5d8f87cef99bf132e77b4e9b370a95aa14f3110a838",
+      "outputSha256": "c36732410717758b15562a80aa6d2561a523c74de5bbe6ed5b53b5c61569704f",
       "triangleCount": 924
     },
     {
@@ -1198,19 +1198,30 @@
       "sourceUrl": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-008/fd182358e11143149ffd5a699788fda5.glb",
       "license": "CC-BY-4.0",
       "sourceSha256": "fee8a4a0f691a3c3bfed4ab8a5e7d15c10e38c56101729468f4ea1d0a49af59a",
-      "outputSha256": "e5425a65c5c0d04edb7d2974593cd3e7d04aa871d7a0b0249c8fd8624bef18d0",
+      "outputSha256": "8a730246a22583979c26ac327ec735b7e9c4064c2ff0a116985d41a9160d0b79",
       "triangleCount": 25088
     },
     {
       "outputPath": "assets/scenes/gantry-frame.glb",
       "mode": "scene",
-      "sourceVendor": "Open Industry Project",
-      "sourceModel": "Overhead Industrial Gantry Frame (Gantry.glb)",
-      "sourceUrl": "https://raw.githubusercontent.com/Open-Industry-Project/Open-Industry-Project/69f40e81fa2327f6e209cb395a0c84cacce7e199/public/models/Gantry.glb",
-      "license": "MIT",
-      "sourceSha256": "2190483dc69fddc346c4b53045613ff6c0b3651fa7ee628c82b3708cc6f933e1",
-      "outputSha256": "38c1181b97b1c8bc0154f62fd585cbf3e741b4e94071452f3fefd385c09720b4",
-      "triangleCount": 12028
+      "sourceVendor": "Innerscene 3D Parts Library",
+      "sourceModel": "Aluminium Box-Truss Portal Gantry Frame (derived from lighting-truss-8-m-with-moving-heads-and-par-cans-generic-8e392911, static fixture nodes stripped)",
+      "sourceUrl": "https://www.innerscene.com/api/library/lighting-truss-8-m-with-moving-heads-and-par-cans-generic-8e392911/download",
+      "license": "CC0-1.0",
+      "sourceSha256": "b544a088280db20aeccc3c99a5a9b8bb7bef7065b4045f8fc187d81f3d0ec797",
+      "outputSha256": "ba004b6049db53ee8240a4a21b09cf453c95b445e847fa9ee1ea2494171900c3",
+      "triangleCount": 6504
+    },
+    {
+      "outputPath": "assets/scenes/stage-deck.glb",
+      "mode": "scene",
+      "sourceVendor": "Innerscene 3D Parts Library",
+      "sourceModel": "Modular Matte-Black Anti-Slip Stage Riser Deck with Brushed Aluminium Frame (7145760e)",
+      "sourceUrl": "https://www.innerscene.com/api/library/modular-stage-riser-2-x-1-m-400-mm-high-7145760e/download",
+      "license": "CC0-1.0",
+      "sourceSha256": "8a64d1b8fc35b782ffc144638cac8d6913a01899ebba4f9a93925b316c2329a5",
+      "outputSha256": "127f8eecc6f8faec23c50e3fbfb5840b17ba7a9fb8741f6a497a698eb6b72119",
+      "triangleCount": 7288
     },
     {
       "outputPath": "assets/scenes/stage-spotlight.glb",
@@ -1238,12 +1249,12 @@
       "outputPath": "assets/scenes/transfer-cart.glb",
       "mode": "scene",
       "sourceVendor": "Innerscene 3D Parts Library",
-      "sourceModel": "Industrial Platform Transfer Cart (roll-platform-platform-cart-8c87f71c)",
-      "sourceUrl": "https://www.innerscene.com/api/library/roll-platform-platform-cart-8c87f71c/download",
+      "sourceModel": "Industrial Open-Top Steel Rail Hopper Transfer Car with Flanged Bogies (freight-wagon-764e8b2c)",
+      "sourceUrl": "https://www.innerscene.com/api/library/freight-wagon-764e8b2c/download",
       "license": "CC0-1.0",
-      "sourceSha256": "b799d82d8f570a1be677292be9a875db22b1c0abc807ed337925ecaa056ae542",
-      "outputSha256": "4ccb69c6b61aba2c065d288b730fc62ba7f5c55614d3d9081659a3e4e59291dd",
-      "triangleCount": 9652
+      "sourceSha256": "1a8b5eec48bbdecf8e9b2d0e31a756785903bfe914df2355d764b4d252784ddf",
+      "outputSha256": "6b7b955152bae9fa3370ea8cc6212ec6e11f03e0e7a9cce78ff7a9658f95fa87",
+      "triangleCount": 13498
     },
     {
       "outputPath": "assets/scenes/cardboard-carton.glb",
@@ -1271,12 +1282,12 @@
       "outputPath": "assets/scenes/optical-scanner.glb",
       "mode": "scene",
       "sourceVendor": "Innerscene 3D Parts Library",
-      "sourceModel": "Industrial Overhead Inspection & Scanner Portal Arch (df418638)",
-      "sourceUrl": "https://www.innerscene.com/api/library/walk-through-metal-detector-security-arch-df418638/download",
+      "sourceModel": "Narrow Overhead Industrial Fixed-Mount Optical Scanner Portal Arch (derived from fixed-mount-scanner-over-a-conveyor-08fcf5e5, embedded conveyor & parcel nodes stripped)",
+      "sourceUrl": "https://www.innerscene.com/api/library/fixed-mount-scanner-over-a-conveyor-08fcf5e5/download",
       "license": "CC0-1.0",
-      "sourceSha256": "89a53aeb105ee613fb5ea696757833593573302779b9781704581ba96a6dedd9",
-      "outputSha256": "b2f89b278b8542c0ee3ba37b09a01fe2a0ed664807b268f0312636b131759e7a",
-      "triangleCount": 276
+      "sourceSha256": "de68f482b050f56d741e6675b3ca13969e59ea56c20ede8035e94ed32e14bc83",
+      "outputSha256": "533b886b7130b41564426fd0e9e9d9db5f3b3de362ddb3fb1c8c17ea693eee5a",
+      "triangleCount": 360
     },
     {
       "outputPath": "assets/scenes/feed-hopper.glb",
@@ -1293,23 +1304,133 @@
       "outputPath": "assets/scenes/buzzer-podium.glb",
       "mode": "scene",
       "sourceVendor": "Innerscene 3D Parts Library",
-      "sourceModel": "Industrial Operator Control Pedestal & Pendant Console (6e2eeaff)",
-      "sourceUrl": "https://www.innerscene.com/api/library/robot-controller-cabinet-with-teach-pendant-6e2eeaff/download",
+      "sourceModel": "Sloped-Top Contestant Quiz Podium Desk (exhibition-podium-with-sloped-top-6df979fc)",
+      "sourceUrl": "https://www.innerscene.com/api/library/exhibition-podium-with-sloped-top-6df979fc/download",
       "license": "CC0-1.0",
-      "sourceSha256": "38fd2198b360c7162d80f47d404058e74373d1f50472c642a3455448f354c330",
-      "outputSha256": "4e62686c922e3578073436e1656fcd8d24592e023cee4d05c0b52f85412bbf43",
-      "triangleCount": 520
+      "sourceSha256": "fb405db0617aee94fb377147a2080ee4df6f3e5f6c52952967db7d83492aa63d",
+      "outputSha256": "32aede7b155e6ba27c2b7dfa2ea1f638001d6bcc158ce6603ff5aaea6e81817f",
+      "triangleCount": 60
     },
     {
       "outputPath": "assets/scenes/shaft-structure.glb",
       "mode": "scene",
       "sourceVendor": "Innerscene 3D Parts Library",
-      "sourceModel": "Two-Lift Structural Steel Elevator Shaft Frame (frame-scaffold-tower-two-lifts-16dce245)",
-      "sourceUrl": "https://www.innerscene.com/api/library/frame-scaffold-tower-two-lifts-16dce245/download",
+      "sourceModel": "3-Floor Machine-Room-Less Cutaway Elevator Shaft with T-Guide Rails, Pit Buffers & Traction Unit (92237b38, static car/doors stripped & glazed cutaway walls)",
+      "sourceUrl": "https://www.innerscene.com/api/library/elevator-shaft-section-machine-room-less-cutaway-92237b38/download",
       "license": "CC0-1.0",
-      "sourceSha256": "8d8659b30d394bb871cf16813d4ed16bc18f1cb9224cce6895d3a73a2c1d8feb",
-      "outputSha256": "a785f14020013d4fa011d4304cb14ddf8ff6943902f9336a35c699de14f3ccfb",
-      "triangleCount": 7308
+      "sourceSha256": "d5381b2e0a2af463dedff3040056b5f7b25e4ee742c2c980fed67028f699f51f",
+      "outputSha256": "646b81a3a267d6cc51b40e5a2b037002bcf01505d7b683324beb6f6ff3a48a58",
+      "triangleCount": 2044
+    },
+    {
+      "outputPath": "assets/scenes/fountain-basin.glb",
+      "mode": "scene",
+      "sourceVendor": "Innerscene 3D Parts Library",
+      "sourceModel": "Open Circular Stone-Coped Mosaic Fountain Basin (derived from round-swimming-pool-with-built-in-seating-ledge-eebda501, pool stairs & skimmer stripped)",
+      "sourceUrl": "https://www.innerscene.com/api/library/round-swimming-pool-with-built-in-seating-ledge-eebda501/download",
+      "license": "CC0-1.0",
+      "sourceSha256": "3aeb645ec6ec3e00e1a53bd6c8eecac126075e043ece6d03c7f2be14968a7f87",
+      "outputSha256": "4b7840e03eb4c9d6b09c07059b115064dac75ab3d090d0b1fd4fdc15f561f5d0",
+      "triangleCount": 9416
+    },
+    {
+      "outputPath": "assets/scenes/plating-tank.glb",
+      "mode": "scene",
+      "sourceVendor": "Innerscene 3D Parts Library",
+      "sourceModel": "Open-Top Rectangular Industrial Electroplating Bath Tank (derived from low-poly-farm-water-trough-95273a8a, static fill stripped for per-bath liquid media)",
+      "sourceUrl": "https://www.innerscene.com/api/library/low-poly-farm-water-trough-95273a8a/download",
+      "license": "CC0-1.0",
+      "sourceSha256": "34421abe3238c1bf8f98c6faf7ff6113d5929873a630c9afaf989f95bd5188f8",
+      "outputSha256": "dec6357b2707ef9457b8be40c29267aa87c65f4a591c7f40ea4c6feef92f6d89",
+      "triangleCount": 28
+    },
+    {
+      "outputPath": "assets/scenes/plating-basket.glb",
+      "mode": "scene",
+      "sourceVendor": "Innerscene 3D Parts Library",
+      "sourceModel": "Open Steel Wire Electroplating Dipping Basket (grid-carry-basket-6e6f3064)",
+      "sourceUrl": "https://www.innerscene.com/api/library/grid-carry-basket-6e6f3064/download",
+      "license": "CC0-1.0",
+      "sourceSha256": "102bb5d4fcfb9cec1b6d7e7a8c82e6a68820437aa675bca6b1e226cab016f6a5",
+      "outputSha256": "2bcdeb3a3cf9219cfc4db83c5417582b5591b40a244520c1e3ec78b16b397be8",
+      "triangleCount": 3352
+    },
+    {
+      "outputPath": "assets/scenes/plating-hoist.glb",
+      "mode": "scene",
+      "sourceVendor": "Innerscene 3D Parts Library",
+      "sourceModel": "Industrial Electric Chain Hoist on Monorail Beam Trolley (electric-hoist-on-beam-trolley-9b98505c)",
+      "sourceUrl": "https://www.innerscene.com/api/library/electric-hoist-on-beam-trolley-9b98505c/download",
+      "license": "CC0-1.0",
+      "sourceSha256": "25098a47894fc86474cfef00af33e9b7affc5e356a27df487c3974b4b505bc4d",
+      "outputSha256": "47bbf06658dcd987af3177dcc68e2768b0050a4b6dfe91bfe8b3a73c8d3f84cd",
+      "triangleCount": 8548
+    },
+    {
+      "outputPath": "assets/scenes/rail-track.glb",
+      "mode": "scene",
+      "sourceVendor": "Innerscene 3D Parts Library",
+      "sourceModel": "Twin Steel Industrial Rail Track with Sleepers & Clamps (rail-track-section-10-m-60231487)",
+      "sourceUrl": "https://www.innerscene.com/api/library/rail-track-section-10-m-60231487/download",
+      "license": "CC0-1.0",
+      "sourceSha256": "3a2db52ccdf90f1ee4c5f0f0bb4eb6b7613660cc65efcebd2d1175b1908f9d5e",
+      "outputSha256": "4373a00b448df8c189e06e71cc2d7556e12db93d97f2e07afac576e165809f79",
+      "triangleCount": 8532
+    },
+    {
+      "outputPath": "assets/scenes/sorting-bin.glb",
+      "mode": "scene",
+      "sourceVendor": "Innerscene 3D Parts Library",
+      "sourceModel": "Open-Front Industrial Parcel Sorting Collection Bin (stack-bin-storage-bin-31047c8f)",
+      "sourceUrl": "https://www.innerscene.com/api/library/stack-bin-storage-bin-31047c8f/download",
+      "license": "CC0-1.0",
+      "sourceSha256": "b3676ea5a7d9b04454ba2bea30597df403a3b53825b981102c1a0398ddb30c0a",
+      "outputSha256": "4dc8f12d0008435d43e30e216492826489097972e6a6169cb389f2a12a452e4a",
+      "triangleCount": 3000
+    },
+    {
+      "outputPath": "assets/scenes/parallel-gripper.glb",
+      "mode": "scene",
+      "sourceVendor": "Innerscene 3D Parts Library",
+      "sourceModel": "Axis 6 tool flange and parallel jaws, extracted from industrial robot STEP (79975a18)",
+      "sourceUrl": "https://www.innerscene.com/api/library/six-axis-industrial-robot-with-gripper-79975a18/download",
+      "license": "CC0-1.0",
+      "sourceSha256": "60cd59e72993bbb852a9e2957892eeedda992cf36dd47f454d4a67f24414cb7f",
+      "outputSha256": "1e10caa53536f9af6ec547e25592478da108bcbe0526a22f59cb5af08ce1a678",
+      "triangleCount": 252
+    },
+    {
+      "outputPath": "assets/scenes/process-tube.glb",
+      "mode": "scene",
+      "sourceVendor": "Innerscene 3D Parts Library",
+      "sourceModel": "Hollow 10 x 1 mm aluminium process tube, 1 m stock (18d60b9e)",
+      "sourceUrl": "https://www.innerscene.com/api/library/aluminium-round-tube-10-mm-outside-diameter-1-mm-wall-1-m-18d60b9e/download",
+      "license": "CC0-1.0",
+      "sourceSha256": "f525f3d099ec3a30d41afd192179c6a6e49ac0d587cd2182c0803e162db43366",
+      "outputSha256": "94b93b9451a52f00af6df368ff3553d570d68e0d4cc4842465c1c88b955c54c2",
+      "triangleCount": 256
+    },
+    {
+      "outputPath": "assets/scenes/sorting-chute.glb",
+      "mode": "scene",
+      "sourceVendor": "Innerscene 3D Parts Library",
+      "sourceModel": "100 x 50 x 5 mm open aluminium U channel, shortened for parcel diversion (15b57dfa)",
+      "sourceUrl": "https://www.innerscene.com/api/library/aluminium-u-channel-100-x-50-x-5-mm-1-m-15b57dfa/download",
+      "license": "CC0-1.0",
+      "sourceSha256": "121b89db7ed849afac672516e25358a1918a375e57650d8f5e8c603360452957",
+      "outputSha256": "6ed33693c780fd32a99f23dd331dc207dabe8e34bf93a9b036788a3af28cdbab",
+      "triangleCount": 284
+    },
+    {
+      "outputPath": "assets/scenes/metal-workpiece.glb",
+      "mode": "scene",
+      "sourceVendor": "Innerscene 3D Parts Library (NIST FTC-06)",
+      "sourceModel": "CNC Machined Rectangular Steel Workpiece Billet (machined-test-part-nist-ftc-06-step-5a9cf56e)",
+      "sourceUrl": "https://www.innerscene.com/api/library/machined-test-part-nist-ftc-06-step-5a9cf56e/download",
+      "license": "CC0-1.0",
+      "sourceSha256": "5e30f0903f9470c14a98e70395ca005fe90bcd3fb704c381a80a69958838f169",
+      "outputSha256": "16f9d81cf93d9b6f5935c1b63cd18b433bb87494007c52089c99e8ee74244007",
+      "triangleCount": 7168
     }
   ]
 }

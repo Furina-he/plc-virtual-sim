@@ -18,6 +18,7 @@ import {
   writeLadder,
 } from '@plc-sim/plc-runtime'
 import {
+  BENCHMARK_AUTOMATION_SCENE_IDS,
   DEMO_LADDER_PROGRAMS,
   deriveGuidedLadderSource,
   extractDeclaredVarTypes,
@@ -36,8 +37,11 @@ import { loadPlcProjectFile, savePlcProjectFile } from '../electron/project-stor
 import {
   buildLadderVariableTable,
   closeParallelBranchOnSelection,
+  declareLocalVariableWithComment,
   evaluateLadderPowerFlow,
   openParallelBranchOnSelection,
+  parseDeclaredVariables,
+  splitRungComment,
   validateBrandAddressInput,
 } from './components/workbench/ladder/ladder-model'
 import {
@@ -54,6 +58,8 @@ import {
 } from './store/topology-history'
 import { resolveInitialBootParams, useWorkbenchStore } from './store/workbench-store'
 import { SimWorkerClient } from './worker/sim-client'
+import { restoreGuidedSource } from './labs/guided-migration'
+import { buildProjectFromStandardLab, migrateElectricalRails } from './labs/lab-layouts'
 
 const activeClients: SimWorkerClient[] = []
 function createHeadlessClient(): SimWorkerClient {
@@ -69,6 +75,78 @@ afterEach(() => {
 })
 
 describe('P7a Built-in Visual Ladder Editor Acceptance Suite (AC-3..AC-9)', () => {
+  it.each(['A-03', 'A-13'] as const)('moves the unanswered serial coil into the editable branch of %s', (sceneId) => {
+    const legacy = DEMO_LADDER_PROGRAMS[sceneId]
+      .replace('[(ew_green), (ew_ped_green)]', '(?) (ew_ped_green)')
+      .replace('|sq_belt_end| MOVE(IN := 0, OUT => active_code)', '|btn_stop| MOVE(IN := 0, OUT => active_code)')
+      .replace('[(km_main_belt), (lamp_sorting)]', '(?) (lamp_sorting)')
+    const restored = restoreGuidedSource(sceneId, legacy)
+    const blank = GUIDED_LADDER_TEMPLATES[sceneId].find((spec) => spec.id === (sceneId === 'A-03' ? 'a03-ew-green' : 'a13-belt'))!
+    expect(restored.backup).toBeUndefined()
+    expect(restored.source).toBe(deriveGuidedLadderSource(DEMO_LADDER_PROGRAMS[sceneId], [blank]))
+  })
+
+  it('restores legacy A-20 PV by id and never substitutes a demo answer for an old blank', () => {
+    const legacy = DEMO_LADDER_PROGRAMS['A-20'].split('\nLADDER')[0]!.replace('step_feed_box    : BOOL;', 'step : INT; next_step : INT;') + `
+LADDER
+  [|btn_start|, |running|] |/btn_stop| |/btn_reset| (running);
+  |btn_reset| MOVE(IN := 0, OUT => step);
+  [|/running|, NE(IN1 := step, IN2 := 1, OUT)] (cnt_reset);
+  |running| EQ(IN1 := step, IN2 := 1, OUT) |sq_product_drop| c_items(CU, R := cnt_reset, PV := 5);
+  MOVE(IN := step, OUT => next_step);
+  |running| EQ(IN1 := step, IN2 := 0, OUT) |sq_box_ready| MOVE(IN := 1, OUT => next_step);
+  |running| EQ(IN1 := step, IN2 := 1, OUT) |c_items.Q| MOVE(IN := 2, OUT => next_step);
+  |running| EQ(IN1 := step, IN2 := 2, OUT) |sq_box_exit| MOVE(IN := 0, OUT => next_step);
+  MOVE(IN := next_step, OUT => step);
+  |running| [EQ(IN1 := step, IN2 := 0, OUT), EQ(IN1 := step, IN2 := 2, OUT)] (km_box_belt);
+  |running| EQ(IN1 := step, IN2 := 1, OUT) (?);
+  |running| [EQ(IN1 := step, IN2 := 0, OUT), EQ(IN1 := step, IN2 := 1, OUT)] (yv_box_stopper);
+  |running| EQ(IN1 := step, IN2 := 2, OUT) (lamp_box_full);
+  |running| (lamp_run);
+END_LADDER
+END_PROGRAM`
+    const result = restoreGuidedSource('A-20', legacy)
+    expect(result.source).toContain('PV := 5')
+    expect(result.source).toContain('|step_fill_count| (?)')
+    expect(result.source.match(/\?/g)).toHaveLength(1)
+    expect(restoreGuidedSource('A-20', result.source).source).toBe(result.source)
+    const altered = legacy.replace('(lamp_run)', '(km_box_belt)')
+    expect(restoreGuidedSource('A-20', altered).backup).toBe(altered)
+    expect(restoreGuidedSource('A-20', 'unreadable').backup).toBe('unreadable')
+    const unknown = result.source.replace('(lamp_run)', '(?)')
+    expect(restoreGuidedSource('A-20', unknown).backup).toBe(unknown)
+    expect(restoreGuidedSource('A-20', result.source, 99).backup).toBe(result.source)
+  })
+
+  it('snaps legacy E-04 rail heights only once and keeps custom positions, motors and wires', () => {
+    const { project } = buildProjectFromStandardLab('E-04', { includeReferenceWires: true })
+    const components = project.components.map((component) => {
+      const [horizontal, height, depth] = component.position
+      if (height !== 1.53 && height !== 1.29) return component
+      return { ...component, position: [horizontal + 0.005, height === 1.53 ? 1.58 : 1.24, depth] as [number, number, number] }
+    })
+    const migrated = migrateElectricalRails({ ...project, components })
+    expect(migrated.components.map((item) => item.position[1])).toEqual(project.components.map((item) => item.position[1]))
+    expect(migrated.components.map((item) => item.position[0])).toEqual(components.map((item) => item.position[0]))
+    expect(migrated.wires).toBe(project.wires)
+    expect(migrateElectricalRails(migrated)).toBe(migrated)
+    const wide = { ...project, components: components.map((component) => component.id === 'src'
+      ? { ...component, position: [-0.52, 1.58, -2.04] as [number, number, number] }
+      : component) }
+    expect(migrateElectricalRails(wide)).toBe(wide)
+  })
+
+  it('ignores IEC keywords and pseudo declarations inside remarks, and reserves the whole DINT', () => {
+    const source = `PROGRAM Main\nVAR\n  flag : BOOL; (* 标志位说明 END_VAR 后继续 *)\n  (* VAR\n bogus : INT;\n END_VAR *)\n  total : DINT; // END_VAR\n  target : INT;\nEND_VAR\nLADDER\nEND_LADDER\nEND_PROGRAM`
+    expect(parseDeclaredVariables(source).map((entry) => entry.name)).toEqual(['flag', 'total', 'target'])
+    for (const brand of ['SIEMENS', 'MITSUBISHI'] as const) {
+      const rows = buildLadderVariableTable({ source, brand, targetProfile: 'SIMULATOR', ports: [], ioMappings: [],
+        hmiBindings: [{ name: '占位', regIndex: 1, siemensAddress: 'MW22', mitsubishiAddress: 'D1', direction: 'HMI_TO_PLC' }],
+      })
+      expect(rows.map((row) => row.address)).toEqual(brand === 'SIEMENS' ? ['M10.0', 'MD24', 'MW28'] : ['M100', 'D2', 'D4'])
+    }
+  })
+
   it('AC-3: variable table aligns 1:1 with Siemens/Mitsubishi templates, tracks I/O rebinding as "已改绑", validates Mitsubishi octal, and allocates local addresses', () => {
     const a04 = getBenchmarkSceneDefinition('A-04')!
     const siemensTpl = generateDefaultIoTemplate(
@@ -100,10 +178,11 @@ describe('P7a Built-in Visual Ladder Editor Acceptance Suite (AC-3..AC-9)', () =
       )
     }
 
-    // Local variable gets Siemens M10.0 allocation
+    // Local variable gets Siemens M10.0 allocation + parsed IEC trailing Chinese comment
     const localAutoMode = rowsDefault.find((r) => r.symbol === 'auto_mode')
     expect(localAutoMode?.address).toBe('M10.0')
-    expect(localAutoMode?.deviceLabel).toBe('软 PLC 内部分配')
+    expect(localAutoMode?.deviceLabel).toBe('自动水位控制运行自锁标志')
+    expect(localAutoMode?.deviceLabel).not.toBe('软 PLC 内部分配')
 
     // Rebind sensor_s1_tower_high <-> sensor_s2_tower_low in I/O mapping -> device label syncs & marks rebound
     const s1Addr = siemensMappings.find((m) => m.portId === 'sensor_s1_tower_high')!.plcAddress
@@ -195,6 +274,39 @@ describe('P7a Built-in Visual Ladder Editor Acceptance Suite (AC-3..AC-9)', () =
     await client.setBuiltinPlcRunning(true)
     const snapOff = client.getLatestSnapshot()!
     expect(snapOff.automation?.doPortValues.seg_a).toBe(false)
+  })
+
+  it('publishes HMI values and the process label together without throttling discrete changes', async () => {
+    const client = createHeadlessClient()
+    await client.loadAutomationScene({
+      sceneId: 'A-14', brand: 'SIEMENS', targetProfile: 'SIMULATOR', wiringMode: 'SOFT_IO_MAPPING', autoStartBuiltinDemo: true,
+    })
+    const telemetry = createSimTelemetryStore({ minIntervalMs: 100 })
+    const initial = client.getLatestSnapshot()!
+    const auto = initial.automation!
+    const update = (temperature: number, cooling: boolean) => ({
+      ...initial,
+      automation: {
+        ...auto,
+        doPortValues: { ...auto.doPortValues, yv_cooling: cooling },
+        builtinWatch: { ...auto.builtinWatch, temp10: temperature * 10 },
+        sceneSnapshot: {
+          ...auto.sceneSnapshot,
+          metrics: { ...auto.sceneSnapshot.metrics, phaseLabel: `PID 升温保温 (${temperature}℃)` },
+        },
+      },
+    })
+    const first = update(71, false)
+    const next = update(74, false)
+    const cooling = update(75, true)
+    telemetry.getState().ingestSnapshot(first, 0)
+    telemetry.getState().ingestSnapshot(update(72, false), 30)
+    expect(telemetry.getState().uiSnapshot).toBe(first)
+    telemetry.getState().ingestSnapshot(next, 100)
+    expect(telemetry.getState().uiSnapshot).toBe(next)
+    telemetry.getState().ingestSnapshot(cooling, 110)
+    expect(telemetry.getState().uiSnapshot).toBe(cooling)
+    telemetry.getState().reset()
   })
 
   it('AC-5: A-04 RUN online power-flow reflects UPI state within <= 100ms with ZERO React root re-renders', async () => {
@@ -480,5 +592,121 @@ describe('P7a Built-in Visual Ladder Editor Acceptance Suite (AC-3..AC-9)', () =
     expect(launcherSrc).toContain('data-testid="plc-sheet-mode-demo"')
     expect(launcherSrc).toContain('data-testid="plc-sheet-mode-guided"')
     expect(launcherSrc).toContain('data-testid="plc-sheet-mode-autonomous"')
+  })
+
+  it('P10c: all 20 demos carry full two-part network comments, 100% local Chinese variable descriptions, zero series double-coils, and real HMI register addresses', () => {
+    for (const sceneId of BENCHMARK_AUTOMATION_SCENE_IDS) {
+      const def = getBenchmarkSceneDefinition(sceneId)!
+      const src = DEMO_LADDER_PROGRAMS[sceneId]
+      const routine = readLadder(src)[0]!
+      expect(routine.unreadable).toEqual([])
+
+      for (let i = 0; i < routine.rungs.length; i++) {
+        const rung = routine.rungs[i]!
+        const { title, description } = splitRungComment(rung.comment)
+        expect(title.length, `${sceneId} rung ${i + 1} missing title`).toBeGreaterThan(0)
+        expect(description.length, `${sceneId} rung ${i + 1} missing description`).toBeGreaterThan(0)
+        // Zero horizontal series double-coils
+        let seriesCoilCount = 0
+        for (const el of rung.elements) {
+          if (el.type === 'coil') seriesCoilCount += 1
+        }
+        expect(seriesCoilCount, `${sceneId} rung ${i + 1} has series double-coil`).toBeLessThanOrEqual(1)
+      }
+
+      const hmiSymbolRegs: Record<string, number> = {}
+      for (const [sym, entry] of Object.entries(def.demoStInputMap ?? {})) {
+        if (entry.kind === 'HMI') hmiSymbolRegs[sym] = entry.regIndex
+      }
+      for (const [sym, entry] of Object.entries(def.demoStOutputMap ?? {})) {
+        if (entry.kind === 'HMI') hmiSymbolRegs[sym] = entry.regIndex
+      }
+
+      const rows = buildLadderVariableTable({
+        ports: def.ports,
+        ioMappings: [],
+        brand: 'SIEMENS',
+        targetProfile: 'SIMULATOR',
+        source: src,
+        hmiBindings: def.hmiBindings,
+        hmiSymbolRegs,
+      })
+      for (const row of rows) {
+        if (row.direction === 'LOCAL') {
+          expect(row.deviceLabel, `${sceneId} local var ${row.symbol} missing Chinese comment`).not.toBe('内部中间变量')
+          expect(row.deviceLabel).not.toBe('软 PLC 内部分配')
+          expect(/[\u4e00-\u9fa5]/.test(row.deviceLabel), `${sceneId} local var ${row.symbol} not Chinese`).toBe(true)
+        }
+      }
+    }
+
+    // Verify A-09 / A-10 / A-14 / A-15 HMI symbols map to real Siemens MW20+ / Mitsubishi D100+ addresses + Chinese names
+    for (const hmiSceneId of ['A-09', 'A-10', 'A-14', 'A-15'] as const) {
+      const def = getBenchmarkSceneDefinition(hmiSceneId)!
+      const hmiSymbolRegs: Record<string, number> = {}
+      for (const [sym, entry] of Object.entries(def.demoStInputMap ?? {})) {
+        if (entry.kind === 'HMI') hmiSymbolRegs[sym] = entry.regIndex
+      }
+      for (const [sym, entry] of Object.entries(def.demoStOutputMap ?? {})) {
+        if (entry.kind === 'HMI') hmiSymbolRegs[sym] = entry.regIndex
+      }
+      const rowsS = buildLadderVariableTable({
+        ports: def.ports,
+        ioMappings: [],
+        brand: 'SIEMENS',
+        targetProfile: 'SIMULATOR',
+        source: DEMO_LADDER_PROGRAMS[hmiSceneId],
+        hmiBindings: def.hmiBindings,
+        hmiSymbolRegs,
+      })
+      const rowsM = buildLadderVariableTable({
+        ports: def.ports,
+        ioMappings: [],
+        brand: 'MITSUBISHI',
+        targetProfile: 'SIMULATOR',
+        source: DEMO_LADDER_PROGRAMS[hmiSceneId],
+        hmiBindings: def.hmiBindings,
+        hmiSymbolRegs,
+      })
+      const hmiRowsS = rowsS.filter((r) => r.isHmiRegister)
+      for (const rows of [rowsS, rowsM]) {
+        const occupied = new Set<number>()
+        for (const row of rows) {
+          const match = /^(MW|MD|D)(\d+)$/.exec(row.address)
+          if (!match) continue
+          const width = (row.dataType === 'DINT' ? 2 : 1) * (match[1] === 'D' ? 1 : 2)
+          for (let offset = 0; offset < width; offset++) {
+            const slot = Number(match[2]) + offset
+            expect(occupied.has(slot), `${hmiSceneId} ${row.symbol} ${row.address}`).toBe(false)
+            occupied.add(slot)
+          }
+        }
+      }
+      expect(hmiRowsS.length, `${hmiSceneId} Siemens HMI rows`).toBeGreaterThanOrEqual(1)
+      expect(hmiRowsS.every((r) => /^MW\d+$/.test(r.address))).toBe(true)
+      expect(hmiRowsS.every((r) => /[\u4e00-\u9fa5]/.test(r.deviceLabel))).toBe(true)
+      const hmiRowsM = rowsM.filter((r) => r.isHmiRegister)
+      expect(hmiRowsM.every((r) => /^D\d+$/.test(r.address))).toBe(true)
+    }
+
+    // Verify `declareLocalVariableWithComment` writes IEC trailing comment & `parseDeclaredVariables` reads both `(* *)` and `//`
+    const withComment = declareLocalVariableWithComment(
+      DEMO_LADDER_PROGRAMS['A-04'],
+      0,
+      'pump_seal',
+      'BOOL',
+      '自定义水泵保持位',
+    )
+    expect(withComment).toContain('pump_seal : BOOL; (* 自定义水泵保持位 *)')
+    const parsed = parseDeclaredVariables(`${withComment}\nVAR\n  extra_cnt : INT; // 斜杠备注\nEND_VAR`)
+    expect(parsed.find((v) => v.name === 'pump_seal')?.comment).toBe('自定义水泵保持位')
+    expect(parsed.find((v) => v.name === 'extra_cnt')?.comment).toBe('斜杠备注')
+
+    // Verify A-20 uses beginner-friendly SET/RESET step bits instead of step/next_step double buffering
+    const a20Src = DEMO_LADDER_PROGRAMS['A-20']
+    expect(a20Src).toContain('step_feed_box')
+    expect(a20Src).toContain('step_fill_count')
+    expect(a20Src).toContain('step_release_box')
+    expect(a20Src).not.toContain('next_step')
   })
 })

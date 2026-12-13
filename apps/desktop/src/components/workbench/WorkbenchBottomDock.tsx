@@ -47,6 +47,10 @@ export interface WorkbenchBottomDockProps {
   readonly wrongWireIds: readonly string[]
   readonly popoutOpen: boolean
   readonly schematicMaximized?: boolean
+  readonly observingStage?: boolean
+  readonly ladderMaximized?: boolean
+  readonly onInitialLadderHeight?: (height: number) => void
+  readonly onToggleLadderMaximized?: () => void
   readonly onToggleSchematicMaximized?: () => void
   readonly ladderPopoutOpen?: boolean
   readonly ladderDraftScopeKey?: string
@@ -106,6 +110,7 @@ export interface WorkbenchBottomDockProps {
  *  + collapsible `BenchInstrumentOverlayCard`.)
  */
 export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
+  const ladderMaximized = Boolean(props.ladderMaximized)
   const { activeProject, isSoftIoAutomationMode, wires } = props
   const storeUiSnap = useSimTelemetryStore((s) =>
     props.simSnap === undefined ? s.uiSnapshot : null,
@@ -143,19 +148,22 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
   const isMaximizedSchematic = Boolean(
     props.schematicMaximized && effectiveTab === 'schematic' && !isSoftIoAutomationMode,
   )
+  const maximized = isMaximizedSchematic || (effectiveTab === 'ladder' && ladderMaximized)
 
   return (
     <section
       className={cn(
         'flex h-full w-full flex-col overflow-clip border-t border-border bg-card',
-        isMaximizedSchematic && 'fixed inset-x-0 top-10 bottom-[26px] z-35 h-auto w-auto',
+        maximized && 'fixed inset-x-0 top-10 bottom-[26px] z-35 h-auto w-auto',
       )}
       data-testid="workbench-bottom-dock"
-      data-maximized={isMaximizedSchematic ? 'true' : 'false'}
+      inert={props.observingStage}
+      data-maximized={maximized ? 'true' : 'false'}
       aria-label="底部宽幅工作坞"
     >
       {/* Unified Single-Row Line Tabs Header */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-sidebar px-3">
+      <div className={cn('flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-sidebar px-3',
+        isSoftIoAutomationMode && effectiveTab === 'ladder' && !ladderMaximized && 'hidden')}>
         <Tabs
           value={effectiveTab}
           onValueChange={(v) => props.onChangeTab(v as BottomDockTab)}
@@ -187,6 +195,14 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
         </Tabs>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {effectiveTab === 'ladder' && (!isSoftIoAutomationMode || ladderMaximized) && (
+            <Button type="button" size="xs" variant="outline" className="gap-1 text-xs"
+              data-testid="ladder-maximize-btn" aria-pressed={ladderMaximized}
+              onClick={props.onToggleLadderMaximized}>
+              {ladderMaximized ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+              {ladderMaximized ? '返回 3D 分栏' : '全幅编程'}
+            </Button>
+          )}
           {effectiveTab === 'schematic' && !isSoftIoAutomationMode && (
             <>
               {props.onToggleSchematicMaximized && (
@@ -303,6 +319,8 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
           isBenchmarkAutomationSceneId(activeProject.sceneId) &&
           automation && (
             <LadderEditorView
+              inactive={props.observingStage}
+              onInitialHeight={props.onInitialLadderHeight}
               sceneId={activeProject.sceneId}
               mode={props.plcProgramMode ?? 'demo'}
               draftScopeKey={props.ladderDraftScopeKey ?? activeProject.projectId}
@@ -315,6 +333,7 @@ export function WorkbenchBottomDock(props: WorkbenchBottomDockProps) {
                 props.plcProgramMode ?? 'demo',
               )}
               savedProgramMode={props.plcProgramMode ?? 'demo'}
+              guidedBackup={activeProject.plcPrograms?.[activeProject.sceneId]?.guidedBackup}
               savedDownloadedSource={
                 resolveLadderProgressForMode(
                   activeProject.plcPrograms?.[activeProject.sceneId],

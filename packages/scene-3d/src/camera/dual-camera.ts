@@ -328,9 +328,10 @@ export const VFD_CABINET_FOCUS_TARGET: WorkstationFocusTarget = {
 
 export const MOTOR_BENCH_FOCUS_TARGET: WorkstationFocusTarget = {
   id: 'motor-bench',
-  label: '电机接线盒与台面',
-  cameraPosition: [0.24, 1.18, -1.14],
-  lookAt: [0, 0.96, -1.78],
+  label: '电机接线盒俯视特写',
+  // ~49.5° steep overhead close-up eliminating front terminal-box rim occlusion over V1/W1/U2/V2 (P10b)
+  cameraPosition: [0.04, 1.40, -1.46],
+  lookAt: [0, 1.02, -1.78],
   orbitKind: 'motor-bench',
 }
 

@@ -966,11 +966,11 @@ END_VAR
 
 IF btn_stop THEN
   running := FALSE;
-  active_code := 0;
 ELSIF btn_start THEN
   running := TRUE;
 END_IF;
 
+IF sq_belt_end THEN active_code := 0; END_IF;
 IF sq_scan_gate AND NOT prev_scan THEN
   active_code := 0;
   IF code_bit_0 THEN active_code := active_code + 1; END_IF;
@@ -1701,22 +1701,25 @@ yv_box_stopper := FALSE;
 lamp_box_full := FALSE;
 lamp_run := running;
 
+IF step = 0 AND NOT sq_box_exit THEN
+  item_cnt := 0;
+ELSIF step = 1 AND sq_product_drop AND NOT prev_drop THEN
+  item_cnt := item_cnt + 1;
+END_IF;
+
 IF running THEN
   CASE step OF
     0:
       km_box_belt := TRUE;
       yv_box_stopper := TRUE;
       IF sq_box_ready THEN
-        item_cnt := 0;
         step := 1;
       END_IF;
     1:
       yv_box_stopper := TRUE;
       km_prod_belt := TRUE;
-      IF sq_product_drop AND NOT prev_drop THEN
-        item_cnt := item_cnt + 1;
-      END_IF;
       IF item_cnt >= 6 THEN
+        km_prod_belt := FALSE;
         step := 2;
       END_IF;
     2:
@@ -1724,7 +1727,6 @@ IF running THEN
       km_box_belt := TRUE;
       IF sq_box_exit THEN
         step := 0;
-        item_cnt := 0;
       END_IF;
   END_CASE;
 END_IF;

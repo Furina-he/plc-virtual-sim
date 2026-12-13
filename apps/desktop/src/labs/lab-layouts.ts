@@ -3,8 +3,10 @@ import {
   DEFAULT_CABINET_DIN35_RAILS,
   generateDefaultIoTemplate,
   generateDefaultModbusHmiAddress,
+  getCabinetDin35Rails,
   parsePlcAddress,
   snapXToDin35Grid,
+  type CabinetBoardPreset,
   type HmiProjectData,
   type ModbusBrandPreset,
   type MountedComponent,
@@ -48,6 +50,23 @@ export const STANDARD_LAB_IDS: readonly StandardElectricalLabId[] = [
 
 export function isStandardElectricalLabId(id: string): id is StandardElectricalLabId {
   return (STANDARD_LAB_IDS as readonly string[]).includes(id)
+}
+
+/**
+ * Selects the physical cabinet backplane & DIN35 rail preset (`ADR-011` / P10b):
+ * - Basic electrical training labs `E-01..E-08` use the compact mounting hang-board
+ *   (`~0.96×0.76 m`, twin `0.76 m` rails, `0.24 m` vertical pitch) for dense, legible framing.
+ * - `FREE-CABINET`, `VFD-BENCH`, and automation scenes (`FULL_CABINET_WIRING` / `SOFT_IO_MAPPING`)
+ *   retain the wide dual-rail industrial cabinet board (`1.52×1.10 m`).
+ */
+function legacyRailFor(component: MountedComponent) {
+  return DEFAULT_CABINET_DIN35_RAILS.find((rail) =>
+    Math.abs(component.position[1] - rail.y) < 0.0001 && Math.abs(component.position[2] - rail.z) < 0.0001)
+}
+
+export function resolveCabinetBoardPreset(sceneId: string, components: readonly MountedComponent[] = []): CabinetBoardPreset {
+  if (!isStandardElectricalLabId(sceneId)) return 'wide'
+  return components.some(legacyRailFor) ? 'wide' : 'compact'
 }
 
 export interface MountableCatalogDevice {
@@ -244,14 +263,78 @@ function encodeDeviceParams(spec: CircuitDeviceSpec): Record<string, number | st
   return params
 }
 
+function upperProcessRank(kind: CircuitComponentKind): number {
+  switch (kind) {
+    case 'THREE_PHASE_SOURCE':
+      return 0
+    case 'MCB_3P':
+      return 1
+    case 'FUSE':
+      return 2
+    case 'CONTACTOR':
+      return 3
+    case 'TIMER_RELAY':
+      return 4
+    case 'RELAY':
+      return 5
+    case 'VFD':
+      return 6
+    case 'TRANSFORMER':
+      return 7
+    case 'BRIDGE_RECTIFIER':
+      return 8
+    case 'DC_POWER_SUPPLY':
+      return 9
+    default:
+      return 10
+  }
+}
+
+function lowerProcessRank(kind: CircuitComponentKind): number {
+  switch (kind) {
+    case 'THERMAL_RELAY':
+      return 0
+    case 'TERMINAL_BLOCK':
+      return 1
+    case 'TRANSFORMER':
+      return 2
+    case 'BRIDGE_RECTIFIER':
+      return 3
+    case 'RESISTOR':
+      return 4
+    case 'TIMER_RELAY':
+      return 5
+    case 'PUSH_BUTTON':
+      return 6
+    case 'SELECTOR_SWITCH':
+      return 7
+    case 'LIMIT_SWITCH':
+      return 8
+    case 'INDICATOR_LAMP':
+      return 9
+    default:
+      return 10
+  }
+}
+
 /**
  * Assigns clean, collision-free physical 3D cabinet/bench coordinates to any circuit netlist.
+ *
+ * When `preset === 'compact'` (default for `E-01..E-08` basic electrical labs per ADR-011 / P10b):
+ * - Uses the `0.76 m` twin DIN35 rails (`Y = 1.53 / 1.29 m`) with generous `36–48 mm` spacing
+ * - Upper rail groups incoming power / protection / main contactors & relays evenly across the rail
+ * - Lower rail places thermal relays & transition terminal blocks on the left and push-buttons /
+ *   indicator lamps grouped on the right, keeping `E-01` rail utilization in `60%–75%`.
  */
 export function buildMountedComponentsForDevices(
   devices: readonly CircuitDeviceSpec[],
+  options: { readonly preset?: CabinetBoardPreset } = {},
 ): MountedComponent[] {
-  const upperRail = DEFAULT_CABINET_DIN35_RAILS[0]!
-  const lowerRail = DEFAULT_CABINET_DIN35_RAILS[1]!
+  const preset: CabinetBoardPreset = options.preset ?? 'wide'
+  const rails = getCabinetDin35Rails(preset)
+  const upperRail = rails[0]!
+  const lowerRail = rails[1]!
+  const railSpanM = Math.max(0.5, upperRail.maxX - upperRail.minX)
 
   const upperKinds = new Set<CircuitComponentKind>([
     'THREE_PHASE_SOURCE',
@@ -280,58 +363,116 @@ export function buildMountedComponentsForDevices(
     }
   }
 
-  // If upper rail gets too wide (>1.1m), spill tail items to lower rail cleanly
+  if (preset === 'compact') {
+    upperDevs.sort((a, b) => upperProcessRank(a.kind) - upperProcessRank(b.kind))
+  }
+
   const layoutRow = (
     list: readonly CircuitDeviceSpec[],
     railY: number,
     railZ: number,
+    isLowerRow: boolean,
   ): { mounted: MountedComponent[]; overflow: CircuitDeviceSpec[] } => {
-    const gap = 0.022
+    const maxSpanM = preset === 'compact' ? railSpanM - 0.02 : 1.14
+    const baseGap = preset === 'compact' ? 0.044 : 0.022
+    const minCompactGap = 0.020
+
+    // Determine adaptive gap in `[36 mm, 48 mm]` on compact board (falling back gently down to 20 mm for dense 8-device rows)
+    const sumWidths = (arr: readonly CircuitDeviceSpec[]): number =>
+      arr.reduce((s, d) => s + estimateDeviceWidthM(d.kind, d.fusePoles), 0)
+
     const kept: CircuitDeviceSpec[] = []
     const overflow: CircuitDeviceSpec[] = []
-    let accW = 0
     for (const d of list) {
-      const w = estimateDeviceWidthM(d.kind, d.fusePoles)
-      if (kept.length > 0 && accW + gap + w > 1.14) {
+      const candidate = [...kept, d]
+      const wSum = sumWidths(candidate)
+      const neededMin = wSum + Math.max(0, candidate.length - 1) * (preset === 'compact' ? minCompactGap : baseGap)
+      if (kept.length > 0 && neededMin > maxSpanM) {
         overflow.push(d)
       } else {
         kept.push(d)
-        accW += (kept.length > 1 ? gap : 0) + w
       }
     }
 
-    const totalW = kept.reduce(
-      (sum, d, i) => sum + estimateDeviceWidthM(d.kind, d.fusePoles) + (i > 0 ? gap : 0),
-      0,
-    )
+    let gap = baseGap
+    if (preset === 'compact' && kept.length >= 2) {
+      const wSum = sumWidths(kept)
+      const targetRowFill = isLowerRow ? railSpanM * 0.68 : railSpanM * 0.70
+      const idealGap = (targetRowFill - wSum) / (kept.length - 1)
+      const maxFitGap = (maxSpanM - wSum) / (kept.length - 1)
+      gap = Math.max(minCompactGap, Math.min(maxFitGap, Math.max(0.036, Math.min(0.048, idealGap))))
+    }
+
+    // On compact rails, insert a subtle functional zone gap:
+    // - Upper rail: separate incoming power/protection (PWR/QF/FU) from main contactors/relays (KM/KT/KA)
+    // - Lower rail: separate thermal/terminal/power auxiliaries (FR/XT/TC) on left from controls (SB/SA/SQ/HL) on right
+    let extraZoneGapAfterIdx = -1
+    let extraZoneGapM = 0
+    if (preset === 'compact' && kept.length >= 2) {
+      const wSum = sumWidths(kept)
+      const baseTotal = wSum + (kept.length - 1) * gap
+      if (isLowerRow) {
+        const isControlGroup = (k: CircuitComponentKind) =>
+          k === 'PUSH_BUTTON' || k === 'SELECTOR_SWITCH' || k === 'LIMIT_SWITCH' || k === 'INDICATOR_LAMP'
+        const firstCtrlIdx = kept.findIndex((d) => isControlGroup(d.kind))
+        if (firstCtrlIdx > 0) {
+          const desiredZone = Math.max(0.065, Math.min(0.24, railSpanM * 0.66 - baseTotal))
+          if (baseTotal + desiredZone <= maxSpanM) {
+            extraZoneGapAfterIdx = firstCtrlIdx - 1
+            extraZoneGapM = desiredZone
+          }
+        }
+      } else {
+        const isSwitchingGroup = (k: CircuitComponentKind) =>
+          k === 'CONTACTOR' || k === 'TIMER_RELAY' || k === 'RELAY' || k === 'VFD'
+        const firstSwitchIdx = kept.findIndex((d) => isSwitchingGroup(d.kind))
+        if (firstSwitchIdx > 0) {
+          const desiredZone = Math.max(0.048, Math.min(0.095, railSpanM * 0.70 - baseTotal))
+          if (baseTotal + desiredZone <= maxSpanM) {
+            extraZoneGapAfterIdx = firstSwitchIdx - 1
+            extraZoneGapM = desiredZone
+          }
+        }
+      }
+    }
+
+    const totalW =
+      sumWidths(kept) + Math.max(0, kept.length - 1) * gap + extraZoneGapM
     let cursorX = -totalW / 2
     const mounted: MountedComponent[] = []
-    for (const d of kept) {
+    kept.forEach((d, idx) => {
       const w = estimateDeviceWidthM(d.kind, d.fusePoles)
-      const cx = snapXToDin35Grid(cursorX + w / 2)
-      cursorX += w + gap
+      const rawCx = cursorX + w / 2
+      const clampedCx = Math.max(
+        upperRail.minX + w / 2,
+        Math.min(upperRail.maxX - w / 2, snapXToDin35Grid(rawCx)),
+      )
+      cursorX += w + gap + (idx === extraZoneGapAfterIdx ? extraZoneGapM : 0)
       mounted.push({
         id: d.id,
         catalogId: resolveCatalogIdForDevice(d),
         designator: d.designator,
-        position: [cx, railY, railZ],
+        position: [clampedCx, railY, railZ],
         rotationY: 0,
         motorBridge: d.motorBridge,
         parameters: encodeDeviceParams(d),
       })
-    }
+    })
     return { mounted, overflow }
   }
 
-  const upperRes = layoutRow(upperDevs, upperRail.y, upperRail.z)
+  const upperRes = layoutRow(upperDevs, upperRail.y, upperRail.z, false)
   const lowerCombined = [...upperRes.overflow, ...lowerDevs]
-  const lowerRes = layoutRow(lowerCombined, lowerRail.y, lowerRail.z)
+  if (preset === 'compact') {
+    lowerCombined.sort((a, b) => lowerProcessRank(a.kind) - lowerProcessRank(b.kind))
+  }
+  const lowerRes = layoutRow(lowerCombined, lowerRail.y, lowerRail.z, true)
 
   const motorMounted: MountedComponent[] = motorDevs.map((m, idx) => {
     const x =
       motorDevs.length === 1
         ? 0
-        : -0.26 + (idx * 0.52) / Math.max(1, motorDevs.length - 1)
+        : -0.24 + (idx * 0.48) / Math.max(1, motorDevs.length - 1)
     return {
       id: m.id,
       catalogId: 'motor-3ph',
@@ -540,6 +681,33 @@ export function buildEffectiveSidecarHmiBindings(
     .map(([regIndex, plcAddress]) => ({ regIndex, plcAddress }))
 }
 
+export function migrateElectricalRails(project: PlcProject): PlcProject {
+  if (!isStandardElectricalLabId(project.sceneId)) return project
+  const rails = getCabinetDin35Rails('compact')
+  const fits = project.components.every((component) => {
+    const oldRail = legacyRailFor(component)
+    if (!oldRail) return true
+    const rail = rails.find((candidate) => candidate.id === oldRail.id)
+    if (!rail) return false
+    const halfWidth = estimateDeviceWidthM(
+      (component.parameters.engineKind as CircuitComponentKind) ?? 'TERMINAL_BLOCK',
+      component.parameters.fusePoles === 3 ? 3 : 1,
+    ) / 2
+    return component.position[0] - halfWidth >= rail.minX && component.position[0] + halfWidth <= rail.maxX
+  })
+  if (!fits) return project
+  let changed = false
+  const components = project.components.map((component) => {
+    const [horizontal] = component.position
+    const oldRail = legacyRailFor(component)
+    const rail = rails.find((candidate) => candidate.id === oldRail?.id)
+    if (!rail) return component
+    changed = true
+    return { ...component, position: [horizontal, rail.y, rail.z] as Vec3 }
+  })
+  return changed ? { ...project, components } : project
+}
+
 export function buildProjectFromStandardLab(
   sceneId: string,
   options: {
@@ -596,7 +764,9 @@ export function buildProjectFromStandardLab(
       ? '通用变频器多段速与加减速调试台'
       : (labMeta?.title ?? `电气实训 ${sceneId}`)
 
-  const components = buildMountedComponentsForDevices(effectiveDevices)
+  const components = buildMountedComponentsForDevices(effectiveDevices, {
+    preset: resolveCabinetBoardPreset(sceneId),
+  })
   const wires: WireInstance[] = includeWires ? tpl.wires.map((w) => ({ ...w })) : []
 
   const project: PlcProject = {

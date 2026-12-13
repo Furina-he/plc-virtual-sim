@@ -28,7 +28,8 @@
 | **P6** | 外部真机 HIL 实测与体验/功能反馈滚动迭代（按需） | 按外部硬件测试方回传的 `hilResults` / `uxAndVisualIssues` / `featureRequests` 报告定向修复优化并滚动发版；无反馈则维持 `P5` 第一版交付态 | `按需待命` | P5 |
 | **P7** | 3D 手感与接线流加固、内置 LD 编程闭环、UX 深化与机房稳态 3D 质感 | 四个独立收口子阶段（`P7d → P7a → P7b → P7c`，`ADR-010`）：`P7d` 按模式单台纯净呈现（仅 `FULL_CABINET_WIRING` 展开双工位）、对象与仪器紧致构图（`65%–75%` 主视觉）、工位视场防穿墙/防钻桌底、1:1 透视平移、时间常数惯性、统一 `8px` 阈值与防误拖柜、指数缩放、`>=22px` 一步推近、上下文操控微提示及接线流界面断点修复；`P7a` 20 套示范全部重写为 LD（与原 ST 行为等价）、可视化 LD 编辑器与地址槽位变量表、在线监控、运行自检、第一版 16 场景编程闭环（`A-09/10/14/15` 放二期）、`.plcproj` `plcPrograms` 与大厅主/次级入口；`P7b` 单一新手引导（适配还原卡）、引导接线上下文拾取、I/O 任务式向导、PLC 状态文案统一与排故自动测量记录卡；`P7c` 零后处理机房稳态 3D 质感（`gltf-transform` 7 类 PBR 预设与校验、工艺台降噪收紧、白塑防过曝与 `PWR` 铭牌贴合、哑光导线、指示灯光晕贴片、背板接触阴影贴片、工位阴影视锥收紧） | `已完成` | P5 |
 | **P8** | 同源精密实训台 3D 重塑与工作台 UI 壳层升级 | 参考授权姊妹仓 `Furina-he/virtual` 升级双工位 3D 实训台（`CC0` 实拍浅灰橡木圆角倒角台面、钢架方腿与橡胶脚垫、双下挂抽屉与金属拉手、门楣丝印铭牌、活态三相电压表头额眉、同源铝边工艺岛台、洁净影棚底色与合批低 Draw Call）与 2D 工作台秩序（固定贴顶单行视口条、固定贴底工具条、顶栏实心主操作钮与三栏快捷图标钮、平衡三栏默认态、左栏 `Progress` 进度条、`plc_coding` 防重叠紧凑 3D I/O 浮标与内嵌梯形图在线值），并固化 3D 资产多候选质感对比优选铁律 | `已完成` | P7 |
-| **P9** | 全链路审查整改、原理匹配模型替换与验收级加固 | 按 2026-12-08 深度审查报告分四批（`P9a → P9b → P9c → P9d`）系统性清零全部验收阻断：`P9a` 10 项高危教学/安全/丢档缺陷（实训台总电源上级隔离、E-06 全链路过载验机、A-02/A-18 全工序计数、PLC 存储区独立位槽、工程保存/切题不丢梯形图、录屏低空间解死锁与保缓存、原理图防误触热区、A-01 原生数码管段材质驱动、参数整定题强校验与防重载、HMI 诚实控制器态）；`P9b` 5 项 PLC 外联协议与发行合规（三菱 HMI 地址不覆写、Modbus TCP RUN 闭环、会话代次 `inFlight` 隔离、西门子可执行 `.scl` 示范、Lucide 许可全文与 README 纠偏）；`P9c` 7 项课件/模型/图纸/物理校正（4 处原理匹配高质量现成 CAD 替换、5 图交叉索引与绕线、端子排内连等效拓扑、KM 主触头与百科映射、变频器台文案、柜顶表头真测点与 `HL1` 功耗亮灭、`A-02` 规格同步）；`P9d` 9 项恢复稳定性与 UI/3D 体验精修 | `进行中` | P8 |
+| **P9** | 全链路审查整改、原理匹配模型替换与验收级加固 | 按 2026-12-08 深度审查报告分四批（`P9a → P9b → P9c → P9d`）系统性清零全部验收阻断：`P9a` 10 项高危教学/安全/丢档缺陷；`P9b` 5 项 PLC 外联协议与发行合规；`P9c` 7 项课件/原理匹配模型/图纸/物理校正；`P9d` 8 项恢复稳定性与 UI/3D 体验精修（已随 `v0.1.4` 收口归档） | `已完成` | P8 |
+| **P10** | 紧凑电工挂板、电机开盖与无重叠走线、博途梯形图与全量 3D 场景重建 | `P10a` 舞台灯光、电梯朝向、导线分道与悬停高亮，`P10b` 紧凑挂板、电机开盖与格兰头进线，`P10c` 中文梯形图、功能块与步序示范，`P10d` 工艺场景资产重建，`P10e` 复核教学正确性、`v0.1.4` 草稿与工程兼容、物料交接、接线和课堂交互。按[当前工作单](./current-phase.md)完成云端门禁及双主题实机复验后再归档发布。 | `进行中` | P9, ADR-011 |
 
 ---
 
@@ -44,7 +45,7 @@
 
 ```text
 你在当前仓库继续推进「电气控制与PLC应用技术虚拟仿真教学软件（plc-virtual-sim）」的开发。
-请先阅读 `AGENTS.md` 与 `docs/plan/ROADMAP.md`，再按 `AGENTS.md` 的按需路由表仅读取与 `docs/plan/current-phase.md` 直接相关的 `DESIGN.md`、`docs/specs/*`、`docs/adr/007-ui-architecture-and-interaction-overhaul.md`、`docs/adr/008-virtual-family-ui-layout-upgrade.md`、`docs/adr/009-free-3d-interaction-and-diegetic-instruments.md`、`docs/adr/010-plc-editor-and-ux-deepening.md` 和 `docs/lessons/pitfalls.md`（不要读取 `docs/plan/archive/`）。
+请先阅读 `AGENTS.md` 与 `docs/plan/ROADMAP.md`，再按 `AGENTS.md` 的按需路由表仅读取与 `docs/plan/current-phase.md` 直接相关的 `DESIGN.md`、`docs/specs/*`、`docs/adr/007-ui-architecture-and-interaction-overhaul.md`、`docs/adr/008-virtual-family-ui-layout-upgrade.md`、`docs/adr/009-free-3d-interaction-and-diegetic-instruments.md`、`docs/adr/010-plc-editor-and-ux-deepening.md`、`docs/adr/011-compact-bench-wiring-tia-ladder-and-scene-assets.md` 和 `docs/lessons/pitfalls.md`（不要读取 `docs/plan/archive/`）。
 
 执行规则：
 1. 先检查工作区文件与 `git status`，避免重复实现或覆盖未提交工作。

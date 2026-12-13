@@ -130,6 +130,10 @@ export interface AutomationSceneMetrics {
   readonly armXNorm?: number
   readonly armZNorm?: number
   readonly armClamped?: boolean
+  readonly armHolding?: boolean
+  readonly armExchange?: number
+  readonly mailTransfer?: { readonly chute: number; readonly progress: number; readonly positionM: number }
+  readonly productFall?: number
   readonly mailSortedCounts?: readonly [number, number, number]
   readonly platingTankIndex?: number
   readonly cartStation?: number

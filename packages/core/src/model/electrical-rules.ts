@@ -31,6 +31,10 @@ export const WIRE_AMPACITY_TABLE_A: Readonly<Record<WireCrossSectionMm2, number>
   4.0: 32,
 }
 
+export function getWireRadiusMeters(crossSectionMm2: number): number {
+  return Math.min(0.0032, Math.max(0.0015, 0.0011 + Math.sqrt(Math.max(0.25, crossSectionMm2)) * 0.0008))
+}
+
 export function getWireAmpacityAmps(crossSectionMm2: number): number {
   if (crossSectionMm2 <= 0.5) return WIRE_AMPACITY_TABLE_A[0.5]
   if (crossSectionMm2 <= 0.75) return WIRE_AMPACITY_TABLE_A[0.75]
@@ -310,10 +314,26 @@ export interface Din35MountedSpan {
   readonly widthM: number
 }
 
+export type CabinetBoardPreset = 'compact' | 'wide'
+
 export const DEFAULT_CABINET_DIN35_RAILS: readonly Din35RailSpec[] = [
   { id: 'rail-upper', minX: -0.6, maxX: 0.6, y: 1.58, z: -2.04 },
   { id: 'rail-lower', minX: -0.6, maxX: 0.6, y: 1.24, z: -2.04 },
 ]
+
+/**
+ * Compact electrical mounting board preset for `E-01..E-08` (`ADR-011` / P10b):
+ * Effective backplane `0.96 × 0.76 m`, twin `DIN35` rails spanning `0.76 m` (`±0.38 m`)
+ * with `0.24 m` vertical rail pitch (`Y = 1.53 m / 1.29 m`).
+ */
+export const COMPACT_ELECTRICAL_DIN35_RAILS: readonly Din35RailSpec[] = [
+  { id: 'rail-upper', minX: -0.38, maxX: 0.38, y: 1.53, z: -2.04 },
+  { id: 'rail-lower', minX: -0.38, maxX: 0.38, y: 1.29, z: -2.04 },
+]
+
+export function getCabinetDin35Rails(preset: CabinetBoardPreset = 'wide'): readonly Din35RailSpec[] {
+  return preset === 'compact' ? COMPACT_ELECTRICAL_DIN35_RAILS : DEFAULT_CABINET_DIN35_RAILS
+}
 
 export function snapXToDin35Grid(x: number, stepM: number = DIN35_SNAP_STEP_M): number {
   return Math.round(x / stepM) * stepM
@@ -391,7 +411,7 @@ export interface WireClampBounds {
 }
 
 export const DEFAULT_WIRE_CLAMP_BOUNDS: WireClampBounds = {
-  backplaneMinZ: -2.036,
+  backplaneMinZ: -2.052,
   benchSurfaceMinY: 0.862,
   obstacleMarginM: 0.008,
 }
@@ -416,19 +436,38 @@ export interface WireRouteOptions {
    * vertical riser climbs so ascending 3-phase wires maintain crisp side-by-side spacing.
    */
   readonly riserLaneOffsetM?: number
+  /** Optional cable gland entry anchor (`ANCHOR__CABLE_GLAND`) for motor/enclosure entry. */
+  readonly cableGlandPos?: Vec3
+  readonly cablePitchM?: number
+  readonly postOffsetM?: number
+  /** Active cabinet duct layout (compact electrical bench or wide PLC cabinet). */
+  readonly layout?: WireDuctLayout
 }
 
 /**
  * Extracts clean vertical pass-through X midpoints from clear gaps between mounted
- * DIN-rail devices (ignoring bench-mounted motors below `minRailY`).
+ * DIN-rail devices (ignoring bench-mounted motors/instruments well in front of the backplane)
+ * plus tight outer flank risers (`minDeviceX - 0.045`, `maxDeviceX + 0.045`) so adjacent
+ * lower-rail control wires never detour to the far outer wall.
  */
 export function computeInterDeviceRiserXs(
   obstacles: readonly DeviceObstacleBox[],
-  options: { readonly minGapM?: number; readonly minRailY?: number } = {},
+  options: {
+    readonly minGapM?: number
+    readonly minRailY?: number
+    readonly ductZ?: number
+    readonly minRiserX?: number
+    readonly maxRiserX?: number
+  } = {},
 ): number[] {
   const minGapM = options.minGapM ?? 0.014
   const minRailY = options.minRailY ?? 1.05
-  const railBoxes = obstacles.filter((b) => b.minY >= minRailY && b.maxX > b.minX)
+  const ductZ = options.ductZ ?? DEFAULT_CABINET_DUCT_LAYOUT.ductZ
+  const minRiserX = options.minRiserX ?? -0.58
+  const maxRiserX = options.maxRiserX ?? 0.58
+  const railBoxes = obstacles.filter(
+    (b) => b.minY >= minRailY && b.minZ <= ductZ + 0.08 && b.maxX > b.minX,
+  )
   if (railBoxes.length === 0) return []
 
   // Partition into horizontal rail bands (devices whose vertical spans overlap).
@@ -452,15 +491,19 @@ export function computeInterDeviceRiserXs(
   const candidates: number[] = []
   const pushUnique = (x: number): void => {
     const rounded = Math.round(x * 10_000) / 10_000
-    if (rounded < -0.58 || rounded > 0.58) return
+    if (rounded < minRiserX || rounded > maxRiserX) return
     if (!candidates.some((prev) => Math.abs(prev - rounded) < 0.004)) {
       candidates.push(rounded)
     }
   }
 
+  let globalMinDeviceX = Infinity
+  let globalMaxDeviceX = -Infinity
   for (const band of bands) {
     const sorted = [...band].sort((a, b) => a.minX - b.minX)
+    const bandMinX = sorted[0]!.minX
     let prevMaxX = sorted[0]!.maxX
+    if (bandMinX < globalMinDeviceX) globalMinDeviceX = bandMinX
     for (let i = 1; i < sorted.length; i++) {
       const curr = sorted[i]!
       const gap = curr.minX - prevMaxX
@@ -469,7 +512,14 @@ export function computeInterDeviceRiserXs(
       }
       if (curr.maxX > prevMaxX) prevMaxX = curr.maxX
     }
+    if (prevMaxX > globalMaxDeviceX) globalMaxDeviceX = prevMaxX
+    // Tight band-outer flank risers keep short inter-rail runs close to their device cluster
+    pushUnique(bandMinX - 0.045)
+    pushUnique(prevMaxX + 0.045)
   }
+
+  if (Number.isFinite(globalMinDeviceX)) pushUnique(globalMinDeviceX - 0.045)
+  if (Number.isFinite(globalMaxDeviceX)) pushUnique(globalMaxDeviceX + 0.045)
 
   return candidates.sort((a, b) => a - b)
 }
@@ -478,6 +528,16 @@ export const DEFAULT_CABINET_DUCT_LAYOUT: WireDuctLayout = {
   horizontalDuctYs: [1.82, 1.41, 1.02],
   verticalRiserXs: [-0.62, 0.0, 0.62],
   ductZ: -2.025,
+}
+
+export const COMPACT_ELECTRICAL_DUCT_LAYOUT: WireDuctLayout = {
+  horizontalDuctYs: [1.71, 1.41, 1.11],
+  verticalRiserXs: [-0.41, 0.0, 0.41],
+  ductZ: -2.025,
+}
+
+export function getCabinetDuctLayout(preset: CabinetBoardPreset = 'wide'): WireDuctLayout {
+  return preset === 'compact' ? COMPACT_ELECTRICAL_DUCT_LAYOUT : DEFAULT_CABINET_DUCT_LAYOUT
 }
 
 interface DuctGraphNode {
@@ -873,18 +933,64 @@ export function routeBenchWireThroughDucts(
   const bounds = resolveClampBounds(options.bounds)
   const ignored = new Set(options.ignoreComponentIds ?? [])
   const obstacles = (options.obstacles ?? []).filter((o) => !ignored.has(o.componentId))
+  const layout = options.layout ?? DEFAULT_CABINET_DUCT_LAYOUT
+  const lowerDuctY = Math.min(...layout.horizontalDuctYs)
 
   const fromIsMotor = fromPos[1] < 1.05
   const cabPt = fromIsMotor ? toPos : fromPos
   const motPt = fromIsMotor ? fromPos : toPos
-  const lane = ((laneIndex % 6) - 2.5) * 0.0045
-  const ductY = 1.022 + lane * 0.4
-  const ductZ = Math.max(bounds.backplaneMinZ + 0.012, -2.018 + (laneIndex % 3) * 0.0025)
-  const benchY = Math.max(bounds.benchSurfaceMinY + 0.02, 0.885)
-  const exitX = Math.max(-0.56, Math.min(0.56, motPt[0] + lane))
+  // Guaranteed >= 7.2 mm separation across up to 12+ motor bench leads without modulo collision
+  const col = laneIndex % 4
+  const layer = Math.floor(laneIndex / 4)
+  const laneY = (col - 1.5) * 0.0074
+  const ductY = lowerDuctY + laneY
+  const ductZ = Math.max(bounds.backplaneMinZ + 0.008, -2.044 + layer * 0.0074)
+  const benchY = Math.max(bounds.benchSurfaceMinY + 0.014, 0.878 + layer * 0.0074)
+  const maxExitX = Math.max(...layout.verticalRiserXs) - 0.04
+  const minExitX = Math.min(...layout.verticalRiserXs) + 0.04
+
+  if (options.cableGlandPos) {
+    // Enter motor terminal box cleanly via its M25 cable gland (`ANCHOR__CABLE_GLAND`)
+    // along the rear tabletop cable channel -> horizontal into gland -> fan inside box to terminal post
+    const gland = options.cableGlandPos
+    const pitch = options.cablePitchM ?? 0.006
+    const column = Math.floor(laneIndex / 3)
+    const row = laneIndex % 3
+    const rear = motPt[2] < gland[2] - 0.013
+    const outward = gland[0] >= motPt[0] ? 1 : -1
+    const glandOutX = gland[0] + outward * (0.106 + laneIndex * (pitch + 0.002))
+    const glandEntryZ = gland[2] + (row - 1) * pitch
+    const glandEntryY = gland[1] + (column - 1) * pitch
+    const postOffset = options.postOffsetM ?? 0
+    const landingX = motPt[0] - outward * postOffset
+    const landing: Vec3 = [landingX, motPt[1], motPt[2]]
+    const turnX = gland[0] - outward * (0.035 + (row === 1 ? pitch + 0.001 : 0))
+    const fanDepth = motPt[2] + (rear ? -0.010 : 0.014) + (rear ? -1 : 1) * (column + Number(postOffset > 0)) * pitch
+    const exitX = Math.max(minExitX + (outward < 0 ? 8 - laneIndex : laneIndex) * pitch,
+      Math.min(maxExitX - (outward < 0 ? laneIndex : 8 - laneIndex) * pitch, glandOutX))
+    const forwardPts: Vec3[] = [
+      cabPt,
+      [cabPt[0], ductY, ductZ],
+      [exitX, ductY, ductZ],
+      [exitX, benchY, ductZ + 0.038],
+      [glandOutX, benchY, glandEntryZ],
+      [glandOutX, glandEntryY, glandEntryZ],
+      [gland[0], glandEntryY, glandEntryZ],
+      [turnX, glandEntryY, glandEntryZ],
+      [turnX, glandEntryY, fanDepth],
+      [landingX, glandEntryY, fanDepth],
+      [landingX, glandEntryY, motPt[2] + (rear ? -0.010 : 0.010)],
+      [landingX, motPt[1], motPt[2] + (rear ? -0.005 : 0.005)],
+      landing,
+    ]
+    const ordered = fromIsMotor ? forwardPts.reverse() : forwardPts
+    return detourWaypointsAroundObstacles(ordered, obstacles, bounds)
+  }
+
+  const exitX = Math.max(minExitX, Math.min(maxExitX, motPt[0] + (col - 1.5) * 0.0074))
   const forwardPts: Vec3[] = [
     cabPt,
-    [cabPt[0], Math.max(ductY, Math.min(cabPt[1], 1.12)), ductZ],
+    [cabPt[0], Math.max(ductY, Math.min(cabPt[1], lowerDuctY + 0.09)), ductZ],
     [cabPt[0], ductY, ductZ],
     [exitX, ductY, ductZ],
     [exitX, benchY, ductZ + 0.04],
@@ -954,16 +1060,20 @@ export function routeWireThroughDucts(
     }
   }
 
+  const outerMinWall = Math.min(...layout.verticalRiserXs, -0.46) - 0.02
+  const outerMaxWall = Math.max(...layout.verticalRiserXs, 0.46) + 0.02
   const measureVerticalCorridor = (
     x: number,
     yLow: number,
     yHigh: number,
   ): { readonly leftWall: number; readonly rightWall: number; readonly hitsOwnDevice: boolean; readonly hitsOtherDevice: boolean } => {
-    let leftWall = -0.64
-    let rightWall = 0.64
+    let leftWall = outerMinWall
+    let rightWall = outerMaxWall
     let hitsOwnDevice = false
     let hitsOtherDevice = false
     for (const box of allObstacles) {
+      // Ignore benchtop equipment (motors, portable meters) located well in front of the cabinet backplane
+      if (box.minZ > layout.ductZ + 0.08) continue
       if (box.maxY <= yLow || box.minY >= yHigh) continue
       const isOwn = ignored.has(box.componentId)
       if (x >= box.minX - bounds.obstacleMarginM && x <= box.maxX + bounds.obstacleMarginM) {

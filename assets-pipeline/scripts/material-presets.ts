@@ -154,6 +154,103 @@ export const EXPLICIT_MATERIAL_PRESET_RULES: readonly ExplicitPresetRule[] = [
     preset: 'transparent_cover',
     forceAlphaBlend: true,
   },
+  {
+    assetStem: 'shaft-structure',
+    materialName: /^concrete$/i,
+    preset: 'transparent_cover',
+    baseColorOverride: [0.64, 0.76, 0.86, 0.22],
+    forceAlphaBlend: true,
+  },
+  {
+    assetStem: 'stage-deck',
+    materialName: /plywood|deck/i,
+    preset: 'industrial_plastic',
+    baseColorOverride: [0.032, 0.036, 0.044, 1.0],
+  },
+  {
+    assetStem: 'gantry-frame',
+    materialName: /truss|steel|alum/i,
+    preset: 'metal_frame',
+  },
+  {
+    assetStem: 'fountain-basin',
+    materialName: /pool water/i,
+    preset: 'transparent_cover',
+    baseColorOverride: [0.12, 0.50, 0.72, 0.50],
+    forceAlphaBlend: true,
+  },
+  {
+    assetStem: 'fountain-basin',
+    materialName: /pool light glow/i,
+    preset: 'indicator_emitter',
+  },
+  {
+    assetStem: 'fountain-basin',
+    materialName: /coping|mosaic|concrete|plastic|gap/i,
+    preset: 'industrial_plastic',
+  },
+  {
+    assetStem: 'water-pump',
+    materialName: /pump_|motor_|stub_|base_frame|steel/i,
+    preset: 'metal_frame',
+  },
+  {
+    assetStem: 'water-pump',
+    materialName: /concrete|plinth/i,
+    preset: 'industrial_plastic',
+  },
+  {
+    assetStem: 'plating-tank',
+    materialName: /vat|metal|trough|stainless/i,
+    preset: 'metal_frame',
+  },
+  {
+    assetStem: 'plating-basket',
+    materialName: /steel|powdercoat|bronze|wire/i,
+    preset: 'metal_frame',
+  },
+  {
+    assetStem: 'optical-scanner',
+    materialName: /scan window|dark red glass/i,
+    preset: 'transparent_cover',
+    baseColorOverride: [0.58, 0.04, 0.04, 0.78],
+    forceAlphaBlend: true,
+  },
+  {
+    assetStem: 'metal-workpiece',
+    materialName: /.*/,
+    preset: 'metal_frame',
+  },
+  {
+    assetStem: 'rail-track',
+    materialName: /concrete|sleeper/i,
+    preset: 'industrial_plastic',
+  },
+  {
+    assetStem: 'rail-track',
+    materialName: /rubber/i,
+    preset: 'rubber_insulation',
+  },
+  {
+    assetStem: 'rail-track',
+    materialName: /steel|iron/i,
+    preset: 'metal_frame',
+  },
+  {
+    assetStem: 'transfer-cart',
+    materialName: /red|iron|steel|brass/i,
+    preset: 'metal_frame',
+  },
+  {
+    assetStem: 'buzzer-podium',
+    materialName: /.*/,
+    preset: 'industrial_plastic',
+  },
+  {
+    assetStem: 'sorting-bin',
+    materialName: /.*/,
+    preset: 'industrial_plastic',
+  },
   // Generic transparent glass / window / lens names
   { materialName: /(glass|window|lens|visor|clear_?cover|windshield|transparent)/i, preset: 'transparent_cover' },
 
@@ -219,6 +316,11 @@ const METALLIC_HEAVY_STEMS: ReadonlySet<string> = new Set([
   'surface-grinder',
   'pneumatic-pusher',
   'transfer-cart',
+  'plating-tank',
+  'plating-basket',
+  'plating-hoist',
+  'rail-track',
+  'metal-workpiece',
 ])
 
 const RUBBER_HEAVY_NAME_STEMS: ReadonlySet<string> = new Set([

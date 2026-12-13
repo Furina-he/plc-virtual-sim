@@ -13,6 +13,7 @@ import {
 import { DEVICE_PEDIA_CATALOG } from '@plc-sim/training-packs'
 import {
   cleanupVerifyCoiUserDataDir,
+  resolveMockPreviewUserDataDir,
   resolveVerifyCoiUserDataDir,
 } from '../electron/verify-coi-isolation'
 import { buildProjectFromStandardLab } from './labs/lab-layouts'
@@ -72,6 +73,26 @@ describe('Phase P9d â€” engineering recovery stability & UI/3D refinements (D1â€
     const whenReadyIdx = mainSrc.indexOf('app.whenReady().then')
     expect(setPathIdx).toBeGreaterThan(0)
     expect(whenReadyIdx).toBeGreaterThan(setPathIdx)
+  })
+
+  it('isolates mock desktop automation per process without replacing a chosen profile or the regular workbench', () => {
+    const debug = ['electron', '.', '--remote-debugging-port=9467']
+    expect(resolveMockPreviewUserDataDir(['electron', '.'], 'mock', false)).toBeNull()
+    expect(resolveMockPreviewUserDataDir(debug, undefined, false)).toBeNull()
+    expect(resolveMockPreviewUserDataDir(debug, 'mock', true)).toBeNull()
+    expect(resolveMockPreviewUserDataDir([...debug, '--user-data-dir=chosen'], 'mock', false)).toBeNull()
+    const first = resolveMockPreviewUserDataDir(debug, 'mock', false)
+    const second = resolveMockPreviewUserDataDir(debug, 'mock', false)
+    try {
+      expect(first).not.toBeNull()
+      expect(second).not.toBeNull()
+      expect(first).not.toBe(second)
+      expect(fs.readdirSync(first!)).toEqual([])
+      expect(fs.readdirSync(second!)).toEqual([])
+    } finally {
+      cleanupVerifyCoiUserDataDir(first)
+      cleanupVerifyCoiUserDataDir(second)
+    }
   })
 
   it('D3: computes independent watch signature so online variable table updates even when unreferenced inputs change', () => {

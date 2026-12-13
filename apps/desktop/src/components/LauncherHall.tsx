@@ -33,6 +33,16 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -65,6 +75,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useModalHotkeyIsolation } from '@/lib/hotkeys'
+import { notify } from '@/lib/notify'
 import {
   evaluateOnboardingPolicy,
   markOnboardingSurfaceDone,
@@ -197,6 +208,11 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
   const [query, setQuery] = useState('')
   const [onboardingNonce, setOnboardingNonce] = useState(0)
   const [previewTarget, setPreviewTarget] = useState<PreviewSheetTarget>(null)
+  const [pendingRestart, setPendingRestart] = useState<{
+    sceneId: string
+    mode: ElectricalEntryMode
+    onCleared: () => void
+  } | null>(null)
   const lastPreviewTriggerRef = useRef<HTMLElement | null>(null)
   const previewFocusAnchorRef = useRef<HTMLDivElement | null>(null)
 
@@ -226,7 +242,7 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
   const openPedia = useWorkbenchStore((s) => s.openPedia)
 
   const sheetOpen = previewTarget !== null
-  useModalHotkeyIsolation(sheetOpen)
+  useModalHotkeyIsolation(sheetOpen || pendingRestart !== null)
 
   const onboardingPolicy = useMemo(
     () => evaluateOnboardingPolicy({ machineDisableOnboarding }),
@@ -285,6 +301,22 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
 
   const totalPediaCount = DEVICE_PEDIA_CATALOG.length
 
+  const confirmRestart = async () => {
+    if (!pendingRestart) return
+    try {
+      await clearSceneDraft(pendingRestart.sceneId, pendingRestart.mode)
+    } catch {
+      notify('草稿清理失败，未重新开始。请检查存储空间和写入权限后重试。', {
+        id: 'restart-draft-failed', severity: 'error',
+      })
+      return
+    }
+    pendingRestart.onCleared()
+  }
+  const restartLabel = pendingRestart?.sceneId.startsWith('A-') && pendingRestart.mode !== 'demo'
+    ? pendingRestart.mode === 'guided' ? '引导编程' : '自主编程'
+    : formatEntryModeLabel(pendingRestart?.mode)
+
   const launchElectrical = (
     labId: string,
     title: string,
@@ -293,8 +325,9 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
   ) => {
     setPreviewTarget(null)
     if (options?.fresh) {
-      void clearSceneDraft(labId, mode).finally(() => {
-        openScene(labId, title, 'FULL_CABINET_WIRING', mode)
+      setPendingRestart({
+        sceneId: labId, mode,
+        onCleared: () => openScene(labId, title, 'FULL_CABINET_WIRING', mode),
       })
       return
     }
@@ -322,11 +355,11 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
     setPreviewTarget(null)
     const openLadderCoding = options?.openLadderCoding ?? mode !== 'demo'
     if (options?.fresh) {
-      void clearSceneDraft(scene.id, mode).finally(() => {
-        openScene(scene.id, scene.title, scene.defaultWiringMode, mode, {
-          plcMode: mode,
-          openLadderCoding,
-        })
+      setPendingRestart({
+        sceneId: scene.id, mode,
+        onCleared: () => openScene(scene.id, scene.title, scene.defaultWiringMode, mode, {
+          plcMode: mode, openLadderCoding,
+        }),
       })
       return
     }
@@ -379,6 +412,10 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
     )
     if (candidates.length > 0) {
       candidates.sort((a, b) => b.updatedAtIso.localeCompare(a.updatedAtIso))
+      if (recentSession?.sceneId === sceneId && candidates[0]?.updatedAtIso === recentSession.updatedAtIso) {
+        const active = candidates.find((item) => item.modeKey === recentSession.plcProgramMode && item.updatedAtIso === recentSession.updatedAtIso)
+        if (active) return active
+      }
       return candidates[0]!
     }
     return demo && (demo.completedSteps > 0 || Boolean(demo.hasCustomParameters)) ? demo : null
@@ -1906,6 +1943,21 @@ export function LauncherHall({ runtimeMode, onOpenProjectFile }: LauncherHallPro
           </div>
         </SheetContent>
       </Sheet>
+
+      <AlertDialog open={pendingRestart !== null} onOpenChange={(open) => !open && setPendingRestart(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>重新开始 {pendingRestart?.sceneId} 的{restartLabel}？</AlertDialogTitle>
+            <AlertDialogDescription>
+              将清空本模式的草稿和进度，此操作无法撤销。其他模式的草稿和另存的工程文件会保留。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={confirmRestart}>清空并重新开始</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <CommandPalette
         open={commandPaletteOpen}

@@ -155,7 +155,7 @@ export function layoutNonOverlappingIoTags(
   if (items.length === 0) return []
 
   const vw = Math.max(240, viewport.width)
-  const vh = Math.max(110, viewport.height)
+  const vh = Math.max(38, viewport.height)
   const compact = viewport.forceCompact ?? vh <= COMPACT_HEIGHT_THRESHOLD_PX
   const ultraCompactDiFold = vh < ULTRA_COMPACT_DI_FOLD_HEIGHT_PX
   const chipHeight = compact ? 22 : 24
@@ -280,6 +280,15 @@ export function layoutNonOverlappingIoTags(
     }
 
     const stepY = height + TAG_GAP_PX
+    for (const exclusion of exclusions) {
+      if (exclusion.top > 0 || exclusion.bottom < vh) continue
+      for (const direction of [-1, 1]) {
+        const edge = direction < 0 ? exclusion.left : exclusion.right
+        for (const row of [0, -1, 1, -2, 2]) {
+          pushCand(edge + direction * (width / 2 + 9), baseY + row * stepY)
+        }
+      }
+    }
     const stepX = Math.max(36, Math.round(width * 0.58))
     for (let ring = 1; ring <= 6; ring++) {
       const dx = ring * stepX

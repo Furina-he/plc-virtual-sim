@@ -48,6 +48,127 @@ function runProgramForCycles(params: {
 }
 
 describe('P7a Ladder Demos, Element Whitelist, Guided Templates & Self-Check (AC-1, AC-2, AC-6)', () => {
+  const productionPrograms = (['SIEMENS', 'MITSUBISHI'] as const).flatMap((brand) => [
+    { brand, language: 'LD', programs: DEMO_LADDER_PROGRAMS },
+    { brand, language: 'ST', programs: LEGACY_ST_DEMO_SOURCES },
+  ])
+
+  it.each(['SIEMENS', 'MITSUBISHI'] as const)('keeps AI and AO conversion results independent during the same scan (%s)', (brand) => {
+    for (const sceneId of ['A-14', 'A-15'] as const) {
+      const coord = new AutomationSceneCoordinator(new UpiSeqLockBuffer())
+      coord.loadScene(sceneId, { brand, autoStartBuiltinDemo: true })
+      const heating = sceneId === 'A-14'
+      for (let tick = 1; tick <= 1200; tick++) {
+        coord.step(0.01, tick, false)
+        const watch = coord.getStatus()!.builtinWatch
+        if (!watch[heating ? 'heat_enable' : 'vfd_active']) continue
+        const input = Number(watch[heating ? 'ai_temp' : 'ai_pressure'])
+        const product = input * (heating ? 2000 : 1000)
+        const setpoint = Number(watch[heating ? 'pwr_pct' : 'freq10'])
+        const output = Math.trunc(setpoint * 27648 / (heating ? 100 : 500))
+        expect(watch.d_tmp).toBe(input)
+        expect(watch.d_prod).toBe(product)
+        expect(watch.d_quot).toBe(Math.trunc(product / 27648))
+        expect(watch.d_quot).toBe(watch[heating ? 'temp10' : 'pres_kpa'])
+        expect(watch[heating ? 'd_power_mul' : 'd_freq_mul']).toBe(setpoint * 27648)
+        expect(watch[heating ? 'd_power_div' : 'd_freq_div']).toBe(output)
+        expect(watch[heating ? 'ao_heater_power' : 'ao_vfd_freq']).toBe(output)
+        break
+      }
+      expect(coord.getStatus()!.builtinWatch[heating ? 'heat_enable' : 'vfd_active']).toBe(true)
+    }
+  })
+
+  it.each(productionPrograms)('A-13 resumes the same parcel after stops past scanning and during a push ($brand $language)', ({ brand, programs }) => {
+    const coord = new AutomationSceneCoordinator(new UpiSeqLockBuffer())
+    coord.loadScene('A-13', { brand, autoStartBuiltinDemo: false })
+    expect(coord.downloadProgramAndReset(programs['A-13']).ok).toBe(true)
+    let tick = 0
+    const advance = () => coord.step(0.01, ++tick, false)!
+    const stop = () => {
+      coord.setOperatorControl('btn_stop', true)
+      coord.setOperatorControl('btn_stop', false)
+      for (let elapsed = 0; elapsed < 40; elapsed++) advance()
+      const snapshot = advance()
+      expect(snapshot.conveyors[0]!.running).toBe(false)
+      expect(snapshot.metrics.mailSortedCounts).toEqual([0, 0, 0])
+      expect(snapshot.operatorControls.btn_start).toBe(false)
+      coord.setOperatorControl('btn_start', true)
+    }
+    while (tick < 140 && (advance().conveyors[0]!.itemPositions[0] ?? 0) < 0.55) continue
+    expect(tick).toBeLessThan(140)
+    stop()
+    while (tick < 260 && !advance().metrics.mailTransfer?.progress) continue
+    expect(tick).toBeLessThan(260)
+    stop()
+    let snapshot = advance()
+    while (tick < 1000 && !snapshot.metrics.completedCycles) snapshot = advance()
+    expect(snapshot.metrics.mailSortedCounts).toEqual([1, 1, 1])
+    expect(snapshot.safety.totalTriggeredCount).toBe(0)
+  })
+
+  it.each(productionPrograms)('A-20 retains half cartons across repeated stops, including a high SQ2 pulse ($brand $language)', ({ brand, programs }) => {
+    const coord = new AutomationSceneCoordinator(new UpiSeqLockBuffer())
+    coord.loadScene('A-20', { brand, targetProfile: 'SIMULATOR', wiringMode: 'SOFT_IO_MAPPING', autoStartBuiltinDemo: false })
+    expect(coord.downloadProgramAndReset(programs['A-20']).ok).toBe(true)
+    let tick = 0
+    const advance = () => {
+      const snapshot = coord.step(0.01, ++tick, false)!
+      expect(snapshot.safety.totalTriggeredCount).toBe(0)
+      if (snapshot.metrics.itemsInCurrentBox && snapshot.conveyors[1]?.running) {
+        expect(snapshot.metrics.itemsInCurrentBox).toBe(6)
+      }
+      return snapshot.metrics
+    }
+    const counterValue = () => Object.entries(coord.getStatus()!.builtinWatch)
+      .find(([name]) => /(?:^|\.)(?:c_items\.CV|item_cnt)$/i.test(name))?.[1]
+    const waitForCount = (count: number) => {
+      for (let remaining = 900; remaining > 0; remaining--) {
+        if (advance().itemsInCurrentBox === count) return
+      }
+      throw new Error(`Carton did not reach ${count}`)
+    }
+    waitForCount(2)
+    for (const duration of [2, 3, 70]) {
+      coord.setOperatorControl('btn_stop', true)
+      coord.setOperatorControl('btn_stop', false)
+      for (let elapsed = 0; elapsed < duration; elapsed++) expect(advance().itemsInCurrentBox).toBe(2)
+      expect(counterValue()).toBe(2)
+      expect(coord.getStatus()!.doPortValues.lamp_run).toBe(false)
+      coord.setOperatorControl('btn_start', true)
+      advance()
+    }
+    let falling = advance().productFall
+    for (let remaining = 100; remaining > 0 && falling === undefined; remaining--) {
+      falling = advance().productFall
+    }
+    expect(falling).toBeDefined()
+    coord.setOperatorControl('btn_stop', true)
+    advance()
+    coord.setOperatorControl('btn_stop', false)
+    for (let elapsed = 0; elapsed < 60; elapsed++) advance()
+    expect(advance().itemsInCurrentBox).toBe(3)
+    expect(counterValue()).toBe(3)
+    expect(coord.getStatus()!.doPortValues.lamp_run).toBe(false)
+    coord.setOperatorControl('btn_start', true)
+    waitForCount(6)
+    advance()
+    expect(counterValue()).toBe(6)
+    waitForCount(2)
+    expect(advance().completedCycles).toBe(1)
+    coord.setOperatorControl('btn_reset', true)
+    advance()
+    expect(advance().itemsInCurrentBox).toBe(0)
+    expect(counterValue()).toBe(0)
+    coord.setOperatorControl('btn_reset', false)
+    expect(advance().itemsInCurrentBox).toBe(0)
+    expect(coord.getStatus()!.doPortValues.lamp_run).toBe(false)
+    coord.setOperatorControl('btn_start', true)
+    waitForCount(6)
+    waitForCount(0)
+    expect(advance().completedCycles).toBe(2)
+  })
+
   it('AC-1: all 20 benchmark demos use pure LADDER ... END_LADDER without ST state-machine wrappers', () => {
     expect(BENCHMARK_AUTOMATION_SCENE_IDS).toHaveLength(20)
     for (const sceneId of BENCHMARK_AUTOMATION_SCENE_IDS) {

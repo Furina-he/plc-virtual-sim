@@ -175,6 +175,9 @@ export function WorkbenchBottomBar(props: WorkbenchBottomBarProps) {
           <Badge variant="secondary" className="mono h-6 shrink-0 rounded-sm px-2 text-xs">
             {props.activeProject.sceneId} · {automation.sceneSnapshot.metrics.phaseLabel}
           </Badge>
+          {automation.sceneSnapshot.metrics.mailSortedCounts?.some((count) => count > 3) && (
+            <span className="text-xs text-muted-foreground">每框展示最近 3 件，计数为累计值</span>
+          )}
 
           <Tooltip>
             <TooltipTrigger asChild>

@@ -638,13 +638,34 @@
   },
   {
     "key": "gantry-frame",
-    "filename": "Gantry.glb",
+    "filename": "lighting-truss-8m-portal.glb",
     "format": "glb",
-    "url": "https://raw.githubusercontent.com/Open-Industry-Project/Open-Industry-Project/69f40e81fa2327f6e209cb395a0c84cacce7e199/public/models/Gantry.glb",
-    "vendor": "Open Industry Project",
-    "model": "Overhead Industrial Gantry Frame (Gantry.glb)",
-    "license": "MIT",
-    "sha256": "2190483dc69fddc346c4b53045613ff6c0b3651fa7ee628c82b3708cc6f933e1"
+    "url": "https://www.innerscene.com/api/library/lighting-truss-8-m-with-moving-heads-and-par-cans-generic-8e392911/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Aluminium Box-Truss Portal Gantry Frame (derived from lighting-truss-8-m-with-moving-heads-and-par-cans-generic-8e392911, static fixture nodes stripped)",
+    "license": "CC0-1.0",
+    "sha256": "b544a088280db20aeccc3c99a5a9b8bb7bef7065b4045f8fc187d81f3d0ec797",
+    "candidatesCompared": [
+      "lighting-truss-8-m-with-moving-heads-and-par-cans-generic-8e392911 (selected: upright twin-tower aluminum box truss portal with steel baseplates; static fixture meshes cleanly removable by node name)",
+      "start-finish-gantry-with-light-panel-no-text-74f1ce8a (rejected: includes racing checkered start line and motorsport red-light board)",
+      "aluminium-box-truss-290-mm-straight-3-m-fb87068a (rejected: single horizontal straight segment without columns or baseplates)",
+      "Open-Industry-Project Gantry.glb (replaced: raw components laid flat on tabletop in disconnected pieces)"
+    ]
+  },
+  {
+    "key": "stage-deck",
+    "filename": "modular-stage-riser-2x1m.glb",
+    "format": "glb",
+    "url": "https://www.innerscene.com/api/library/modular-stage-riser-2-x-1-m-400-mm-high-7145760e/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Modular Matte-Black Anti-Slip Stage Riser Deck with Brushed Aluminium Frame (7145760e)",
+    "license": "CC0-1.0",
+    "sha256": "8a64d1b8fc35b782ffc144638cac8d6913a01899ebba4f9a93925b316c2329a5",
+    "candidatesCompared": [
+      "modular-stage-riser-2-x-1-m-400-mm-high-7145760e (selected: clean matte black anti-slip stage deck with brushed aluminum edge extrusion and legs, ideal contrast for dual-theme stage spotlights)",
+      "stage-riser-platforms-3-tiers-of-2-x-1-m-decks-bcfa9cbd (rejected: 3-tier stepped choir riser unsuitable for flat lighting stage)",
+      "outdoor-concert-stage-12-x-10-m-with-truss-roof-and-pa-wings-1685017b (rejected: oversized festival canopy and PA wings occlude moving-head beams)"
+    ]
   },
   {
     "key": "stage-spotlight",
@@ -668,13 +689,19 @@
   },
   {
     "key": "transfer-cart",
-    "filename": "platform-cart.glb",
+    "filename": "rail-hopper-wagon.glb",
     "format": "glb",
-    "url": "https://www.innerscene.com/api/library/roll-platform-platform-cart-8c87f71c/download",
+    "url": "https://www.innerscene.com/api/library/freight-wagon-764e8b2c/download",
     "vendor": "Innerscene 3D Parts Library",
-    "model": "Industrial Platform Transfer Cart (roll-platform-platform-cart-8c87f71c)",
+    "model": "Industrial Open-Top Steel Rail Hopper Transfer Car with Flanged Bogies (freight-wagon-764e8b2c)",
     "license": "CC0-1.0",
-    "sha256": "b799d82d8f570a1be677292be9a875db22b1c0abc807ed337925ecaa056ae542"
+    "sha256": "1a8b5eec48bbdecf8e9b2d0e31a756785903bfe914df2355d764b4d252784ddf",
+    "candidatesCompared": [
+      "freight-wagon-764e8b2c (selected: open-top steel industrial rail hopper car with flanged steel wheels, bogie axleboxes and buffers, no baked track underneath)",
+      "railway-flatcar-480a678c (rejected: flat wooden deck fused with rail track ballast)",
+      "utility-cart-with-cargo-bed-02b4780b (rejected: rubber-tired golf utility vehicle unsuitable for steel rail track)",
+      "roll-platform-platform-cart-8c87f71c (replaced: manual push-handle warehouse trolley)"
+    ]
   },
   {
     "key": "cardboard-carton",
@@ -698,13 +725,19 @@
   },
   {
     "key": "optical-scanner",
-    "filename": "industrial-scanner-arch.glb",
+    "filename": "fixed-mount-conveyor-scanner-portal.glb",
     "format": "glb",
-    "url": "https://www.innerscene.com/api/library/walk-through-metal-detector-security-arch-df418638/download",
+    "url": "https://www.innerscene.com/api/library/fixed-mount-scanner-over-a-conveyor-08fcf5e5/download",
     "vendor": "Innerscene 3D Parts Library",
-    "model": "Industrial Overhead Inspection & Scanner Portal Arch (df418638)",
+    "model": "Narrow Overhead Industrial Fixed-Mount Optical Scanner Portal Arch (derived from fixed-mount-scanner-over-a-conveyor-08fcf5e5, embedded conveyor & parcel nodes stripped)",
     "license": "CC0-1.0",
-    "sha256": "89a53aeb105ee613fb5ea696757833593573302779b9781704581ba96a6dedd9"
+    "sha256": "de68f482b050f56d741e6675b3ca13969e59ea56c20ede8035e94ed32e14bc83",
+    "candidatesCompared": [
+      "fixed-mount-scanner-over-a-conveyor-08fcf5e5 (selected: narrow overhead aluminum portal arch with black vision camera and dark-red optical scan window cleanly straddling conveyor belt)",
+      "start-finish-gantry-with-light-panel-no-text-74f1ce8a (rejected: motorsport checkered start gantry)",
+      "presentation-hands-free-barcode-scanner-9049db3a (rejected: retail checkout desktop scanner without overhead bridge)",
+      "walk-through-metal-detector-security-arch-df418638 (replaced: bulky airport security metal detector arch colliding with conveyor)"
+    ]
   },
   {
     "key": "feed-hopper",
@@ -718,23 +751,191 @@
   },
   {
     "key": "buzzer-podium",
-    "filename": "operator-control-pedestal.glb",
+    "filename": "exhibition-sloped-podium.glb",
     "format": "glb",
-    "url": "https://www.innerscene.com/api/library/robot-controller-cabinet-with-teach-pendant-6e2eeaff/download",
+    "url": "https://www.innerscene.com/api/library/exhibition-podium-with-sloped-top-6df979fc/download",
     "vendor": "Innerscene 3D Parts Library",
-    "model": "Industrial Operator Control Pedestal & Pendant Console (6e2eeaff)",
+    "model": "Sloped-Top Contestant Quiz Podium Desk (exhibition-podium-with-sloped-top-6df979fc)",
     "license": "CC0-1.0",
-    "sha256": "38fd2198b360c7162d80f47d404058e74373d1f50472c642a3455448f354c330"
+    "sha256": "fb405db0617aee94fb377147a2080ee4df6f3e5f6c52952967db7d83492aa63d",
+    "candidatesCompared": [
+      "exhibition-podium-with-sloped-top-6df979fc (selected: clean architectural sloped-top contestant podium desk with front display panel)",
+      "welcome-post-compact-reception-podium-397655ac (rejected: wooden hotel reception stand with baked gold logo)",
+      "rise-lectern-sit-stand-conference-podium-f144d57d (rejected: slender single-post lecture stand)",
+      "wood-lectern-podium-walnut-with-microphone-044cbc5e (rejected: dark speech lectern with goose-neck microphone)",
+      "robot-controller-cabinet-with-teach-pendant-6e2eeaff (replaced: industrial robot controller cabinet)"
+    ]
   },
   {
     "key": "shaft-structure",
-    "filename": "steel-tower-frame.glb",
+    "filename": "elevator-shaft-cutaway-3floor.glb",
     "format": "glb",
-    "url": "https://www.innerscene.com/api/library/frame-scaffold-tower-two-lifts-16dce245/download",
+    "url": "https://www.innerscene.com/api/library/elevator-shaft-section-machine-room-less-cutaway-92237b38/download",
     "vendor": "Innerscene 3D Parts Library",
-    "model": "Two-Lift Structural Steel Elevator Shaft Frame (frame-scaffold-tower-two-lifts-16dce245)",
+    "model": "3-Floor Machine-Room-Less Cutaway Elevator Shaft with T-Guide Rails, Pit Buffers & Traction Unit (92237b38, static car/doors stripped & glazed cutaway walls)",
     "license": "CC0-1.0",
-    "sha256": "8d8659b30d394bb871cf16813d4ed16bc18f1cb9224cce6895d3a73a2c1d8feb"
+    "sha256": "d5381b2e0a2af463dedff3040056b5f7b25e4ee742c2c980fed67028f699f51f",
+    "candidatesCompared": [
+      "elevator-shaft-section-machine-room-less-cutaway-92237b38 (selected: authentic 3-floor cutaway elevator hoistway with 1F/2F/3F stainless landing frames, T-guide rails, pit buffers, counterweight, and top traction machine)",
+      "panoramic-glass-elevator-car-with-exposed-guide-rails-d0d3728b (rejected: single-height car+rails without 3-floor landing frames or pit structure)",
+      "elevator-landing-entrance-900-mm-doors-call-station-and-lant-a43a9527 (rejected: single-floor opaque landing wall only)",
+      "frame-scaffold-tower-two-lifts-16dce245 (replaced: construction scaffold tower rather than industrial elevator hoistway)"
+    ]
+  },
+  {
+    "key": "fountain-basin",
+    "filename": "round-landscape-fountain-basin.glb",
+    "format": "glb",
+    "url": "https://www.innerscene.com/api/library/round-swimming-pool-with-built-in-seating-ledge-eebda501/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Open Circular Stone-Coped Mosaic Fountain Basin (derived from round-swimming-pool-with-built-in-seating-ledge-eebda501, pool stairs & skimmer stripped)",
+    "license": "CC0-1.0",
+    "sha256": "3aeb645ec6ec3e00e1a53bd6c8eecac126075e043ece6d03c7f2be14968a7f87",
+    "candidatesCompared": [
+      "round-swimming-pool-with-built-in-seating-ledge-eebda501 (selected: open circular stone-coped concrete basin with recessed mosaic interior, drain grate and underwater light housings)",
+      "built-in-spa-pool-2-5-m-with-tiled-coping-8e6e3001 (rejected: square slab deck with steel swimming ladder)",
+      "concrete-planter-round-1200-cbe31a13 (rejected: filled with foliage shrubs)",
+      "orbit-basin-round-vessel-basin-abf04ca5 (rejected: white ceramic bathroom vanity sink bowl)",
+      "hot-tub-2-2-x-2-2-m-acrylic-open-with-water-baa34ac4 (rejected: wooden residential spa tub)"
+    ]
+  },
+  {
+    "key": "plating-tank",
+    "filename": "open-rectangular-plating-tank.glb",
+    "format": "glb",
+    "url": "https://www.innerscene.com/api/library/low-poly-farm-water-trough-95273a8a/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Open-Top Rectangular Industrial Electroplating Bath Tank (derived from low-poly-farm-water-trough-95273a8a, static fill stripped for per-bath liquid media)",
+    "license": "CC0-1.0",
+    "sha256": "34421abe3238c1bf8f98c6faf7ff6113d5929873a630c9afaf989f95bd5188f8",
+    "candidatesCompared": [
+      "low-poly-farm-water-trough-95273a8a (selected: genuinely hollow open-top rectangular tank with thick welded rim suitable for hoist dipping without clipping)",
+      "ultrasonic-cleaner-6-l-75c4cfa0 (rejected: solid closed box underneath lid with zero interior cavity)",
+      "quench-tank-half-drum-on-a-frame-0f8fa8ea (rejected: half-barrel forge quench trough on tall legs)",
+      "trough-planter-1000-on-legs-11dee34b (rejected: planter filled with foliage)",
+      "prep-sink-stainless-inset-sink-c61686eb (rejected: domestic kitchen sink with side drainer)"
+    ]
+  },
+  {
+    "key": "plating-basket",
+    "filename": "wire-plating-basket.glb",
+    "format": "glb",
+    "url": "https://www.innerscene.com/api/library/grid-carry-basket-6e6f3064/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Open Steel Wire Electroplating Dipping Basket (grid-carry-basket-6e6f3064)",
+    "license": "CC0-1.0",
+    "sha256": "102bb5d4fcfb9cec1b6d7e7a8c82e6a68820437aa675bca6b1e226cab016f6a5",
+    "candidatesCompared": [
+      "grid-carry-basket-6e6f3064 (selected: authentic open steel grid wire basket with overhead bail handles for hoist hook)",
+      "under-shelf-wire-basket-42f0f255 (rejected: welded to a wooden tabletop slab)",
+      "carry-tote-storage-bin-66182ec7 (replaced: solid closed plastic box unsuitable for immersion plating)"
+    ]
+  },
+  {
+    "key": "plating-hoist",
+    "filename": "electric-beam-hoist-trolley.step",
+    "format": "step",
+    "url": "https://www.innerscene.com/api/library/electric-hoist-on-beam-trolley-9b98505c/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Industrial Electric Chain Hoist on Monorail Beam Trolley (electric-hoist-on-beam-trolley-9b98505c)",
+    "license": "CC0-1.0",
+    "sha256": "25098a47894fc86474cfef00af33e9b7affc5e356a27df487c3974b4b505bc4d",
+    "candidatesCompared": [
+      "electric-hoist-on-beam-trolley-9b98505c (selected: authentic industrial electric beam hoist trolley with motor drum, chain and red crane hook)",
+      "overhead-bridge-crane-675384bf (rejected: 4-column factory bridge crane with baked static center hook)",
+      "manual-chain-hoist-39baec0e (rejected: manual pull-chain hoist without motorized rail trolley)"
+    ]
+  },
+  {
+    "key": "rail-track",
+    "filename": "twin-steel-rail-track.glb",
+    "format": "glb",
+    "url": "https://www.innerscene.com/api/library/rail-track-section-10-m-60231487/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Twin Steel Industrial Rail Track with Sleepers & Clamps (rail-track-section-10-m-60231487)",
+    "license": "CC0-1.0",
+    "sha256": "3a2db52ccdf90f1ee4c5f0f0bb4eb6b7613660cc65efcebd2d1175b1908f9d5e",
+    "candidatesCompared": [
+      "rail-track-section-10-m-60231487 (selected: twin parallel steel I-rails on concrete sleepers with rail clips)",
+      "gantry-crane-rail-3a0762fe (rejected: single monorail with end bumper only)",
+      "flat-belt-conveyor-1500-mm-belt-500-mm-end-drive-2f36b525 (replaced: flattened rubber belt conveyor used as rail substitute)"
+    ]
+  },
+  {
+    "key": "sorting-bin",
+    "filename": "open-front-sorting-bin.glb",
+    "format": "glb",
+    "url": "https://www.innerscene.com/api/library/stack-bin-storage-bin-31047c8f/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Open-Front Industrial Parcel Sorting Collection Bin (stack-bin-storage-bin-31047c8f)",
+    "license": "CC0-1.0",
+    "sha256": "b3676ea5a7d9b04454ba2bea30597df403a3b53825b981102c1a0398ddb30c0a",
+    "candidatesCompared": [
+      "stack-bin-storage-bin-31047c8f (selected: authentic open-front industrial polymer sorting bin with stacking rails)",
+      "carry-tote-storage-bin-66182ec7 (rejected: closed-lid domestic storage box)",
+      "open-crate-storage-crate-a8e31679 (rejected: rustic wooden slatted crate)"
+    ]
+  },
+  {
+    "key": "parallel-gripper",
+    "filename": "six-axis-industrial-robot-with-gripper.step",
+    "format": "step",
+    "url": "https://www.innerscene.com/api/library/six-axis-industrial-robot-with-gripper-79975a18/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Axis 6 tool flange and parallel jaws, extracted from industrial robot STEP (79975a18)",
+    "license": "CC0-1.0",
+    "sha256": "60cd59e72993bbb852a9e2957892eeedda992cf36dd47f454d4a67f24414cb7f",
+    "candidatesCompared": [
+      "six-axis-industrial-robot-with-gripper-79975a18 (selected: machined flange and separable opposing fingers)",
+      "desktop-4-axis-robot-arm-with-gripper-7ce43bd6 (acrylic linkage with a hobby servo)",
+      "gripper-hand-d241f1f3 (anthropomorphic hand on a pedestal)"
+    ]
+  },
+  {
+    "key": "process-tube",
+    "filename": "round-tube-10x1.glb",
+    "format": "glb",
+    "url": "https://www.innerscene.com/api/library/aluminium-round-tube-10-mm-outside-diameter-1-mm-wall-1-m-18d60b9e/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "Hollow 10 x 1 mm aluminium process tube, 1 m stock (18d60b9e)",
+    "license": "CC0-1.0",
+    "sha256": "f525f3d099ec3a30d41afd192179c6a6e49ac0d587cd2182c0803e162db43366",
+    "candidatesCompared": [
+      "aluminium-round-tube-10-mm-outside-diameter-1-mm-wall-1-m-18d60b9e (selected: 8 mm bore matches the fountain jets)",
+      "aluminium-round-tube-12-mm-outside-diameter-1-mm-wall-1-m-fcb63fda (10 mm bore exceeds ring jet width)",
+      "aluminium-round-tube-16-mm-outside-diameter-1-5-mm-wall-1-m-5b10eb4e (oversized outlet for this manifold)"
+    ]
+  },
+  {
+    "key": "sorting-chute",
+    "filename": "aluminium-u-channel-100x50.glb",
+    "format": "glb",
+    "url": "https://www.innerscene.com/api/library/aluminium-u-channel-100-x-50-x-5-mm-1-m-15b57dfa/download",
+    "vendor": "Innerscene 3D Parts Library",
+    "model": "100 x 50 x 5 mm open aluminium U channel, shortened for parcel diversion (15b57dfa)",
+    "license": "CC0-1.0",
+    "sha256": "121b89db7ed849afac672516e25358a1918a375e57650d8f5e8c603360452957",
+    "candidatesCompared": [
+      "aluminium-u-channel-100-x-50-x-5-mm-1-m-15b57dfa (selected: 90 mm clear width and rounded side returns)",
+      "aluminium-u-channel-60-x-30-x-3-mm-1-m-e94f72d4 (54 mm clear width gives too little lateral clearance)",
+      "aluminium-u-channel-40-x-20-x-2-mm-1-m-44675c55 (too narrow for the mail carton)"
+    ]
+  },
+  {
+    "key": "metal-workpiece",
+    "filename": "nist-ftc06-machined-steel-billet.step",
+    "format": "step",
+    "url": "https://www.innerscene.com/api/library/machined-test-part-nist-ftc-06-step-5a9cf56e/download",
+    "vendor": "Innerscene 3D Parts Library (NIST FTC-06)",
+    "model": "CNC Machined Rectangular Steel Workpiece Billet (machined-test-part-nist-ftc-06-step-5a9cf56e)",
+    "license": "CC0-1.0",
+    "sha256": "5e30f0903f9470c14a98e70395ca005fe90bcd3fb704c381a80a69958838f169",
+    "candidatesCompared": [
+      "machined-test-part-nist-ftc-06-step-5a9cf56e (selected: authentic NIST CNC machined rectangular steel workpiece block suited for magnetic surface-grinder chuck)",
+      "machined-test-part-nist-ftc-08-step-077749b6 (rejected: thin upright sheet bracket)",
+      "knife-edge-fulcrum-block-steel-17bc276b (rejected: triangular knife-edge prism)",
+      "spur-gear-milled-from-plate-cnc-mill-7226df2f (rejected: wireframe CNC toolpath lines only)"
+    ]
   },
   {
     "key": "tool-voltage-pen",

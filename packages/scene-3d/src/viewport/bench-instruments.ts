@@ -19,6 +19,12 @@ export const DEFAULT_BENCH_METER_POSITIONS: Readonly<Record<BenchMeterId, Vec3>>
   tacho: [0.22, BENCH_SURFACE_Y, -1.60],
 }
 
+export const DUAL_MOTOR_METER_POSITIONS: Readonly<Record<BenchMeterId, Vec3>> = {
+  dmm: [0.57, BENCH_SURFACE_Y, -1.58],
+  clamp: [-0.57, BENCH_SURFACE_Y, -1.82],
+  tacho: [-0.57, BENCH_SURFACE_Y, -1.60],
+}
+
 export const BENCH_METER_GLB_URLS: Readonly<Record<BenchMeterId, string>> = {
   dmm: '/assets/cabinet/meter-dmm.glb',
   clamp: '/assets/cabinet/meter-clamp.glb',

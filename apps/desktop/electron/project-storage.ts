@@ -14,6 +14,7 @@ import {
   migratePlcProject,
   PlcProjectSchema,
   resolveSavedLadderSourceForMode,
+  withoutLadderDraftMode,
   type PlcProject,
   type WiringMode,
 } from '@plc-sim/core'
@@ -181,10 +182,29 @@ export function detectHasSavedLadderProgram(
   return Boolean(resolveSavedLadderSourceForMode(project.plcPrograms?.[sceneId], modeKey))
 }
 
+function preserveLegacyPrograms(userDataDir: string, draft: AutosaveDraftRecord, skipMode?: string): void {
+  const { sceneId, projectSnapshot } = draft
+  if (!sceneId.startsWith('A-') || !projectSnapshot.plcPrograms?.[sceneId]) return
+  for (const mode of ['guided', 'autonomous'] as const) {
+    if (mode === skipMode || !detectHasSavedLadderProgram(projectSnapshot, sceneId, mode)) continue
+    const path = resolveScopedAutosaveFilePath(userDataDir, sceneId, mode)
+    if (existsSync(path)) continue
+    const scoped = {
+      ...draft,
+      entryMode: mode,
+      plcProgramMode: mode,
+      completedSteps: resolveDraftModeKey(draft) === mode ? draft.completedSteps : 0,
+      hasSavedLadderProgram: true,
+      projectSnapshot: { ...projectSnapshot, entryMode: mode },
+    }
+    writeJsonAtomic(path, `${JSON.stringify(scoped, null, 2)}\n`)
+  }
+}
+
 export function saveAutosaveDraft(
   userDataDir: string,
   draft: Omit<AutosaveDraftRecord, 'schemaVersion'> & { readonly schemaVersion?: number },
-): AutosaveDraftRecord {
+): AutosaveDraftRecord | null {
   const validatedProject = PlcProjectSchema.parse(draft.projectSnapshot)
   const normalizedPlcMode = normalizeAutosavePlcProgramMode(draft.plcProgramMode)
   const normalizedTargetWires =
@@ -197,6 +217,7 @@ export function saveAutosaveDraft(
   const modeKey = resolveDraftModeKey({
     sceneId: normalizedSceneId,
     entryMode: normalizedEntryMode,
+    projectSnapshot: validatedProject,
     ...(normalizedPlcMode ? { plcProgramMode: normalizedPlcMode } : {}),
   })
   const hasSavedLadderProgram = detectHasSavedLadderProgram(
@@ -204,6 +225,11 @@ export function saveAutosaveDraft(
     normalizedSceneId,
     modeKey,
   )
+  if (!hasSavedLadderProgram && normalizedSceneId.startsWith('A-') && (modeKey === 'guided' || modeKey === 'autonomous')) {
+    const existing = loadScopedAutosaveDraft(userDataDir, normalizedSceneId, modeKey)
+    if (existing.draft?.hasSavedLadderProgram) return null
+    if (existing.corrupted) throw new Error(existing.reason ?? 'autosave_read_failed')
+  }
   const normalized: AutosaveDraftRecord = {
     schemaVersion: CURRENT_AUTOSAVE_SCHEMA_VERSION,
     sceneId: normalizedSceneId,
@@ -225,6 +251,8 @@ export function saveAutosaveDraft(
     projectSnapshot: validatedProject,
   }
   const serialized = `${JSON.stringify(normalized, null, 2)}\n`
+  const previous = loadAutosaveDraft(userDataDir).draft
+  if (previous) preserveLegacyPrograms(userDataDir, previous, previous.sceneId === normalizedSceneId ? modeKey : undefined)
   writeJsonAtomic(resolveAutosaveFilePath(userDataDir), serialized)
   writeJsonAtomic(resolveScopedAutosaveFilePath(userDataDir, normalized.sceneId, modeKey), serialized)
   return normalized
@@ -410,7 +438,8 @@ export function listAutosaveDraftSummaries(userDataDir: string): AutosaveDraftSu
     // inside `projectSnapshot.plcPrograms[sceneId]` when no newer scoped file exists for it.
     if (latest.draft.sceneId.startsWith('A-')) {
       for (const candidateMode of ['guided', 'autonomous'] as const) {
-        if (detectHasSavedLadderProgram(latest.draft.projectSnapshot, latest.draft.sceneId, candidateMode)) {
+        if (!out.has(`${latest.draft.sceneId}::${candidateMode}`) &&
+          detectHasSavedLadderProgram(latest.draft.projectSnapshot, latest.draft.sceneId, candidateMode)) {
           pushSummary(latest.draft, candidateMode)
         }
       }
@@ -426,21 +455,31 @@ export function clearScopedAutosaveDraft(
 ): boolean {
   const filePath = resolveScopedAutosaveFilePath(userDataDir, sceneId, modeKey)
   let cleared = false
-  if (existsSync(filePath)) {
-    try {
-      unlinkSync(filePath)
+  const latest = loadAutosaveDraft(userDataDir).draft
+  const current = latest?.sceneId === sceneId ? latest : null
+  if (current) preserveLegacyPrograms(userDataDir, current, modeKey)
+  if (sceneId.startsWith('A-') && (modeKey === 'guided' || modeKey === 'autonomous')) {
+    const removeEmbeddedProgram = (path: string, draft: AutosaveDraftRecord) => {
+      const projectSnapshot = withoutLadderDraftMode(draft.projectSnapshot, modeKey)
+      if (projectSnapshot === draft.projectSnapshot) return
+      writeJsonAtomic(path, `${JSON.stringify({ ...draft, projectSnapshot }, null, 2)}\n`)
       cleared = true
-    } catch {
-      // ignore
+    }
+    for (const other of ['demo', modeKey === 'guided' ? 'autonomous' : 'guided']) {
+      const path = resolveScopedAutosaveFilePath(userDataDir, sceneId, other)
+      const sibling = loadAutosaveRecordFromPath(path).draft
+      if (sibling?.sceneId === sceneId) removeEmbeddedProgram(path, sibling)
+    }
+    if (current && resolveDraftModeKey(current) !== modeKey) {
+      removeEmbeddedProgram(resolveAutosaveFilePath(userDataDir), current)
     }
   }
-  const latest = loadAutosaveDraft(userDataDir)
-  if (
-    latest.draft &&
-    latest.draft.sceneId === sceneId &&
-    resolveDraftModeKey(latest.draft) === modeKey
-  ) {
-    clearAutosaveDraft(userDataDir)
+  if (existsSync(filePath)) {
+    unlinkSync(filePath)
+    cleared = true
+  }
+  if (current && resolveDraftModeKey(current) === modeKey) {
+    unlinkSync(resolveAutosaveFilePath(userDataDir))
     cleared = true
   }
   return cleared
