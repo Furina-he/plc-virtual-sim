@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import * as THREE from 'three'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ASSET_BUDGETS } from './index'
-import { clearGlbAssetCache } from './loader/glb-loader'
+import { clearGlbAssetCache, isGlbAssetCached } from './loader/glb-loader'
 import {
   A18_CART_FIT,
   AutomationStageController,
@@ -108,7 +108,11 @@ describe('P10e production CAD assemblies', () => {
   let stage: AutomationStageController
 
   beforeEach(() => {
+    const fetchBlob = globalThis.fetch
+    vi.stubGlobal('self', globalThis)
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1 }))
     vi.stubGlobal('fetch', async (url: string) => {
+      if (url.startsWith('blob:nodedata:')) return fetchBlob(url)
       if (!/^\/assets\/(cabinet|scenes)\/[\w-]+\.glb$/.test(url)) throw new Error(`Unexpected asset ${url}`)
       return new Response(new Uint8Array(readFileSync(resolve(REPO_ROOT, url.slice(1)))))
     })
@@ -161,6 +165,7 @@ describe('P10e production CAD assemblies', () => {
       spilledItems: Array.from({ length: 12 }, (_, id) => ({ id, xOffsetNorm: 0.9, yDropM: -0.1, zOffsetM: 0.05, tiltRad: 0.1 })),
     }))
     await renderStage('A-06', { conveyors })
+    expect(isGlbAssetCached(BENCHMARK_SCENE_GLB_URLS.workpieceCrate)).toBe(true)
     for (const index of conveyors.keys()) {
       for (const [groupName, count] of [['ConveyorWorkpieces', 6], ['ConveyorSpilled', 12]] as const) {
         const group = stage.root.getObjectByName(`${groupName}_${index}`)
